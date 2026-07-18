@@ -3,6 +3,7 @@ import {
   commandUpdateAllGameCache,
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 import type { AllGameCacheOne } from "@/lib/types";
 import { fetch } from "@tauri-apps/plugin-http";
 
@@ -93,11 +94,15 @@ export const initializeAllGameCache = async () => {
         detail:
           "ゲームデータベースの準備が完了するまで、アプリケーションの操作を制限しています。",
       }));
-      const response = await fetch(
-        "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
-        { method: "GET" }
+      const initValue = await withRequestTimeout<AllGameCacheOne[]>(
+        async (signal) => {
+          const response = await fetch(
+            "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
+            { method: "GET", signal },
+          );
+          return (await response.json()) as AllGameCacheOne[];
+        },
       );
-      const initValue = (await response.json()) as AllGameCacheOne[];
       const maxId = initValue.reduce(
         (acc, cur) => (acc > cur.id ? acc : cur.id),
         0

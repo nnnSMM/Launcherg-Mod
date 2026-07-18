@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { fetch } from "@tauri-apps/plugin-http";
 import {
@@ -7,6 +7,7 @@ import {
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
 import { systemStatus } from "@/store/systemStatus";
+import { EXTERNAL_REQUEST_TIMEOUT_MS } from "@/lib/requestTimeout";
 import { initializeAllGameCache } from "./scrapeAllGame";
 
 vi.mock("@/lib/command", () => ({
@@ -33,6 +34,10 @@ describe("initializeAllGameCache", () => {
     });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("データベース更新に失敗しても初期化オーバーレイを解除する", async () => {
     vi.mocked(commandGetAllGameCacheLastUpdated).mockRejectedValue(
       new Error("cache is not initialized"),
@@ -52,6 +57,31 @@ describe("initializeAllGameCache", () => {
     );
 
     expect(commandUpdateAllGameCache).toHaveBeenCalledOnce();
+    expect(get(systemStatus).isInitializing).toBe(false);
+  });
+
+  it("初期データ取得が応答しなくてもオーバーレイを解除する", async () => {
+    vi.useFakeTimers();
+    vi.mocked(commandGetAllGameCacheLastUpdated).mockRejectedValue(
+      new Error("cache is not initialized"),
+    );
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("request aborted"));
+          });
+        }),
+    );
+
+    const result = initializeAllGameCache();
+    const rejection = expect(result).rejects.toThrow("request aborted");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(EXTERNAL_REQUEST_TIMEOUT_MS);
+    await rejection;
+
     expect(get(systemStatus).isInitializing).toBe(false);
   });
 });
