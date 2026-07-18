@@ -285,6 +285,7 @@
                 isBootstrapping = false;
                 return cleanup;
             } catch (error) {
+                isBootstrapping = false;
                 cleanup();
                 throw error;
             }
