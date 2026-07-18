@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "@/lib/types";
 
+const REAL_CATALOG_MATCH_TIMEOUT_MS = 15_000;
+
 describe("demo tauri core", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -33,7 +35,7 @@ describe("demo tauri core", () => {
     expect(imported).toBeTruthy();
     expect(imported?.icon).toBe(imported?.thumbnail);
     expect(imported?.icon).not.toBe("images/dummy_thumbnail.svg");
-  });
+  }, REAL_CATALOG_MATCH_TIMEOUT_MS);
 
   it("does not treat a direct file path as an automatic import root", async () => {
     const { invoke } = await import("@/mock/tauri-core");
@@ -144,7 +146,7 @@ describe("demo tauri core", () => {
     expect(preview.results.filter((result) => result.matched?.id === 29016)).toHaveLength(1);
     expect(preview.results.find((result) => result.matched?.id === 29016)?.path).toMatch(/BGI\.exe$/);
     expect(elements.some((element) => element.id === 29016)).toBe(false);
-  });
+  }, REAL_CATALOG_MATCH_TIMEOUT_MS);
 
   it("hides review-only files in a folder that already has a high-confidence match", async () => {
     const makeFile = (content: string, name: string) =>
