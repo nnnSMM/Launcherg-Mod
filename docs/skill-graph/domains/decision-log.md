@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-06-06
+updated: 2026-07-18
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -11,6 +11,22 @@ links:
 ---
 
 # Decision Log
+
+## 2026-07-18: 全ゲームキャッシュ同期は単一所有・原子的置換にする
+
+- Context: 起動時の全ゲーム情報更新が `main`、`overlay`、`tray_menu` の各WebViewから重複実行され、約3万件のIDを単一SQLへ渡す削除もSQLiteの変数上限に近かった。更新失敗時は初期化オーバーレイが解除されず、画面が暗いまま残る経路があった。
+- Decision: 起動時同期は `main` WebViewだけが所有する。Rust側は同期要求を直列化し、削除と挿入を小分けにした単一トランザクションでキャッシュ全体を置換する。フロント側は成功・失敗にかかわらず初期化状態を解除する。起動直後のmanaged-state未登録だけは短時間再試行する。
+- Rationale: 正常系の同期内容と順序を維持しつつ、複数書き込み、SQLite上限、中途半端な更新、異常時の画面ロックを同時に防げる。
+- Consequence: 専用WebViewは表示に必要な処理だけを行う。キャッシュ置換中に失敗した場合は旧データ全体が残り、次回同期で再試行できる。
+- Links: [[architecture-map]], [[known-risks]], [[quality-gates]]
+
+## 2026-07-18: Pauseオーバーレイの寿命を追跡セッションに合わせる
+
+- Context: ゲームプロセス終了または起動後のプロセス探索失敗で追跡を停止しても、全画面のPauseオーバーレイを閉じる処理がなく、黒い画面だけが残る経路があった。
+- Decision: 通常のPause解除、ゲーム終了、プロセス探索失敗のすべてで共通の非表示処理を使う。各起動へ追跡所有者を割り当て、現在の所有者だけがPause状態、監視リソース、オーバーレイを終了できるようにする。
+- Rationale: 正常なPause/Resume操作を変えず、追跡対象が消えた後に操作不能な全画面だけが残る矛盾をなくせる。
+- Consequence: 古い探索・監視タスクは新しい追跡セッションを解除しない。Windowsがウィンドウ非表示を拒否した場合はログへ残し、実ウィンドウのライフサイクルはWindows手動QAの対象にする。
+- Links: [[known-risks]], [[quality-gates]]
 
 ## 2026-06-06: Mobile CompanionのQRは補助コントローラー入口にする
 
