@@ -78,17 +78,20 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let repositories = self.repositories.clone();
         let pause_manager = self.pause_manager.clone();
         let screenshot_watcher = self.screenshot_watcher.clone();
+        let (tracking_owner, owner_guard) = pause_manager.begin_tracking();
+        if let Err(e) = hide_pause_overlay(&handle) {
+            eprintln!("Failed to hide pause overlay for new tracking owner: {}", e);
+        }
+        drop(owner_guard);
 
         tauri::async_runtime::spawn(async move {
-            // 追跡状態を開始
-            pause_manager.set_tracking(true);
-
             let monitor = GameProcessMonitor::new(
                 handle.clone(),
                 repositories,
                 pause_manager.clone(),
                 screenshot_watcher,
                 element_id,
+                tracking_owner,
             );
 
             // ポーズショートカットを登録
@@ -103,13 +106,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 .find_game_process(&path_str, spawned_pid, &game_name, &config)
                 .await
             {
-                pause_manager.set_tracking_session(element_id, pid.as_u32());
+                pause_manager.set_tracking_session_if_owner(
+                    tracking_owner,
+                    element_id,
+                    pid.as_u32(),
+                );
                 // プロセスを監視
                 monitor
                     .monitor_process(pid, registered_shortcut, tracking_started_at)
                     .await;
-            } else {
-                pause_manager.set_tracking(false);
+            } else if let Some(_owner_guard) =
+                pause_manager.finish_tracking_if_owner(tracking_owner)
+            {
                 if let Err(e) = hide_pause_overlay(&handle) {
                     eprintln!("Failed to hide pause overlay after process search: {}", e);
                 }

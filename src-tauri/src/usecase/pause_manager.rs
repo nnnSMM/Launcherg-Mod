@@ -1,6 +1,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
-fn lock_bool(lock: &Mutex<bool>) -> MutexGuard<'_, bool> {
+fn lock_state(lock: &Mutex<PauseState>) -> MutexGuard<'_, PauseState> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn lock_transition(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -10,83 +14,173 @@ pub struct TrackingSession {
     pub process_id: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackingOwner(u64);
+
+/// Keeps tracking ownership stable while synchronous shared-resource cleanup runs.
+///
+/// The pause-state mutex is not held by this guard, so state reads remain safe. Ownership
+/// transitions (`begin_tracking`/`finish_tracking_if_owner`) must not be called until it drops.
+#[derive(Debug)]
+pub struct TrackingOwnerGuard<'a> {
+    _guard: MutexGuard<'a, ()>,
+}
+
+#[derive(Debug)]
+pub struct PauseToggleGuard<'a> {
+    is_paused: bool,
+    _owner_guard: TrackingOwnerGuard<'a>,
+}
+
+impl PauseToggleGuard<'_> {
+    pub fn is_paused(&self) -> bool {
+        self.is_paused
+    }
+}
+
+struct PauseState {
+    is_paused: bool,
+    is_tracking: bool,
+    tracking_session: Option<TrackingSession>,
+    tracking_owner: Option<TrackingOwner>,
+    next_tracking_owner: u64,
+}
+
 #[derive(Clone)]
 pub struct PauseManager {
-    is_paused: Arc<Mutex<bool>>,
-    is_tracking: Arc<Mutex<bool>>,
-    tracking_session: Arc<Mutex<Option<TrackingSession>>>,
+    state: Arc<Mutex<PauseState>>,
+    ownership_transition: Arc<Mutex<()>>,
 }
 
 impl PauseManager {
     pub fn new() -> Self {
         Self {
-            is_paused: Arc::new(Mutex::new(false)),
-            is_tracking: Arc::new(Mutex::new(false)),
-            tracking_session: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(PauseState {
+                is_paused: false,
+                is_tracking: false,
+                tracking_session: None,
+                tracking_owner: None,
+                next_tracking_owner: 0,
+            })),
+            ownership_transition: Arc::new(Mutex::new(())),
         }
     }
 
     pub fn is_paused(&self) -> bool {
-        *lock_bool(&self.is_paused)
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        *lock_bool(&self.is_paused) = paused;
+        lock_state(&self.state).is_paused
     }
 
     pub fn is_tracking(&self) -> bool {
-        *lock_bool(&self.is_tracking)
+        lock_state(&self.state).is_tracking
     }
 
-    pub fn set_tracking(&self, tracking: bool) {
-        *lock_bool(&self.is_tracking) = tracking;
-        // Reset pause state when tracking changes
-        if !tracking {
-            self.set_paused(false);
-            self.clear_tracking_session();
+    pub fn begin_tracking(&self) -> (TrackingOwner, TrackingOwnerGuard<'_>) {
+        let transition_guard = lock_transition(&self.ownership_transition);
+        let mut state = lock_state(&self.state);
+        state.next_tracking_owner = state.next_tracking_owner.wrapping_add(1);
+        if state.next_tracking_owner == 0 {
+            state.next_tracking_owner = 1;
         }
+
+        let owner = TrackingOwner(state.next_tracking_owner);
+        state.is_paused = false;
+        state.is_tracking = true;
+        state.tracking_owner = Some(owner);
+        drop(state);
+
+        (
+            owner,
+            TrackingOwnerGuard {
+                _guard: transition_guard,
+            },
+        )
     }
 
-    pub fn set_tracking_session(&self, game_id: i32, process_id: u32) {
-        *self
-            .tracking_session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(TrackingSession {
-                game_id,
-                process_id,
-            });
-        self.set_tracking(true);
+    pub fn set_tracking_session_if_owner(
+        &self,
+        owner: TrackingOwner,
+        game_id: i32,
+        process_id: u32,
+    ) -> bool {
+        let mut state = lock_state(&self.state);
+        if state.tracking_owner != Some(owner) {
+            return false;
+        }
+
+        state.tracking_session = Some(TrackingSession {
+            game_id,
+            process_id,
+        });
+        state.is_tracking = true;
+        true
     }
 
-    pub fn clear_tracking_session(&self) {
-        *self
-            .tracking_session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    pub fn current_owner_guard(&self, owner: TrackingOwner) -> Option<TrackingOwnerGuard<'_>> {
+        let transition_guard = lock_transition(&self.ownership_transition);
+        let state = lock_state(&self.state);
+        let is_current_owner = state.tracking_owner == Some(owner);
+        drop(state);
+
+        if !is_current_owner {
+            return None;
+        }
+
+        Some(TrackingOwnerGuard {
+            _guard: transition_guard,
+        })
+    }
+
+    pub fn finish_tracking_if_owner(&self, owner: TrackingOwner) -> Option<TrackingOwnerGuard<'_>> {
+        let transition_guard = lock_transition(&self.ownership_transition);
+        let mut state = lock_state(&self.state);
+        if state.tracking_owner != Some(owner) {
+            return None;
+        }
+
+        state.is_tracking = false;
+        state.is_paused = false;
+        state.tracking_session = None;
+        state.tracking_owner = None;
+        drop(state);
+
+        Some(TrackingOwnerGuard {
+            _guard: transition_guard,
+        })
     }
 
     pub fn tracking_session(&self) -> Option<TrackingSession> {
-        self.tracking_session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        lock_state(&self.state).tracking_session.clone()
     }
 
-    pub fn toggle(&self) -> Result<bool, String> {
-        if !self.is_tracking() {
+    pub fn toggle(&self) -> Result<PauseToggleGuard<'_>, String> {
+        let transition_guard = lock_transition(&self.ownership_transition);
+        let mut state = lock_state(&self.state);
+        if !state.is_tracking {
             return Err("No active game tracking session".to_string());
         }
 
-        let mut paused = lock_bool(&self.is_paused);
-        *paused = !*paused;
-        Ok(*paused)
+        state.is_paused = !state.is_paused;
+        let is_paused = state.is_paused;
+        drop(state);
+
+        Ok(PauseToggleGuard {
+            is_paused,
+            _owner_guard: TrackingOwnerGuard {
+                _guard: transition_guard,
+            },
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn begin_tracking(manager: &PauseManager) -> TrackingOwner {
+        let (owner, owner_guard) = manager.begin_tracking();
+        drop(owner_guard);
+        owner
+    }
 
     #[test]
     fn test_new_creates_unpaused_not_tracking() {
@@ -96,23 +190,12 @@ mod tests {
     }
 
     #[test]
-    fn test_set_paused() {
+    fn test_finish_tracking_resets_pause_and_session() {
         let manager = PauseManager::new();
 
-        manager.set_paused(true);
-        assert!(manager.is_paused());
-
-        manager.set_paused(false);
-        assert!(!manager.is_paused());
-    }
-
-    #[test]
-    fn test_set_tracking_resets_pause_when_stopped() {
-        let manager = PauseManager::new();
-
-        manager.set_tracking(true);
-        manager.set_tracking_session(12, 34);
-        manager.set_paused(true);
+        let owner = begin_tracking(&manager);
+        manager.set_tracking_session_if_owner(owner, 12, 34);
+        manager.toggle().unwrap();
         assert!(manager.is_paused());
         assert_eq!(
             manager.tracking_session(),
@@ -122,16 +205,19 @@ mod tests {
             })
         );
 
-        manager.set_tracking(false);
+        let finish_guard = manager.finish_tracking_if_owner(owner).unwrap();
+        assert!(!manager.is_tracking());
         assert!(!manager.is_paused());
         assert_eq!(manager.tracking_session(), None);
+        drop(finish_guard);
     }
 
     #[test]
     fn test_set_tracking_session_marks_tracking() {
         let manager = PauseManager::new();
 
-        manager.set_tracking_session(1, 2);
+        let owner = begin_tracking(&manager);
+        manager.set_tracking_session_if_owner(owner, 1, 2);
 
         assert!(manager.is_tracking());
         assert_eq!(
@@ -155,14 +241,127 @@ mod tests {
     #[test]
     fn test_toggle_switches_pause_state() {
         let manager = PauseManager::new();
-        manager.set_tracking(true);
+        begin_tracking(&manager);
 
         let result1 = manager.toggle();
         assert!(result1.is_ok());
-        assert!(result1.unwrap()); // false -> true
+        assert!(result1.unwrap().is_paused()); // false -> true
 
         let result2 = manager.toggle();
         assert!(result2.is_ok());
-        assert!(!result2.unwrap()); // true -> false
+        assert!(!result2.unwrap().is_paused()); // true -> false
+    }
+
+    #[test]
+    fn stale_owner_cannot_replace_or_finish_the_current_session() {
+        use std::cell::Cell;
+
+        let manager = PauseManager::new();
+        let stale_owner = begin_tracking(&manager);
+        assert!(manager.set_tracking_session_if_owner(stale_owner, 1, 10));
+        manager.toggle().unwrap();
+
+        let current_owner = begin_tracking(&manager);
+        assert!(!manager.is_paused());
+        assert_eq!(
+            manager.tracking_session(),
+            Some(TrackingSession {
+                game_id: 1,
+                process_id: 10
+            })
+        );
+        assert!(!manager.set_tracking_session_if_owner(stale_owner, 1, 11));
+        assert!(manager.set_tracking_session_if_owner(current_owner, 2, 20));
+        manager.toggle().unwrap();
+
+        let stale_action_ran = Cell::new(false);
+        if manager.current_owner_guard(stale_owner).is_some() {
+            stale_action_ran.set(true);
+        }
+        assert!(!stale_action_ran.get());
+        {
+            let _owner_guard = manager.current_owner_guard(current_owner).unwrap();
+            assert!(manager.is_tracking());
+        }
+
+        let stale_cleanup_ran = Cell::new(false);
+        if manager.finish_tracking_if_owner(stale_owner).is_some() {
+            stale_cleanup_ran.set(true);
+        }
+
+        assert!(!stale_cleanup_ran.get());
+        assert!(manager.is_tracking());
+        assert!(manager.is_paused());
+        assert_eq!(
+            manager.tracking_session(),
+            Some(TrackingSession {
+                game_id: 2,
+                process_id: 20
+            })
+        );
+    }
+
+    #[test]
+    fn owner_guard_serializes_a_competing_owner_transition() {
+        use std::sync::{mpsc, Arc};
+        use std::thread;
+        use std::time::Duration;
+
+        let manager = Arc::new(PauseManager::new());
+        let owner = begin_tracking(&manager);
+        let owner_guard = manager.current_owner_guard(owner).unwrap();
+        assert!(manager.is_tracking());
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let competing_manager = manager.clone();
+        let competing_thread = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let (next_owner, owner_guard) = competing_manager.begin_tracking();
+            drop(owner_guard);
+            finished_tx.send(next_owner).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+        assert!(finished_rx.recv_timeout(Duration::from_millis(50)).is_err());
+
+        drop(owner_guard);
+        let next_owner = finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        competing_thread.join().unwrap();
+
+        assert!(!manager.set_tracking_session_if_owner(owner, 1, 10));
+        assert!(manager.set_tracking_session_if_owner(next_owner, 2, 20));
+    }
+
+    #[test]
+    fn begin_guard_serializes_a_competing_toggle() {
+        use std::sync::{mpsc, Arc};
+        use std::thread;
+        use std::time::Duration;
+
+        let manager = Arc::new(PauseManager::new());
+        begin_tracking(&manager);
+        manager.toggle().unwrap();
+        let (_owner, begin_guard) = manager.begin_tracking();
+        assert!(!manager.is_paused());
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let competing_manager = manager.clone();
+        let competing_thread = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let toggle_guard = competing_manager.toggle().unwrap();
+            let is_paused = toggle_guard.is_paused();
+            drop(toggle_guard);
+            finished_tx.send(is_paused).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+        assert!(finished_rx.recv_timeout(Duration::from_millis(50)).is_err());
+
+        drop(begin_guard);
+        assert!(finished_rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        competing_thread.join().unwrap();
+        assert!(manager.is_paused());
     }
 }

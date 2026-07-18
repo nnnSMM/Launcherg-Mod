@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use derive_new::new;
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter};
 
@@ -11,14 +10,36 @@ use crate::domain::repository::repositories::RepositoriesExt;
 use crate::domain::repository::screenshot::ScreenshotRepository;
 use crate::domain::Id;
 
-#[derive(new, Clone)]
+use super::pause_manager::TrackingOwner;
+
+#[derive(Clone)]
 pub struct ScreenshotWatcher<R: RepositoriesExt> {
     repositories: Arc<R>,
-    watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+    watcher: Arc<Mutex<Option<(TrackingOwner, RecommendedWatcher)>>>,
+}
+
+fn clear_watcher_if_owner<T>(watcher: &mut Option<(TrackingOwner, T)>, owner: TrackingOwner) {
+    if watcher.as_ref().map(|(watcher_owner, _)| *watcher_owner) == Some(owner) {
+        *watcher = None;
+    }
+}
+
+impl<R: RepositoriesExt> ScreenshotWatcher<R> {
+    pub fn new(repositories: Arc<R>) -> Self {
+        Self {
+            repositories,
+            watcher: Arc::new(Mutex::new(None)),
+        }
+    }
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
-    pub fn start_watching(&self, handle: Arc<AppHandle>, game_id: i32) -> anyhow::Result<()> {
+    pub fn start_watching(
+        &self,
+        handle: Arc<AppHandle>,
+        game_id: i32,
+        owner: TrackingOwner,
+    ) -> anyhow::Result<()> {
         let repositories = self.repositories.clone();
         let handle = handle.clone();
         let game_id: Id<crate::domain::collection::CollectionElement> = Id::new(game_id);
@@ -83,7 +104,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
             .watcher
             .lock()
             .map_err(|_| anyhow::anyhow!("Screenshot watcher lock was poisoned"))?;
-        *current_watcher = Some(watcher);
+        *current_watcher = Some((owner, watcher));
         drop(current_watcher);
 
         tauri::async_runtime::spawn(async move {
@@ -136,10 +157,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
         Ok(())
     }
 
-    pub fn stop_watching(&self) {
+    pub fn stop_watching_if_owner(&self, owner: TrackingOwner) {
         match self.watcher.lock() {
             Ok(mut watcher) => {
-                *watcher = None;
+                clear_watcher_if_owner(&mut watcher, owner);
             }
             Err(e) => eprintln!("ScreenshotWatcher: Failed to stop watcher: {}", e),
         }
@@ -187,4 +208,26 @@ async fn copy_screenshot<R: RepositoriesExt>(
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usecase::pause_manager::PauseManager;
+
+    #[test]
+    fn stale_owner_cannot_clear_a_newer_watcher() {
+        let manager = PauseManager::new();
+        let (stale_owner, stale_guard) = manager.begin_tracking();
+        drop(stale_guard);
+        let (current_owner, current_guard) = manager.begin_tracking();
+        drop(current_guard);
+
+        let mut watcher = Some((current_owner, ()));
+        clear_watcher_if_owner(&mut watcher, stale_owner);
+        assert!(watcher.is_some());
+
+        clear_watcher_if_owner(&mut watcher, current_owner);
+        assert!(watcher.is_none());
+    }
 }

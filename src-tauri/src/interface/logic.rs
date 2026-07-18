@@ -47,10 +47,11 @@ fn restore_foreground_window() {
 fn restore_foreground_window() {}
 
 pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
-    let is_paused = modules
+    let pause_toggle = modules
         .pause_manager()
         .toggle()
         .map_err(|e| anyhow::anyhow!(e))?;
+    let is_paused = pause_toggle.is_paused();
 
     if let Some(window) = app.get_webview_window("overlay") {
         if is_paused {
@@ -62,7 +63,7 @@ pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Re
             restore_foreground_window();
         }
     }
-
     app.emit("pause-toggled", is_paused)?;
+    drop(pause_toggle);
     Ok(is_paused)
 }

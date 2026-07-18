@@ -19,7 +19,7 @@ use crate::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-use super::pause_manager::PauseManager;
+use super::pause_manager::{PauseManager, TrackingOwner};
 use super::screenshot_watcher::ScreenshotWatcher;
 
 pub(crate) fn hide_pause_overlay(handle: &AppHandle) -> tauri::Result<()> {
@@ -257,6 +257,7 @@ pub struct GameProcessMonitor<R: RepositoriesExt + Send + Sync + 'static> {
     pause_manager: Arc<PauseManager>,
     screenshot_watcher: Arc<ScreenshotWatcher<R>>,
     element_id: i32,
+    tracking_owner: TrackingOwner,
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
@@ -266,6 +267,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         pause_manager: Arc<PauseManager>,
         screenshot_watcher: Arc<ScreenshotWatcher<R>>,
         element_id: i32,
+        tracking_owner: TrackingOwner,
     ) -> Self {
         Self {
             handle,
@@ -273,6 +275,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             pause_manager,
             screenshot_watcher,
             element_id,
+            tracking_owner,
         }
     }
 
@@ -286,14 +289,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         {
             if !pause_shortcut_key.is_empty() {
                 if let Ok(shortcut) = pause_shortcut_key.parse::<Shortcut>() {
-                    if !self
-                        .handle
-                        .global_shortcut()
-                        .is_registered(shortcut) && self
-                            .handle
-                            .global_shortcut()
-                            .register(shortcut)
-                            .is_ok() {
+                    let _owner_guard = self
+                        .pause_manager
+                        .current_owner_guard(self.tracking_owner)?;
+                    if self.handle.global_shortcut().is_registered(shortcut)
+                        || self.handle.global_shortcut().register(shortcut).is_ok()
+                    {
                         return Some(shortcut);
                     }
                 }
@@ -400,11 +401,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         println!("Start monitoring process (PID: {}) for game", pid);
 
         // スクリーンショットウォッチャーを開始
-        if let Err(e) = self
-            .screenshot_watcher
-            .start_watching(self.handle.clone(), self.element_id)
-        {
-            eprintln!("Failed to start screenshot watcher: {}", e);
+        if let Some(_owner_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
+            if let Err(e) = self.screenshot_watcher.start_watching(
+                self.handle.clone(),
+                self.element_id,
+                self.tracking_owner,
+            ) {
+                eprintln!("Failed to start screenshot watcher: {}", e);
+            }
         }
 
         let mut interval = interval(Duration::from_secs(10));
@@ -439,7 +443,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     /// 監視終了時のクリーンアップ
     async fn cleanup(&self, registered_shortcut: Option<Shortcut>) {
         // スクリーンショットウォッチャーを停止
-        self.screenshot_watcher.stop_watching();
+        self.screenshot_watcher
+            .stop_watching_if_owner(self.tracking_owner);
 
         // 最終プレイ日時を更新
         let _ = self
@@ -448,15 +453,19 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             .update_element_last_play_at_by_id(&Id::new(self.element_id), Local::now())
             .await;
 
-        // 追跡状態をfalseに
-        self.pause_manager.set_tracking(false);
-        if let Err(e) = hide_pause_overlay(&self.handle) {
-            eprintln!("Failed to hide pause overlay during cleanup: {}", e);
-        }
+        // 現在の追跡所有者だけが共有状態とオーバーレイを片付ける
+        if let Some(_owner_guard) = self
+            .pause_manager
+            .finish_tracking_if_owner(self.tracking_owner)
+        {
+            if let Err(e) = hide_pause_overlay(&self.handle) {
+                eprintln!("Failed to hide pause overlay during cleanup: {}", e);
+            }
 
-        // ポーズショートカットを解除
-        if let Some(shortcut) = registered_shortcut {
-            let _ = self.handle.global_shortcut().unregister(shortcut);
+            // ポーズショートカットを解除
+            if let Some(shortcut) = registered_shortcut {
+                let _ = self.handle.global_shortcut().unregister(shortcut);
+            }
         }
 
         // トレイメニューの「最近プレイしたゲーム」を更新
