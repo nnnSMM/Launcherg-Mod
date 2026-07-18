@@ -5,6 +5,7 @@ globalThis.__PUBLIC_DEMO_BUILD__ = false;
 
 const mocks = vi.hoisted(() => ({
   initializeTabs: vi.fn(),
+  syncSelectedToLocation: vi.fn(),
   initializeAllGameCache: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
   routeLoaded: vi.fn(),
-  syncSelectedToLocation: vi.fn(),
+  syncSelectedToLocation: mocks.syncSelectedToLocation,
 }));
 
 vi.mock("@/store/theme", () => ({
@@ -98,6 +99,7 @@ describe("App window initialization", () => {
       });
 
       expect(mocks.initializeTabs).not.toHaveBeenCalled();
+      expect(mocks.syncSelectedToLocation).not.toHaveBeenCalled();
       expect(mocks.initializeAllGameCache).not.toHaveBeenCalled();
       expect(mocks.ensureRegisteredStories).not.toHaveBeenCalled();
       expect(mocks.registerCollectionElementDetails).not.toHaveBeenCalled();

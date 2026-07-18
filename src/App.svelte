@@ -125,7 +125,7 @@
   $: if ($location === "/settings/display") {
     replace("/settings/shortcut");
   }
-  $: if (!isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+  $: if (shouldRunMainStartup) {
     syncSelectedToLocation($location);
   }
 

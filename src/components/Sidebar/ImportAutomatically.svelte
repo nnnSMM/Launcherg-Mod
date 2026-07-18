@@ -91,24 +91,30 @@
     isOpen = false;
     showInfoToast("フォルダ読み取りを開始しました。ほかの操作を続けられます。");
 
-    const unlistenProgress = await listen<{ message?: string }>("progress", (event) => {
-      const message = event.payload?.message?.trim();
-      if (message) {
-        setAutoImportProgressMessage(message);
-      }
-    });
-    const unlistenProgressLive = await listen<{ max: number | null }>(
-      "progresslive",
-      (event) => {
-        if (typeof event.payload?.max === "number") {
-          setAutoImportProgressTotal(event.payload.max);
-        } else {
-          incrementAutoImportProgress();
-        }
-      },
-    );
+    let unlistenProgress = () => {};
+    let unlistenProgressLive = () => {};
 
     try {
+      unlistenProgress = await listen<{ message?: string }>(
+        "progress",
+        (event) => {
+          const message = event.payload?.message?.trim();
+          if (message) {
+            setAutoImportProgressMessage(message);
+          }
+        },
+      );
+      unlistenProgressLive = await listen<{ max: number | null }>(
+        "progresslive",
+        (event) => {
+          if (typeof event.payload?.max === "number") {
+            setAutoImportProgressTotal(event.payload.max);
+          } else {
+            incrementAutoImportProgress();
+          }
+        },
+      );
+
       const res = await commandCreateElementsInPc(
         getPaths().map((v) => v.path),
         useCache,
@@ -143,29 +149,42 @@
       reportError("import.auto", e);
       showErrorToast(getFriendlyErrorMessage(e, "フォルダからの自動追加に失敗しました"));
     } finally {
-      unlistenProgress();
-      unlistenProgressLive();
+      try {
+        unlistenProgress();
+      } catch (error) {
+        reportError("import.auto.progress.cleanup", error);
+      }
+      try {
+        unlistenProgressLive();
+      } catch (error) {
+        reportError("import.auto.progressLive.cleanup", error);
+      }
       finishAutoImportProgress();
     }
   };
 
-  onMount(async () => {
+  onMount(() => {
     if (isDemoBuild) {
       return;
     }
-    const defaultPaths = await commandGetDefaultImportDirs();
-    paths.update((v) => {
-      const appendPaths = [];
-      for (const defaultPath of defaultPaths) {
-        if (!v.some((item) => item.path === defaultPath)) {
-          appendPaths.push({
-            id: Math.floor(Math.random() * 100000),
-            path: defaultPath,
-          });
-        }
-      }
-      return [...appendPaths, ...v];
-    });
+    void commandGetDefaultImportDirs()
+      .then((defaultPaths) => {
+        paths.update((v) => {
+          const appendPaths = [];
+          for (const defaultPath of defaultPaths) {
+            if (!v.some((item) => item.path === defaultPath)) {
+              appendPaths.push({
+                id: Math.floor(Math.random() * 100000),
+                path: defaultPath,
+              });
+            }
+          }
+          return [...appendPaths, ...v];
+        });
+      })
+      .catch((error) => {
+        reportError("import.auto.defaultPaths", error);
+      });
   });
 </script>
 

@@ -121,7 +121,11 @@
       reportError("import.manual.upsert", e);
       showErrorToast(getFriendlyErrorMessage(e, `${arg.gameCache.gamename}\u306e\u767b\u9332\u306b\u5931\u6557\u3057\u307e\u3057\u305f`));
     } finally {
-      await sidebarCollectionElements.refetch();
+      try {
+        await sidebarCollectionElements.refetch();
+      } catch (error) {
+        reportError("import.manual.refetch", error);
+      }
       isOpenImportManually = false;
     }
   };
