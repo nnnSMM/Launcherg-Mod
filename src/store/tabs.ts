@@ -292,14 +292,17 @@ const createTabs = () => {
     );
 
     const lastPath = localStorage.getItem("last-path");
+    const isRemovedDiscoverPath = lastPath?.startsWith("/discover") ?? false;
     const normalizedLastPath =
-      lastPath === LEGACY_DISPLAY_SETTINGS_PATH
+      isRemovedDiscoverPath
+        ? null
+        : lastPath === LEGACY_DISPLAY_SETTINGS_PATH
         ? SHORTCUT_SETTINGS_PATH
         : lastPath;
     const currentHashPath = window.location.hash.replace(/^#/, "");
     const isRootHash = currentHashPath === "" || currentHashPath === "/";
 
-    if (lastPath?.startsWith("/discover")) {
+    if (isRemovedDiscoverPath) {
       localStorage.removeItem("last-path");
     }
 

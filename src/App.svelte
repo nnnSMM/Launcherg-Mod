@@ -9,8 +9,9 @@
   import { location, replace } from "svelte-spa-router";
   import { fade } from "svelte/transition";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
-  import { setupGlobalErrorLogging } from "@/lib/errors";
+  import { reportError, setupGlobalErrorLogging } from "@/lib/errors";
   import { isStandalonePwa } from "@/lib/pwa";
+  import { shouldRunMainAppStartup } from "@/lib/appStartup";
 
   $: isWorkDetail = isWorkDetailRoute($location);
 
@@ -55,6 +56,12 @@
     isPublicDemoBuild &&
     !isCompanionRoute &&
     ($location === "/" || $location === "/landing");
+  $: shouldRunMainStartup = shouldRunMainAppStartup({
+    windowLabel,
+    isLandingRoute,
+    isCompanionRoute,
+    isScreenshotNotification,
+  });
   $: if (windowLabel === "overlay" && !overlayComponentPromise) {
     overlayComponentPromise = import("@/views/Overlay.svelte");
   }
@@ -106,13 +113,13 @@
       "@/components/Home/ImportDropFiles.svelte"
     );
   }
-  $: if (isLandingRoute || isCompanionRoute || isScreenshotNotification) {
+  $: if (!shouldRunMainStartup) {
     setDetailPromise = Promise.resolve();
   } else if (!didStartDetailRegistration) {
     didStartDetailRegistration = true;
     setDetailPromise = import("@/lib/registerCollectionElementDetails").then(
-      ({ registerCollectionElementDetails }) =>
-        registerCollectionElementDetails(),
+      ({ registerCollectionElementDetailsForStartup }) =>
+        registerCollectionElementDetailsForStartup(),
     );
   }
   $: if ($location === "/settings/display") {
@@ -135,23 +142,25 @@
     }
     didInitializeMainApp = true;
     initialize();
-    void import("@/lib/scrapeAllGame").then(({ initializeAllGameCache }) =>
-      initializeAllGameCache(),
-    );
-    void import("@/store/works").then(({ works }) =>
-      works.ensureRegisteredStories(),
-    );
+    void import("@/lib/scrapeAllGame")
+      .then(({ initializeAllGameCache }) => initializeAllGameCache())
+      .catch((error) => reportError("startup.allGameCache", error));
+    void import("@/store/works")
+      .then(({ works }) => works.ensureRegisteredStories())
+      .catch((error) => reportError("startup.works", error));
   };
 
   const initializeAppUpdate = () => {
-    void import("@/store/update").then(({ appUpdate }) =>
-      appUpdate.initialize(),
-    );
+    void import("@/store/update")
+      .then(({ appUpdate }) => appUpdate.initialize())
+      .catch((error) => reportError("startup.update", error));
   };
 
   onMount(() => {
     if (!isCompanionRoute) {
-      void theme.initialize();
+      void theme.initialize().catch((error) => {
+        reportError("startup.theme", error);
+      });
     }
     isMounted = true;
     const cleanupGlobalErrorLogging = setupGlobalErrorLogging();
@@ -165,12 +174,9 @@
       }
     });
 
-    if (!isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+    if (shouldRunMainStartup) {
       initializeMainApp();
-
-      if (windowLabel === "main") {
-        initializeAppUpdate();
-      }
+      initializeAppUpdate();
     }
 
     let cleanupTooltips = () => {};
@@ -233,11 +239,9 @@
     };
   });
 
-  $: if (isMounted && !isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+  $: if (isMounted && shouldRunMainStartup) {
     initializeMainApp();
-    if (windowLabel === "main") {
-      initializeAppUpdate();
-    }
+    initializeAppUpdate();
   }
   $: if (isMounted && shouldOpenCompanionFromStandaloneStart) {
     replace("/companion");

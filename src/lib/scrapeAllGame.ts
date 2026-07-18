@@ -64,58 +64,68 @@ export const initializeAllGameCache = async () => {
     message: "ゲームデータベースの状態を確認しています...",
     detail: "確認が完了するまで、アプリケーションの操作を制限しています。",
   });
-  let objValue: AllGameCacheOne[] = [];
   try {
-    const lastUpdated = await commandGetAllGameCacheLastUpdated();
-    const now = new Date();
-    if (now.getTime() - lastUpdated.date.getTime() > 1000 * 60 * 60 * 24 * 1) {
+    let objValue: AllGameCacheOne[] = [];
+    try {
+      const lastUpdated = await commandGetAllGameCacheLastUpdated();
+      const now = new Date();
+      if (
+        now.getTime() - lastUpdated.date.getTime() >
+        1000 * 60 * 60 * 24 * 1
+      ) {
+        systemStatus.update((s) => ({
+          ...s,
+          title: "ゲーム情報を同期しています",
+          message: "不足しているゲーム情報を取得しています...",
+          detail: "同期が完了するまで、アプリケーションの操作を制限しています。",
+        }));
+        objValue = await scrapeAllGame(lastUpdated.id + 1);
+      }
+    } catch (e) {
+      console.warn(
+        "all_game_cache の取得に失敗しました。おそらく初期化されていないため初期化します。"
+      );
+      console.warn(e);
+      systemStatus.update((s) => ({
+        ...s,
+        title: "ゲームデータベースを初期化しています",
+        message: "ゲームデータベースを初期化しています（初回のみ数分かかります）...",
+        detail:
+          "ゲームデータベースの準備が完了するまで、アプリケーションの操作を制限しています。",
+      }));
+      const response = await fetch(
+        "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
+        { method: "GET" }
+      );
+      const initValue = (await response.json()) as AllGameCacheOne[];
+      const maxId = initValue.reduce(
+        (acc, cur) => (acc > cur.id ? acc : cur.id),
+        0
+      );
       systemStatus.update((s) => ({
         ...s,
         title: "ゲーム情報を同期しています",
-        message: "不足しているゲーム情報を取得しています...",
+        message: "最新のゲーム情報を同期しています...",
         detail: "同期が完了するまで、アプリケーションの操作を制限しています。",
       }));
-      objValue = await scrapeAllGame(lastUpdated.id + 1);
+      objValue = [...initValue, ...(await scrapeAllGame(maxId + 1))];
     }
-  } catch (e) {
-    console.warn(
-      "all_game_cache の取得に失敗しました。おそらく初期化されていないため初期化します。"
-    );
-    console.warn(e);
-    systemStatus.update((s) => ({
-      ...s,
-      title: "ゲームデータベースを初期化しています",
-      message: "ゲームデータベースを初期化しています（初回のみ数分かかります）...",
-      detail:
-        "ゲームデータベースの準備が完了するまで、アプリケーションの操作を制限しています。",
-    }));
-    const response = await fetch(
-      "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
-      { method: "GET" }
-    );
-    const initValue = (await response.json()) as AllGameCacheOne[];
-    const maxId = initValue.reduce(
-      (acc, cur) => (acc > cur.id ? acc : cur.id),
-      0
-    );
-    systemStatus.update((s) => ({
-      ...s,
-      title: "ゲーム情報を同期しています",
-      message: "最新のゲーム情報を同期しています...",
-      detail: "同期が完了するまで、アプリケーションの操作を制限しています。",
-    }));
-    objValue = [...initValue, ...(await scrapeAllGame(maxId + 1))];
-  }
 
-  if (objValue.length > 0) {
-    systemStatus.update((s) => ({
-      ...s,
-      title: "データベースを更新しています",
-      message: "データベースを更新しています...",
-      detail: "更新が完了するまで、アプリケーションの操作を制限しています。",
-    }));
-    await commandUpdateAllGameCache(objValue);
+    if (objValue.length > 0) {
+      systemStatus.update((s) => ({
+        ...s,
+        title: "データベースを更新しています",
+        message: "データベースを更新しています...",
+        detail: "更新が完了するまで、アプリケーションの操作を制限しています。",
+      }));
+      await commandUpdateAllGameCache(objValue);
+    }
+  } finally {
+    systemStatus.set({
+      isInitializing: false,
+      title: "",
+      message: "",
+      detail: "",
+    });
   }
-
-  systemStatus.set({ isInitializing: false, title: "", message: "", detail: "" });
 };

@@ -25,9 +25,12 @@
     currentAttributes,
     toggleAttribute,
   } from "@/store/viewSettings";
+  import { reportError } from "@/lib/errors";
 
-  onMount(async () => {
-    await sidebarCollectionElements.refetch();
+  onMount(() => {
+    void sidebarCollectionElements.refetch().catch((error) => {
+      reportError("sidebar.collection.load", error);
+    });
   });
 
   const elementOptions = derived(

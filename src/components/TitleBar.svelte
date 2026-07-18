@@ -32,6 +32,7 @@
   import UpdateBadge from "@/components/Update/UpdateBadge.svelte";
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
   import QrCode from "@/components/Work/QRCode.svelte";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -125,16 +126,23 @@
     }
   };
 
-  onMount(async () => {
-    isMaximized = await appWindow.isMaximized();
-
-    const unlisten = await appWindow.onResized(async () => {
+  onMount(() => {
+    const setup = async () => {
       isMaximized = await appWindow.isMaximized();
-    });
-
-    return () => {
-      unlisten();
+      return appWindow.onResized(() => {
+        void appWindow
+          .isMaximized()
+          .then((nextIsMaximized) => {
+            isMaximized = nextIsMaximized;
+          })
+          .catch((error) => reportError("window.resize", error));
+      });
     };
+
+    return manageAsyncCleanup(
+      setup(),
+      (error) => reportError("window.resize.listen", error),
+    );
   });
 
   async function saveMainWindowStateIfNeeded() {

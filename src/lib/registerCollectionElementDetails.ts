@@ -3,6 +3,7 @@ import {
   commandCreateElementDetails,
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
+import { reportError } from "@/lib/errors";
 
 let registerDetailsInFlight: Promise<void> | null = null;
 
@@ -30,6 +31,14 @@ export const registerCollectionElementDetails = async () => {
     },
   );
   return registerDetailsInFlight;
+};
+
+export const registerCollectionElementDetailsForStartup = async () => {
+  try {
+    await registerCollectionElementDetails();
+  } catch (error) {
+    reportError("startup.collectionElementDetails", error);
+  }
 };
 
 export const __resetRegisterCollectionElementDetailsForTest = () => {

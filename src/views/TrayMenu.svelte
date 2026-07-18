@@ -12,6 +12,7 @@
     commandShowMainWindow,
   } from "@/lib/command";
   import Icon from "/icon.png";
+  import { reportError } from "@/lib/errors";
 
   let recentGames: CollectionElement[] = [];
   let shortcutGame: CollectionElement | null = null;
@@ -43,6 +44,11 @@
       isLoading = false;
     }
   };
+
+  const reloadMenu = () =>
+    loadMenu().catch((error) => {
+      reportError("tray.menu.load", error);
+    });
 
   const hideMenu = async () => {
     await commandHideTrayMenu();
@@ -96,11 +102,11 @@
   };
 
   onMount(() => {
-    void loadMenu();
+    void reloadMenu();
   });
 </script>
 
-<svelte:window on:focus={() => void loadMenu()} on:keydown={handleKeydown} />
+<svelte:window on:focus={() => void reloadMenu()} on:keydown={handleKeydown} />
 
 <main class="tray-root h-screen w-screen overflow-hidden font-sans select-none">
   <section

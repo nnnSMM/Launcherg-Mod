@@ -4,10 +4,12 @@ import {
   commandGetNotRegisterdDetailElementIds,
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
+import { reportError } from "@/lib/errors";
 import {
   __resetRegisterCollectionElementDetailsForTest,
   mapRowToElementDetail,
   registerCollectionElementDetails,
+  registerCollectionElementDetailsForStartup,
 } from "./registerCollectionElementDetails";
 
 vi.mock("@/lib/command", () => ({
@@ -17,6 +19,10 @@ vi.mock("@/lib/command", () => ({
 
 vi.mock("@/lib/scrapeSql", () => ({
   scrapeSql: vi.fn(),
+}));
+
+vi.mock("@/lib/errors", () => ({
+  reportError: vi.fn(),
 }));
 
 describe("registerCollectionElementDetails", () => {
@@ -128,5 +134,19 @@ describe("registerCollectionElementDetails", () => {
     await registerCollectionElementDetails();
 
     expect(commandGetNotRegisterdDetailElementIds).toHaveBeenCalledTimes(2);
+  });
+
+  it("起動時の詳細補完失敗を非致命として報告する", async () => {
+    const error = new Error("load failed");
+    vi.mocked(commandGetNotRegisterdDetailElementIds).mockRejectedValue(error);
+
+    await expect(
+      registerCollectionElementDetailsForStartup(),
+    ).resolves.toBeUndefined();
+
+    expect(reportError).toHaveBeenCalledWith(
+      "startup.collectionElementDetails",
+      error,
+    );
   });
 });

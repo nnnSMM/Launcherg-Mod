@@ -11,6 +11,7 @@
     } from "@/lib/command";
     import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
     import { showErrorToast } from "@/lib/toast";
+    import { manageAsyncCleanup } from "@/lib/asyncCleanup";
 
     export let gameId: number;
 
@@ -66,18 +67,20 @@
         return maxColumns;
     };
 
-    onMount(async () => {
-        await loadScreenshots();
-
-        const unlisten = listen<number>("collection-element-updated", (event) => {
-            if (event.payload === gameId) {
-                loadScreenshots();
-            }
-        });
-
-        return () => {
-            unlisten.then((fn) => fn());
+    onMount(() => {
+        const setup = async () => {
+            await loadScreenshots();
+            return listen<number>("collection-element-updated", (event) => {
+                if (event.payload === gameId) {
+                    void loadScreenshots();
+                }
+            });
         };
+
+        return manageAsyncCleanup(
+            setup(),
+            (error) => reportError("screenshots.listen", error),
+        );
     });
 
     const loadScreenshots = async () => {

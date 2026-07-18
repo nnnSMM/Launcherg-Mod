@@ -16,6 +16,8 @@
     import emblaCarouselSvelte from "embla-carousel-svelte";
     import type { EmblaCarouselType, EmblaOptionsType } from "embla-carousel";
     import { isInsideTopEdgeArea, isNearTopEdge } from "@/lib/edgeDetection";
+    import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+    import { reportError } from "@/lib/errors";
 
     let allScreenshots: Screenshot[] = [];
     let allGames: CollectionElement[] = [];
@@ -209,69 +211,89 @@
         };
     };
 
-    onMount(async () => {
-        // Use getCurrentWindow().listen for window-specific events
-        const currentWindow = getCurrentWindow();
-        currentWindowHandle = currentWindow;
-        readyFallbackTimer = setTimeout(() => {
-            if (viewMode !== "viewer") {
-                void emitInitialReady();
-            }
-        }, 2000);
+    onMount(() => {
+        const setup = async () => {
+            // Use getCurrentWindow().listen for window-specific events
+            const currentWindow = getCurrentWindow();
+            let unlisten: (() => void) | null = null;
+            currentWindowHandle = currentWindow;
+            readyFallbackTimer = setTimeout(() => {
+                if (viewMode !== "viewer") {
+                    void emitInitialReady();
+                }
+            }, 2000);
 
-        const unlisten = await currentWindow.listen<WindowArgs>(
-            "screenshot-window-args",
-            async (event) => {
-                if (event.payload.initial_screenshot) {
-                    handleArgs(event.payload, []);
-                    await tick();
-                    await currentWindow.emit("screenshot-window-args-applied", {
-                        applied: true,
-                    });
+            const cleanup = () => {
+                if (readyFallbackTimer) {
+                    clearTimeout(readyFallbackTimer);
+                    readyFallbackTimer = null;
+                }
+                if (fullscreenUiTimer) {
+                    clearTimeout(fullscreenUiTimer);
+                    fullscreenUiTimer = null;
+                }
+                if (isFullscreenViewer) {
+                    void currentWindow
+                        .setFullscreen(false)
+                        .catch((error) =>
+                            reportError("screenshot.fullscreen.cleanup", error),
+                        );
+                }
+                unlisten?.();
+            };
+
+            try {
+                unlisten = await currentWindow.listen<WindowArgs>(
+                    "screenshot-window-args",
+                    async (event) => {
+                        if (event.payload.initial_screenshot) {
+                            handleArgs(event.payload, []);
+                            await tick();
+                            await currentWindow.emit(
+                                "screenshot-window-args-applied",
+                                { applied: true },
+                            );
+                        }
+
+                        const freshData = await fetchData();
+                        handleArgs(event.payload, freshData);
+                        await tick();
+                        await currentWindow.emit(
+                            "screenshot-window-args-applied",
+                            { applied: true },
+                        );
+                    },
+                );
+
+                // Check for initial args set by backend script injection
+                const w = window as any;
+                const initialArgs =
+                    (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
+                if (initialArgs) {
+                    handleArgs(initialArgs, []);
+                    w.__INITIAL_SCREENSHOT_ARGS__ = null;
+                    if (initialArgs.initial_screenshot) {
+                        isBootstrapping = false;
+                    }
                 }
 
-                const freshData = await fetchData();
-                handleArgs(event.payload, freshData);
-                await tick();
-                await currentWindow.emit("screenshot-window-args-applied", {
-                    applied: true,
-                });
-            },
-        );
+                const freshScreenshots = await fetchData();
+                if (initialArgs) {
+                    handleArgs(initialArgs, freshScreenshots);
+                }
 
-        // Check for initial args set by backend script injection
-        const w = window as any;
-        const initialArgs =
-            (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
-        if (initialArgs) {
-            handleArgs(initialArgs, []);
-            w.__INITIAL_SCREENSHOT_ARGS__ = null;
-            if (initialArgs.initial_screenshot) {
                 isBootstrapping = false;
+                return cleanup;
+            } catch (error) {
+                cleanup();
+                throw error;
             }
-        }
-
-        const freshScreenshots = await fetchData();
-        if (initialArgs) {
-            handleArgs(initialArgs, freshScreenshots);
-        }
-
-        isBootstrapping = false;
-
-        return () => {
-            if (readyFallbackTimer) {
-                clearTimeout(readyFallbackTimer);
-                readyFallbackTimer = null;
-            }
-            if (fullscreenUiTimer) {
-                clearTimeout(fullscreenUiTimer);
-                fullscreenUiTimer = null;
-            }
-            if (isFullscreenViewer) {
-                void currentWindow.setFullscreen(false);
-            }
-            unlisten();
         };
+
+        return manageAsyncCleanup(
+            setup(),
+            (error) => reportError("screenshot.window.setup", error),
+        );
     });
 
     $: {

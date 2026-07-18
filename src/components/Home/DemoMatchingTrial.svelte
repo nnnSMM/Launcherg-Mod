@@ -8,6 +8,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
 
   const labels = {
     title: "\u30d5\u30a9\u30eb\u30c0\u7d10\u3065\u3051\u3092\u8a66\u3059",
@@ -84,22 +85,18 @@
     processedFileNums = 0;
   };
 
-  onMount(async () => {
-    const unlistenProgressLive = await listen<{ max: number | null }>(
-      "progresslive",
-      (event) => {
+  onMount(() =>
+    manageAsyncCleanup(
+      listen<{ max: number | null }>("progresslive", (event) => {
         if (typeof event.payload?.max === "number") {
           processFileNums = event.payload.max;
           processedFileNums = 0;
         } else {
           processedFileNums = processedFileNums + 1;
         }
-      },
-    );
-    return () => {
-      unlistenProgressLive();
-    };
-  });
+      }),
+    ),
+  );
 
   $: matchedResults = preview?.results.filter((result) => result.matched) ?? [];
   $: unmatchedResults = preview?.results.filter((result) => !result.matched) ?? [];
