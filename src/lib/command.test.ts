@@ -19,6 +19,7 @@ describe('command.ts', () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.resetAllMocks();
     });
 
@@ -61,6 +62,36 @@ describe('command.ts', () => {
             );
 
             await expect(commandGetAppSetting('test')).rejects.toThrow('Network error');
+            expect(invoke).toHaveBeenCalledTimes(1);
+        });
+
+        it('modules stateの起動時競合だけを再試行する', async () => {
+            vi.useFakeTimers();
+            const stateError =
+                'state not managed for field `modules` on command `get_app_setting`. You must call `.manage()` before using this command';
+            (invoke as ReturnType<typeof vi.fn>)
+                .mockRejectedValueOnce(stateError)
+                .mockResolvedValue('dark');
+
+            const result = commandGetAppSetting('theme');
+            await vi.runAllTimersAsync();
+
+            await expect(result).resolves.toBe('dark');
+            expect(invoke).toHaveBeenCalledTimes(2);
+        });
+
+        it('modules stateが準備されない場合は有限回で元のエラーを返す', async () => {
+            vi.useFakeTimers();
+            const stateError =
+                'state not managed for field `modules` on command `get_app_setting`. You must call `.manage()` before using this command';
+            (invoke as ReturnType<typeof vi.fn>).mockRejectedValue(stateError);
+
+            const result = commandGetAppSetting('theme');
+            const rejection = expect(result).rejects.toBe(stateError);
+            await vi.runAllTimersAsync();
+
+            await rejection;
+            expect(invoke).toHaveBeenCalledTimes(21);
         });
     });
 

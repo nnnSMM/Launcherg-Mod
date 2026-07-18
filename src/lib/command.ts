@@ -6,7 +6,47 @@ import type {
   PlayStatus,
   Screenshot,
 } from "@/lib/types";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  invoke as tauriInvoke,
+  type InvokeArgs,
+} from "@tauri-apps/api/core";
+
+const MODULES_STATE_RETRY_DELAY_MS = 50;
+const MODULES_STATE_MAX_RETRIES = 20;
+
+const isModulesStateNotManagedError = (error: unknown) => {
+  const detail =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : "";
+  return (
+    detail.includes("state not managed for field `modules`") &&
+    detail.includes("You must call `.manage()`")
+  );
+};
+
+const waitForModulesState = () =>
+  new Promise((resolve) => setTimeout(resolve, MODULES_STATE_RETRY_DELAY_MS));
+
+const invoke = async <T>(cmd: string, args?: InvokeArgs): Promise<T> => {
+  for (let retryCount = 0; ; retryCount++) {
+    try {
+      return args === undefined
+        ? await tauriInvoke<T>(cmd)
+        : await tauriInvoke<T>(cmd, args);
+    } catch (error) {
+      if (
+        !isModulesStateNotManagedError(error) ||
+        retryCount >= MODULES_STATE_MAX_RETRIES
+      ) {
+        throw error;
+      }
+      await waitForModulesState();
+    }
+  }
+};
 
 export const commandCreateElementsInPc = async (
   exploreDirPaths: string[],
