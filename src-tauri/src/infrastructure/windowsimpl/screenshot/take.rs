@@ -1,11 +1,11 @@
-use windows::core::{ComInterface, IInspectable, Result, HSTRING};
+use windows::core::{ComInterface, Error, IInspectable, Result, HSTRING};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapEncoder, BitmapPixelFormat};
 use windows::Graphics::SizeInt32;
 use windows::Storage::{CreationCollisionOption, FileAccessMode, StorageFolder};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_POINTER, HWND};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Resource, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
@@ -20,6 +20,22 @@ use super::d3d;
 use anyhow::Context as _;
 use screenshots::Screen;
 use std::sync::mpsc::channel;
+use std::time::Duration;
+
+const CAPTURE_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct RoUninitializeGuard;
+
+impl Drop for RoUninitializeGuard {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() }
+    }
+}
+
+fn initialize_winrt() -> Result<RoUninitializeGuard> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    Ok(RoUninitializeGuard)
+}
 
 fn create_capture_item_for_window(window_handle: HWND) -> Result<GraphicsCaptureItem> {
     let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
@@ -46,9 +62,16 @@ fn get_screenshot_data(hwnd: HWND) -> anyhow::Result<(SizeInt32, Vec<u8>)> {
     frame_pool.FrameArrived(
         &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new({
             move |frame_pool, _| {
-                let frame_pool = frame_pool.as_ref().unwrap();
-                let frame = frame_pool.TryGetNextFrame()?;
-                sender.send(frame).unwrap();
+                let frame = match frame_pool.as_ref() {
+                    Some(frame_pool) => frame_pool.TryGetNextFrame(),
+                    None => Err(Error::new(
+                        E_POINTER,
+                        HSTRING::from("FrameArrived did not provide a frame pool"),
+                    )),
+                };
+                // The receiver can already be gone when a final frame races with teardown.
+                // In that case the capture result is no longer needed.
+                let _ = sender.send(frame);
                 Ok(())
             }
         }),
@@ -56,7 +79,7 @@ fn get_screenshot_data(hwnd: HWND) -> anyhow::Result<(SizeInt32, Vec<u8>)> {
     session.StartCapture()?;
 
     let texture = unsafe {
-        let frame = receiver.recv()?;
+        let frame = receiver.recv_timeout(CAPTURE_FRAME_TIMEOUT)??;
 
         let source_texture: ID3D11Texture2D =
             d3d::get_d3d_interface_from_object(&frame.Surface()?)?;
@@ -155,31 +178,23 @@ fn save_bits_to_file(bits: Vec<u8>, item_size: SizeInt32, filepath: &str) -> any
 }
 
 pub fn take_screenshot_by_process_id(process_id: u32, filepath: &str) -> anyhow::Result<()> {
-    unsafe {
-        RoInitialize(RO_INIT_MULTITHREADED)?;
-    }
+    let _winrt_guard = initialize_winrt()?;
 
     let hwnd = capture::find_capture_hwnd(process_id)?;
     let (item_size, bits) = get_screenshot_data(hwnd)?;
 
     save_bits_to_file(bits, item_size, filepath)?;
 
-    unsafe { RoUninitialize() }
-
     Ok(())
 }
 
 pub fn take_screenshot_by_top_window(filepath: &str) -> anyhow::Result<()> {
-    unsafe {
-        RoInitialize(RO_INIT_MULTITHREADED)?;
-    }
+    let _winrt_guard = initialize_winrt()?;
 
     let hwnd = capture::find_top_window()?;
     let (item_size, bits) = get_screenshot_data(hwnd)?;
 
     save_bits_to_file(bits, item_size, filepath)?;
-
-    unsafe { RoUninitialize() }
 
     Ok(())
 }

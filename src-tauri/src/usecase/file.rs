@@ -86,7 +86,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
         explore_dir_paths: Vec<String>,
     ) -> anyhow::Result<Vec<String>> {
         let files_tasks = explore_dir_paths.into_iter().map(|dir_path| {
-            tauri::async_runtime::spawn(async move {
+            tauri::async_runtime::spawn_blocking(move || {
                 get_file_paths_by_exts(dir_path, vec!["lnk".to_string(), "exe".to_string()])
             })
         });
@@ -161,29 +161,29 @@ impl<R: ExplorersExt> FileUseCase<R> {
         files: Vec<String>,
         callback: Arc<Mutex<F>>,
     ) -> anyhow::Result<HashMap<ErogamescapeID, FilePathString>> {
-        let get_game_id_tasks = files.into_iter().map(|path| {
-            let all = normalized_all_games.clone();
-            let mutex_cb = Arc::clone(&callback);
-            tauri::async_runtime::spawn(async move {
-                let res = get_most_probable_game_candidate(&all, path)?;
-                match mutex_cb.lock() {
-                    Ok(cb) => {
-                        cb()?;
-                        Ok(res)
-                    }
-                    Err(e) => {
-                        Err(anyhow::anyhow!(e.to_string()))
-                    }
-                }
-            })
-        });
+        use rayon::prelude::*;
 
-        let most_probable_game_filepath_pairs: Vec<(AllGameCacheOne, FilePathString)> =
-            futures::future::try_join_all(get_game_id_tasks)
-                .await?
-                .into_iter()
-                .filter_map(|v| v.ok().and_then(|res| res))
-                .collect();
+        let results = tauri::async_runtime::spawn_blocking(move || {
+            files
+                .into_par_iter()
+                .map(|path| {
+                    let res = get_most_probable_game_candidate(&normalized_all_games, path)?;
+                    match callback.lock() {
+                        Ok(cb) => {
+                            cb()?;
+                            Ok(res)
+                        }
+                        Err(e) => Err(anyhow::anyhow!(e.to_string())),
+                    }
+                })
+                .collect::<Vec<anyhow::Result<_>>>()
+        })
+        .await?;
+
+        let most_probable_game_filepath_pairs: Vec<(AllGameCacheOne, FilePathString)> = results
+            .into_iter()
+            .filter_map(|v| v.ok().and_then(|res| res))
+            .collect();
 
         Ok(self.get_map_of_one_filepath_per_game(most_probable_game_filepath_pairs))
     }
@@ -192,14 +192,17 @@ impl<R: ExplorersExt> FileUseCase<R> {
         all_game_cache: AllGameCache,
         file: String,
     ) -> anyhow::Result<AllGameCache> {
-        let normalized_all_games = all_game_cache
-            .iter()
-            .map(|pair| AllGameCacheOne {
-                id: pair.id,
-                gamename: normalize(&pair.gamename),
-            })
-            .collect::<AllGameCache>();
-        get_game_candidates_by_exe_path(&normalized_all_games, &file, 0.2, 5)
+        tauri::async_runtime::spawn_blocking(move || {
+            let normalized_all_games = all_game_cache
+                .iter()
+                .map(|pair| AllGameCacheOne {
+                    id: pair.id,
+                    gamename: normalize(&pair.gamename),
+                })
+                .collect::<AllGameCache>();
+            get_game_candidates_by_exe_path(&normalized_all_games, &file, 0.2, 5)
+        })
+        .await?
     }
     pub async fn filter_files_to_collection_elements<
         F: Fn() -> anyhow::Result<()> + Send + 'static,
@@ -234,13 +237,17 @@ impl<R: ExplorersExt> FileUseCase<R> {
             });
 
         // キーを String にコピーして lnk_files の借用を解除
-        let lnk_metadatas: HashMap<String, _> = {
-            let lnk_refs: Vec<&str> = lnk_files.iter().map(|s| s.as_str()).collect();
-            get_lnk_metadatas(lnk_refs)?
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v))
-                .collect()
-        };
+        let lnk_files_for_metadata = lnk_files.clone();
+        let lnk_metadatas: HashMap<String, _> = tauri::async_runtime::spawn_blocking(move || {
+            let lnk_refs: Vec<&str> = lnk_files_for_metadata.iter().map(String::as_str).collect();
+            get_lnk_metadatas(lnk_refs).map(|metadatas| {
+                metadatas
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), value))
+                    .collect()
+            })
+        })
+        .await??;
 
         // ターゲットが存在しないLNKファイルを除外
         let mut skipped_count = 0usize;

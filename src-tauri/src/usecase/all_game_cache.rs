@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Local};
-use derive_new::new;
 
 use crate::{
     domain::repository::repositories::RepositoriesExt,
@@ -11,19 +10,27 @@ use crate::{
     },
 };
 
-#[derive(new)]
 pub struct AllGameCacheUseCase<R: RepositoriesExt> {
     repositories: Arc<R>,
+    update_lock: tokio::sync::Mutex<()>,
 }
 
 impl<R: RepositoriesExt> AllGameCacheUseCase<R> {
+    pub fn new(repositories: Arc<R>) -> Self {
+        Self {
+            repositories,
+            update_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
     pub async fn get(&self, id: i32) -> anyhow::Result<Option<AllGameCacheOneWithThumbnailUrl>> {
         Ok(self
             .repositories
             .all_game_cache_repository()
             .get_by_ids(vec![id])
             .await?
-            .first().cloned())
+            .first()
+            .cloned())
     }
     pub async fn get_by_ids(
         &self,
@@ -64,13 +71,11 @@ impl<R: RepositoriesExt> AllGameCacheUseCase<R> {
         if cache.is_empty() {
             return Ok(());
         }
+
+        let _update_guard = self.update_lock.lock().await;
         self.repositories
             .all_game_cache_repository()
-            .delete_by_ids(cache.iter().map(|v| v.id).collect())
-            .await?;
-        self.repositories
-            .all_game_cache_repository()
-            .update(cache)
+            .replace(cache)
             .await
     }
 }

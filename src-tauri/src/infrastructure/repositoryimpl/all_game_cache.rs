@@ -9,6 +9,10 @@ use crate::domain::{
 
 use super::{models::all_game_cache::AllGameCacheTable, repository::RepositoryImpl};
 
+// Keep every generated statement below SQLite's historical 999-variable limit.
+// Inserts bind three values per row, so 300 rows use at most 900 variables.
+const BULK_ROWS_PER_CHUNK: usize = 300;
+
 #[async_trait]
 impl AllGameCacheRepository for RepositoryImpl<AllGameCache> {
     async fn get_by_ids(
@@ -109,39 +113,121 @@ impl AllGameCacheRepository for RepositoryImpl<AllGameCache> {
             last_updated.1.and_utc().with_timezone(&Local),
         ))
     }
-    async fn update(&self, cache: Vec<NewAllGameCacheOne>) -> anyhow::Result<()> {
+    async fn replace(&self, cache: Vec<NewAllGameCacheOne>) -> anyhow::Result<()> {
         if cache.is_empty() {
             return Ok(());
         }
-        for c in cache.chunks(1000) {
+
+        let mut transaction = self.pool.0.begin().await?;
+
+        for chunk in cache.chunks(BULK_ROWS_PER_CHUNK) {
+            let mut builder =
+                QueryBuilder::<sqlx::Sqlite>::new("DELETE FROM all_game_caches WHERE id IN (");
+            let mut separated = builder.separated(", ");
+            for entry in chunk {
+                separated.push_bind(entry.id);
+            }
+            separated.push_unseparated(")");
+            builder.build().execute(&mut transaction).await?;
+        }
+
+        for chunk in cache.chunks(BULK_ROWS_PER_CHUNK) {
             // ref: https://docs.rs/sqlx-core/latest/sqlx_core/query_builder/struct.QueryBuilder.html#method.push_values
-            let mut query_builder =
-                QueryBuilder::new("INSERT INTO all_game_caches (id, gamename, thumbnail_url) ");
-            query_builder.push_values(c, |mut b, new| {
+            let mut query_builder = QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO all_game_caches (id, gamename, thumbnail_url) ",
+            );
+            query_builder.push_values(chunk, |mut b, new| {
                 b.push_bind(new.id);
                 b.push_bind(new.gamename.clone());
                 b.push_bind(new.thumbnail_url.clone());
             });
 
-            let pool = self.pool.0.clone();
-            let query = query_builder.build();
-            query.execute(&*pool).await?;
+            query_builder.build().execute(&mut transaction).await?;
         }
+
+        transaction.commit().await?;
         Ok(())
     }
-    async fn delete_by_ids(&self, ids: Vec<i32>) -> anyhow::Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let pool = self.pool.0.clone();
-        let mut builder = QueryBuilder::new("DELETE FROM all_game_caches WHERE id IN (");
-        let mut separated = builder.separated(", ");
-        for id in ids.iter() {
-            separated.push_bind(id);
-        }
-        separated.push_unseparated(")");
-        let query = builder.build();
-        query.execute(&*pool).await?;
-        Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    use super::*;
+    use crate::infrastructure::repositoryimpl::driver::Db;
+
+    async fn setup_repository() -> RepositoryImpl<AllGameCache> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE all_game_caches (
+                id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL,
+                thumbnail_url TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        RepositoryImpl::new(Db(Arc::new(pool)))
+    }
+
+    #[tokio::test]
+    async fn replace_supports_more_rows_than_sqlite_default_bind_limit() {
+        let repository = setup_repository().await;
+        let row_count = 33_000;
+        let cache = (0..row_count)
+            .map(|id| {
+                NewAllGameCacheOne::new(
+                    id,
+                    format!("Game {id}"),
+                    format!("https://example.com/{id}.jpg"),
+                )
+            })
+            .collect();
+
+        repository.replace(cache).await.unwrap();
+
+        let (actual_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM all_game_caches")
+            .fetch_one(&*repository.pool.0)
+            .await
+            .unwrap();
+        assert_eq!(actual_count, i64::from(row_count));
+    }
+
+    #[tokio::test]
+    async fn replace_rolls_back_all_changes_when_an_insert_fails() {
+        let repository = setup_repository().await;
+        sqlx::query(
+            "INSERT INTO all_game_caches (id, gamename, thumbnail_url)
+             VALUES (1, 'Old Game', 'old.jpg')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .replace(vec![
+                NewAllGameCacheOne::new(1, "New Game".to_string(), "new.jpg".to_string()),
+                NewAllGameCacheOne::new(2, "Duplicate A".to_string(), "a.jpg".to_string()),
+                NewAllGameCacheOne::new(2, "Duplicate B".to_string(), "b.jpg".to_string()),
+            ])
+            .await;
+        assert!(result.is_err());
+
+        let rows: Vec<(i32, String)> =
+            sqlx::query_as("SELECT id, gamename FROM all_game_caches ORDER BY id")
+                .fetch_all(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(rows, vec![(1, "Old Game".to_string())]);
     }
 }

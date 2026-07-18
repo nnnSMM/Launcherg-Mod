@@ -1,5 +1,6 @@
-use windows::core::{ComInterface, Interface, Result};
+use windows::core::{ComInterface, Error, Interface, Result, HSTRING};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::{
     Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
     Direct3D11::{
@@ -49,7 +50,12 @@ pub fn create_d3d_device() -> Result<ID3D11Device> {
         }
     }
     result?;
-    Ok(device.unwrap())
+    device.ok_or_else(|| {
+        Error::new(
+            E_POINTER,
+            HSTRING::from("D3D11CreateDevice succeeded without returning a device"),
+        )
+    })
 }
 
 pub fn create_direct3d_device(d3d_device: &ID3D11Device) -> Result<IDirect3DDevice> {

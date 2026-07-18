@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use sysinfo::{ProcessExt, System, SystemExt};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::time::{interval, Duration, Instant};
 
 use crate::{
@@ -21,6 +21,13 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use super::pause_manager::PauseManager;
 use super::screenshot_watcher::ScreenshotWatcher;
+
+pub(crate) fn hide_pause_overlay(handle: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = handle.get_webview_window("overlay") {
+        window.hide()?;
+    }
+    Ok(())
+}
 
 pub(crate) fn split_play_time_by_local_date(
     end_time: DateTime<Local>,
@@ -443,6 +450,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
         // 追跡状態をfalseに
         self.pause_manager.set_tracking(false);
+        if let Err(e) = hide_pause_overlay(&self.handle) {
+            eprintln!("Failed to hide pause overlay during cleanup: {}", e);
+        }
 
         // ポーズショートカットを解除
         if let Some(shortcut) = registered_shortcut {

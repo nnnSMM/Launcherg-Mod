@@ -8,6 +8,7 @@ use windows::Win32::{
 };
 
 use super::module::{Modules, ModulesExt};
+use crate::usecase::game_tracker::hide_pause_overlay;
 
 static PAUSE_FOREGROUND_WINDOW: OnceLock<Mutex<Option<isize>>> = OnceLock::new();
 
@@ -57,7 +58,7 @@ pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Re
             window.show()?;
             window.set_focus()?;
         } else {
-            window.hide()?;
+            hide_pause_overlay(app)?;
             restore_foreground_window();
         }
     }

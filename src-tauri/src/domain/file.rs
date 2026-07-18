@@ -44,6 +44,14 @@ trait WString {
     fn to_wide_null_terminated(&self) -> Vec<u16>;
 }
 
+struct CoUninitializeGuard;
+
+impl Drop for CoUninitializeGuard {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
 impl WString for &str {
     fn to_wide_null_terminated(&self) -> Vec<u16> {
         self.encode_utf16().chain(std::iter::once(0)).collect()
@@ -370,6 +378,7 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
 
     unsafe {
         CoInitialize(None)?;
+        let _com_guard = CoUninitializeGuard;
 
         let mut target_path_vec: Vec<u16> = vec![0; 261];
         let target_path_slice =
@@ -418,8 +427,6 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                 return Err(anyhow::anyhow!("{} is not end lnk|url", file_path));
             }
         }
-
-        CoUninitialize();
     }
     Ok(metadatas)
 }
@@ -526,7 +533,7 @@ pub fn get_game_candidates_by_exe_path(
         }
     }
 
-    distance_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    distance_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut res = vec![];
     for (pair, _) in distance_pairs {
@@ -954,7 +961,9 @@ pub fn get_icon_path(
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
     let dir = Path::new(&get_save_root_abs_dir(handle)).join(ICONS_ROOT_DIR);
-    fs::create_dir_all(&dir).unwrap();
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("[get_icon_path] Failed to create {}: {}", dir.display(), e);
+    }
     Path::new(&dir)
         .join(format!("{}.png", collection_element_id.value))
         .to_string_lossy()
@@ -1021,7 +1030,9 @@ pub fn save_ico_to_png(
     file_path: &str,
     save_png_path: &str,
 ) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
-    assert!(file_path.to_lowercase().ends_with("ico"));
+    if !file_path.to_lowercase().ends_with("ico") {
+        return Err(anyhow::anyhow!("icon path does not end with .ico"));
+    }
 
     let p = file_path.to_string();
     let save_p = save_png_path.to_string();
@@ -1065,7 +1076,12 @@ pub fn save_ico_to_png_sync(file_path: &str, save_png_path: &str) -> anyhow::Res
         let image = entry.decode()?;
         // You can get raw RGBA pixel data to pass to another image library:
         let rgba = image.rgba_data();
-        assert_eq!(rgba.len(), (4 * image.width() * image.height()) as usize);
+        let expected_len = (4 * image.width() * image.height()) as usize;
+        if rgba.len() != expected_len {
+            return Err(anyhow::anyhow!(
+                "decoded icon has an invalid RGBA buffer length"
+            ));
+        }
         // Alternatively, you can save the image as a PNG file:
         let file = std::fs::File::create(save_png_path)?;
         Ok(image.write_png(file)?)
@@ -1125,7 +1141,13 @@ pub fn get_play_history_path(
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
     let dir = Path::new(&get_save_root_abs_dir(handle)).join(PLAY_HISTORIES_ROOT_DIR);
-    fs::create_dir_all(dir).unwrap();
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!(
+            "[get_play_history_path] Failed to create {}: {}",
+            dir.display(),
+            e
+        );
+    }
     Path::new(&get_save_root_abs_dir(handle))
         .join(format!("{}.jsonl", collection_element_id.value))
         .to_string_lossy()
@@ -1153,7 +1175,13 @@ pub fn get_thumbnail_path(
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
     let dir = Path::new(&get_save_root_abs_dir(handle)).join(THUMBNAILS_ROOT_DIR);
-    fs::create_dir_all(&dir).unwrap();
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!(
+            "[get_thumbnail_path] Failed to create {}: {}",
+            dir.display(),
+            e
+        );
+    }
     Path::new(&dir)
         .join(format!("{}.png", collection_element_id.value))
         .to_string_lossy()

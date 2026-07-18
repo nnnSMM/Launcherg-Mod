@@ -10,8 +10,8 @@ use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
 use super::game_tracker::{
-    is_path_related_error, launch_game, split_play_time_by_local_date, GameProcessMonitor,
-    ProcessSearchConfig,
+    hide_pause_overlay, is_path_related_error, launch_game, split_play_time_by_local_date,
+    GameProcessMonitor, ProcessSearchConfig,
 };
 use super::pause_manager::PauseManager;
 use crate::{
@@ -110,6 +110,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     .await;
             } else {
                 pause_manager.set_tracking(false);
+                if let Err(e) = hide_pause_overlay(&handle) {
+                    eprintln!("Failed to hide pause overlay after process search: {}", e);
+                }
                 if let Some(shortcut) = registered_shortcut {
                     let _ = handle.global_shortcut().unregister(shortcut);
                 }
