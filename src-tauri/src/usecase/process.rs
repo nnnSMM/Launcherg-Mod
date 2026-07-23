@@ -9,7 +9,8 @@ use derive_new::new;
 use tokio::task::JoinHandle;
 
 use crate::{
-    domain::windows::process::ProcessWindows, infrastructure::windowsimpl::windows::WindowsExt,
+    domain::windows::process::ProcessWindows,
+    infrastructure::{util::atomic_move_no_clobber, windowsimpl::windows::WindowsExt},
 };
 
 #[derive(new)]
@@ -47,14 +48,7 @@ impl StagedScreenshot {
             .staging_path
             .as_ref()
             .context("Screenshot staging path is unavailable")?;
-        tokio::fs::rename(staging_path, final_path)
-            .await
-            .with_context(|| {
-                format!(
-                    "Failed to publish screenshot {}",
-                    final_path.to_string_lossy()
-                )
-            })?;
+        atomic_move_no_clobber(staging_path, final_path)?;
         self.staging_path = None;
         Ok(())
     }
@@ -227,6 +221,28 @@ mod tests {
         assert!(result.is_err());
         assert!(!final_path.exists());
         assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn existing_final_screenshot_is_preserved_and_staging_is_removed() {
+        let directory = TempDir::new("screenshot-existing-final");
+        let final_path = directory.0.join("capture.png");
+        std::fs::write(&final_path, b"existing screenshot").unwrap();
+
+        let error = capture_screenshot(
+            final_path.to_str().unwrap(),
+            Duration::from_secs(1),
+            move |staging_path| {
+                std::fs::write(staging_path, b"competing screenshot")?;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.to_string().contains("Failed to atomically publish"));
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"existing screenshot");
+        assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
     }
 
     #[tokio::test]
