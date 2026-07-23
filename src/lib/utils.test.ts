@@ -25,6 +25,15 @@ describe('formatPlayTime', () => {
 });
 
 describe('formatLastPlayed', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-24T12:00:00+09:00'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it('null/undefinedは空文字を返す', () => {
         expect(formatLastPlayed(null)).toBe('');
         expect(formatLastPlayed(undefined)).toBe('');
@@ -254,6 +263,7 @@ describe('handleMarkdownClick', () => {
     originalWindowOpen = window.open;
     window.open = vi.fn();
     vi.mocked(tauriOpen).mockClear();
+    originalTauriInternals = (window as any).__TAURI_INTERNALS__;
     (window as any).__TAURI_INTERNALS__ = undefined;
   });
 

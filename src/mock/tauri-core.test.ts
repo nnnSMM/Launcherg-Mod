@@ -1,7 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "@/lib/types";
 
-const REAL_CATALOG_MATCH_TIMEOUT_MS = 15_000;
+// The mock-core tests exercise integration and state reset behavior, not catalog
+// completeness. Keep their matching input small; demoGameMatching.test.ts retains
+// the repository's real-catalog contract coverage.
+vi.mock("../../script/all_games.json", () => ({
+  default: [
+    {
+      id: 4529,
+      gamename: "サクラノ詩 -櫻の森の上を舞う-",
+      thumbnailUrl: "",
+    },
+    {
+      id: 11396,
+      gamename: "サクラノ詩 春ノ雪",
+      thumbnailUrl: "",
+    },
+    { id: 20178, gamename: "すみれ", thumbnailUrl: "" },
+    {
+      id: 27123,
+      gamename: "pieces/渡り鳥のソムニウム",
+      thumbnailUrl: "",
+    },
+    {
+      id: 29016,
+      gamename: "Summer Pockets REFLECTION BLUE",
+      thumbnailUrl: "https://example.test/summer-pockets.jpg",
+    },
+  ],
+}));
+
+const originalReadAsDataUrl = Object.getOwnPropertyDescriptor(
+  FileReader.prototype,
+  "readAsDataURL",
+);
 
 describe("demo tauri core", () => {
   beforeEach(() => {
@@ -17,6 +49,20 @@ describe("demo tauri core", () => {
         this.onload?.({} as ProgressEvent<FileReader>);
       },
     });
+  });
+
+  afterEach(() => {
+    if (originalReadAsDataUrl) {
+      Object.defineProperty(
+        FileReader.prototype,
+        "readAsDataURL",
+        originalReadAsDataUrl,
+      );
+    } else {
+      delete (FileReader.prototype as Partial<FileReader>).readAsDataURL;
+    }
+    delete (window as Window & { showDirectoryPicker?: unknown })
+      .showDirectoryPicker;
   });
 
   it("adds a matched game from a folder path through the automatic import command", async () => {
@@ -35,7 +81,7 @@ describe("demo tauri core", () => {
     expect(imported).toBeTruthy();
     expect(imported?.icon).toBe(imported?.thumbnail);
     expect(imported?.icon).not.toBe("images/dummy_thumbnail.svg");
-  }, REAL_CATALOG_MATCH_TIMEOUT_MS);
+  });
 
   it("does not treat a direct file path as an automatic import root", async () => {
     const { invoke } = await import("@/mock/tauri-core");
@@ -146,7 +192,7 @@ describe("demo tauri core", () => {
     expect(preview.results.filter((result) => result.matched?.id === 29016)).toHaveLength(1);
     expect(preview.results.find((result) => result.matched?.id === 29016)?.path).toMatch(/BGI\.exe$/);
     expect(elements.some((element) => element.id === 29016)).toBe(false);
-  }, REAL_CATALOG_MATCH_TIMEOUT_MS);
+  });
 
   it("hides review-only files in a folder that already has a high-confidence match", async () => {
     const makeFile = (content: string, name: string) =>

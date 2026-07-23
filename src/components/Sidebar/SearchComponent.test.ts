@@ -9,9 +9,14 @@ vi.mock("svelte-spa-router", () => ({
 
 describe("SearchComponent", () => {
   let originalGetComputedStyle: typeof window.getComputedStyle;
+  let originalScrollTo: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     document.body.innerHTML = "";
+    originalScrollTo = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollTo",
+    );
     // scrollTo のグローバルスタブ
     HTMLElement.prototype.scrollTo = vi.fn() as any;
     originalGetComputedStyle = window.getComputedStyle;
@@ -21,6 +26,15 @@ describe("SearchComponent", () => {
 
   afterEach(() => {
     window.getComputedStyle = originalGetComputedStyle;
+    if (originalScrollTo) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollTo",
+        originalScrollTo,
+      );
+    } else {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+    }
   });
 
   const dummyPlayStatusAttributes: Attribute[] = [

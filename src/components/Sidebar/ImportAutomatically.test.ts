@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ImportAutomatically from "./ImportAutomatically.svelte";
 
 describe("ImportAutomatically - デモビルド環境", () => {
+  let component: ImportAutomatically | undefined;
+
   beforeEach(() => {
     document.body.innerHTML = "";
     vi.stubEnv("BASE_URL", "./");
@@ -13,9 +15,14 @@ describe("ImportAutomatically - デモビルド環境", () => {
     vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
   });
 
+  afterEach(() => {
+    component?.$destroy();
+    component = undefined;
+  });
+
   it("デモビルドの時も通常ビルドと同じUIが表示され、各入力やボタンが非活性になっていること", async () => {
     const target = document.body;
-    new ImportAutomatically({
+    component = new ImportAutomatically({
       target,
       props: {
         isOpen: true,
