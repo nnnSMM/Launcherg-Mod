@@ -19,55 +19,76 @@
   let screenshotShortcutKey: string = "";
   let isLoading = true;
 
-  onMount(async () => {
+  onMount(() => {
     backgroundState.set({
       imageUrl: null,
       opacity: 0,
     });
-    try {
-      games = await invoke("get_all_elements");
-      gameOptions = [
-        { label: "None", value: 0 },
-        ...games.map((g) => ({ label: g.gamename, value: g.id })),
-      ];
+    let disposed = false;
 
-      const savedGameIdStr = await invoke<string>("get_app_setting", {
-        key: "shortcut_game_id",
-      });
-      if (savedGameIdStr) {
-        selectedGameId = parseInt(savedGameIdStr, 10);
-      } else {
-        selectedGameId = 0;
-      }
-      const savedShortcutKey = await invoke<string>("get_app_setting", {
-        key: "shortcut_key",
-      });
-      if (savedShortcutKey) {
-        shortcutKey = savedShortcutKey;
-      }
+    const loadSettings = async () => {
+      try {
+        const loadedGames: CollectionElement[] =
+          await invoke("get_all_elements");
+        if (disposed) return;
+        games = loadedGames;
+        gameOptions = [
+          { label: "None", value: 0 },
+          ...games.map((g) => ({ label: g.gamename, value: g.id })),
+        ];
 
-      const savedPauseShortcutKey = await invoke<string>("get_app_setting", {
-        key: "pause_shortcut_key",
-      });
-      if (savedPauseShortcutKey) {
-        pauseShortcutKey = savedPauseShortcutKey;
-      }
+        const savedGameIdStr = await invoke<string>("get_app_setting", {
+          key: "shortcut_game_id",
+        });
+        if (disposed) return;
+        selectedGameId = savedGameIdStr
+          ? parseInt(savedGameIdStr, 10)
+          : 0;
 
-      const savedScreenshotShortcutKey = await invoke<string>("get_app_setting", {
-        key: "screenshot_shortcut_key",
-      });
-      if (savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12") {
-        screenshotShortcutKey = savedScreenshotShortcutKey;
-      } else {
-        screenshotShortcutKey = "F1";
-      }
+        const savedShortcutKey = await invoke<string>("get_app_setting", {
+          key: "shortcut_key",
+        });
+        if (disposed) return;
+        if (savedShortcutKey) {
+          shortcutKey = savedShortcutKey;
+        }
 
-    } catch (error) {
-      reportError("settings.load", error);
-      showErrorToast(getFriendlyErrorMessage(error, "設定の読み込みに失敗しました"));
-    } finally {
-      isLoading = false;
-    }
+        const savedPauseShortcutKey = await invoke<string>("get_app_setting", {
+          key: "pause_shortcut_key",
+        });
+        if (disposed) return;
+        if (savedPauseShortcutKey) {
+          pauseShortcutKey = savedPauseShortcutKey;
+        }
+
+        const savedScreenshotShortcutKey = await invoke<string>(
+          "get_app_setting",
+          {
+            key: "screenshot_shortcut_key",
+          },
+        );
+        if (disposed) return;
+        screenshotShortcutKey =
+          savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12"
+            ? savedScreenshotShortcutKey
+            : "F1";
+      } catch (error) {
+        if (disposed) return;
+        reportError("settings.load", error);
+        showErrorToast(
+          getFriendlyErrorMessage(error, "設定の読み込みに失敗しました"),
+        );
+      } finally {
+        if (!disposed) {
+          isLoading = false;
+        }
+      }
+    };
+
+    void loadSettings();
+    return () => {
+      disposed = true;
+    };
   });
 
   function toggleModifier(

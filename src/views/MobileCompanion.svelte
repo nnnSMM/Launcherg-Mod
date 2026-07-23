@@ -24,6 +24,8 @@
   } from "@/store/skywayMessage";
   import { configureMobileCompanionInstallManifest } from "@/lib/mobileCompanionInstall";
   import { SKYWAY_CONNECT_ENDPOINT } from "@/lib/mobileCompanionUrl";
+  import { withRequestTimeout } from "@/lib/requestTimeout";
+  import { createCleanupRegistry } from "@/lib/asyncCleanup";
 
   type ConnectionState =
     | "idle"
@@ -117,7 +119,7 @@
   let statusText = "接続待ち";
   let connectionErrorText = "";
   let dataStream: LocalDataStream | undefined;
-  let cleanupCallbacks: (() => void)[] = [];
+  let isDestroyed = false;
   let games: RemoteGameSummary[] = [];
   let selectedGameId: number | null = null;
   let memoText = "";
@@ -147,17 +149,52 @@
   let thumbnailRetryTimer: ReturnType<typeof setInterval> | undefined;
 
   let wakeLock: any = null;
+  let wakeLockRequest: Promise<any> | null = null;
+
+  const cleanupRegistry = createCleanupRegistry((error) => {
+    console.warn("Mobile companion cleanup failed", error);
+  });
+  const registerCleanup = cleanupRegistry.add;
+  const lifecycleTimers = new Set<ReturnType<typeof setTimeout>>();
+  registerCleanup(() => {
+    lifecycleTimers.forEach((timer) => clearTimeout(timer));
+    lifecycleTimers.clear();
+  });
+
+  const setLifecycleTimeout = (callback: () => void, delay: number) => {
+    const timer = setTimeout(() => {
+      lifecycleTimers.delete(timer);
+      if (!isDestroyed) {
+        callback();
+      }
+    }, delay);
+    lifecycleTimers.add(timer);
+  };
 
   const requestWakeLock = async () => {
     if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+    if (isDestroyed || wakeLock || wakeLockRequest) return;
+    let request: Promise<any> | null = null;
     try {
-      if (wakeLock) return;
-      wakeLock = await (navigator as any).wakeLock.request("screen");
-      wakeLock.addEventListener("release", () => {
-        wakeLock = null;
+      request = (navigator as any).wakeLock.request("screen");
+      wakeLockRequest = request;
+      const nextWakeLock = await request;
+      if (isDestroyed || !canControl) {
+        await nextWakeLock.release().catch(() => {});
+        return;
+      }
+      wakeLock = nextWakeLock;
+      nextWakeLock.addEventListener("release", () => {
+        if (wakeLock === nextWakeLock) {
+          wakeLock = null;
+        }
       });
     } catch (err) {
       console.warn("Wake Lock request failed", err);
+    } finally {
+      if (request && wakeLockRequest === request) {
+        wakeLockRequest = null;
+      }
     }
   };
 
@@ -510,6 +547,7 @@
     const previousUrl = imageUrlsByPath[pending.path];
     if (previousUrl) {
       URL.revokeObjectURL(previousUrl);
+      objectUrls = objectUrls.filter((url) => url !== previousUrl);
     }
     const imageUrl = URL.createObjectURL(blob);
     objectUrls = [...objectUrls, imageUrl];
@@ -606,7 +644,7 @@
     requestControlStatus();
     if (controlStatusTimer) return;
     controlStatusTimer = setInterval(requestControlStatus, 5000);
-    cleanupCallbacks.push(() => {
+    registerCleanup(() => {
       if (controlStatusTimer) {
         clearInterval(controlStatusTimer);
         controlStatusTimer = undefined;
@@ -620,7 +658,7 @@
     thumbnailRetryTimer = setInterval(() => {
       requestVisibleThumbnails(true);
     }, THUMBNAIL_RETRY_DELAY_MS);
-    cleanupCallbacks.push(() => {
+    registerCleanup(() => {
       if (thumbnailRetryTimer) {
         clearInterval(thumbnailRetryTimer);
         thumbnailRetryTimer = undefined;
@@ -650,7 +688,7 @@
       }
       requestLibrary();
     }, 1200);
-    cleanupCallbacks.push(() => {
+    registerCleanup(() => {
       if (libraryRetryTimer) {
         clearInterval(libraryRetryTimer);
         libraryRetryTimer = undefined;
@@ -794,11 +832,14 @@
       return qrAuthToken;
     }
 
-    const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
-      method: "POST",
+    return withRequestTimeout(async (signal) => {
+      const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
+        method: "POST",
+        signal,
+      });
+      const { authToken } = (await response.json()) as { authToken: string };
+      return authToken;
     });
-    const { authToken } = (await response.json()) as { authToken: string };
-    return authToken;
   };
 
   const getConnectionFailureText = (error: unknown) => {
@@ -823,6 +864,7 @@
   };
 
   const connect = async () => {
+    if (isDestroyed) return;
     if (!hasRequiredParams) {
       connectionState = games.length > 0 ? "offline" : "missing";
       statusText = games.length > 0 ? "前回同期" : "PC未接続";
@@ -836,27 +878,42 @@
     const { SkyWayContext, SkyWayRoom, SkyWayStreamFactory } = await import(
       "@skyway-sdk/room"
     );
+    if (isDestroyed) return;
     const authToken = await getSkyWayAuthToken();
+    if (isDestroyed) return;
     const context = await SkyWayContext.Create(authToken);
+    registerCleanup(() => context.dispose());
+    if (isDestroyed) return;
     const room = await SkyWayRoom.FindOrCreate(context, {
       type: "p2p",
       name: roomId,
     });
+    if (isDestroyed) return;
     const me = await room.join();
+    if (isDestroyed) return;
 
-    dataStream = await SkyWayStreamFactory.createDataStream();
+    const nextDataStream = await SkyWayStreamFactory.createDataStream();
+    if (isDestroyed) return;
+    dataStream = nextDataStream;
     await me.publish(dataStream);
+    if (isDestroyed) {
+      dataStream = undefined;
+      return;
+    }
 
     const subscribePcStream = async (
       publication: RoomPublication<LocalStream>,
     ) => {
+      if (isDestroyed) return;
       if (publication.publisher.id === me.id) return;
       if (publication.contentType !== "data") return;
 
       const { stream } = await me.subscribe(publication.id);
+      if (isDestroyed) return;
       if (stream.contentType !== "data") return;
 
       const { removeListener } = stream.onData.add((data) => {
+        if (isDestroyed) return;
         if (typeof data !== "string") {
           handleImageChunk(data);
           return;
@@ -865,8 +922,9 @@
         if (!message) return;
         handlePcMessage(message);
       });
-      cleanupCallbacks.push(removeListener);
+      registerCleanup(removeListener);
 
+      if (isDestroyed) return;
       connectionState = "connected";
       statusText = "ライブラリ同期中";
       startLibrarySync();
@@ -874,17 +932,29 @@
       startThumbnailRetry();
     };
 
+    const subscribePcStreamSafely = (
+      publication: RoomPublication<LocalStream>,
+    ) => {
+      void subscribePcStream(publication).catch((error) => {
+        if (!isDestroyed) {
+          console.warn("Mobile companion stream subscription failed", error);
+        }
+      });
+    };
+
     room.publications.forEach((publication) => {
-      void subscribePcStream(publication);
+      subscribePcStreamSafely(publication);
     });
-    room.onStreamPublished.add((event) => {
-      void subscribePcStream(event.publication);
-    });
+    const { removeListener: removeStreamPublishedListener } =
+      room.onStreamPublished.add((event) => {
+        subscribePcStreamSafely(event.publication);
+      });
+    registerCleanup(removeStreamPublishedListener);
 
     const pingTimer = setInterval(() => {
       sendMessage({ type: "ping" });
     }, 10000);
-    cleanupCallbacks.push(() => clearInterval(pingTimer));
+    registerCleanup(() => clearInterval(pingTimer));
   };
 
   const refreshLibrary = () => {
@@ -906,7 +976,7 @@
     lastActionText = hideText
       ? "文字消しスクショをPCに要求しました"
       : "スクリーンショットをPCに要求しました";
-    setTimeout(() => {
+    setLifecycleTimeout(() => {
       isSendingScreenshot = false;
     }, 12000);
   };
@@ -916,7 +986,7 @@
     isTogglingPause = true;
     sendMessage({ type: "pause_toggle" });
     lastActionText = isPaused ? "Pause解除をPCに要求しました" : "PauseをPCに要求しました";
-    setTimeout(() => {
+    setLifecycleTimeout(() => {
       isTogglingPause = false;
     }, 5000);
   };
@@ -928,12 +998,13 @@
   };
 
   const handleViewportReset = () => {
-    setTimeout(() => {
+    setLifecycleTimeout(() => {
       window.scrollTo(0, 0);
     }, 50);
   };
 
   onMount(() => {
+    isDestroyed = false;
     const htmlEl = document.documentElement;
     const bodyEl = document.body;
     const appEl = document.querySelector("#app") as HTMLElement | null;
@@ -954,13 +1025,21 @@
     document.addEventListener("focusout", handleViewportReset);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
-    void getAllCachedImages().then((cached) => {
-      cached.forEach(({ path, blob }) => {
-        const imageUrl = URL.createObjectURL(blob);
-        objectUrls = [...objectUrls, imageUrl];
-        imageUrlsByPath = { ...imageUrlsByPath, [path]: imageUrl };
+    void getAllCachedImages()
+      .then((cached) => {
+        if (isDestroyed) return;
+        cached.forEach(({ path, blob }) => {
+          if (isDestroyed) return;
+          const imageUrl = URL.createObjectURL(blob);
+          objectUrls = [...objectUrls, imageUrl];
+          imageUrlsByPath = { ...imageUrlsByPath, [path]: imageUrl };
+        });
+      })
+      .catch((error) => {
+        if (!isDestroyed) {
+          console.warn("Failed to restore cached companion images", error);
+        }
       });
-    });
 
     const restored = restoreLibraryCache();
     if (restored && !hasRequiredParams) {
@@ -969,6 +1048,7 @@
     }
 
     void connect().catch((error) => {
+      if (isDestroyed) return;
       console.error("Mobile companion connection failed", error);
       connectionErrorText = getConnectionFailureText(error);
       connectionState = games.length > 0 ? "offline" : "error";
@@ -977,6 +1057,8 @@
   });
 
   onDestroy(() => {
+    isDestroyed = true;
+    dataStream = undefined;
     const htmlEl = document.documentElement;
     const bodyEl = document.body;
     const appEl = document.querySelector("#app") as HTMLElement | null;
@@ -998,8 +1080,7 @@
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     void releaseWakeLock();
 
-    cleanupCallbacks.forEach((callback) => callback());
-    cleanupCallbacks = [];
+    cleanupRegistry.dispose();
     objectUrls.forEach((url) => URL.revokeObjectURL(url));
     objectUrls = [];
   });

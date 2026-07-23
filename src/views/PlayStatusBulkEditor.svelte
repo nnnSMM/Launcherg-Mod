@@ -59,23 +59,37 @@
 
   let lastClickedGameId: number | null = null;
 
-  onMount(async () => {
+  onMount(() => {
     // Clear background image
     backgroundState.set({
       imageUrl: null,
       opacity: 0,
     });
 
+    let disposed = false;
     isLoading = true;
-    try {
-      const games = await commandGetAllElements();
-      allGamesFromApi.set(games);
-    } catch (e) {
-      showErrorToast("ゲームリストの読み込みに失敗しました。");
-      console.error(e);
-    } finally {
-      isLoading = false;
-    }
+    const loadGames = async () => {
+      try {
+        const games = await commandGetAllElements();
+        if (!disposed) {
+          allGamesFromApi.set(games);
+        }
+      } catch (e) {
+        if (!disposed) {
+          showErrorToast("ゲームリストの読み込みに失敗しました。");
+          console.error(e);
+        }
+      } finally {
+        if (!disposed) {
+          isLoading = false;
+        }
+      }
+    };
+
+    void loadGames();
+    return () => {
+      disposed = true;
+    };
   });
 
   const textFilterOptionsForThisPage = derived(
