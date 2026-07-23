@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { createEventDispatcher, tick } from "svelte";
+    import { createEventDispatcher, onDestroy, tick } from "svelte";
 
     export let src: string;
     export let alt: string = "";
@@ -33,6 +33,11 @@
     let displayedSrc = "";
     let activeSrc = "";
     let srcRequestId = 0;
+    let cancelPendingPreload: (() => void) | null = null;
+    let isDestroyed = false;
+    let didImageFail = false;
+
+    const IMAGE_PRELOAD_TIMEOUT_MS = 15_000;
 
     const dispatch = createEventDispatcher();
 
@@ -67,7 +72,9 @@
         isImagePositioned = true;
         hasInitialLayout = true;
         void tick().then(() => {
-            dispatch("ready");
+            if (!isDestroyed) {
+                dispatch("ready");
+            }
         });
 
         return true;
@@ -78,9 +85,11 @@
         width: number,
         height: number,
     ) => {
+        if (isDestroyed) return;
         resetInteractiveState();
         const hasLayout = applyInitialLayout(width, height);
         displayedSrc = nextSrc;
+        didImageFail = false;
 
         if (!hasLayout) {
             naturalWidth = width;
@@ -90,47 +99,76 @@
 
     const preloadAndSwap = async (nextSrc: string, requestId: number) => {
         const preloadImage = new Image();
-        const { width, height } = await new Promise<{
+        const dimensions = await new Promise<{
             width: number;
             height: number;
-        }>((resolve) => {
-            const cleanup = () => {
+        } | null>((resolve) => {
+            let isSettled = false;
+            const finish = (
+                result: { width: number; height: number } | null,
+                cancelImage = false,
+            ) => {
+                if (isSettled) return;
+                isSettled = true;
+                window.clearTimeout(timeout);
                 preloadImage.onload = null;
                 preloadImage.onerror = null;
+                if (cancelImage) {
+                    preloadImage.src = "";
+                }
+                if (cancelPendingPreload === cancel) {
+                    cancelPendingPreload = null;
+                }
+                resolve(result);
             };
 
             preloadImage.onload = () => {
-                cleanup();
-                resolve({
+                finish({
                     width: preloadImage.naturalWidth,
                     height: preloadImage.naturalHeight,
                 });
             };
 
             preloadImage.onerror = () => {
-                cleanup();
-                resolve({ width: 0, height: 0 });
+                finish(null);
             };
 
+            const timeout = window.setTimeout(
+                () => finish(null, true),
+                IMAGE_PRELOAD_TIMEOUT_MS,
+            );
+            const cancel = () => finish(null, true);
+            cancelPendingPreload = cancel;
             preloadImage.src = nextSrc;
         });
 
-        if (requestId !== srcRequestId || activeSrc !== nextSrc) return;
-        swapDisplayedSource(nextSrc, width, height);
+        if (
+            isDestroyed ||
+            requestId !== srcRequestId ||
+            activeSrc !== nextSrc
+        ) {
+            return;
+        }
+        if (!dimensions?.width || !dimensions.height) {
+            didImageFail = true;
+            return;
+        }
+        swapDisplayedSource(nextSrc, dimensions.width, dimensions.height);
     };
 
     $: if (!src) {
+        srcRequestId += 1;
+        cancelPendingPreload?.();
         activeSrc = "";
         displayedSrc = "";
+        didImageFail = false;
         resetInteractiveState();
     } else if (src !== activeSrc) {
+        cancelPendingPreload?.();
         activeSrc = src;
         const requestId = ++srcRequestId;
-        if (!displayedSrc) {
-            swapDisplayedSource(src, 0, 0);
-        } else {
-            void preloadAndSwap(src, requestId);
-        }
+        didImageFail = false;
+        void preloadAndSwap(src, requestId);
     }
 
     function resetZoom() {
@@ -161,6 +199,18 @@
         }
     }
 
+    onDestroy(() => {
+        isDestroyed = true;
+        srcRequestId += 1;
+        cancelPendingPreload?.();
+        cancelPendingPreload = null;
+        if (imgElement) {
+            imgElement.onload = null;
+            imgElement.onerror = null;
+            imgElement.src = "";
+        }
+    });
+
     // Wait until both image and container are measurable, then show fitted image.
     $: if (
         naturalWidth &&
@@ -173,8 +223,10 @@
         isImagePositioned = true;
         hasInitialLayout = true;
 
-        tick().then(() => {
-            dispatch("ready");
+        void tick().then(() => {
+            if (!isDestroyed) {
+                dispatch("ready");
+            }
         });
     }
 
@@ -287,16 +339,25 @@
         transform-origin top-left (0 0) to make math simple.
         width/height not set (auto) -> native size.
     -->
-    <img
-        bind:this={imgElement}
-        src={displayedSrc}
-        {alt}
-        on:load={onImageLoad}
-        class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
-        class:invisible={!isImagePositioned}
-        style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
-        on:click={handleClick}
-        on:keydown={() => {}}
-        draggable="false"
-    />
+    {#if displayedSrc}
+        <img
+            bind:this={imgElement}
+            src={displayedSrc}
+            {alt}
+            on:load={onImageLoad}
+            class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
+            class:invisible={!isImagePositioned}
+            style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
+            on:click={handleClick}
+            on:keydown={() => {}}
+            draggable="false"
+        />
+    {:else if didImageFail}
+        <div
+            class="absolute inset-0 flex items-center justify-center text-sm text-white/70"
+            role="status"
+        >
+            画像を表示できません
+        </div>
+    {/if}
 </div>
