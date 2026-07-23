@@ -49,9 +49,15 @@ describe('command.ts', () => {
 
             const result = await commandGetAllGameCacheLastUpdated();
 
-            expect(result.id).toBe(123);
-            expect(result.date).toBeInstanceOf(Date);
-            expect(result.date.getTime()).toBe(new Date(mockDate).getTime());
+            expect(result?.id).toBe(123);
+            expect(result?.date).toBeInstanceOf(Date);
+            expect(result?.date.getTime()).toBe(new Date(mockDate).getTime());
+        });
+
+        it('空キャッシュをnullのまま返す', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+
+            await expect(commandGetAllGameCacheLastUpdated()).resolves.toBeNull();
         });
     });
 

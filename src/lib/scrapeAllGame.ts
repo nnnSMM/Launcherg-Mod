@@ -6,9 +6,11 @@ import { scrapeSql } from "@/lib/scrapeSql";
 import { withRequestTimeout } from "@/lib/requestTimeout";
 import type { AllGameCacheOne } from "@/lib/types";
 import { fetch } from "@tauri-apps/plugin-http";
+import { reportError } from "@/lib/errors";
 
 const STEP = 5000;
 const MAX_SCRAPE_COUNT = 20;
+export const CACHE_STATUS_RETRY_DELAY_MS = 100;
 
 const ALL_GAME_CACHE_BASE_QUERY = `SELECT id, gamename, CASE WHEN dmm_genre='digital' AND dmm_genre_2='pcgame' THEN 'https://pics.dmm.co.jp/digital/pcgame/' || dmm || '/' || dmm || 'pl.jpg'
 WHEN dmm_genre='digital' AND dmm_genre_2='doujin' THEN 'https://doujin-assets.dmm.co.jp/digital/game/' || dmm || '/' || dmm || 'pr.jpg'
@@ -58,6 +60,31 @@ export const scrapeAllGame = async (idCursor = 0) => {
 
 import { systemStatus } from "@/store/systemStatus";
 
+const readCacheStatus = async () => {
+  try {
+    return {
+      ok: true as const,
+      value: await commandGetAllGameCacheLastUpdated(),
+    };
+  } catch (firstError) {
+    console.warn(
+      "all_game_cache の状態確認に失敗したため、一度だけ再確認します。",
+      firstError,
+    );
+    await new Promise((resolve) =>
+      setTimeout(resolve, CACHE_STATUS_RETRY_DELAY_MS),
+    );
+    try {
+      return {
+        ok: true as const,
+        value: await commandGetAllGameCacheLastUpdated(),
+      };
+    } catch (error) {
+      return { ok: false as const, error };
+    }
+  }
+};
+
 export const initializeAllGameCache = async () => {
   systemStatus.set({
     isInitializing: true,
@@ -67,8 +94,14 @@ export const initializeAllGameCache = async () => {
   });
   try {
     let objValue: AllGameCacheOne[] = [];
-    try {
-      const lastUpdated = await commandGetAllGameCacheLastUpdated();
+    const cacheStatus = await readCacheStatus();
+    if (!cacheStatus.ok) {
+      reportError("startup.allGameCache.status", cacheStatus.error);
+      return;
+    }
+
+    const lastUpdated = cacheStatus.value;
+    if (lastUpdated) {
       const now = new Date();
       if (
         now.getTime() - lastUpdated.date.getTime() >
@@ -82,11 +115,7 @@ export const initializeAllGameCache = async () => {
         }));
         objValue = await scrapeAllGame(lastUpdated.id + 1);
       }
-    } catch (e) {
-      console.warn(
-        "all_game_cache の取得に失敗しました。おそらく初期化されていないため初期化します。"
-      );
-      console.warn(e);
+    } else {
       systemStatus.update((s) => ({
         ...s,
         title: "ゲームデータベースを初期化しています",

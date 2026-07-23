@@ -174,9 +174,13 @@ export const commandOpenFolder = async (path: string) => {
 };
 
 export const commandGetAllGameCacheLastUpdated = async () => {
-  const [id, dateString] = await invoke<[number, string]>(
+  const lastUpdated = await invoke<[number, string] | null>(
     "get_all_game_cache_last_updated"
   );
+  if (!lastUpdated) {
+    return null;
+  }
+  const [id, dateString] = lastUpdated;
   return { id, date: new Date(dateString) };
 };
 

@@ -18,6 +18,6 @@ pub trait AllGameCacheRepository {
         offset: i64,
     ) -> anyhow::Result<Vec<AllGameCacheOneWithThumbnailUrl>>;
     async fn get_all(&self) -> anyhow::Result<AllGameCache>;
-    async fn get_last_updated(&self) -> anyhow::Result<(i32, DateTime<Local>)>;
+    async fn get_last_updated(&self) -> anyhow::Result<Option<(i32, DateTime<Local>)>>;
     async fn replace(&self, cache: Vec<NewAllGameCacheOne>) -> anyhow::Result<()>;
 }

@@ -58,7 +58,7 @@ impl<R: RepositoriesExt> AllGameCacheUseCase<R> {
             .get_all()
             .await
     }
-    pub async fn get_cache_last_updated(&self) -> anyhow::Result<(i32, DateTime<Local>)> {
+    pub async fn get_cache_last_updated(&self) -> anyhow::Result<Option<(i32, DateTime<Local>)>> {
         self.repositories
             .all_game_cache_repository()
             .get_last_updated()

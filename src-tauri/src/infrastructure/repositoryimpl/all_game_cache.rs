@@ -102,16 +102,21 @@ impl AllGameCacheRepository for RepositoryImpl<AllGameCache> {
                 .collect(),
         )
     }
-    async fn get_last_updated(&self) -> anyhow::Result<(i32, DateTime<Local>)> {
+    async fn get_last_updated(&self) -> anyhow::Result<Option<(i32, DateTime<Local>)>> {
         let pool = self.pool.0.clone();
-        let last_updated: (i32, NaiveDateTime) =
+        let last_updated: (Option<i32>, Option<NaiveDateTime>) =
             sqlx::query_as("SELECT MAX(id), MAX(created_at) from all_game_caches")
                 .fetch_one(&*pool)
                 .await?;
-        Ok((
-            last_updated.0,
-            last_updated.1.and_utc().with_timezone(&Local),
-        ))
+        match last_updated {
+            (None, None) => Ok(None),
+            (Some(id), Some(updated_at)) => {
+                Ok(Some((id, updated_at.and_utc().with_timezone(&Local))))
+            }
+            _ => Err(anyhow::anyhow!(
+                "all_game_caches has an inconsistent last-updated state"
+            )),
+        }
     }
     async fn replace(&self, cache: Vec<NewAllGameCacheOne>) -> anyhow::Result<()> {
         if cache.is_empty() {
@@ -178,6 +183,25 @@ mod tests {
         .unwrap();
 
         RepositoryImpl::new(Db(Arc::new(pool)))
+    }
+
+    #[tokio::test]
+    async fn get_last_updated_distinguishes_empty_and_populated_caches() {
+        let repository = setup_repository().await;
+
+        assert_eq!(repository.get_last_updated().await.unwrap(), None);
+
+        sqlx::query(
+            "INSERT INTO all_game_caches (id, gamename, thumbnail_url)
+             VALUES (42, 'Game', 'thumbnail.jpg')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let (id, updated_at) = repository.get_last_updated().await.unwrap().unwrap();
+        assert_eq!(id, 42);
+        assert!(updated_at.timestamp() > 0);
     }
 
     #[tokio::test]

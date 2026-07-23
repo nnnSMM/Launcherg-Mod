@@ -1065,12 +1065,12 @@ pub fn open_folder(path: String) -> Result<(), CommandError> {
 #[tauri::command]
 pub async fn get_all_game_cache_last_updated(
     modules: State<'_, Arc<Modules>>,
-) -> Result<(i32, String), CommandError> {
+) -> Result<Option<(i32, String)>, CommandError> {
     let last_updated = modules
         .all_game_cache_use_case()
         .get_cache_last_updated()
         .await?;
-    Ok((last_updated.0, last_updated.1.to_rfc3339()))
+    Ok(last_updated.map(|(id, updated_at)| (id, updated_at.to_rfc3339())))
 }
 
 #[tauri::command]
