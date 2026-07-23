@@ -11,6 +11,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use chrono::{DateTime, Local};
@@ -1096,6 +1097,8 @@ pub fn save_exe_file_png(
     file_path: &str,
     save_png_path: &str,
 ) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
+    const ICON_EXTRACTION_TIMEOUT: Duration = Duration::from_secs(30);
+
     let save_png_path_cloned = save_png_path.to_string();
     let file_path_cloned = file_path.to_string();
     let handle_cloned = handle.clone();
@@ -1109,7 +1112,7 @@ pub fn save_exe_file_png(
                     .spawn()
             });
 
-        let (mut rx, _child) = match spawn_result {
+        let (mut rx, child) = match spawn_result {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("[save_exe_file_png] extract-icon spawn failed: {}", e);
@@ -1117,15 +1120,16 @@ pub fn save_exe_file_png(
             }
         };
 
-        while let Some(event) = rx.recv().await {
-            if let CommandEvent::Terminated(_) = event {
-                if std::path::Path::new(&save_png_path_cloned).exists() {
-                    return Ok(());
-                }
-                return save_default_icon(&save_png_path_cloned)?.await?;
-            }
+        if !wait_for_command_termination(&mut rx, ICON_EXTRACTION_TIMEOUT).await {
+            eprintln!(
+                "[save_exe_file_png] extract-icon timed out after {} seconds",
+                ICON_EXTRACTION_TIMEOUT.as_secs()
+            );
+            let _ = child.kill();
         }
-        // イベントループが終了してもTerminatedが来なかった場合
+
+        // The event stream can close without a Terminated event, or the process can be killed
+        // after the deadline. Preserve completed output and otherwise use the existing fallback.
         if std::path::Path::new(&save_png_path_cloned).exists() {
             return Ok(());
         }
@@ -1133,6 +1137,22 @@ pub fn save_exe_file_png(
     });
 
     Ok(join_handle)
+}
+
+async fn wait_for_command_termination(
+    rx: &mut tauri::async_runtime::Receiver<CommandEvent>,
+    wait: Duration,
+) -> bool {
+    tokio::time::timeout(wait, async {
+        while let Some(event) = rx.recv().await {
+            if matches!(event, CommandEvent::Terminated(_)) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false)
 }
 
 const PLAY_HISTORIES_ROOT_DIR: &str = "play-histories";
@@ -1192,6 +1212,8 @@ const SCREENSHOTS_ROOT_DIR: &str = "game-memos";
 const SCREENSHOT_THUMBNAILS_DIR: &str = "thumbnails";
 const SCREENSHOT_THUMBNAIL_MAX_WIDTH: u32 = 640;
 const SCREENSHOT_THUMBNAIL_QUALITY: u8 = 78;
+const THUMBNAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const THUMBNAIL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn get_screenshot_file_path(
     save_root_dir: &str,
@@ -1281,7 +1303,7 @@ pub fn save_thumbnail_from_candidates(
             return Ok(());
         }
 
-        let client = reqwest::Client::new();
+        let client = thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
         let mut last_error: Option<anyhow::Error> = None;
         for src_url in src_urls {
             match save_thumbnail_url(&client, &src_url, &save_path).await {
@@ -1299,6 +1321,16 @@ pub fn save_thumbnail_from_candidates(
 
         Ok(())
     })
+}
+
+fn thumbnail_http_client(
+    request_timeout: Duration,
+    connect_timeout: Duration,
+) -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .timeout(request_timeout)
+        .connect_timeout(connect_timeout)
+        .build()?)
 }
 
 async fn save_thumbnail_url(
@@ -1338,5 +1370,52 @@ pub async fn get_exe_path_from_lnk(path: &str) -> anyhow::Result<String> {
         Ok(meta.path.clone())
     } else {
         Err(anyhow::anyhow!("cannot get lnk metadata"))
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sidecar_event_wait_has_a_deadline() {
+        let (_sender, mut receiver) = tauri::async_runtime::channel(1);
+        let started = tokio::time::Instant::now();
+
+        assert!(!wait_for_command_termination(&mut receiver, Duration::from_millis(10)).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn sidecar_event_wait_requires_a_termination_event() {
+        let (sender, mut receiver) = tauri::async_runtime::channel(1);
+        drop(sender);
+
+        assert!(!wait_for_command_termination(&mut receiver, Duration::from_secs(1)).await);
+    }
+
+    #[tokio::test]
+    async fn thumbnail_response_body_wait_has_a_deadline() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        });
+        let client =
+            thumbnail_http_client(Duration::from_millis(30), Duration::from_millis(30)).unwrap();
+
+        let result = save_thumbnail_url(
+            &client,
+            &format!("http://{address}/thumbnail.png"),
+            "unused-timeout-thumbnail.png",
+        )
+        .await;
+        server.abort();
+
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("timed out"));
     }
 }

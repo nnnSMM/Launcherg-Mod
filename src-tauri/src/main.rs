@@ -31,6 +31,18 @@ const LEFT_CLICK_TRAY_MENU_DELAY: Duration = Duration::from_millis(280);
 /// If no trailing `Click` arrives after `DoubleClick`, clear suppress so a later single-click still works.
 const SUPPRESS_LEFT_MENU_RESET_AFTER_DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
+fn runtime_log_filter(metadata: &log::Metadata<'_>) -> bool {
+    let target = metadata.target();
+    let is_application_log =
+        target.starts_with("launcherg") || target.eq_ignore_ascii_case("webview");
+    let max_level = if is_application_log {
+        log::Level::Info
+    } else {
+        log::Level::Warn
+    };
+    metadata.level() <= max_level
+}
+
 /// Left single-click opens the tray menu after a delay; double-click bumps this to cancel it.
 struct TrayLeftClickMenuToken {
     generation: AtomicU64,
@@ -317,6 +329,7 @@ fn main() {
         )
         .plugin(
             tauri_plugin_log::Builder::new()
+                .filter(runtime_log_filter)
                 .targets([
                     Target::new(TargetKind::Stdout),
                     Target::new(TargetKind::LogDir { file_name: None }),
@@ -552,5 +565,46 @@ fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
         min
     } else {
         value.clamp(min, max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runtime_log_filter;
+
+    fn metadata(level: log::Level, target: &'static str) -> log::Metadata<'static> {
+        log::Metadata::builder().level(level).target(target).build()
+    }
+
+    #[test]
+    fn runtime_log_filter_keeps_operational_logs() {
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Error,
+            "launcherg::interface::command"
+        )));
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Info,
+            "launcherg::usecase::collection"
+        )));
+    }
+
+    #[test]
+    fn runtime_log_filter_drops_dependency_debug_noise() {
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Info,
+            "sqlx::query"
+        )));
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Debug,
+            "hyper_util::client"
+        )));
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Trace,
+            "h2::proto::connection"
+        )));
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Warn,
+            "hyper_util::client"
+        )));
     }
 }

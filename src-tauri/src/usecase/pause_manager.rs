@@ -29,6 +29,7 @@ pub struct TrackingOwnerGuard<'a> {
 #[derive(Debug)]
 pub struct PauseToggleGuard<'a> {
     is_paused: bool,
+    state: &'a Mutex<PauseState>,
     _owner_guard: TrackingOwnerGuard<'a>,
 }
 
@@ -36,8 +37,14 @@ impl PauseToggleGuard<'_> {
     pub fn is_paused(&self) -> bool {
         self.is_paused
     }
+
+    /// Restore the state from before this toggle while the ownership transition is still locked.
+    pub fn rollback(self) {
+        lock_state(self.state).is_paused = !self.is_paused;
+    }
 }
 
+#[derive(Debug)]
 struct PauseState {
     is_paused: bool,
     is_tracking: bool,
@@ -165,6 +172,7 @@ impl PauseManager {
 
         Ok(PauseToggleGuard {
             is_paused,
+            state: &self.state,
             _owner_guard: TrackingOwnerGuard {
                 _guard: transition_guard,
             },
@@ -250,6 +258,24 @@ mod tests {
         let result2 = manager.toggle();
         assert!(result2.is_ok());
         assert!(!result2.unwrap().is_paused()); // true -> false
+    }
+
+    #[test]
+    fn rollback_restores_pause_state_after_a_failed_external_transition() {
+        let manager = PauseManager::new();
+        begin_tracking(&manager);
+
+        let pause_guard = manager.toggle().unwrap();
+        assert!(manager.is_paused());
+        pause_guard.rollback();
+        assert!(!manager.is_paused());
+
+        let pause_guard = manager.toggle().unwrap();
+        drop(pause_guard);
+        let resume_guard = manager.toggle().unwrap();
+        assert!(!manager.is_paused());
+        resume_guard.rollback();
+        assert!(manager.is_paused());
     }
 
     #[test]

@@ -7,8 +7,8 @@ use windows::Graphics::SizeInt32;
 use windows::Storage::{CreationCollisionOption, FileAccessMode, StorageFolder};
 use windows::Win32::Foundation::{E_POINTER, HWND};
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Resource, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::System::WinRT::RoUninitialize;
 use windows::Win32::System::WinRT::{
@@ -30,6 +30,48 @@ impl Drop for RoUninitializeGuard {
     fn drop(&mut self) {
         unsafe { RoUninitialize() }
     }
+}
+
+struct MappedResourceGuard {
+    context: ID3D11DeviceContext,
+    resource: ID3D11Resource,
+}
+
+impl Drop for MappedResourceGuard {
+    fn drop(&mut self) {
+        unsafe { self.context.Unmap(Some(&self.resource), 0) }
+    }
+}
+
+fn mapped_buffer_lengths(
+    width: u32,
+    height: u32,
+    row_pitch: u32,
+) -> anyhow::Result<(usize, usize, usize)> {
+    let row_bytes = (width as usize)
+        .checked_mul(4)
+        .context("captured frame row size overflow")?;
+    if row_bytes == 0 || height == 0 {
+        return Err(anyhow::anyhow!("captured frame has zero dimensions"));
+    }
+    if (row_pitch as usize) < row_bytes {
+        return Err(anyhow::anyhow!(
+            "captured frame row pitch is smaller than its pixel width"
+        ));
+    }
+
+    let mapped_len = (row_pitch as usize)
+        .checked_mul(height as usize)
+        .context("captured frame mapped size overflow")?;
+    let output_len = row_bytes
+        .checked_mul(height as usize)
+        .context("captured frame output size overflow")?;
+    if mapped_len > isize::MAX as usize || output_len > isize::MAX as usize {
+        return Err(anyhow::anyhow!(
+            "captured frame buffer exceeds the supported slice size"
+        ));
+    }
+    Ok((row_bytes, mapped_len, output_len))
 }
 
 fn initialize_winrt() -> Result<RoUninitializeGuard> {
@@ -116,26 +158,29 @@ fn get_screenshot_data(hwnd: HWND) -> anyhow::Result<(SizeInt32, Vec<u8>)> {
             0,
             Some(&mut mapped),
         )?;
+        let _mapped_guard = MappedResourceGuard {
+            context: d3d_context.clone(),
+            resource: resource.clone(),
+        };
+        if mapped.pData.is_null() {
+            return Err(anyhow::anyhow!(
+                "captured frame mapping returned a null buffer"
+            ));
+        }
+        let (row_bytes, mapped_len, output_len) =
+            mapped_buffer_lengths(desc.Width, desc.Height, mapped.RowPitch)?;
 
         // Get a slice of bytes
-        let slice: &[u8] = {
-            std::slice::from_raw_parts(
-                mapped.pData as *const _,
-                (desc.Height * mapped.RowPitch) as usize,
-            )
-        };
+        let slice: &[u8] = { std::slice::from_raw_parts(mapped.pData as *const _, mapped_len) };
 
-        let bytes_per_pixel = 4;
-        let mut bits = vec![0u8; (desc.Width * desc.Height * bytes_per_pixel) as usize];
+        let mut bits = vec![0u8; output_len];
         for row in 0..desc.Height {
-            let data_begin = (row * (desc.Width * bytes_per_pixel)) as usize;
-            let data_end = ((row + 1) * (desc.Width * bytes_per_pixel)) as usize;
-            let slice_begin = (row * mapped.RowPitch) as usize;
-            let slice_end = slice_begin + (desc.Width * bytes_per_pixel) as usize;
+            let data_begin = row as usize * row_bytes;
+            let data_end = data_begin + row_bytes;
+            let slice_begin = row as usize * mapped.RowPitch as usize;
+            let slice_end = slice_begin + row_bytes;
             bits[data_begin..data_end].copy_from_slice(&slice[slice_begin..slice_end]);
         }
-
-        d3d_context.Unmap(Some(&resource), 0);
 
         bits
     };
@@ -210,4 +255,22 @@ pub fn take_fullscreen_screenshot(filepath: &str) -> anyhow::Result<()> {
     image.save(filepath)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mapped_buffer_lengths;
+
+    #[test]
+    fn mapped_buffer_layout_accepts_driver_row_padding() {
+        assert_eq!(mapped_buffer_lengths(3, 2, 16).unwrap(), (12, 32, 24));
+    }
+
+    #[test]
+    fn mapped_buffer_layout_rejects_invalid_dimensions_and_pitch() {
+        assert!(mapped_buffer_lengths(0, 2, 16).is_err());
+        assert!(mapped_buffer_lengths(3, 0, 16).is_err());
+        assert!(mapped_buffer_lengths(3, 2, 8).is_err());
+        assert!(mapped_buffer_lengths(1, u32::MAX, u32::MAX).is_err());
+    }
 }

@@ -20,6 +20,15 @@ mod embedded {
     embed_migrations!("./src/migrations");
 }
 
+fn migration_runner() -> refinery::Runner {
+    // Historical releases used a different V9 name and platform-dependent SQL line endings.
+    // Those databases are valid, so later migrations must remain applicable despite checksum
+    // divergence or missing old files.
+    embedded::migrations::runner()
+        .set_abort_divergent(false)
+        .set_abort_missing(false)
+}
+
 impl Db {
     pub async fn new(handle: &AppHandle) -> Result<Db> {
         let root = get_save_root_abs_dir(handle);
@@ -38,12 +47,90 @@ impl Db {
 
         // migrate
         let mut conf = Config::new(ConfigDbType::Sqlite).set_db_path(&db_filename);
-        embedded::migrations::runner()
-            .set_abort_divergent(false)
-            .set_abort_missing(false)
+        migration_runner()
             .run(&mut conf)
             .with_context(|| format!("Failed to migrate SQLite database: {db_filename}"))?;
 
         Ok(Db(Arc::new(pool)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use refinery::{Migration, Runner};
+    use std::path::PathBuf;
+
+    struct TempDb(PathBuf);
+
+    impl TempDb {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("launcherg-{name}-{}.db3", uuid::Uuid::new_v4()));
+            std::fs::File::create(&path).unwrap();
+            Self(path)
+        }
+
+        fn filename(&self) -> String {
+            self.0.to_string_lossy().to_string()
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn migration_runner_is_idempotent_for_a_fresh_database() {
+        let database = TempDb::new("fresh-migrations");
+        let filename = database.filename();
+        let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
+
+        let first_report = migration_runner().run(&mut config).unwrap();
+        assert_eq!(first_report.applied_migrations().len(), 12);
+
+        let second_report = migration_runner().run(&mut config).unwrap();
+        assert!(second_report.applied_migrations().is_empty());
+    }
+
+    #[test]
+    fn migration_runner_accepts_the_legacy_v9_history() {
+        let database = TempDb::new("legacy-v9-migration");
+        let filename = database.filename();
+        let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
+        let legacy_migrations = [
+            Migration::unapplied(
+                "V1__init.sql",
+                "CREATE TABLE collection_elements (id INTEGER PRIMARY KEY);",
+            )
+            .unwrap(),
+            Migration::unapplied(
+                "V9__create_vndb_screenshot_caches.sql",
+                "CREATE TABLE vndb_screenshot_caches (
+                    collection_element_id INTEGER PRIMARY KEY,
+                    vndb_id TEXT,
+                    matched_title TEXT,
+                    screenshots_json TEXT NOT NULL DEFAULT '[]',
+                    fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    status TEXT NOT NULL
+                );",
+            )
+            .unwrap(),
+        ];
+        Runner::new(&legacy_migrations)
+            .set_abort_missing(false)
+            .run(&mut config)
+            .unwrap();
+
+        let report = migration_runner().run(&mut config).unwrap();
+        let applied_versions: Vec<_> = report
+            .applied_migrations()
+            .iter()
+            .map(Migration::version)
+            .collect();
+
+        assert_eq!(applied_versions, vec![10, 11, 12]);
     }
 }

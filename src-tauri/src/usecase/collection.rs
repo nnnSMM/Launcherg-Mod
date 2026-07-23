@@ -702,13 +702,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         updates: Vec<(i32, i32)>, // Vec<(id, order_index)>
     ) -> anyhow::Result<()> {
-        for (id, order_index) in updates {
-            self.repositories
-                .screenshot_repository()
-                .update_order(id, order_index)
-                .await?;
-        }
-        Ok(())
+        self.repositories
+            .screenshot_repository()
+            .update_orders(&updates)
+            .await
     }
 
     pub async fn update_collection_element_path(

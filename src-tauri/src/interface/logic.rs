@@ -56,10 +56,19 @@ pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Re
     if let Some(window) = app.get_webview_window("overlay") {
         if is_paused {
             remember_foreground_window();
-            window.show()?;
+            if let Err(error) = window.show() {
+                restore_foreground_window();
+                pause_toggle.rollback();
+                return Err(error.into());
+            }
             window.set_focus()?;
         } else {
-            hide_pause_overlay(app)?;
+            if let Err(error) = hide_pause_overlay(app) {
+                // Keep the internal state aligned with the still-visible overlay. The next
+                // shortcut press can then retry the same resume transition.
+                pause_toggle.rollback();
+                return Err(error.into());
+            }
             restore_foreground_window();
         }
     }
