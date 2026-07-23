@@ -26,6 +26,7 @@
   import { SKYWAY_CONNECT_ENDPOINT } from "@/lib/mobileCompanionUrl";
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { createCleanupRegistry } from "@/lib/asyncCleanup";
+  import { releaseOwnedWakeLock } from "@/lib/wakeLock";
 
   type ConnectionState =
     | "idle"
@@ -175,12 +176,14 @@
     if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
     if (isDestroyed || wakeLock || wakeLockRequest) return;
     let request: Promise<any> | null = null;
+    let didReleasePendingSentinel = false;
     try {
       request = (navigator as any).wakeLock.request("screen");
       wakeLockRequest = request;
       const nextWakeLock = await request;
       if (isDestroyed || !canControl) {
         await nextWakeLock.release().catch(() => {});
+        didReleasePendingSentinel = true;
         return;
       }
       wakeLock = nextWakeLock;
@@ -194,15 +197,30 @@
     } finally {
       if (request && wakeLockRequest === request) {
         wakeLockRequest = null;
+        if (didReleasePendingSentinel && !isDestroyed && canControl) {
+          void requestWakeLock();
+        }
       }
     }
   };
 
   const releaseWakeLock = async () => {
-    if (wakeLock) {
-      await wakeLock.release().catch(() => {});
-      wakeLock = null;
-    }
+    const sentinel = wakeLock;
+    if (!sentinel) return;
+    await releaseOwnedWakeLock({
+      sentinel,
+      getCurrent: () => wakeLock,
+      clearCurrent: () => {
+        wakeLock = null;
+      },
+      shouldReacquire: () =>
+        !isDestroyed &&
+        canControl &&
+        document.visibilityState === "visible",
+      reacquire: () => {
+        void requestWakeLock();
+      },
+    });
   };
 
   const handleVisibilityChange = () => {

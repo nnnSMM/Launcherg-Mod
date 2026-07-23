@@ -73,4 +73,31 @@ describe("sidebarCollectionElements.refetch", () => {
     await secondRefetch;
     expect(get(sidebarCollectionElements.loading)).toBe(false);
   });
+
+  it("最新要求が失敗した場合は確定済み一覧を保持し古い成功も捨てる", async () => {
+    const stale = deferred<any[]>();
+    const latest = deferred<any[]>();
+    const error = new Error("latest request failed");
+    mocks.commandGetAllElements
+      .mockResolvedValueOnce([element(1, "confirmed")])
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(latest.promise);
+
+    const { sidebarCollectionElements } = await import(
+      "./sidebarCollectionElements"
+    );
+    await sidebarCollectionElements.refetch();
+    const staleRefetch = sidebarCollectionElements.refetch();
+    const latestRefetch = sidebarCollectionElements.refetch();
+
+    latest.reject(error);
+    await expect(latestRefetch).rejects.toBe(error);
+    stale.resolve([element(2, "stale success")]);
+    await staleRefetch;
+
+    expect(get(sidebarCollectionElements)).toEqual([
+      expect.objectContaining({ id: 1, gamename: "confirmed" }),
+    ]);
+    expect(get(sidebarCollectionElements.loading)).toBe(false);
+  });
 });

@@ -74,4 +74,28 @@ describe("ScreenshotNotification timers", () => {
     expect(vi.getTimerCount()).toBe(0);
     component.$destroy();
   });
+
+  it("window close失敗後は表示を戻してクリックで再試行できる", async () => {
+    const error = new Error("close failed");
+    mocks.close
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(undefined);
+    const component = new ScreenshotNotification({ target: document.body });
+
+    (document.querySelector("button") as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(40);
+    await Promise.resolve();
+
+    expect(mocks.reportError).toHaveBeenCalledWith(
+      "screenshot.notification.close",
+      error,
+    );
+    expect(document.querySelector("button")).not.toBeNull();
+
+    (document.querySelector("button") as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(40);
+
+    expect(mocks.close).toHaveBeenCalledTimes(2);
+    component.$destroy();
+  });
 });

@@ -40,9 +40,11 @@
     }
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
-      void win.close().catch((error) =>
-        reportError("screenshot.notification.close", error),
-      );
+      void win.close().catch((error) => {
+        reportError("screenshot.notification.close", error);
+        isClosing = false;
+        visible = true;
+      });
     }, 40);
   };
 
