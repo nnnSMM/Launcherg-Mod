@@ -18,14 +18,18 @@
   let shortcutGame: CollectionElement | null = null;
   let isLoading = true;
   let isLaunching = false;
+  let isDestroyed = false;
+  let menuRequestId = 0;
 
   const loadMenu = async () => {
+    const requestId = ++menuRequestId;
     isLoading = true;
     try {
       const [games, shortcutGameId] = await Promise.all([
         commandGetAllElements(),
         commandGetAppSetting("shortcut_game_id"),
       ]);
+      if (isDestroyed || requestId !== menuRequestId) return;
 
       recentGames = games
         .filter((game) => game.lastPlayAt)
@@ -41,7 +45,9 @@
         ? games.find((game) => game.id === parsedShortcutId) ?? null
         : null;
     } finally {
-      isLoading = false;
+      if (!isDestroyed && requestId === menuRequestId) {
+        isLoading = false;
+      }
     }
   };
 
@@ -102,7 +108,12 @@
   };
 
   onMount(() => {
+    isDestroyed = false;
     void reloadMenu();
+    return () => {
+      isDestroyed = true;
+      menuRequestId += 1;
+    };
   });
 </script>
 

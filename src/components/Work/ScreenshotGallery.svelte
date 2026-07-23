@@ -18,6 +18,8 @@
     const isDemoBuild = import.meta.env.BASE_URL === "./";
 
     let screenshots: Screenshot[] = [];
+    let isDestroyed = false;
+    let loadRequestId = 0;
     let gridWidth = 0;
     let viewportHeight = 0;
     let currentPage = 1;
@@ -67,9 +69,33 @@
         return maxColumns;
     };
 
+    const loadScreenshots = async () => {
+        const requestId = ++loadRequestId;
+        const requestedGameId = gameId;
+        try {
+            const nextScreenshots =
+                await commandGetGameScreenshots(requestedGameId);
+            if (
+                !isDestroyed
+                && requestId === loadRequestId
+                && requestedGameId === gameId
+            ) {
+                screenshots = nextScreenshots;
+            }
+        } catch (e) {
+            if (!isDestroyed && requestId === loadRequestId) {
+                reportError("screenshots.load", e);
+            }
+        }
+    };
+
     onMount(() => {
+        isDestroyed = false;
         const setup = async () => {
             await loadScreenshots();
+            if (isDestroyed) {
+                return () => {};
+            }
             return listen<number>("collection-element-updated", (event) => {
                 if (event.payload === gameId) {
                     void loadScreenshots();
@@ -77,19 +103,16 @@
             });
         };
 
-        return manageAsyncCleanup(
+        const disposeListener = manageAsyncCleanup(
             setup(),
             (error) => reportError("screenshots.listen", error),
         );
+        return () => {
+            isDestroyed = true;
+            loadRequestId += 1;
+            disposeListener();
+        };
     });
-
-    const loadScreenshots = async () => {
-        try {
-            screenshots = await commandGetGameScreenshots(gameId);
-        } catch (e) {
-            reportError("screenshots.load", e);
-        }
-    };
 
     const handleImport = async () => {
         if (isDemoBuild) return;

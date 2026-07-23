@@ -12,14 +12,20 @@ function createSidebarCollectionElements() {
   >([]);
 
   const [loadingStore] = createWritable<boolean>(true); // Initial loading state
+  let refetchRequestId = 0;
 
   const refetch = async () => {
+    const requestId = ++refetchRequestId;
     loadingStore.set(true);
     try {
       const freshElements = await commandGetAllElements();
-      set(freshElements);
+      if (requestId === refetchRequestId) {
+        set(freshElements);
+      }
     } finally {
-      loadingStore.set(false);
+      if (requestId === refetchRequestId) {
+        loadingStore.set(false);
+      }
     }
   };
 
