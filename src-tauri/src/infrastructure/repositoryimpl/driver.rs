@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use refinery::config::{Config, ConfigDbType};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    Pool, Sqlite,
+    ConnectOptions, Pool, Sqlite,
 };
 use tauri::AppHandle;
 
@@ -34,14 +34,14 @@ impl Db {
         let root = get_save_root_abs_dir(handle);
         let db_path = Path::new(&root).join(Path::new(DB_FILE));
         let db_filename = db_path.to_string_lossy().to_string();
+        let mut connect_options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true)
+            .foreign_keys(true);
+        connect_options.disable_statement_logging();
         let pool = SqlitePoolOptions::new()
             .max_connections(256)
-            .connect_with(
-                SqliteConnectOptions::new()
-                    .filename(&db_path)
-                    .create_if_missing(true)
-                    .foreign_keys(true),
-            )
+            .connect_with(connect_options)
             .await
             .with_context(|| format!("Failed to connect SQLite database: {db_filename}"))?;
 
