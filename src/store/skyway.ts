@@ -46,35 +46,35 @@ const createSkyWay = () => {
     cleanupRegistry: ReturnType<typeof createCleanupRegistry>;
     authToken?: string;
     dataStream?: LocalDataStream;
+    imageSendQueue: Promise<void>;
+    sentImagePathSet: Set<string>;
+    libraryThumbnailPathSet: Set<string>;
   };
 
   let activeConnection: Connection | null = null;
   let connectionPromise: Promise<Connection> | null = null;
   let pendingConnection: Connection | null = null;
-  const sentImagePathSet = new Set<string>();
-  let libraryThumbnailPathSet = new Set<string>();
-  let imageSendQueue = Promise.resolve();
   const { createChunks } = useChunk();
 
   const sendImagesAsChunks = async (
     imagePaths: string[],
+    owner: Connection,
     options: { skipSent?: boolean; rememberSent?: boolean } = {},
-    owner?: Connection,
   ) => {
     const { skipSent = true, rememberSent = true } = options;
     const uniqueImagePaths = Array.from(
       new Set(
         imagePaths.filter(
-          (path) => path && (!skipSent || !sentImagePathSet.has(path)),
+          (path) => path && (!skipSent || !owner.sentImagePathSet.has(path)),
         ),
       ),
     );
     for (const path of uniqueImagePaths) {
-      if (owner && !isActiveConnection(owner)) return;
+      if (!isActiveConnection(owner)) return;
       try {
         const [{ chunkId, mimeType, totalChunkLength }, chunks] =
           await createChunks(path);
-        if (owner && !isActiveConnection(owner)) return;
+        if (!isActiveConnection(owner)) return;
         const message: ImageMetadataMessage = {
           type: "image_metadata",
           path,
@@ -85,7 +85,7 @@ const createSkyWay = () => {
         sendMessage(message, owner);
         chunks.forEach((chunk) => sendBinaryMessage(chunk, owner));
         if (rememberSent) {
-          sentImagePathSet.add(path);
+          owner.sentImagePathSet.add(path);
         }
         await wait(16);
       } catch (error) {
@@ -96,15 +96,15 @@ const createSkyWay = () => {
 
   const queueImagesAsChunks = (
     imagePaths: string[],
+    owner: Connection,
     options?: { skipSent?: boolean; rememberSent?: boolean },
-    owner?: Connection,
   ) => {
-    imageSendQueue = imageSendQueue
+    owner.imageSendQueue = owner.imageSendQueue
       .catch((error) => {
         reportError("skyway.image.queue", error);
       })
-      .then(() => sendImagesAsChunks(imagePaths, options, owner));
-    return imageSendQueue;
+      .then(() => sendImagesAsChunks(imagePaths, owner, options));
+    return owner.imageSendQueue;
   };
 
   const getMemoImagePaths = (text: string) => {
@@ -142,10 +142,10 @@ const createSkyWay = () => {
 
   const createInitResponseMessage = async (
     workId: number,
-    owner?: Connection,
+    owner: Connection,
   ) => {
     const { value, imagePaths } = getMemo(workId);
-    await queueImagesAsChunks(imagePaths, undefined, owner);
+    await queueImagesAsChunks(imagePaths, owner);
 
     const message: InitResponseMessage = {
       type: "init_response",
@@ -176,14 +176,16 @@ const createSkyWay = () => {
   });
 
   const createLibraryResponseMessage =
-    async (): Promise<LibraryResponseMessage> => {
+    async (owner: Connection): Promise<LibraryResponseMessage> => {
       await sidebarCollectionElements.refetch();
       const games = sidebarCollectionElements.value().map(toRemoteGameSummary);
-      libraryThumbnailPathSet = new Set(
-        games
-          .map((game) => game.thumbnailPath)
-          .filter((path): path is string => !!path),
-      );
+      if (isActiveConnection(owner)) {
+        owner.libraryThumbnailPathSet = new Set(
+          games
+            .map((game) => game.thumbnailPath)
+            .filter((path): path is string => !!path),
+        );
+      }
       return {
         type: "library_response",
         games,
@@ -192,18 +194,18 @@ const createSkyWay = () => {
 
   const sendRequestedThumbnails = async (
     paths: string[],
-    owner?: Connection,
+    owner: Connection,
   ) => {
     const thumbnailPaths = paths.filter((path) =>
-      libraryThumbnailPathSet.has(path),
+      owner.libraryThumbnailPathSet.has(path),
     );
     await queueImagesAsChunks(
       thumbnailPaths,
+      owner,
       {
         skipSent: false,
         rememberSent: false,
       },
-      owner,
     );
   };
 
@@ -232,6 +234,8 @@ const createSkyWay = () => {
     }
     connection.dataStream = undefined;
     connection.authToken = undefined;
+    connection.sentImagePathSet.clear();
+    connection.libraryThumbnailPathSet.clear();
     connection.cleanupRegistry.dispose();
     if (pendingConnection === connection) {
       pendingConnection = null;
@@ -315,7 +319,7 @@ const createSkyWay = () => {
             break;
           }
           case "library_request": {
-            const response = await createLibraryResponseMessage();
+            const response = await createLibraryResponseMessage(connection);
             sendMessage(response, connection);
             break;
           }
@@ -414,7 +418,7 @@ const createSkyWay = () => {
         if (!isActiveConnection(connection)) return;
         if (stream.contentType !== "data") return;
 
-        sentImagePathSet.clear();
+        connection.sentImagePathSet.clear();
         const { removeListener } = stream.onData.add((data) => {
           if (typeof data !== "string") return;
           void handleRemoteData(data).catch((error) => {
@@ -466,17 +470,20 @@ const createSkyWay = () => {
   };
 
   const setDataStream = () => {
-    if (activeConnection?.dataStream) {
-      return Promise.resolve(activeConnection);
-    }
     if (connectionPromise) {
       return connectionPromise;
+    }
+    if (activeConnection?.dataStream) {
+      return Promise.resolve(activeConnection);
     }
 
     const connection: Connection = {
       cleanupRegistry: createCleanupRegistry((error) => {
         reportError("skyway.connection.cleanup", error);
       }),
+      imageSendQueue: Promise.resolve(),
+      sentImagePathSet: new Set(),
+      libraryThumbnailPathSet: new Set(),
     };
     activeConnection = connection;
     pendingConnection = connection;
@@ -534,9 +541,9 @@ const createSkyWay = () => {
     if (!connection?.dataStream || !isActiveConnection(connection)) return;
     const imagePaths = getMemoImagePaths(text);
     const notSharedImages = imagePaths.filter(
-      (path) => !sentImagePathSet.has(path)
+      (path) => !connection.sentImagePathSet.has(path)
     );
-    await queueImagesAsChunks(notSharedImages, undefined, connection);
+    await queueImagesAsChunks(notSharedImages, connection);
 
     const message: MemoMessage = {
       type: "memo",

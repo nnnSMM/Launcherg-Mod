@@ -132,6 +132,7 @@ describe("skyWay connection ownership", () => {
     vi.clearAllMocks();
     nextTimerId = 0;
     clearedTimers = [];
+    vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(globalThis, "setInterval").mockImplementation(
       () => ++nextTimerId as unknown as ReturnType<typeof setInterval>,
     );
@@ -143,6 +144,15 @@ describe("skyWay connection ownership", () => {
     mocks.httpFetch.mockResolvedValue({
       json: async () => ({ authToken: "auth-token" }),
     });
+    mocks.createChunks.mockReset();
+    mocks.createChunks.mockResolvedValue([
+      {
+        chunkId: "default-chunk",
+        mimeType: "image/png",
+        totalChunkLength: 0,
+      },
+      [],
+    ]);
   });
 
   afterEach(() => {
@@ -201,6 +211,87 @@ describe("skyWay connection ownership", () => {
     expect(mocks.roomFindOrCreate).toHaveBeenCalledOnce();
     expect(fixture.me.publish).toHaveBeenCalledOnce();
     skyWay.cleanup();
+  });
+
+  it("waits for the same pending publish before completing concurrent connects", async () => {
+    const fixture = createConnectionFixture();
+    const publication = deferred<{ id: string }>();
+    fixture.me.publish.mockReturnValue(publication.promise);
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const { skyWay } = await import("./skyway");
+
+    const first = skyWay.connect(1, "first");
+    await vi.waitFor(() => expect(fixture.me.publish).toHaveBeenCalledOnce());
+    const second = skyWay.connect(2, "second");
+    await Promise.resolve();
+
+    expect(mocks.createMobileCompanionUrl).not.toHaveBeenCalled();
+    expect(mocks.httpFetch).toHaveBeenCalledOnce();
+    publication.resolve({ id: "local-publication" });
+    await Promise.all([first, second]);
+
+    expect(fixture.me.publish).toHaveBeenCalledOnce();
+    expect(mocks.createMobileCompanionUrl).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        roomId: "room-id",
+        mode: "controller",
+        gameId: 1,
+        seiyaUrl: "first",
+        authToken: "auth-token",
+      }),
+    );
+    expect(mocks.createMobileCompanionUrl).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        roomId: "room-id",
+        mode: "controller",
+        gameId: 2,
+        seiyaUrl: "second",
+        authToken: "auth-token",
+      }),
+    );
+    const initializationOrder = [
+      mocks.httpFetch,
+      mocks.contextCreate,
+      mocks.roomFindOrCreate,
+      fixture.room.join,
+      fixture.fatalEvent.add,
+      mocks.createDataStream,
+      fixture.me.publish,
+      vi.mocked(globalThis.setInterval),
+      fixture.streamPublishedEvent.add,
+    ].map((mock) => mock.mock.invocationCallOrder[0]);
+    expect(initializationOrder).toEqual(
+      [...initializationOrder].sort((a, b) => a - b),
+    );
+    skyWay.cleanup();
+  });
+
+  it("propagates the same pending publish failure to concurrent connects", async () => {
+    const fixture = createConnectionFixture();
+    const publication = deferred<{ id: string }>();
+    const error = new Error("publish failed");
+    fixture.me.publish.mockReturnValue(publication.promise);
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const { skyWay } = await import("./skyway");
+
+    const first = skyWay.connect(1);
+    await vi.waitFor(() => expect(fixture.me.publish).toHaveBeenCalledOnce());
+    const second = skyWay.connect(2);
+    const results = Promise.allSettled([first, second]);
+    publication.reject(error);
+
+    expect(await results).toEqual([
+      { status: "rejected", reason: error },
+      { status: "rejected", reason: error },
+    ]);
+    expect(mocks.httpFetch).toHaveBeenCalledOnce();
+    expect(fixture.context.dispose).toHaveBeenCalledOnce();
   });
 
   it("a superseded delayed connection cannot attach resources to the replacement", async () => {
@@ -328,5 +419,114 @@ describe("skyWay connection ownership", () => {
     await publisherSubscription.promise;
     await Promise.resolve();
     expect(remoteStream.onData.removers[0]).toHaveBeenCalledOnce();
+  });
+
+  it("a stale deferred image queue cannot block the replacement connection", async () => {
+    const first = createConnectionFixture();
+    const second = createConnectionFixture();
+    const staleChunks = deferred<
+      [
+        {
+          chunkId: string;
+          mimeType: string;
+          totalChunkLength: number;
+        },
+        Uint8Array[],
+      ]
+    >();
+    mocks.contextCreate
+      .mockResolvedValueOnce(first.context)
+      .mockResolvedValueOnce(second.context);
+    mocks.roomFindOrCreate
+      .mockResolvedValueOnce(first.room)
+      .mockResolvedValueOnce(second.room);
+    mocks.createDataStream
+      .mockResolvedValueOnce(first.localDataStream)
+      .mockResolvedValueOnce(second.localDataStream);
+    mocks.createChunks
+      .mockReturnValueOnce(staleChunks.promise)
+      .mockResolvedValueOnce([
+        {
+          chunkId: "new-chunk",
+          mimeType: "image/png",
+          totalChunkLength: 1,
+        },
+        [new Uint8Array([1])],
+      ]);
+    const { skyWay } = await import("./skyway");
+
+    await skyWay.connect();
+    const staleSync = skyWay.syncMemo(1, "![old](old.png)");
+    await vi.waitFor(() => expect(mocks.createChunks).toHaveBeenCalledOnce());
+    first.fatalEvent.emit({});
+
+    await skyWay.connect();
+    const currentSync = skyWay.syncMemo(2, "![new](new.png)");
+    await vi.waitFor(() =>
+      expect(mocks.createChunks).toHaveBeenCalledWith("new.png"),
+    );
+    await currentSync;
+
+    const currentWrites = second.localDataStream.write.mock.calls.map(
+      ([value]) => value,
+    );
+    expect(
+      currentWrites.some(
+        (value) =>
+          typeof value === "string" && value.includes('"path":"new.png"'),
+      ),
+    ).toBe(true);
+    expect(
+      currentWrites.some(
+        (value) =>
+          typeof value === "string" && value.includes('"path":"old.png"'),
+      ),
+    ).toBe(false);
+
+    staleChunks.resolve([
+      {
+        chunkId: "old-chunk",
+        mimeType: "image/png",
+        totalChunkLength: 1,
+      },
+      [new Uint8Array([2])],
+    ]);
+    await staleSync;
+
+    expect(first.localDataStream.write).not.toHaveBeenCalled();
+    expect(
+      second.localDataStream.write.mock.calls.some(
+        ([value]) =>
+          typeof value === "string" && value.includes('"path":"old.png"'),
+      ),
+    ).toBe(false);
+    skyWay.cleanup();
+  });
+
+  it("does not carry sent-image suppression into a replacement connection", async () => {
+    const first = createConnectionFixture();
+    const second = createConnectionFixture();
+    mocks.contextCreate
+      .mockResolvedValueOnce(first.context)
+      .mockResolvedValueOnce(second.context);
+    mocks.roomFindOrCreate
+      .mockResolvedValueOnce(first.room)
+      .mockResolvedValueOnce(second.room);
+    mocks.createDataStream
+      .mockResolvedValueOnce(first.localDataStream)
+      .mockResolvedValueOnce(second.localDataStream);
+    const { skyWay } = await import("./skyway");
+
+    await skyWay.connect();
+    await skyWay.syncMemo(1, "![shared](shared.png)");
+    first.fatalEvent.emit({});
+
+    await skyWay.connect();
+    await skyWay.syncMemo(2, "![shared](shared.png)");
+
+    expect(mocks.createChunks).toHaveBeenCalledTimes(2);
+    expect(mocks.createChunks).toHaveBeenNthCalledWith(1, "shared.png");
+    expect(mocks.createChunks).toHaveBeenNthCalledWith(2, "shared.png");
+    skyWay.cleanup();
   });
 });
