@@ -150,7 +150,12 @@
       .catch((error) => reportError("startup.works", error));
   };
 
+  let didInitializeAppUpdate = false;
   const initializeAppUpdate = () => {
+    if (didInitializeAppUpdate) {
+      return;
+    }
+    didInitializeAppUpdate = true;
     void import("@/store/update")
       .then(({ appUpdate }) => appUpdate.initialize())
       .catch((error) => reportError("startup.update", error));
@@ -186,7 +191,7 @@
         return;
       }
       cleanupTooltips = setupGlobalTooltips();
-    });
+    }).catch((error) => reportError("startup.tooltips", error));
     const cleanupHistory = setupHistoryTracker();
 
     // Prevent the WebView from scrolling after focus moves.

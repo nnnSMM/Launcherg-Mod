@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 
 // Vitest 実行環境用にグローバル変数をモック
 // @ts-ignore
@@ -9,6 +9,7 @@ import { get } from "svelte/store";
 import { commandGetAppSetting, commandSetAppSetting } from "@/lib/command";
 import { check } from "@tauri-apps/plugin-updater";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
+import { EXTERNAL_REQUEST_TIMEOUT_MS } from "@/lib/requestTimeout";
 
 vi.mock("@/lib/command", () => ({
   commandGetAppSetting: vi.fn(),
@@ -44,6 +45,10 @@ describe("appUpdate store", () => {
     appUpdate.resetForTest();
     localStorage.clear();
     window.history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe("初期状態", () => {
@@ -150,6 +155,42 @@ describe("appUpdate store", () => {
       const state = get(appUpdate);
       expect(state.status).toBe("ignored");
       expect(state.update).toBeNull();
+    });
+
+    it("更新メタデータ本文が停止しても有限時間で通常の更新情報を表示する", async () => {
+      vi.useFakeTimers();
+      const mockTauriUpdate = {
+        version: "26.5.24",
+        currentVersion: "0.3.3",
+        date: "2026-05-24T00:00:00Z",
+        body: "アップデート内容",
+        downloadAndInstall: vi.fn(),
+      };
+      vi.mocked(check).mockResolvedValue(mockTauriUpdate as any);
+      vi.mocked(commandGetAppSetting).mockResolvedValue(null);
+      vi.mocked(httpFetch).mockImplementation(
+        async (_url, options) =>
+          ({
+            ok: true,
+            json: () =>
+              new Promise((_resolve, reject) => {
+                options?.signal?.addEventListener("abort", () => {
+                  reject(new DOMException("aborted", "AbortError"));
+                });
+              }),
+          }) as any,
+      );
+
+      const initialization = appUpdate.initialize();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get(appUpdate).status).toBe("checking");
+
+      await vi.advanceTimersByTimeAsync(EXTERNAL_REQUEST_TIMEOUT_MS);
+      await initialization;
+
+      const state = get(appUpdate);
+      expect(state.status).toBe("available");
+      expect(state.update?.version).toBe("26.5.24");
     });
   });
 

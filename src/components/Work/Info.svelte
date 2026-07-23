@@ -9,6 +9,7 @@
     import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
     import { formatLastPlayed, formatPlayTime, handleMarkdownClick } from "@/lib/utils";
     import { memo } from "@/store/memo";
+    import { reportError } from "@/lib/errors";
 
 
     export let work: Work;
@@ -51,7 +52,12 @@
         }
     }
 
-    $: seiyaUrlPromise = work ? seiya.getUrl(work.name) : Promise.resolve("");
+    $: seiyaUrlPromise = work
+        ? seiya.getUrl(work.name).catch((error) => {
+            reportError("work.seiyaUrl", error);
+            return "";
+        })
+        : Promise.resolve("");
 
     const formatDate = (value: string | null | undefined) => {
         if (!value) return "未記録";
@@ -129,6 +135,7 @@
                                     ErogameScape
                                 </a>
                                 {#await seiyaUrlPromise then url}
+                                  {#if url}
                                     <a
                                         href={url}
                                         target="_blank"
@@ -138,6 +145,7 @@
                                         <div class="i-material-symbols-open-in-new w-3.5 h-3.5 opacity-80" />
                                         誠也の部屋
                                     </a>
+                                  {/if}
                                 {/await}
                             </div>
                         </div>

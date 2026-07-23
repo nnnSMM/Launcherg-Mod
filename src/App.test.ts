@@ -9,10 +9,28 @@ const mocks = vi.hoisted(() => ({
   initializeAllGameCache: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
+  initializeAppUpdate: vi.fn(),
+  reportError: vi.fn(),
+  setupGlobalTooltips: vi.fn(() => () => {}),
+  windowLabel: "tray_menu",
+  mountCleanups: [] as Array<() => void>,
 }));
 
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {
+    ...actual,
+    onMount: (callback: () => void | (() => void)) => {
+      const cleanup = callback();
+      if (typeof cleanup === "function") {
+        mocks.mountCleanups.push(cleanup);
+      }
+    },
+  };
+});
+
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ label: "tray_menu" }),
+  getCurrentWindow: () => ({ label: mocks.windowLabel }),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -43,13 +61,17 @@ vi.mock("@/store/works", () => ({
   works: { ensureRegisteredStories: mocks.ensureRegisteredStories },
 }));
 
+vi.mock("@/store/update", () => ({
+  appUpdate: { initialize: mocks.initializeAppUpdate },
+}));
+
 vi.mock("@/lib/registerCollectionElementDetails", () => ({
   registerCollectionElementDetailsForStartup:
     mocks.registerCollectionElementDetails,
 }));
 
 vi.mock("@/lib/errors", () => ({
-  reportError: vi.fn(),
+  reportError: mocks.reportError,
   setupGlobalErrorLogging: () => () => {},
 }));
 
@@ -58,7 +80,7 @@ vi.mock("@/lib/historyTrack", () => ({
 }));
 
 vi.mock("@/lib/tooltip", () => ({
-  setupGlobalTooltips: () => () => {},
+  setupGlobalTooltips: mocks.setupGlobalTooltips,
 }));
 
 vi.mock("@/lib/pwa", () => ({
@@ -77,11 +99,13 @@ vi.mock("@/lib/command", () => ({
 
 describe("App window initialization", () => {
   afterEach(() => {
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     delete (window as Window & { __TAURI_INTERNALS__?: unknown })
       .__TAURI_INTERNALS__;
     document.body.innerHTML = "";
     vi.clearAllMocks();
     vi.resetModules();
+    mocks.windowLabel = "tray_menu";
   });
 
   it(
@@ -108,4 +132,37 @@ describe("App window initialization", () => {
     },
     15_000,
   );
+
+  it("main window starts update initialization only once", async () => {
+    mocks.windowLabel = "main";
+    (window as Window & { __TAURI_INTERNALS__?: unknown })
+      .__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
+    });
+    await Promise.resolve();
+    expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
+
+    app.$destroy();
+  });
+
+  it("reports tooltip startup rejection without leaving it unhandled", async () => {
+    const error = new Error("tooltip setup failed");
+    mocks.setupGlobalTooltips.mockImplementationOnce(() => {
+      throw error;
+    });
+    (window as Window & { __TAURI_INTERNALS__?: unknown })
+      .__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(mocks.reportError).toHaveBeenCalledWith("startup.tooltips", error);
+    });
+
+    app.$destroy();
+  });
 });

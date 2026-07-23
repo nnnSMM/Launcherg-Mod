@@ -39,6 +39,7 @@ import {
 import { getOrCreateMobileCompanionRoomId } from "@/lib/mobileCompanionRoom";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import type { CollectionElement } from "@/lib/types";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 
 const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
@@ -208,13 +209,16 @@ const createSkyWay = () => {
   let dataStream: LocalDataStream | undefined = undefined;
   let currentAuthToken: string | undefined = undefined;
   const setDataStream = async () => {
-    const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-      },
+    const { authToken } = await withRequestTimeout(async (signal) => {
+      const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+        },
+        signal,
+      });
+      return (await response.json()) as { authToken: string };
     });
-    const { authToken } = (await response.json()) as { authToken: string };
     currentAuthToken = authToken;
 
     const context = await SkyWayContext.Create(authToken);

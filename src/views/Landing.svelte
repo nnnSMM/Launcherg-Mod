@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Icon from "/icon.png";
+  import { withRequestTimeout } from "@/lib/requestTimeout";
 
   const repo = "https://github.com/nnnSMM/Launcherg-Mod";
   const usage = `${repo}/blob/main/USAGE.md`;
@@ -119,7 +120,7 @@
 
   const resetAutoSwitch = (imageCount = activeImages.length) => {
     imageIndex = 0;
-    if (intervalId) {
+    if (intervalId !== null) {
       window.clearInterval(intervalId);
       intervalId = null;
     }
@@ -137,15 +138,21 @@
 
   const updateLatestDownloadZip = async () => {
     try {
-      const response = await fetch(releaseApi, {
-        headers: { Accept: "application/vnd.github+json" },
+      const release = await withRequestTimeout(async (signal) => {
+        const response = await fetch(releaseApi, {
+          headers: { Accept: "application/vnd.github+json" },
+          signal,
+        });
+        if (!response.ok) {
+          return null;
+        }
+        return (await response.json()) as {
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
       });
-      if (!response.ok) {
+      if (!release) {
         return;
       }
-      const release = (await response.json()) as {
-        assets?: Array<{ name?: string; browser_download_url?: string }>;
-      };
       const zipAsset = release.assets?.find(
         (asset) => asset.name?.endsWith(".zip") && asset.browser_download_url,
       );
@@ -161,8 +168,9 @@
     resetAutoSwitch();
     void updateLatestDownloadZip();
     return () => {
-      if (intervalId) {
+      if (intervalId !== null) {
         window.clearInterval(intervalId);
+        intervalId = null;
       }
     };
   });

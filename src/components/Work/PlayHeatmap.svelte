@@ -15,6 +15,9 @@
         type RgbColor,
     } from "@/lib/playHeatmap";
     import { formatPlayTime } from "@/lib/utils";
+    import { onDestroy } from "svelte";
+    import { withRequestTimeout } from "@/lib/requestTimeout";
+    import { loadImageWithTimeout } from "@/lib/imageLoading";
 
     export let element: CollectionElement | null = null;
     export let isTotalHeatmap = false;
@@ -86,16 +89,13 @@
         try {
             // asset:// URL を img.src に直接渡すと canvas が CORS taint され
             // getImageData が SecurityError になるため、fetch → Blob → ObjectURL 経由にする
-            const response = await fetch(src);
-            const blob = await response.blob();
+            const blob = await withRequestTimeout(async (signal) => {
+                const response = await fetch(src, { signal });
+                return response.blob();
+            });
             objectUrl = URL.createObjectURL(blob);
 
-            const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-                const img = new Image();
-                img.onload = () => resolve(img);
-                img.onerror = () => reject(new Error("thumbnail load failed"));
-                img.src = objectUrl;
-            });
+            const image = await loadImageWithTimeout(objectUrl);
 
             const canvas = document.createElement("canvas");
             const size = 256; // 64pxのぼかしを正常に適用するためにサイズを拡張
@@ -146,6 +146,11 @@
     };
 
     const legendLevels = [0, 1, 2, 3, 4, 5];
+
+    onDestroy(() => {
+        playTimeRequestId += 1;
+        colorRequestId += 1;
+    });
 </script>
 
 <section

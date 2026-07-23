@@ -31,6 +31,7 @@ import {
 import { fetch as tauriHttpFetch } from "../mock/tauri-http";
 import { fetch as tauriHttpPluginFetch } from "@tauri-apps/plugin-http";
 import { getWorkById } from "@/mock/demoCatalog";
+import { EXTERNAL_REQUEST_TIMEOUT_MS } from "./requestTimeout";
 
 const jpTitle = "\u9b54\u6cd5\u5c11\u5973";
 const fanzaStory =
@@ -45,11 +46,42 @@ const steamShort =
   "\u65e5\u672c\u8a9e\u306eSteam\u77ed\u3044\u8aac\u660e\u3067\u3059\u3002";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.mocked(tauriHttpPluginFetch).mockReset();
   vi.restoreAllMocks();
 });
 
 describe("scrapeWork", () => {
+  it("作品ページ本文が停止しても有限時間で中断する", async () => {
+    vi.useFakeTimers();
+    vi.mocked(tauriHttpPluginFetch).mockImplementation(
+      async (url, options) => {
+        if (String(url).includes("game.php?game=")) {
+          return {
+            text: () =>
+              new Promise((_resolve, reject) => {
+                options?.signal?.addEventListener("abort", () => {
+                  reject(new DOMException("aborted", "AbortError"));
+                });
+              }),
+          } as any;
+        }
+        return {
+          ok: true,
+          text: async () => "<html><body></body></html>",
+        } as any;
+      },
+    );
+
+    const request = getWorkByScrape(1);
+    const rejection = expect(request).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.advanceTimersByTimeAsync(EXTERNAL_REQUEST_TIMEOUT_MS);
+
+    await rejection;
+  });
+
   describe("getCreator", () => {
     it("should extract creators from anchor tags", () => {
       const container = document.createElement("div");
