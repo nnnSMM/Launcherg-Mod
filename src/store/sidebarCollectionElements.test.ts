@@ -24,6 +24,7 @@ const element = (id: number, gamename: string) =>
 
 describe("sidebarCollectionElements.refetch", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     vi.resetModules();
   });
@@ -144,5 +145,79 @@ describe("sidebarCollectionElements.refetch", () => {
       expect.objectContaining({ id: 3, gamename: "recovered" }),
     ]);
     expect(get(sidebarCollectionElements.loading)).toBe(false);
+  });
+
+  it("停止した要求を期限で解放し予約済みの後続要求で回復する", async () => {
+    vi.useFakeTimers();
+    const never = new Promise<any[]>(() => {});
+    mocks.commandGetAllElements
+      .mockReturnValueOnce(never)
+      .mockResolvedValueOnce([element(4, "recovered after timeout")]);
+
+    const {
+      COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+      sidebarCollectionElements,
+    } = await import("./sidebarCollectionElements");
+    const stoppedLoad = sidebarCollectionElements.load();
+    await Promise.resolve();
+    const recoveryRefresh = sidebarCollectionElements.refetch();
+    const stoppedRejection = expect(stoppedLoad).rejects.toThrow(
+      "Collection elements request timed out",
+    );
+
+    await vi.advanceTimersByTimeAsync(
+      COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+    );
+    await stoppedRejection;
+    await expect(recoveryRefresh).resolves.toEqual([
+      expect.objectContaining({ id: 4 }),
+    ]);
+
+    expect(mocks.commandGetAllElements).toHaveBeenCalledTimes(2);
+    expect(get(sidebarCollectionElements)).toEqual([
+      expect.objectContaining({
+        id: 4,
+        gamename: "recovered after timeout",
+      }),
+    ]);
+    expect(get(sidebarCollectionElements.loading)).toBe(false);
+  });
+
+  it("単発loadはstore反映とloading解除を終えてから解決する", async () => {
+    mocks.commandGetAllElements.mockResolvedValueOnce([
+      element(5, "settled"),
+    ]);
+
+    const { sidebarCollectionElements } = await import(
+      "./sidebarCollectionElements"
+    );
+    await sidebarCollectionElements.load();
+
+    expect(get(sidebarCollectionElements)).toEqual([
+      expect.objectContaining({ id: 5, gamename: "settled" }),
+    ]);
+    expect(get(sidebarCollectionElements.loading)).toBe(false);
+  });
+
+  it("store反映の例外を呼び出し元へ返してcoordinatorを解放する", async () => {
+    const subscriberError = new Error("subscriber failed");
+    mocks.commandGetAllElements.mockResolvedValueOnce([
+      element(6, "subscriber error"),
+    ]);
+
+    const { sidebarCollectionElements } = await import(
+      "./sidebarCollectionElements"
+    );
+    const unsubscribe = sidebarCollectionElements.subscribe((elements) => {
+      if (elements.length > 0) {
+        throw subscriberError;
+      }
+    });
+
+    await expect(sidebarCollectionElements.load()).rejects.toBe(
+      subscriberError,
+    );
+    expect(get(sidebarCollectionElements.loading)).toBe(false);
+    unsubscribe();
   });
 });

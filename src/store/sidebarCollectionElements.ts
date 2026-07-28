@@ -6,6 +6,35 @@ import type {
 } from "@/lib/types";
 import { createWritable } from "@/lib/utils";
 
+export const COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS = 30_000;
+
+const withCollectionElementsDeadline = <T>(operation: Promise<T>) =>
+  new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      callback();
+    };
+    const timeout = setTimeout(() => {
+      finish(() =>
+        reject(
+          new Error(
+            `Collection elements request timed out after ${COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS}ms`,
+          ),
+        ),
+      );
+    }, COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS);
+
+    void operation.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+
 function createSidebarCollectionElements() {
   const [{ subscribe, update, set }, value] = createWritable<
     CollectionElement[]
@@ -36,26 +65,21 @@ function createSidebarCollectionElements() {
   const startRequest = () => {
     loadingStore.set(true);
 
-    // Start on the next microtask so independently mounted startup consumers
-    // can join the same IPC request.
-    const request = Promise.resolve().then(() => commandGetAllElements());
-    activeRequest = request;
+    const managedRequest = (async () => {
+      try {
+        // Start on the next microtask so independently mounted startup
+        // consumers can join the same IPC request.
+        const freshElements = await withCollectionElementsDeadline(
+          Promise.resolve().then(() => commandGetAllElements()),
+        );
 
-    void request
-      .then(
-        (freshElements) => {
-          // If a mutation requested a trailing refresh, only that newer result
-          // may become the confirmed store value.
-          if (!trailingRefresh) {
-            set(freshElements);
-          }
-        },
-        () => {
-          // Callers receive the rejection through `request`. Keep the last
-          // confirmed list and continue to a queued refresh when one exists.
-        },
-      )
-      .finally(() => {
+        // If a mutation requested a trailing refresh, only that newer result
+        // may become the confirmed store value.
+        if (!trailingRefresh) {
+          set(freshElements);
+        }
+        return freshElements;
+      } finally {
         const queuedRefresh = trailingRefresh;
         trailingRefresh = null;
         activeRequest = null;
@@ -69,9 +93,11 @@ function createSidebarCollectionElements() {
         } else {
           loadingStore.set(false);
         }
-      });
+      }
+    })();
 
-    return request;
+    activeRequest = managedRequest;
+    return managedRequest;
   };
 
   const load = () => {
