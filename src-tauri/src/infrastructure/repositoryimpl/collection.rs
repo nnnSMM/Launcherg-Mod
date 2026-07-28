@@ -733,7 +733,7 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
 }
 
 #[cfg(test)]
-mod tests {
+mod persistence_tests {
     use super::*;
     use crate::infrastructure::repositoryimpl::driver::Db;
     use chrono::{NaiveDate, TimeZone};
