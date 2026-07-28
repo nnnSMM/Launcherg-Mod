@@ -104,8 +104,9 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
         Ok(())
     }
 
-    async fn delete(&self, id: i32) -> anyhow::Result<()> {
+    async fn delete(&self, id: i32, deletion_operation_id: Option<&str>) -> anyhow::Result<()> {
         let pool = self.db.0.clone();
+        let mut transaction = pool.begin().await?;
         query(
             r#"
             DELETE FROM screenshots
@@ -113,8 +114,22 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
             "#,
         )
         .bind(id)
-        .execute(&*pool)
+        .execute(&mut transaction)
         .await?;
+        if let Some(operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Deletion operation is missing or already committed");
+            }
+        }
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -186,6 +201,17 @@ mod tests {
             order_index INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (game_id) REFERENCES collection_elements(id) ON DELETE CASCADE
         );",
+        )
+        .execute(&*pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE deletion_operations (
+                operation_id TEXT PRIMARY KEY,
+                entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );",
         )
         .execute(&*pool)
         .await
@@ -293,10 +319,26 @@ mod tests {
         .execute(&*repository.db.0)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO deletion_operations (operation_id, entries_json, state)
+             VALUES ('delete-screenshot-1', '[]', 'pending')",
+        )
+        .execute(&*repository.db.0)
+        .await
+        .unwrap();
 
-        let result = repository.delete(screenshot.id).await;
+        let result = repository
+            .delete(screenshot.id, Some("delete-screenshot-1"))
+            .await;
 
         assert!(result.is_err());
         assert!(repository.get_by_id(screenshot.id).await.unwrap().is_some());
+        let state: (String,) = sqlx::query_as(
+            "SELECT state FROM deletion_operations WHERE operation_id = 'delete-screenshot-1'",
+        )
+        .fetch_one(&*repository.db.0)
+        .await
+        .unwrap();
+        assert_eq!(state.0, "pending");
     }
 }

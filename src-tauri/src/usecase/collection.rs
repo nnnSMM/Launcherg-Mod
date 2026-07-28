@@ -1,15 +1,17 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use chrono::Local;
-use derive_new::new;
+use serde::{Deserialize, Serialize};
 use sysinfo::PidExt;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
@@ -35,76 +37,123 @@ use crate::{
     },
 };
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct StagedRemovalEntry {
+    original: PathBuf,
+    staged: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StagedRemovalState {
+    Pending,
+    Committed,
+    Finalized,
+}
+
 struct StagedRemovals {
-    entries: Vec<(PathBuf, PathBuf)>,
-    finalized: bool,
+    operation_id: String,
+    entries: Vec<StagedRemovalEntry>,
+    state: StagedRemovalState,
 }
 
 impl StagedRemovals {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            finalized: false,
+    fn prepare(paths: impl IntoIterator<Item = PathBuf>) -> anyhow::Result<Self> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let mut entries = Vec::new();
+        for original in paths {
+            if !original.exists() {
+                continue;
+            }
+            let parent = original
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("Cannot stage a path without a parent"))?
+                .to_path_buf();
+            entries.push(StagedRemovalEntry {
+                original,
+                staged: parent.join(format!(".launcherg-trash-{operation_id}-{}", entries.len())),
+            });
         }
+        Ok(Self {
+            operation_id,
+            entries,
+            state: StagedRemovalState::Pending,
+        })
     }
 
-    fn stage(&mut self, original: impl AsRef<Path>) -> anyhow::Result<()> {
-        let original = original.as_ref();
-        if !original.exists() {
-            return Ok(());
-        }
+    fn operation_id(&self) -> Option<&str> {
+        (!self.entries.is_empty()).then_some(self.operation_id.as_str())
+    }
 
-        let parent = original
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("Cannot stage a path without a parent"))?;
-        let staged = parent.join(format!(".launcherg-trash-{}", uuid::Uuid::new_v4()));
-        fs::rename(original, &staged)?;
-        self.entries.push((original.to_path_buf(), staged));
+    fn entries_json(&self) -> anyhow::Result<String> {
+        Ok(serde_json::to_string(&self.entries)?)
+    }
+
+    fn stage_all(&self) -> anyhow::Result<()> {
+        for entry in &self.entries {
+            fs::rename(&entry.original, &entry.staged)?;
+        }
         Ok(())
     }
 
     fn restore(&mut self) -> anyhow::Result<()> {
-        for (original, staged) in self.entries.iter().rev() {
-            if staged.exists() {
-                fs::rename(staged, original)?;
+        for entry in self.entries.iter().rev() {
+            if entry.staged.exists() {
+                if entry.original.exists() {
+                    anyhow::bail!(
+                        "Cannot restore {} because the original path already exists",
+                        entry.original.display()
+                    );
+                }
+                fs::rename(&entry.staged, &entry.original)?;
             }
         }
-        self.entries.clear();
-        self.finalized = true;
+        self.state = StagedRemovalState::Finalized;
         Ok(())
     }
 
-    fn discard(mut self) {
-        self.finalized = true;
-        for (_, staged) in &self.entries {
-            let result = if staged.is_dir() {
-                fs::remove_dir_all(staged)
+    fn mark_committed(&mut self) {
+        self.state = StagedRemovalState::Committed;
+    }
+
+    fn discard(&mut self) -> anyhow::Result<()> {
+        self.mark_committed();
+        let mut failures = Vec::new();
+        for entry in &self.entries {
+            let result = if entry.staged.is_dir() {
+                fs::remove_dir_all(&entry.staged)
+            } else if entry.staged.exists() {
+                fs::remove_file(&entry.staged)
             } else {
-                fs::remove_file(staged)
+                Ok(())
             };
             if let Err(error) = result {
-                eprintln!(
-                    "Failed to remove committed deletion staging path {}: {}",
-                    staged.display(),
-                    error
-                );
+                failures.push(format!("{}: {}", entry.staged.display(), error));
             }
+        }
+        if failures.is_empty() {
+            self.state = StagedRemovalState::Finalized;
+            Ok(())
+        } else {
+            anyhow::bail!(
+                "Failed to remove committed deletion staging paths: {}",
+                failures.join("; ")
+            )
         }
     }
 }
 
 impl Drop for StagedRemovals {
     fn drop(&mut self) {
-        if self.finalized {
+        if self.state != StagedRemovalState::Pending {
             return;
         }
-        for (original, staged) in self.entries.iter().rev() {
-            if staged.exists() {
-                if let Err(error) = fs::rename(staged, original) {
+        for entry in self.entries.iter().rev() {
+            if entry.staged.exists() && !entry.original.exists() {
+                if let Err(error) = fs::rename(&entry.staged, &entry.original) {
                     eprintln!(
                         "Failed to restore deletion staging path {} to {}: {}",
-                        staged.display(),
-                        original.display(),
+                        entry.staged.display(),
+                        entry.original.display(),
                         error
                     );
                 }
@@ -113,15 +162,221 @@ impl Drop for StagedRemovals {
     }
 }
 
-#[derive(new)]
+fn restore_staged_entries(entries: &[StagedRemovalEntry]) -> anyhow::Result<()> {
+    let mut failures = Vec::new();
+    for entry in entries.iter().rev() {
+        if !entry.staged.exists() {
+            continue;
+        }
+        if entry.original.exists() {
+            failures.push(format!(
+                "{} already exists while {} is still staged",
+                entry.original.display(),
+                entry.staged.display()
+            ));
+            continue;
+        }
+        if let Err(error) = fs::rename(&entry.staged, &entry.original) {
+            failures.push(format!(
+                "{} -> {}: {}",
+                entry.staged.display(),
+                entry.original.display(),
+                error
+            ));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "Failed to restore staged deletion entries: {}",
+            failures.join("; ")
+        )
+    }
+}
+
+fn discard_staged_entries(entries: &[StagedRemovalEntry]) -> anyhow::Result<()> {
+    let mut failures = Vec::new();
+    for entry in entries {
+        let result = if entry.staged.is_dir() {
+            fs::remove_dir_all(&entry.staged)
+        } else if entry.staged.exists() {
+            fs::remove_file(&entry.staged)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            failures.push(format!("{}: {}", entry.staged.display(), error));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "Failed to discard committed deletion entries: {}",
+            failures.join("; ")
+        )
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum DeletionTarget {
+    Game(i32),
+}
+
+#[derive(Default)]
+struct DeletionCoordinator {
+    locks: Mutex<HashMap<DeletionTarget, Weak<Mutex<()>>>>,
+}
+
+impl DeletionCoordinator {
+    async fn acquire(&self, target: DeletionTarget) -> OwnedMutexGuard<()> {
+        let target_lock = {
+            let mut locks = self.locks.lock().await;
+            locks.retain(|_, candidate| candidate.strong_count() > 0);
+            match locks.get(&target).and_then(Weak::upgrade) {
+                Some(existing) => existing,
+                None => {
+                    let created = Arc::new(Mutex::new(()));
+                    locks.insert(target, Arc::downgrade(&created));
+                    created
+                }
+            }
+        };
+        target_lock.lock_owned().await
+    }
+}
+
 pub struct CollectionUseCase<R: RepositoriesExt> {
     save_root_dir: String,
     repositories: Arc<R>,
     pause_manager: Arc<PauseManager>,
     screenshot_watcher: Arc<crate::usecase::screenshot_watcher::ScreenshotWatcher<R>>,
+    deletion_coordinator: Arc<DeletionCoordinator>,
+}
+
+impl<R: RepositoriesExt> CollectionUseCase<R> {
+    pub fn new(
+        save_root_dir: String,
+        repositories: Arc<R>,
+        pause_manager: Arc<PauseManager>,
+        screenshot_watcher: Arc<crate::usecase::screenshot_watcher::ScreenshotWatcher<R>>,
+    ) -> Self {
+        Self {
+            save_root_dir,
+            repositories,
+            pause_manager,
+            screenshot_watcher,
+            deletion_coordinator: Arc::new(DeletionCoordinator::default()),
+        }
+    }
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
+    async fn register_staged_removals(&self, staged: &StagedRemovals) -> anyhow::Result<()> {
+        if let Some(operation_id) = staged.operation_id() {
+            self.repositories
+                .collection_repository()
+                .create_deletion_operation(operation_id, &staged.entries_json()?)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_staged_removal_journal(&self, staged: &StagedRemovals) {
+        if let Some(operation_id) = staged.operation_id() {
+            if let Err(error) = self
+                .repositories
+                .collection_repository()
+                .remove_deletion_operation(operation_id)
+                .await
+            {
+                eprintln!(
+                    "Failed to remove deletion operation journal {}: {}",
+                    operation_id, error
+                );
+            }
+        }
+    }
+
+    pub async fn recover_persistence_journals(&self) -> anyhow::Result<()> {
+        if let Err(error) = super::game_tracker::recover_pending_play_time_updates(
+            &self.save_root_dir,
+            &self.repositories,
+        )
+        .await
+        {
+            eprintln!("Failed to recover pending play time updates: {}", error);
+        }
+
+        for operation in self
+            .repositories
+            .collection_repository()
+            .get_deletion_operations()
+            .await?
+        {
+            let entries: Vec<StagedRemovalEntry> =
+                match serde_json::from_str(&operation.entries_json) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        eprintln!(
+                            "Failed to parse deletion operation {}: {}",
+                            operation.operation_id, error
+                        );
+                        continue;
+                    }
+                };
+            if operation.state == "committed" {
+                let repositories = self.repositories.clone();
+                let operation_id = operation.operation_id;
+                tauri::async_runtime::spawn(async move {
+                    let recovery_result =
+                        tokio::task::spawn_blocking(move || discard_staged_entries(&entries)).await;
+                    match recovery_result {
+                        Ok(Ok(())) => {
+                            if let Err(error) = repositories
+                                .collection_repository()
+                                .remove_deletion_operation(&operation_id)
+                                .await
+                            {
+                                eprintln!(
+                                    "Failed to finish deletion operation recovery {}: {}",
+                                    operation_id, error
+                                );
+                            }
+                        }
+                        Ok(Err(error)) => eprintln!(
+                            "Failed to recover deletion operation {}: {}",
+                            operation_id, error
+                        ),
+                        Err(error) => eprintln!(
+                            "Deletion operation recovery task {} failed: {}",
+                            operation_id, error
+                        ),
+                    }
+                });
+                continue;
+            }
+            let recovery_result = match operation.state.as_str() {
+                "pending" => restore_staged_entries(&entries),
+                state => Err(anyhow::anyhow!("Unknown deletion operation state {state}")),
+            };
+            match recovery_result {
+                Ok(()) => {
+                    self.repositories
+                        .collection_repository()
+                        .remove_deletion_operation(&operation.operation_id)
+                        .await?;
+                }
+                Err(error) => eprintln!(
+                    "Failed to recover deletion operation {}: {}",
+                    operation.operation_id, error
+                ),
+            }
+        }
+        Ok(())
+    }
+
     /// ゲームを起動し、プレイ時間を追跡する
     ///
     /// この関数は以下の処理を行います:
@@ -297,6 +552,55 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .ok_or(UseCaseError::CollectionElementIsNotFound)?)
     }
 
+    pub async fn get_collection_element_registration(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<Option<NewCollectionElement>> {
+        self.repositories
+            .collection_repository()
+            .get_collection_element_registration(id)
+            .await
+    }
+
+    pub async fn rollback_failed_collection_element_upsert(
+        &self,
+        handle: &Arc<AppHandle>,
+        id: &Id<CollectionElement>,
+        previous: Option<&NewCollectionElement>,
+        icon_existed: bool,
+        thumbnail_existed: bool,
+    ) -> anyhow::Result<()> {
+        if let Some(previous) = previous {
+            self.repositories
+                .collection_repository()
+                .upsert_collection_element(previous)
+                .await?;
+        } else if self
+            .repositories
+            .collection_repository()
+            .get_collection_element_registration(id)
+            .await?
+            .is_some()
+        {
+            self.delete_collection_element_by_id(handle, id).await?;
+            return Ok(());
+        }
+
+        if !icon_existed {
+            let icon_path = get_icon_path(handle, id);
+            if Path::new(&icon_path).exists() {
+                fs::remove_file(icon_path)?;
+            }
+        }
+        if !thumbnail_existed {
+            let thumbnail_path = get_thumbnail_path(handle, id);
+            if Path::new(&thumbnail_path).exists() {
+                fs::remove_file(thumbnail_path)?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn update_collection_element_icon(
         &self,
         handle: &Arc<AppHandle>,
@@ -369,48 +673,72 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
+        let _deletion_guard = self
+            .deletion_coordinator
+            .acquire(DeletionTarget::Game(id.value))
+            .await;
         let existed = self
             .repositories
             .collection_repository()
-            .get_element_by_element_id(id)
+            .get_collection_element_registration(id)
             .await?;
         if existed.is_none() {
             return Err(UseCaseError::CollectionElementIsNotFound.into());
         }
 
-        let mut staged_files = StagedRemovals::new();
-
-        // Stage files on their own volumes so a database failure can restore them.
         let icon_path = get_icon_path(handle, id);
-        staged_files.stage(icon_path)?;
-
         let thumbnail_path = get_thumbnail_path(handle, id);
-        staged_files.stage(thumbnail_path)?;
-
         let play_history_path = crate::domain::file::get_play_history_path(handle, id);
-        staged_files.stage(play_history_path)?;
-
         let root_dir = self.save_root_dir.clone();
         let game_screenshot_dir = std::path::Path::new(&root_dir)
             .join("game-memos")
             .join(id.value.to_string());
-        staged_files.stage(game_screenshot_dir)?;
+        let mut staged_files = StagedRemovals::prepare([
+            PathBuf::from(icon_path),
+            PathBuf::from(thumbnail_path),
+            PathBuf::from(play_history_path),
+            game_screenshot_dir,
+        ])?;
+        self.register_staged_removals(&staged_files).await?;
+        if let Err(stage_error) = staged_files.stage_all() {
+            let restore_result = staged_files.restore();
+            if restore_result.is_ok() {
+                self.remove_staged_removal_journal(&staged_files).await;
+            }
+            return match restore_result {
+                Ok(()) => Err(stage_error),
+                Err(restore_error) => Err(anyhow::anyhow!(
+                    "{stage_error:#}; failed to restore partially staged files: {restore_error:#}"
+                )),
+            };
+        }
 
         if let Err(database_error) = self
             .repositories
             .collection_repository()
-            .delete_collection_element(id)
+            .delete_collection_element(id, staged_files.operation_id())
             .await
         {
-            staged_files.restore().map_err(|restore_error| {
-                anyhow::anyhow!(
+            let restore_result = staged_files.restore();
+            if restore_result.is_ok() {
+                self.remove_staged_removal_journal(&staged_files).await;
+            }
+            return match restore_result {
+                Ok(()) => Err(database_error),
+                Err(restore_error) => Err(anyhow::anyhow!(
                     "{database_error:#}; failed to restore staged files: {restore_error:#}"
-                )
-            })?;
-            return Err(database_error);
+                )),
+            };
         }
 
-        staged_files.discard();
+        staged_files.mark_committed();
+        match staged_files.discard() {
+            Ok(()) => self.remove_staged_removal_journal(&staged_files).await,
+            Err(error) => eprintln!(
+                "Committed game deletion left recoverable staged files: {}",
+                error
+            ),
+        }
         Ok(())
     }
 
@@ -472,50 +800,46 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         id: &Id<CollectionElement>,
         seconds: i32,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<i32> {
         if seconds == 0 {
-            return Ok(());
+            return Ok(0);
         }
 
-        let element = self
-            .repositories
+        self.repositories
             .collection_repository()
-            .get_element_by_element_id(id)
+            .get_collection_element_registration(id)
             .await?
             .ok_or(UseCaseError::CollectionElementIsNotFound)?;
-        let bounded_seconds = if seconds < 0 {
-            seconds.max(-element.total_play_time_seconds)
-        } else {
-            seconds
-        };
-
-        if bounded_seconds == 0 {
-            return Ok(());
-        }
 
         let now = Local::now();
-        let daily_increments = if bounded_seconds > 0 {
-            split_play_time_by_local_date(now, bounded_seconds)
+        let daily_increments = if seconds > 0 {
+            split_play_time_by_local_date(now, seconds)
         } else {
             Vec::new()
         };
-        self.repositories
+        let applied_seconds = self
+            .repositories
             .collection_repository()
             .apply_play_time_update(
                 id,
                 PlayTimeUpdate {
-                    total_delta_seconds: bounded_seconds,
-                    first_play_at_if_null: (bounded_seconds > 0).then_some(now),
-                    last_play_at: (bounded_seconds > 0).then_some(now),
+                    operation_id: None,
+                    retain_operation_marker: false,
+                    total_delta_seconds: seconds,
+                    first_play_at_if_null: (seconds > 0).then_some(now),
+                    last_play_at: (seconds > 0).then_some(now),
                     daily_increments,
                 },
             )
             .await?;
 
+        if applied_seconds == 0 {
+            return Ok(0);
+        }
         let _ = handle.emit("collection-element-updated", id.value);
         let _ = handle.emit("recent-games-changed", ());
 
-        Ok(())
+        Ok(applied_seconds)
     }
 
     pub async fn get_all_elements(
@@ -738,6 +1062,16 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .get_by_id(screenshot_id)
             .await?
             .ok_or(anyhow::anyhow!("Screenshot not found"))?;
+        let _deletion_guard = self
+            .deletion_coordinator
+            .acquire(DeletionTarget::Game(screenshot.game_id))
+            .await;
+        let screenshot = self
+            .repositories
+            .screenshot_repository()
+            .get_by_id(screenshot_id)
+            .await?
+            .ok_or(anyhow::anyhow!("Screenshot not found"))?;
 
         let screenshot_filename = screenshot.filename.clone();
         let file_path = std::path::Path::new(&self.save_root_dir)
@@ -748,24 +1082,46 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let thumbnail_path =
             get_screenshot_thumbnail_path(&self.save_root_dir, game_id, &screenshot_filename);
 
-        let mut staged_files = StagedRemovals::new();
-        staged_files.stage(file_path)?;
-        staged_files.stage(thumbnail_path)?;
+        let mut staged_files = StagedRemovals::prepare([file_path, thumbnail_path.to_path_buf()])?;
+        self.register_staged_removals(&staged_files).await?;
+        if let Err(stage_error) = staged_files.stage_all() {
+            let restore_result = staged_files.restore();
+            if restore_result.is_ok() {
+                self.remove_staged_removal_journal(&staged_files).await;
+            }
+            return match restore_result {
+                Ok(()) => Err(stage_error),
+                Err(restore_error) => Err(anyhow::anyhow!(
+                    "{stage_error:#}; failed to restore partially staged files: {restore_error:#}"
+                )),
+            };
+        }
 
         if let Err(database_error) = self
             .repositories
             .screenshot_repository()
-            .delete(screenshot_id)
+            .delete(screenshot_id, staged_files.operation_id())
             .await
         {
-            staged_files.restore().map_err(|restore_error| {
-                anyhow::anyhow!(
+            let restore_result = staged_files.restore();
+            if restore_result.is_ok() {
+                self.remove_staged_removal_journal(&staged_files).await;
+            }
+            return match restore_result {
+                Ok(()) => Err(database_error),
+                Err(restore_error) => Err(anyhow::anyhow!(
                     "{database_error:#}; failed to restore staged files: {restore_error:#}"
-                )
-            })?;
-            return Err(database_error);
+                )),
+            };
         }
-        staged_files.discard();
+        staged_files.mark_committed();
+        match staged_files.discard() {
+            Ok(()) => self.remove_staged_removal_journal(&staged_files).await,
+            Err(error) => eprintln!(
+                "Committed screenshot deletion left recoverable staged files: {}",
+                error
+            ),
+        }
 
         // Emit notification
         let _ = _handle.emit("collection-element-updated", game_id);
@@ -842,9 +1198,9 @@ mod staged_removal_tests {
         fs::write(directory_path.join("one.png"), b"original screenshot").unwrap();
 
         {
-            let mut staged = StagedRemovals::new();
-            staged.stage(&file_path).unwrap();
-            staged.stage(&directory_path).unwrap();
+            let staged =
+                StagedRemovals::prepare([file_path.clone(), directory_path.clone()]).unwrap();
+            staged.stage_all().unwrap();
             assert!(!file_path.exists());
             assert!(!directory_path.exists());
         }
@@ -865,12 +1221,65 @@ mod staged_removal_tests {
         fs::write(&target, b"delete me").unwrap();
         fs::write(&survivor, b"keep me").unwrap();
 
-        let mut staged = StagedRemovals::new();
-        staged.stage(&target).unwrap();
-        staged.discard();
+        let mut staged = StagedRemovals::prepare([target.clone()]).unwrap();
+        staged.stage_all().unwrap();
+        staged.discard().unwrap();
 
         assert!(!target.exists());
         assert_eq!(fs::read(&survivor).unwrap(), b"keep me");
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn startup_recovery_restores_pending_and_discards_committed_entries() {
+        let root = TempDir::new("deletion-recovery");
+        let pending_original = root.0.join("pending.png");
+        let committed_original = root.0.join("committed.png");
+        fs::write(&pending_original, b"restore me").unwrap();
+        fs::write(&committed_original, b"delete me").unwrap();
+
+        let pending = StagedRemovals::prepare([pending_original.clone()]).unwrap();
+        pending.stage_all().unwrap();
+        let pending_entries = pending.entries.clone();
+        std::mem::forget(pending);
+
+        let committed = StagedRemovals::prepare([committed_original.clone()]).unwrap();
+        committed.stage_all().unwrap();
+        let committed_entries = committed.entries.clone();
+        std::mem::forget(committed);
+
+        restore_staged_entries(&pending_entries).unwrap();
+        discard_staged_entries(&committed_entries).unwrap();
+
+        assert_eq!(fs::read(pending_original).unwrap(), b"restore me");
+        assert!(!committed_original.exists());
+        assert!(committed_entries.iter().all(|entry| !entry.staged.exists()));
+    }
+
+    #[tokio::test]
+    async fn deletion_coordinator_serializes_operations_for_the_same_game() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let coordinator = Arc::new(DeletionCoordinator::default());
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let coordinator = coordinator.clone();
+            let active = active.clone();
+            let max_active = max_active.clone();
+            tasks.push(tokio::spawn(async move {
+                let _guard = coordinator.acquire(DeletionTarget::Game(1)).await;
+                let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                max_active.fetch_max(current, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                active.fetch_sub(1, Ordering::SeqCst);
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }
 }

@@ -24,10 +24,19 @@ pub struct DailyPlayTime {
 
 #[derive(Debug, Clone)]
 pub struct PlayTimeUpdate {
+    pub operation_id: Option<String>,
+    pub retain_operation_marker: bool,
     pub total_delta_seconds: i32,
     pub first_play_at_if_null: Option<DateTime<Local>>,
     pub last_play_at: Option<DateTime<Local>>,
     pub daily_increments: Vec<(NaiveDate, i32)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeletionOperation {
+    pub operation_id: String,
+    pub entries_json: String,
+    pub state: String,
 }
 
 #[async_trait]
@@ -37,6 +46,10 @@ pub trait CollectionRepository {
         &self,
         id: &Id<CollectionElement>,
     ) -> Result<Option<CollectionElement>>;
+    async fn get_collection_element_registration(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> Result<Option<NewCollectionElement>>;
     async fn upsert_collection_element(&self, new_elements: &NewCollectionElement) -> Result<()>;
     async fn upsert_collection_element_thumbnail_size(
         &self,
@@ -47,7 +60,11 @@ pub trait CollectionRepository {
     async fn get_null_thumbnail_size_element_ids(&self) -> Result<Vec<Id<CollectionElement>>>;
     #[allow(dead_code)]
     async fn remove_conflict_maps(&self) -> Result<()>;
-    async fn delete_collection_element(&self, element_id: &Id<CollectionElement>) -> Result<()>;
+    async fn delete_collection_element(
+        &self,
+        element_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
+    ) -> Result<()>;
 
     #[allow(dead_code)]
     async fn get_not_registered_detail_element_ids(&self) -> Result<Vec<Id<CollectionElement>>>;
@@ -94,7 +111,8 @@ pub trait CollectionRepository {
         &self,
         id: &Id<CollectionElement>,
         update: PlayTimeUpdate,
-    ) -> Result<()>;
+    ) -> Result<i32>;
+    async fn remove_applied_play_time_operation(&self, operation_id: &str) -> Result<()>;
     async fn get_daily_play_times(&self, id: &Id<CollectionElement>) -> Result<Vec<DailyPlayTime>>;
 
     #[allow(dead_code)]
@@ -117,4 +135,9 @@ pub trait CollectionRepository {
         exe_path: Option<String>,
         lnk_path: Option<String>,
     ) -> Result<()>;
+
+    async fn create_deletion_operation(&self, operation_id: &str, entries_json: &str)
+        -> Result<()>;
+    async fn get_deletion_operations(&self) -> Result<Vec<DeletionOperation>>;
+    async fn remove_deletion_operation(&self, operation_id: &str) -> Result<()>;
 }

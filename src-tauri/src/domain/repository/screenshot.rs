@@ -23,7 +23,7 @@ pub trait ScreenshotRepository {
     ) -> anyhow::Result<Vec<Screenshot>>;
     async fn get_by_id(&self, id: i32) -> anyhow::Result<Option<Screenshot>>;
     async fn insert(&self, game_id: &Id<CollectionElement>, filename: &str) -> anyhow::Result<()>;
-    async fn delete(&self, id: i32) -> anyhow::Result<()>;
+    async fn delete(&self, id: i32, deletion_operation_id: Option<&str>) -> anyhow::Result<()>;
     async fn update_orders(&self, updates: &[(i32, i32)]) -> anyhow::Result<()>;
     async fn get_all(&self) -> anyhow::Result<Vec<Screenshot>>;
 }

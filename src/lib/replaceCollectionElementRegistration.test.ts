@@ -37,8 +37,8 @@ describe("replaceCollectionElementRegistration", () => {
     let resolveDetails = () => {};
     mocks.upsert.mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          resolveUpsert = resolve;
+        new Promise<boolean>((resolve) => {
+          resolveUpsert = () => resolve(true);
         }),
     );
     mocks.registerDetails.mockImplementation(
@@ -74,7 +74,41 @@ describe("replaceCollectionElementRegistration", () => {
 
   it("keeps the old registration when replacement details fail", async () => {
     const error = new Error("detail database failure");
-    mocks.upsert.mockResolvedValue(undefined);
+    mocks.upsert.mockResolvedValue(true);
+    mocks.registerDetails.mockRejectedValue(error);
+    mocks.deleteElement.mockResolvedValue(undefined);
+
+    await expect(replaceCollectionElementRegistration(1, replacement)).rejects.toBe(error);
+
+    expect(mocks.deleteElement).toHaveBeenCalledOnce();
+    expect(mocks.deleteElement).toHaveBeenCalledWith(2);
+  });
+
+  it("does not delete anything when only the path for the same game changes", async () => {
+    mocks.upsert.mockResolvedValue(false);
+    mocks.registerDetails.mockResolvedValue(undefined);
+
+    await replaceCollectionElementRegistration(2, replacement);
+
+    expect(mocks.deleteElement).not.toHaveBeenCalled();
+  });
+
+  it("rolls back a newly created replacement when deleting the old game fails", async () => {
+    const error = new Error("old game delete failed");
+    mocks.upsert.mockResolvedValue(true);
+    mocks.registerDetails.mockResolvedValue(undefined);
+    mocks.deleteElement
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(undefined);
+
+    await expect(replaceCollectionElementRegistration(1, replacement)).rejects.toBe(error);
+
+    expect(mocks.deleteElement.mock.calls).toEqual([[1], [2]]);
+  });
+
+  it("does not delete a pre-existing replacement when setup fails", async () => {
+    const error = new Error("detail database failure");
+    mocks.upsert.mockResolvedValue(false);
     mocks.registerDetails.mockRejectedValue(error);
 
     await expect(replaceCollectionElementRegistration(1, replacement)).rejects.toBe(error);
@@ -82,12 +116,18 @@ describe("replaceCollectionElementRegistration", () => {
     expect(mocks.deleteElement).not.toHaveBeenCalled();
   });
 
-  it("does not delete anything when only the path for the same game changes", async () => {
-    mocks.upsert.mockResolvedValue(undefined);
-    mocks.registerDetails.mockResolvedValue(undefined);
+  it("surfaces both the original and compensating rollback failures", async () => {
+    const setupError = new Error("detail database failure");
+    const rollbackError = new Error("replacement cleanup failure");
+    mocks.upsert.mockResolvedValue(true);
+    mocks.registerDetails.mockRejectedValue(setupError);
+    mocks.deleteElement.mockRejectedValue(rollbackError);
 
-    await replaceCollectionElementRegistration(2, replacement);
+    const result = replaceCollectionElementRegistration(1, replacement);
 
-    expect(mocks.deleteElement).not.toHaveBeenCalled();
+    await expect(result).rejects.toMatchObject({
+      errors: [setupError, rollbackError],
+    });
+    expect(mocks.deleteElement).toHaveBeenCalledWith(2);
   });
 });

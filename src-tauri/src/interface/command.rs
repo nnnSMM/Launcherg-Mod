@@ -815,7 +815,7 @@ pub async fn upsert_collection_element(
     exe_path: Option<String>,
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     if let Some(path) = &exe_path {
         if !std::path::Path::new(path).is_file() {
             return Err(CommandError::Anyhow(anyhow::anyhow!(
@@ -856,22 +856,55 @@ pub async fn upsert_collection_element(
     );
     let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
     let handle = Arc::new(handle);
-    modules
+    let previous = modules
         .collection_use_case()
-        .upsert_collection_element(&new_element)
+        .get_collection_element_registration(&new_element.id)
         .await?;
-    modules
-        .collection_use_case()
-        .save_element_icon(&handle, &new_element)
-        .await?;
-    modules
-        .collection_use_case()
-        .save_element_thumbnail_from_candidates(&handle, &new_element.id, thumbnail_urls)
-        .await?;
-    Ok(modules
-        .collection_use_case()
-        .upsert_collection_element_thumbnail_size(&handle, &new_element.id)
-        .await?)
+    let created = previous.is_none();
+    let icon_existed = std::path::Path::new(&get_icon_path(&handle, &new_element.id)).exists();
+    let thumbnail_existed =
+        std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
+
+    let upsert_result = async {
+        modules
+            .collection_use_case()
+            .upsert_collection_element(&new_element)
+            .await?;
+        modules
+            .collection_use_case()
+            .save_element_icon(&handle, &new_element)
+            .await?;
+        modules
+            .collection_use_case()
+            .save_element_thumbnail_from_candidates(&handle, &new_element.id, thumbnail_urls)
+            .await?;
+        modules
+            .collection_use_case()
+            .upsert_collection_element_thumbnail_size(&handle, &new_element.id)
+            .await
+    }
+    .await;
+
+    if let Err(upsert_error) = upsert_result {
+        if let Err(rollback_error) = modules
+            .collection_use_case()
+            .rollback_failed_collection_element_upsert(
+                &handle,
+                &new_element.id,
+                previous.as_ref(),
+                icon_existed,
+                thumbnail_existed,
+            )
+            .await
+        {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "{upsert_error:#}; failed to roll back collection element upsert: {rollback_error:#}"
+            )));
+        }
+        return Err(CommandError::Anyhow(upsert_error));
+    }
+
+    Ok(created)
 }
 
 #[tauri::command]
@@ -1086,7 +1119,7 @@ pub async fn adjust_untracked_play_time_seconds(
     modules: State<'_, Arc<Modules>>,
     id: i32,
     seconds: i32,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     Ok(modules
         .collection_use_case()
         .adjust_untracked_play_time_seconds(&Arc::new(handle), &Id::new(id), seconds)

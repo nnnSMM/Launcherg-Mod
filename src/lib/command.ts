@@ -80,7 +80,7 @@ export const commandUpsertCollectionElement = async (arg: {
   lnkPath: string | null;
   gameCache: AllGameCacheOne;
 }) => {
-  return await invoke<void>("upsert_collection_element", arg);
+  return await invoke<boolean>("upsert_collection_element", arg);
 };
 
 export const commandUpdateCollectionElementIcon = async (
@@ -157,7 +157,7 @@ export const commandAdjustUntrackedPlayTimeSeconds = async (
   id: number,
   seconds: number
 ) => {
-  return await invoke<void>("adjust_untracked_play_time_seconds", { id, seconds });
+  return await invoke<number>("adjust_untracked_play_time_seconds", { id, seconds });
 };
 
 export const commandGetCollectionElementDailyPlayTimes = async (

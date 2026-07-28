@@ -23,7 +23,7 @@
   import DeleteElement from "@/components/Work/DeleteElement.svelte";
   import type { AllGameCacheOne } from "@/lib/types";
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
-  import { replaceCollectionElementRegistration } from "@/lib/replaceCollectionElementRegistration";
+  import { completeCollectionElementReplacement } from "@/lib/completeCollectionElementReplacement";
   import { startProcessMap } from "@/store/startProcessMap";
 
   export let id: number;
@@ -103,13 +103,31 @@
     lnkPath: string | null;
     gameCache: AllGameCacheOne;
   }) => {
-    const isChangedGameId = id !== arg.gameCache.id;
-    await replaceCollectionElementRegistration(id, arg);
-    await sidebarCollectionElements.refetch();
-    if (isChangedGameId) {
-      deleteTab($tabs[$selected].id);
+    const currentTabId = $tabs[$selected]?.id;
+    try {
+      const { refreshError } = await completeCollectionElementReplacement({
+        currentId: id,
+        replacement: arg,
+        currentTabId,
+        refetch: () => sidebarCollectionElements.refetch(),
+        closeTab: deleteTab,
+      });
+      isOpenImportManually = false;
+      if (refreshError) {
+        reportError("game.replace.refresh", refreshError);
+        showErrorToast(
+          getFriendlyErrorMessage(
+            refreshError,
+            "ゲーム差替え後の一覧更新に失敗しました",
+          ),
+        );
+      }
+    } catch (error) {
+      reportError("game.replace", error);
+      showErrorToast(
+        getFriendlyErrorMessage(error, "ゲームの差替えに失敗しました"),
+      );
     }
-    isOpenImportManually = false;
   };
 
   let isOpenDelete = false;

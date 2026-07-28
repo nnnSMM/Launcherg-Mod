@@ -326,6 +326,9 @@ export const invoke = async <T = unknown>(
 
   if (cmd === "upsert_collection_element") {
     const gameCache = args?.gameCache as AllGameCacheOne | undefined;
+    const created = gameCache
+      ? !collectionElements.some((element) => element.id === gameCache.id)
+      : false;
     if (gameCache) {
       const path = {
         exePath: (args?.exePath as string | null | undefined) ?? null,
@@ -333,7 +336,7 @@ export const invoke = async <T = unknown>(
       };
       await upsertElement(gameCache, path, await getDemoIconUrlForElementPath(path));
     }
-    return undefined as T;
+    return created as T;
   }
 
   if (cmd === "delete_collection_element" || cmd === "delete_collection_element_logical") {
@@ -369,19 +372,29 @@ export const invoke = async <T = unknown>(
     const id = Number(args?.id);
     const seconds = Number(args?.seconds ?? 0);
     const playedAt = nowString();
+    const currentSeconds =
+      collectionElements.find((element) => element.id === id)
+        ?.totalPlayTimeSeconds ?? 0;
+    const appliedSeconds =
+      seconds < 0 ? Math.max(seconds, -currentSeconds) : seconds;
     collectionElements = collectionElements.map((element) =>
       element.id === id
         ? {
             ...element,
-            firstPlayAt: seconds > 0 ? element.firstPlayAt ?? playedAt : element.firstPlayAt,
-            lastPlayAt: seconds > 0 ? playedAt : element.lastPlayAt,
-            totalPlayTimeSeconds: Math.max(0, element.totalPlayTimeSeconds + seconds),
+            firstPlayAt:
+              appliedSeconds > 0
+                ? element.firstPlayAt ?? playedAt
+                : element.firstPlayAt,
+            lastPlayAt:
+              appliedSeconds > 0 ? playedAt : element.lastPlayAt,
+            totalPlayTimeSeconds:
+              element.totalPlayTimeSeconds + appliedSeconds,
             updatedAt: playedAt,
           }
         : element,
     );
     saveCollectionElements();
-    return undefined as T;
+    return appliedSeconds as T;
   }
 
   if (cmd === "update_collection_element_path") {

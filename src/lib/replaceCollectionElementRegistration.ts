@@ -15,9 +15,24 @@ export const replaceCollectionElementRegistration = async (
   currentId: number,
   replacement: CollectionElementRegistration,
 ) => {
-  await commandUpsertCollectionElement(replacement);
-  await registerCollectionElementDetails();
-  if (currentId !== replacement.gameCache.id) {
-    await commandDeleteCollectionElement(currentId);
+  const created = await commandUpsertCollectionElement(replacement);
+  const isReplacement = currentId !== replacement.gameCache.id;
+  try {
+    await registerCollectionElementDetails();
+    if (isReplacement) {
+      await commandDeleteCollectionElement(currentId);
+    }
+  } catch (error) {
+    if (isReplacement && created) {
+      try {
+        await commandDeleteCollectionElement(replacement.gameCache.id);
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          "ゲーム差替えの失敗後に新しい登録を元に戻せませんでした",
+        );
+      }
+    }
+    throw error;
   }
 };

@@ -6,7 +6,7 @@ use super::{models::collection::CollectionElementTable, repository::RepositoryIm
 use crate::domain::{
     collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
     repository::collection::{
-        CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
+        CollectionRepository, DailyPlayTime, DeletionOperation, GameScreenshotCache, PlayTimeUpdate,
     },
     Id,
 };
@@ -49,6 +49,34 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         .fetch_optional(&*pool)
         .await?;
         Ok(record.and_then(|v| v.try_into().ok()))
+    }
+    async fn get_collection_element_registration(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<Option<NewCollectionElement>> {
+        let pool = self.pool.0.clone();
+        let row: Option<(
+            i32,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<chrono::NaiveDateTime>,
+        )> = query_as(
+            "SELECT id, gamename, exe_path, lnk_path, install_at
+                 FROM collection_elements WHERE id = ?",
+        )
+        .bind(id.value)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(|(id, gamename, exe_path, lnk_path, install_at)| {
+            NewCollectionElement::new(
+                Id::new(id),
+                gamename,
+                exe_path,
+                lnk_path,
+                install_at.map(|value| value.and_utc().with_timezone(&Local)),
+            )
+        }))
     }
     async fn upsert_collection_element(&self, new: &NewCollectionElement) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
@@ -122,6 +150,7 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
     async fn delete_collection_element(
         &self,
         element_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
     ) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
         let mut transaction = pool.begin().await?;
@@ -133,6 +162,19 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .bind(element_id.value)
             .execute(&mut transaction)
             .await?;
+        if let Some(operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Deletion operation is missing or already committed");
+            }
+        }
         transaction.commit().await?;
         Ok(())
     }
@@ -305,23 +347,87 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         &self,
         id: &Id<CollectionElement>,
         update: PlayTimeUpdate,
-    ) -> anyhow::Result<()> {
-        if update.total_delta_seconds == 0 {
-            return Ok(());
-        }
-
+    ) -> anyhow::Result<i32> {
         let pool = self.pool.0.clone();
         let mut transaction = pool.begin().await?;
 
-        query(
-            "UPDATE collection_elements
-             SET total_play_time_seconds = total_play_time_seconds + ?
-             WHERE id = ?",
-        )
-        .bind(update.total_delta_seconds)
-        .bind(id.value)
-        .execute(&mut transaction)
-        .await?;
+        if let Some(operation_id) = &update.operation_id {
+            let result =
+                query("INSERT OR IGNORE INTO applied_play_time_updates (operation_id) VALUES (?)")
+                    .bind(operation_id)
+                    .execute(&mut transaction)
+                    .await?;
+            if result.rows_affected() == 0 {
+                transaction.commit().await?;
+                if !update.retain_operation_marker {
+                    query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+                        .bind(operation_id)
+                        .execute(&*pool)
+                        .await?;
+                }
+                return Ok(0);
+            }
+        }
+
+        let current_total: Option<(i64,)> =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = ?")
+                .bind(id.value)
+                .fetch_optional(&mut transaction)
+                .await?;
+        let current_total = current_total
+            .ok_or_else(|| anyhow::anyhow!("Collection element {} was not found", id.value))?
+            .0;
+        if !(0..=i32::MAX as i64).contains(&current_total) {
+            anyhow::bail!("Stored play time is outside the supported range");
+        }
+
+        let requested_delta = i64::from(update.total_delta_seconds);
+        let actual_delta = if requested_delta < 0 {
+            requested_delta.max(-current_total)
+        } else {
+            let next_total = current_total
+                .checked_add(requested_delta)
+                .ok_or_else(|| anyhow::anyhow!("Play time overflow"))?;
+            if next_total > i32::MAX as i64 {
+                anyhow::bail!("Play time would exceed the supported range");
+            }
+            requested_delta
+        };
+        let actual_delta = i32::try_from(actual_delta)?;
+
+        if actual_delta > 0 {
+            let daily_total: i64 = update
+                .daily_increments
+                .iter()
+                .map(|(_, seconds)| i64::from(*seconds))
+                .sum();
+            if update
+                .daily_increments
+                .iter()
+                .any(|(_, seconds)| *seconds <= 0)
+                || daily_total != i64::from(actual_delta)
+            {
+                anyhow::bail!("Daily play time increments do not match the total delta");
+            }
+        } else if !update.daily_increments.is_empty() {
+            anyhow::bail!("Non-positive play time updates cannot contain daily increments");
+        }
+
+        if actual_delta != 0 {
+            let result = query(
+                "UPDATE collection_elements
+                 SET total_play_time_seconds = ?
+                 WHERE id = ? AND total_play_time_seconds = ?",
+            )
+            .bind(current_total + i64::from(actual_delta))
+            .bind(id.value)
+            .bind(current_total)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Play time changed concurrently; retry the update");
+            }
+        }
 
         if let Some(first_play_at) = update.first_play_at_if_null {
             query(
@@ -343,57 +449,85 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 .await?;
         }
 
-        if update.total_delta_seconds > 0 {
-            for (play_date, seconds) in update.daily_increments {
-                query(
-                    "INSERT INTO collection_element_daily_play_times
-                        (collection_element_id, play_date, play_time_seconds)
-                     VALUES (?, ?, ?)
-                     ON CONFLICT(collection_element_id, play_date) DO UPDATE SET
-                        play_time_seconds = play_time_seconds + excluded.play_time_seconds,
-                        updated_at = CURRENT_TIMESTAMP",
-                )
-                .bind(id.value)
-                .bind(play_date.format("%Y-%m-%d").to_string())
-                .bind(seconds)
-                .execute(&mut transaction)
-                .await?;
-            }
-        } else {
-            let mut remaining_seconds = -update.total_delta_seconds;
-            let rows: Vec<(String, i32)> = sqlx::query_as(
-                "SELECT play_date, play_time_seconds
-                 FROM collection_element_daily_play_times
-                 WHERE collection_element_id = ? AND play_time_seconds > 0
-                 ORDER BY play_date DESC",
-            )
-            .bind(id.value)
-            .fetch_all(&mut transaction)
-            .await?;
-
-            for (play_date, play_time_seconds) in rows {
-                if remaining_seconds <= 0 {
-                    break;
+        match actual_delta.cmp(&0) {
+            std::cmp::Ordering::Greater => {
+                for (play_date, seconds) in update.daily_increments {
+                    query(
+                        "INSERT INTO collection_element_daily_play_times
+                            (collection_element_id, play_date, play_time_seconds)
+                         VALUES (?, ?, ?)
+                         ON CONFLICT(collection_element_id, play_date) DO UPDATE SET
+                            play_time_seconds = play_time_seconds + excluded.play_time_seconds,
+                            updated_at = CURRENT_TIMESTAMP",
+                    )
+                    .bind(id.value)
+                    .bind(play_date.format("%Y-%m-%d").to_string())
+                    .bind(seconds)
+                    .execute(&mut transaction)
+                    .await?;
                 }
-
-                let subtract_seconds = remaining_seconds.min(play_time_seconds);
-                query(
-                    "UPDATE collection_element_daily_play_times
-                     SET play_time_seconds = play_time_seconds - ?,
-                         updated_at = CURRENT_TIMESTAMP
-                     WHERE collection_element_id = ? AND play_date = ?",
+            }
+            std::cmp::Ordering::Less => {
+                let mut remaining_seconds = -actual_delta;
+                let rows: Vec<(String, i32)> = sqlx::query_as(
+                    "SELECT play_date, play_time_seconds
+                     FROM collection_element_daily_play_times
+                     WHERE collection_element_id = ? AND play_time_seconds > 0
+                     ORDER BY play_date DESC",
                 )
-                .bind(subtract_seconds)
                 .bind(id.value)
-                .bind(play_date)
-                .execute(&mut transaction)
+                .fetch_all(&mut transaction)
                 .await?;
 
-                remaining_seconds -= subtract_seconds;
+                for (play_date, play_time_seconds) in rows {
+                    if remaining_seconds <= 0 {
+                        break;
+                    }
+
+                    let subtract_seconds = remaining_seconds.min(play_time_seconds);
+                    query(
+                        "UPDATE collection_element_daily_play_times
+                         SET play_time_seconds = play_time_seconds - ?,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE collection_element_id = ? AND play_date = ?",
+                    )
+                    .bind(subtract_seconds)
+                    .bind(id.value)
+                    .bind(play_date)
+                    .execute(&mut transaction)
+                    .await?;
+
+                    remaining_seconds -= subtract_seconds;
+                }
             }
+            std::cmp::Ordering::Equal => {}
         }
 
         transaction.commit().await?;
+        if let Some(operation_id) = &update.operation_id {
+            if !update.retain_operation_marker {
+                if let Err(error) =
+                    query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+                        .bind(operation_id)
+                        .execute(&*pool)
+                        .await
+                {
+                    eprintln!(
+                        "Failed to clean applied play time operation {}: {}",
+                        operation_id, error
+                    );
+                }
+            }
+        }
+        Ok(actual_delta)
+    }
+
+    async fn remove_applied_play_time_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+            .bind(operation_id)
+            .execute(&*pool)
+            .await?;
         Ok(())
     }
 
@@ -528,6 +662,51 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .await?;
         Ok(())
     }
+
+    async fn create_deletion_operation(
+        &self,
+        operation_id: &str,
+        entries_json: &str,
+    ) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query(
+            "INSERT INTO deletion_operations (operation_id, entries_json, state)
+             VALUES (?, ?, 'pending')",
+        )
+        .bind(operation_id)
+        .bind(entries_json)
+        .execute(&*pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_deletion_operations(&self) -> anyhow::Result<Vec<DeletionOperation>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT operation_id, entries_json, state
+             FROM deletion_operations
+             ORDER BY created_at, operation_id",
+        )
+        .fetch_all(&*pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| DeletionOperation {
+                operation_id: row.get("operation_id"),
+                entries_json: row.get("entries_json"),
+                state: row.get("state"),
+            })
+            .collect())
+    }
+
+    async fn remove_deletion_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM deletion_operations WHERE operation_id = ?")
+            .bind(operation_id)
+            .execute(&*pool)
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -576,6 +755,27 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        query(
+            "CREATE TABLE applied_play_time_updates (
+                operation_id TEXT PRIMARY KEY,
+                applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE deletion_operations (
+                operation_id TEXT PRIMARY KEY,
+                entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         RepositoryImpl::new(Db(std::sync::Arc::new(pool)))
     }
@@ -608,6 +808,8 @@ mod tests {
             .earliest()
             .unwrap();
         let update = PlayTimeUpdate {
+            operation_id: None,
+            retain_operation_marker: false,
             total_delta_seconds: 10,
             first_play_at_if_null: Some(end_time),
             last_play_at: Some(end_time),
@@ -695,6 +897,8 @@ mod tests {
             .apply_play_time_update(
                 &Id::new(1),
                 PlayTimeUpdate {
+                    operation_id: None,
+                    retain_operation_marker: false,
                     total_delta_seconds: -50,
                     first_play_at_if_null: None,
                     last_play_at: None,
@@ -727,6 +931,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_negative_adjustments_are_clamped_inside_the_transaction() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, total_play_time_seconds) VALUES (1, 100)")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query(
+            "INSERT INTO collection_element_daily_play_times
+                (collection_element_id, play_date, play_time_seconds)
+             VALUES (1, '2026-01-01', 100)",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let first_repository = repository.clone();
+        let second_repository = repository.clone();
+        let first_id = Id::new(1);
+        let second_id = Id::new(1);
+        let update = || PlayTimeUpdate {
+            operation_id: None,
+            retain_operation_marker: false,
+            total_delta_seconds: -100,
+            first_play_at_if_null: None,
+            last_play_at: None,
+            daily_increments: Vec::new(),
+        };
+        let (first, second) = tokio::join!(
+            first_repository.apply_play_time_update(&first_id, update()),
+            second_repository.apply_play_time_update(&second_id, update())
+        );
+        let mut applied = vec![first.unwrap(), second.unwrap()];
+        applied.sort();
+
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let daily: (i32,) = query_as(
+            "SELECT play_time_seconds FROM collection_element_daily_play_times
+             WHERE collection_element_id = 1 AND play_date = '2026-01-01'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(applied, vec![-100, 0]);
+        assert_eq!(total.0, 0);
+        assert_eq!(daily.0, 0);
+    }
+
+    #[tokio::test]
+    async fn positive_adjustment_rejects_overflow_without_partial_updates() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements (id, total_play_time_seconds)
+             VALUES (1, ?)",
+        )
+        .bind(i32::MAX - 5)
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .apply_play_time_update(
+                &Id::new(1),
+                PlayTimeUpdate {
+                    operation_id: None,
+                    retain_operation_marker: false,
+                    total_delta_seconds: 10,
+                    first_play_at_if_null: None,
+                    last_play_at: None,
+                    daily_increments: vec![(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 10)],
+                },
+            )
+            .await;
+
+        assert!(result.is_err());
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let daily_count: (i32,) =
+            query_as("SELECT COUNT(*) FROM collection_element_daily_play_times")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(total.0, i32::MAX - 5);
+        assert_eq!(daily_count.0, 0);
+    }
+
+    #[tokio::test]
+    async fn journal_operation_id_makes_recovery_idempotent() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, total_play_time_seconds) VALUES (1, 0)")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        let update = PlayTimeUpdate {
+            operation_id: Some("operation-1".to_string()),
+            retain_operation_marker: true,
+            total_delta_seconds: 10,
+            first_play_at_if_null: None,
+            last_play_at: None,
+            daily_increments: vec![(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 10)],
+        };
+
+        assert_eq!(
+            repository
+                .apply_play_time_update(&Id::new(1), update.clone())
+                .await
+                .unwrap(),
+            10
+        );
+        assert_eq!(
+            repository
+                .apply_play_time_update(&Id::new(1), update)
+                .await
+                .unwrap(),
+            0
+        );
+
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(total.0, 10);
+    }
+
+    #[tokio::test]
     async fn collection_delete_rolls_back_screenshot_rows_on_late_failure() {
         let repository = setup_repository().await;
         query("INSERT INTO collection_elements (id) VALUES (1)")
@@ -749,7 +1085,13 @@ mod tests {
         .await
         .unwrap();
 
-        let result = repository.delete_collection_element(&Id::new(1)).await;
+        repository
+            .create_deletion_operation("delete-1", "[]")
+            .await
+            .unwrap();
+        let result = repository
+            .delete_collection_element(&Id::new(1), Some("delete-1"))
+            .await;
 
         assert!(result.is_err());
         let collection_count: (i32,) =
@@ -764,5 +1106,36 @@ mod tests {
                 .unwrap();
         assert_eq!(collection_count.0, 1);
         assert_eq!(screenshot_count.0, 1);
+        let operation_state: (String,) =
+            query_as("SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'")
+                .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(operation_state.0, "pending");
+
+        query("DROP TRIGGER reject_collection_delete")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .delete_collection_element(&Id::new(1), Some("delete-1"))
+            .await
+            .unwrap();
+        let operation_state: (String,) = query_as(
+            "SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(operation_state.0, "committed");
+        let remaining: (i32, i32) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 1),
+                (SELECT COUNT(*) FROM screenshots WHERE game_id = 1)",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(remaining, (0, 0));
     }
 }

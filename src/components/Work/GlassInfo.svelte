@@ -152,19 +152,16 @@
         }
 
         const signedSeconds = parsedSeconds * direction;
-        const appliedSeconds =
-            direction < 0
-                ? -Math.min(parsedSeconds, element.totalPlayTimeSeconds)
-                : signedSeconds;
-
-        if (appliedSeconds === 0) {
-            showInfoToast("差し引けるプレイ時間がありません");
-            return;
-        }
-
         try {
             isAddingUntrackedPlayTime = true;
-            await commandAdjustUntrackedPlayTimeSeconds(element.id, signedSeconds);
+            const appliedSeconds = await commandAdjustUntrackedPlayTimeSeconds(
+                element.id,
+                signedSeconds,
+            );
+            if (appliedSeconds === 0) {
+                showInfoToast("差し引けるプレイ時間がありません");
+                return;
+            }
 
             const playedAt = new Date().toISOString();
             element = {
