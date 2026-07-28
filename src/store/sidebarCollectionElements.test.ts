@@ -220,4 +220,67 @@ describe("sidebarCollectionElements.refetch", () => {
     expect(get(sidebarCollectionElements.loading)).toBe(false);
     unsubscribe();
   });
+
+  it("未使用のdeadline拒否とIPC拒否をglobal未処理拒否にしない", async () => {
+    vi.useFakeTimers();
+    const never = new Promise<any[]>(() => {});
+    const invokeError = new Error("invoke failed");
+    mocks.commandGetAllElements
+      .mockReturnValueOnce(never)
+      .mockRejectedValueOnce(invokeError);
+    const unhandledReasons: unknown[] = [];
+    const handleUnhandledRejection = (reason: unknown) => {
+      unhandledReasons.push(reason);
+    };
+    process.on("unhandledRejection", handleUnhandledRejection);
+
+    try {
+      const {
+        COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+        sidebarCollectionElements,
+      } = await import("./sidebarCollectionElements");
+
+      void sidebarCollectionElements.load();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(
+        COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+      );
+
+      void sidebarCollectionElements.load();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      vi.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandledReasons).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", handleUnhandledRejection);
+    }
+  });
+
+  it("内部handler登録後もdeadline拒否とIPC拒否をcallerへ返す", async () => {
+    vi.useFakeTimers();
+    const never = new Promise<any[]>(() => {});
+    const invokeError = new Error("invoke failed");
+    mocks.commandGetAllElements
+      .mockReturnValueOnce(never)
+      .mockRejectedValueOnce(invokeError);
+
+    const {
+      COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+      sidebarCollectionElements,
+    } = await import("./sidebarCollectionElements");
+    const timedOutLoad = sidebarCollectionElements.load();
+    const timeoutRejection = expect(timedOutLoad).rejects.toThrow(
+      "Collection elements request timed out",
+    );
+
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(
+      COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS,
+    );
+    await timeoutRejection;
+
+    await expect(sidebarCollectionElements.load()).rejects.toBe(invokeError);
+  });
 });

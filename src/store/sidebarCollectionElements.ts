@@ -59,6 +59,9 @@ function createSidebarCollectionElements() {
         reject = nextReject;
       },
     );
+    // Event handlers may intentionally ignore refresh results. Mark the
+    // shared promise as handled without changing what callers observe.
+    void promise.catch(() => {});
     return { promise, resolve, reject };
   };
 
@@ -96,6 +99,9 @@ function createSidebarCollectionElements() {
       }
     })();
 
+    // Preserve rejection for callers while preventing ignored UI-triggered
+    // requests from becoming global unhandled rejections.
+    void managedRequest.catch(() => {});
     activeRequest = managedRequest;
     return managedRequest;
   };
