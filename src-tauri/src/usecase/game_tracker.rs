@@ -3,7 +3,7 @@
 //! このモジュールはゲームプロセスの起動、監視、プレイ時間の追跡を担当します。
 //! テスト可能な小さなユニットに分割されています。
 
-use std::sync::Arc;
+use std::{collections::VecDeque, future::Future, sync::Arc};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use sysinfo::{ProcessExt, System, SystemExt};
@@ -13,14 +13,53 @@ use tokio::time::{interval, Duration, Instant};
 use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
-        collection::CollectionElement, file::get_exe_path_from_lnk,
-        repository::collection::CollectionRepository, Id,
+        collection::CollectionElement,
+        file::get_exe_path_from_lnk,
+        repository::collection::{CollectionRepository, PlayTimeUpdate},
+        Id,
     },
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use super::pause_manager::{PauseManager, TrackingOwner};
 use super::screenshot_watcher::ScreenshotWatcher;
+
+#[derive(Clone)]
+struct PendingPlayTime {
+    seconds: i32,
+    end_time: DateTime<Local>,
+}
+
+fn enqueue_elapsed_play_time(
+    pending: &mut VecDeque<PendingPlayTime>,
+    observed_until: &mut Instant,
+    paused: bool,
+    now: Instant,
+    end_time: DateTime<Local>,
+) {
+    if !paused {
+        let seconds = now.duration_since(*observed_until).as_secs() as i32;
+        if seconds > 0 {
+            pending.push_back(PendingPlayTime { seconds, end_time });
+        }
+    }
+    *observed_until = now;
+}
+
+async fn flush_pending_play_time<F, Fut>(
+    pending: &mut VecDeque<PendingPlayTime>,
+    mut commit: F,
+) -> anyhow::Result<()>
+where
+    F: FnMut(PendingPlayTime) -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    while let Some(play_time) = pending.front().cloned() {
+        commit(play_time).await?;
+        pending.pop_front();
+    }
+    Ok(())
+}
 
 pub(crate) fn hide_pause_overlay(handle: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = handle.get_webview_window("overlay") {
@@ -361,34 +400,33 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         }
     }
 
-    async fn commit_play_time(&self, seconds: i32, end_time: DateTime<Local>) {
+    async fn commit_play_time(
+        &self,
+        seconds: i32,
+        end_time: DateTime<Local>,
+    ) -> anyhow::Result<()> {
         if seconds <= 0 {
-            return;
+            return Ok(());
         }
 
         let id = Id::new(self.element_id);
-        let _ = self
-            .repositories
+        self.repositories
             .collection_repository()
-            .add_play_time_seconds(&id, seconds)
-            .await;
-        let _ = self
-            .repositories
-            .collection_repository()
-            .update_element_first_play_at_if_null_by_id(&id, end_time)
-            .await;
-
-        for (play_date, daily_seconds) in split_play_time_by_local_date(end_time, seconds) {
-            let _ = self
-                .repositories
-                .collection_repository()
-                .add_daily_play_time_seconds(&id, play_date, daily_seconds)
-                .await;
-        }
+            .apply_play_time_update(
+                &id,
+                PlayTimeUpdate {
+                    total_delta_seconds: seconds,
+                    first_play_at_if_null: Some(end_time),
+                    last_play_at: None,
+                    daily_increments: split_play_time_by_local_date(end_time, seconds),
+                },
+            )
+            .await?;
 
         let _ = self
             .handle
             .emit("collection-element-updated", self.element_id);
+        Ok(())
     }
 
     /// プロセスを監視してプレイ時間を記録
@@ -413,23 +451,27 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
         let mut interval = interval(Duration::from_secs(10));
         let mut system = System::new();
-        let mut accounted_until = tracking_started_at;
+        let mut observed_until = tracking_started_at;
+        let mut pending_play_time = VecDeque::new();
 
         loop {
             interval.tick().await;
             system.refresh_processes();
             let process_alive = system.process(pid).is_some();
 
-            if !self.pause_manager.is_paused() {
-                let now = Instant::now();
-                let duration = now.duration_since(accounted_until).as_secs() as i32;
-
-                if duration > 0 {
-                    self.commit_play_time(duration, Local::now()).await;
-                }
-                accounted_until = now;
-            } else {
-                accounted_until = Instant::now();
+            enqueue_elapsed_play_time(
+                &mut pending_play_time,
+                &mut observed_until,
+                self.pause_manager.is_paused(),
+                Instant::now(),
+                Local::now(),
+            );
+            if let Err(error) = flush_pending_play_time(&mut pending_play_time, |play_time| {
+                self.commit_play_time(play_time.seconds, play_time.end_time)
+            })
+            .await
+            {
+                eprintln!("Failed to commit play time; it will be retried: {}", error);
             }
 
             // プロセスが終了したか確認
@@ -476,6 +518,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
     #[test]
     fn test_process_search_config_default() {
@@ -513,6 +556,75 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[0], (NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 5));
         assert_eq!(result[1], (NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), 5));
+    }
+
+    #[tokio::test]
+    async fn failed_commit_immediately_before_pause_is_retried_exactly_once() {
+        let started_at = Instant::now();
+        let active_tick = started_at + Duration::from_secs(10);
+        let paused_tick = active_tick + Duration::from_secs(10);
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        let mut observed_until = started_at;
+        let mut pending = VecDeque::new();
+
+        enqueue_elapsed_play_time(
+            &mut pending,
+            &mut observed_until,
+            false,
+            active_tick,
+            end_time,
+        );
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let committed_seconds = Arc::new(AtomicI32::new(0));
+        let first_attempts = attempts.clone();
+        let first_committed_seconds = committed_seconds.clone();
+        let first_result = flush_pending_play_time(&mut pending, move |play_time| {
+            let attempts = first_attempts.clone();
+            let committed_seconds = first_committed_seconds.clone();
+            async move {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(anyhow::anyhow!("forced database failure"));
+                }
+                committed_seconds.fetch_add(play_time.seconds, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await;
+
+        assert!(first_result.is_err());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(committed_seconds.load(Ordering::SeqCst), 0);
+
+        enqueue_elapsed_play_time(
+            &mut pending,
+            &mut observed_until,
+            true,
+            paused_tick,
+            end_time + chrono::Duration::seconds(10),
+        );
+        assert_eq!(pending.len(), 1, "paused seconds must not be queued");
+
+        let retry_attempts = attempts.clone();
+        let retry_committed_seconds = committed_seconds.clone();
+        flush_pending_play_time(&mut pending, move |play_time| {
+            let attempts = retry_attempts.clone();
+            let committed_seconds = retry_committed_seconds.clone();
+            async move {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                committed_seconds.fetch_add(play_time.seconds, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(pending.is_empty());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(committed_seconds.load(Ordering::SeqCst), 10);
     }
 
     #[test]

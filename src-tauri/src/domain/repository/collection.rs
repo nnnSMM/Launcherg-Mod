@@ -22,6 +22,14 @@ pub struct DailyPlayTime {
     pub play_time_seconds: i32,
 }
 
+#[derive(Debug, Clone)]
+pub struct PlayTimeUpdate {
+    pub total_delta_seconds: i32,
+    pub first_play_at_if_null: Option<DateTime<Local>>,
+    pub last_play_at: Option<DateTime<Local>>,
+    pub daily_increments: Vec<(NaiveDate, i32)>,
+}
+
 #[async_trait]
 pub trait CollectionRepository {
     async fn get_all_elements(&self) -> Result<Vec<CollectionElement>>;
@@ -39,7 +47,6 @@ pub trait CollectionRepository {
     async fn get_null_thumbnail_size_element_ids(&self) -> Result<Vec<Id<CollectionElement>>>;
     #[allow(dead_code)]
     async fn remove_conflict_maps(&self) -> Result<()>;
-    #[allow(dead_code)]
     async fn delete_collection_element(&self, element_id: &Id<CollectionElement>) -> Result<()>;
 
     #[allow(dead_code)]
@@ -73,11 +80,6 @@ pub trait CollectionRepository {
         id: &Id<CollectionElement>,
         last_play_at: DateTime<Local>,
     ) -> Result<()>;
-    async fn update_element_first_play_at_if_null_by_id(
-        &self,
-        id: &Id<CollectionElement>,
-        first_play_at: DateTime<Local>,
-    ) -> Result<()>;
     async fn update_element_like_at_by_id(
         &self,
         id: &Id<CollectionElement>,
@@ -88,17 +90,10 @@ pub trait CollectionRepository {
         id: &Id<CollectionElement>,
         play_status: i32,
     ) -> Result<()>;
-    async fn add_play_time_seconds(&self, id: &Id<CollectionElement>, seconds: i32) -> Result<()>;
-    async fn add_daily_play_time_seconds(
+    async fn apply_play_time_update(
         &self,
         id: &Id<CollectionElement>,
-        play_date: NaiveDate,
-        seconds: i32,
-    ) -> Result<()>;
-    async fn subtract_daily_play_time_seconds_from_latest(
-        &self,
-        id: &Id<CollectionElement>,
-        seconds: i32,
+        update: PlayTimeUpdate,
     ) -> Result<()>;
     async fn get_daily_play_times(&self, id: &Id<CollectionElement>) -> Result<Vec<DailyPlayTime>>;
 

@@ -1,4 +1,8 @@
-use std::{fs, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::Local;
 use derive_new::new;
@@ -23,11 +27,91 @@ use crate::{
             get_screenshot_thumbnail_path, get_thumbnail_path, save_icon_to_png,
             save_thumbnail_from_candidates,
         },
-        repository::collection::{CollectionRepository, DailyPlayTime, GameScreenshotCache},
+        repository::collection::{
+            CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
+        },
         repository::screenshot::{Screenshot, ScreenshotRepository},
         Id,
     },
 };
+
+struct StagedRemovals {
+    entries: Vec<(PathBuf, PathBuf)>,
+    finalized: bool,
+}
+
+impl StagedRemovals {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            finalized: false,
+        }
+    }
+
+    fn stage(&mut self, original: impl AsRef<Path>) -> anyhow::Result<()> {
+        let original = original.as_ref();
+        if !original.exists() {
+            return Ok(());
+        }
+
+        let parent = original
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Cannot stage a path without a parent"))?;
+        let staged = parent.join(format!(".launcherg-trash-{}", uuid::Uuid::new_v4()));
+        fs::rename(original, &staged)?;
+        self.entries.push((original.to_path_buf(), staged));
+        Ok(())
+    }
+
+    fn restore(&mut self) -> anyhow::Result<()> {
+        for (original, staged) in self.entries.iter().rev() {
+            if staged.exists() {
+                fs::rename(staged, original)?;
+            }
+        }
+        self.entries.clear();
+        self.finalized = true;
+        Ok(())
+    }
+
+    fn discard(mut self) {
+        self.finalized = true;
+        for (_, staged) in &self.entries {
+            let result = if staged.is_dir() {
+                fs::remove_dir_all(staged)
+            } else {
+                fs::remove_file(staged)
+            };
+            if let Err(error) = result {
+                eprintln!(
+                    "Failed to remove committed deletion staging path {}: {}",
+                    staged.display(),
+                    error
+                );
+            }
+        }
+    }
+}
+
+impl Drop for StagedRemovals {
+    fn drop(&mut self) {
+        if self.finalized {
+            return;
+        }
+        for (original, staged) in self.entries.iter().rev() {
+            if staged.exists() {
+                if let Err(error) = fs::rename(staged, original) {
+                    eprintln!(
+                        "Failed to restore deletion staging path {} to {}: {}",
+                        staged.display(),
+                        original.display(),
+                        error
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[derive(new)]
 pub struct CollectionUseCase<R: RepositoriesExt> {
@@ -294,43 +378,40 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             return Err(UseCaseError::CollectionElementIsNotFound.into());
         }
 
-        // Delete icon
+        let mut staged_files = StagedRemovals::new();
+
+        // Stage files on their own volumes so a database failure can restore them.
         let icon_path = get_icon_path(handle, id);
-        if std::path::Path::new(&icon_path).exists() {
-            let _ = std::fs::remove_file(icon_path);
-        }
+        staged_files.stage(icon_path)?;
 
-        // Delete thumbnail
         let thumbnail_path = get_thumbnail_path(handle, id);
-        if std::path::Path::new(&thumbnail_path).exists() {
-            let _ = std::fs::remove_file(thumbnail_path);
-        }
+        staged_files.stage(thumbnail_path)?;
 
-        // Delete play history
         let play_history_path = crate::domain::file::get_play_history_path(handle, id);
-        if std::path::Path::new(&play_history_path).exists() {
-            let _ = std::fs::remove_file(play_history_path);
-        }
+        staged_files.stage(play_history_path)?;
 
-        // Delete screenshots directory
         let root_dir = self.save_root_dir.clone();
         let game_screenshot_dir = std::path::Path::new(&root_dir)
             .join("game-memos")
             .join(id.value.to_string());
-        if game_screenshot_dir.exists() {
-            let _ = std::fs::remove_dir_all(game_screenshot_dir);
-        }
+        staged_files.stage(game_screenshot_dir)?;
 
-        // Delete screenshots from DB
-        self.repositories
-            .screenshot_repository()
-            .delete_by_game_id(id)
-            .await?;
-
-        self.repositories
+        if let Err(database_error) = self
+            .repositories
             .collection_repository()
             .delete_collection_element(id)
             .await
+        {
+            staged_files.restore().map_err(|restore_error| {
+                anyhow::anyhow!(
+                    "{database_error:#}; failed to restore staged files: {restore_error:#}"
+                )
+            })?;
+            return Err(database_error);
+        }
+
+        staged_files.discard();
+        Ok(())
     }
 
     pub async fn get_not_registered_detail_element_ids(
@@ -413,33 +494,23 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         }
 
         let now = Local::now();
+        let daily_increments = if bounded_seconds > 0 {
+            split_play_time_by_local_date(now, bounded_seconds)
+        } else {
+            Vec::new()
+        };
         self.repositories
             .collection_repository()
-            .add_play_time_seconds(id, bounded_seconds)
+            .apply_play_time_update(
+                id,
+                PlayTimeUpdate {
+                    total_delta_seconds: bounded_seconds,
+                    first_play_at_if_null: (bounded_seconds > 0).then_some(now),
+                    last_play_at: (bounded_seconds > 0).then_some(now),
+                    daily_increments,
+                },
+            )
             .await?;
-
-        if bounded_seconds > 0 {
-            self.repositories
-                .collection_repository()
-                .update_element_first_play_at_if_null_by_id(id, now)
-                .await?;
-            self.repositories
-                .collection_repository()
-                .update_element_last_play_at_by_id(id, now)
-                .await?;
-
-            for (play_date, daily_seconds) in split_play_time_by_local_date(now, bounded_seconds) {
-                self.repositories
-                    .collection_repository()
-                    .add_daily_play_time_seconds(id, play_date, daily_seconds)
-                    .await?;
-            }
-        } else {
-            self.repositories
-                .collection_repository()
-                .subtract_daily_play_time_seconds_from_latest(id, -bounded_seconds)
-                .await?;
-        }
 
         let _ = handle.emit("collection-element-updated", id.value);
         let _ = handle.emit("recent-games-changed", ());
@@ -668,29 +739,33 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?
             .ok_or(anyhow::anyhow!("Screenshot not found"))?;
 
-        // Delete from DB
-        self.repositories
-            .screenshot_repository()
-            .delete(screenshot_id)
-            .await?;
-
-        // Delete file
         let screenshot_filename = screenshot.filename.clone();
         let file_path = std::path::Path::new(&self.save_root_dir)
             .join("game-memos")
             .join(screenshot.game_id.to_string())
             .join(&screenshot_filename);
-
-        if file_path.exists() {
-            std::fs::remove_file(file_path)?;
-        }
-
         let game_id = screenshot.game_id;
         let thumbnail_path =
             get_screenshot_thumbnail_path(&self.save_root_dir, game_id, &screenshot_filename);
-        if thumbnail_path.exists() {
-            let _ = std::fs::remove_file(thumbnail_path);
+
+        let mut staged_files = StagedRemovals::new();
+        staged_files.stage(file_path)?;
+        staged_files.stage(thumbnail_path)?;
+
+        if let Err(database_error) = self
+            .repositories
+            .screenshot_repository()
+            .delete(screenshot_id)
+            .await
+        {
+            staged_files.restore().map_err(|restore_error| {
+                anyhow::anyhow!(
+                    "{database_error:#}; failed to restore staged files: {restore_error:#}"
+                )
+            })?;
+            return Err(database_error);
         }
+        staged_files.discard();
 
         // Emit notification
         let _ = _handle.emit("collection-element-updated", game_id);
@@ -733,5 +808,69 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .collection_repository()
             .update_collection_element_path(id, None, None)
             .await
+    }
+}
+
+#[cfg(test)]
+mod staged_removal_tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("launcherg-{name}-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn staged_files_and_directories_are_restored_after_a_failed_operation() {
+        let root = TempDir::new("deletion-rollback");
+        let file_path = root.0.join("icon.png");
+        let directory_path = root.0.join("screenshots");
+        fs::write(&file_path, b"original icon").unwrap();
+        fs::create_dir_all(&directory_path).unwrap();
+        fs::write(directory_path.join("one.png"), b"original screenshot").unwrap();
+
+        {
+            let mut staged = StagedRemovals::new();
+            staged.stage(&file_path).unwrap();
+            staged.stage(&directory_path).unwrap();
+            assert!(!file_path.exists());
+            assert!(!directory_path.exists());
+        }
+
+        assert_eq!(fs::read(&file_path).unwrap(), b"original icon");
+        assert_eq!(
+            fs::read(directory_path.join("one.png")).unwrap(),
+            b"original screenshot"
+        );
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn committed_staged_deletion_removes_only_staged_targets() {
+        let root = TempDir::new("deletion-commit");
+        let target = root.0.join("target.png");
+        let survivor = root.0.join("survivor.png");
+        fs::write(&target, b"delete me").unwrap();
+        fs::write(&survivor, b"keep me").unwrap();
+
+        let mut staged = StagedRemovals::new();
+        staged.stage(&target).unwrap();
+        staged.discard();
+
+        assert!(!target.exists());
+        assert_eq!(fs::read(&survivor).unwrap(), b"keep me");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
     }
 }

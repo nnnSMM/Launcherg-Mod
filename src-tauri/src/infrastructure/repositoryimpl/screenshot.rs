@@ -118,20 +118,6 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
         Ok(())
     }
 
-    async fn delete_by_game_id(&self, game_id: &Id<CollectionElement>) -> anyhow::Result<()> {
-        let pool = self.db.0.clone();
-        query(
-            r#"
-            DELETE FROM screenshots
-            WHERE game_id = ?
-            "#,
-        )
-        .bind(game_id.value)
-        .execute(&*pool)
-        .await?;
-        Ok(())
-    }
-
     async fn update_orders(&self, updates: &[(i32, i32)]) -> anyhow::Result<()> {
         if updates.is_empty() {
             return Ok(());
@@ -283,5 +269,34 @@ mod tests {
                 .order_index,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn delete_failure_keeps_the_screenshot_row() {
+        let db = setup_db().await;
+        let repository = ScreenshotRepositoryImpl::new(db);
+        let game_id = Id::new(1);
+        sqlx::query("INSERT INTO collection_elements (id) VALUES (1)")
+            .execute(&*repository.db.0)
+            .await
+            .unwrap();
+        repository.insert(&game_id, "keep.png").await.unwrap();
+        let screenshot = repository.get_by_game_id(&game_id).await.unwrap().remove(0);
+        sqlx::query(
+            "CREATE TRIGGER reject_screenshot_delete
+             BEFORE DELETE ON screenshots
+             WHEN OLD.id = 1
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced screenshot delete failure');
+             END;",
+        )
+        .execute(&*repository.db.0)
+        .await
+        .unwrap();
+
+        let result = repository.delete(screenshot.id).await;
+
+        assert!(result.is_err());
+        assert!(repository.get_by_id(screenshot.id).await.unwrap().is_some());
     }
 }

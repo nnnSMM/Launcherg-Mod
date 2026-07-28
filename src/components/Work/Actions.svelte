@@ -2,11 +2,9 @@
   import Button from "@/components/UI/Button.svelte";
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
-    commandDeleteCollectionElement,
     commandOpenFolder,
     commandPlayGame,
     commandUpdateElementLike,
-    commandUpsertCollectionElement,
     commandSetAppSetting,
   } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
@@ -25,7 +23,7 @@
   import DeleteElement from "@/components/Work/DeleteElement.svelte";
   import type { AllGameCacheOne } from "@/lib/types";
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
-  import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
+  import { replaceCollectionElementRegistration } from "@/lib/replaceCollectionElementRegistration";
   import { startProcessMap } from "@/store/startProcessMap";
 
   export let id: number;
@@ -106,11 +104,7 @@
     gameCache: AllGameCacheOne;
   }) => {
     const isChangedGameId = id !== arg.gameCache.id;
-    if (isChangedGameId) {
-      await commandDeleteCollectionElement(id);
-    }
-    await commandUpsertCollectionElement(arg);
-    await registerCollectionElementDetails();
+    await replaceCollectionElementRegistration(id, arg);
     await sidebarCollectionElements.refetch();
     if (isChangedGameId) {
       deleteTab($tabs[$selected].id);
