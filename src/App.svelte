@@ -10,6 +10,7 @@
   import { fade } from "svelte/transition";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import { reportError, setupGlobalErrorLogging } from "@/lib/errors";
+  import { loadComponentWithDeadline } from "@/lib/componentLoader";
   import { isStandalonePwa } from "@/lib/pwa";
   import { shouldRunMainAppStartup } from "@/lib/appStartup";
 
@@ -64,29 +65,47 @@
     isScreenshotNotification,
   });
   $: if (windowLabel === "overlay" && !overlayComponentPromise) {
-    overlayComponentPromise = import("@/views/Overlay.svelte");
+    overlayComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/Overlay.svelte"),
+      "component.overlay",
+    );
   }
   $: if (
     windowLabel === "screenshot_window" &&
     !screenshotWindowComponentPromise
   ) {
-    screenshotWindowComponentPromise = import("@/views/ScreenshotWindow.svelte");
+    screenshotWindowComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/ScreenshotWindow.svelte"),
+      "component.screenshotWindow",
+    );
   }
   $: isScreenshotNotification = windowLabel.startsWith("screenshot_notification");
   $: if (
     isScreenshotNotification &&
     !screenshotNotificationComponentPromise
   ) {
-    screenshotNotificationComponentPromise = import("@/views/ScreenshotNotification.svelte");
+    screenshotNotificationComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/ScreenshotNotification.svelte"),
+      "component.screenshotNotification",
+    );
   }
   $: if (windowLabel === "tray_menu" && !trayMenuComponentPromise) {
-    trayMenuComponentPromise = import("@/views/TrayMenu.svelte");
+    trayMenuComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/TrayMenu.svelte"),
+      "component.trayMenu",
+    );
   }
   $: if (isLandingRoute && !landingComponentPromise) {
-    landingComponentPromise = import("@/views/Landing.svelte");
+    landingComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/Landing.svelte"),
+      "component.landing",
+    );
   }
   $: if (isCompanionRoute && !companionComponentPromise) {
-    companionComponentPromise = import("@/views/MobileCompanion.svelte");
+    companionComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/MobileCompanion.svelte"),
+      "component.companion",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -94,7 +113,10 @@
     !isCompanionRoute &&
     !titleBarComponentPromise
   ) {
-    titleBarComponentPromise = import("@/components/TitleBar.svelte");
+    titleBarComponentPromise = loadComponentWithDeadline(
+      () => import("@/components/TitleBar.svelte"),
+      "component.titleBar",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -102,7 +124,10 @@
     !isCompanionRoute &&
     !layoutComponentPromise
   ) {
-    layoutComponentPromise = import("@/layouts/Layout.svelte");
+    layoutComponentPromise = loadComponentWithDeadline(
+      () => import("@/layouts/Layout.svelte"),
+      "component.layout",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -110,18 +135,21 @@
     !isCompanionRoute &&
     !importDropFilesComponentPromise
   ) {
-    importDropFilesComponentPromise = import(
-      "@/components/Home/ImportDropFiles.svelte"
+    importDropFilesComponentPromise = loadComponentWithDeadline(
+      () => import("@/components/Home/ImportDropFiles.svelte"),
+      "component.importDropFiles",
     );
   }
   $: if (!shouldRunMainStartup) {
     setDetailPromise = Promise.resolve();
   } else if (!didStartDetailRegistration) {
     didStartDetailRegistration = true;
-    setDetailPromise = import("@/lib/registerCollectionElementDetails").then(
-      ({ registerCollectionElementDetailsForStartup }) =>
-        registerCollectionElementDetailsForStartup(),
-    ).catch((error) => {
+    setDetailPromise = loadComponentWithDeadline(async () => {
+      const { registerCollectionElementDetailsForStartup } = await import(
+        "@/lib/registerCollectionElementDetails"
+      );
+      await registerCollectionElementDetailsForStartup();
+    }, "startup.collectionElementDetails").catch((error) => {
       reportError("startup.collectionElementDetails", error);
     });
   }

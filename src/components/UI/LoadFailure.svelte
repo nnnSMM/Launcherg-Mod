@@ -4,14 +4,14 @@
 
   export let error: unknown;
   export let scope: string;
+  export let reportOnMount = true;
+  export let reload: () => void = () => window.location.reload();
 
   onMount(() => {
-    reportError(scope, error);
+    if (reportOnMount) {
+      reportError(scope, error);
+    }
   });
-
-  const reload = () => {
-    window.location.reload();
-  };
 </script>
 
 <div
@@ -21,7 +21,7 @@
   <div class="max-w-md text-center">
     <p class="mb-4">画面の読み込みに失敗しました。</p>
     <button
-      class="rounded bg-accent px-4 py-2 text-white"
+      class="rounded bg-accent-primary px-4 py-2 text-white hover:bg-accent-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg-primary"
       type="button"
       on:click={reload}
     >
