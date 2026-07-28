@@ -17,6 +17,7 @@
     applyCurrentRequest,
     createRequestGeneration,
     createTrailingSingleFlightLoader,
+    loadSequentialPair,
   } from "@/lib/screenshotWindowAsync";
 
   let recentGames: CollectionElement[] = [];
@@ -27,13 +28,12 @@
   const MENU_LOAD_DEADLINE_MS = 30_000;
   const menuRequestGeneration = createRequestGeneration();
   const requestMenuLoad = createTrailingSingleFlightLoader(
-    async () => {
-      const games = await commandGetAllElements();
-      if (isDestroyed) {
-        throw new Error("Tray menu load retired before settings");
-      }
-      const shortcutGameId =
-        await commandGetAppSetting("shortcut_game_id");
+    async (canContinue) => {
+      const [games, shortcutGameId] = await loadSequentialPair(
+        commandGetAllElements,
+        () => commandGetAppSetting("shortcut_game_id"),
+        () => !isDestroyed && canContinue(),
+      );
       return { games, shortcutGameId };
     },
     MENU_LOAD_DEADLINE_MS,

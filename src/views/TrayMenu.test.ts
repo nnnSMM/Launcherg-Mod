@@ -394,4 +394,38 @@ describe("TrayMenu bounded reloads", () => {
     expect(mocks.reportError).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("does not continue an old attempt after recovery has settled its request", async () => {
+    vi.useFakeTimers();
+    const stoppedGames = deferred<any[]>();
+    const recoveredGames = deferred<any[]>();
+    const recoveredSetting = deferred<string | null>();
+    mocks.getAllElements
+      .mockReturnValueOnce(stoppedGames.promise)
+      .mockReturnValueOnce(recoveredGames.promise);
+    mocks.getAppSetting.mockReturnValueOnce(recoveredSetting.promise);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
+
+    recoveredGames.resolve([
+      recentGame(2, "recovered game", "2026-07-24T10:00:00Z"),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    recoveredSetting.resolve("2");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("recovered game");
+
+    stoppedGames.resolve([
+      recentGame(1, "late stale game", "2026-07-23T10:00:00Z"),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain("late stale game");
+
+    component.$destroy();
+  });
 });
