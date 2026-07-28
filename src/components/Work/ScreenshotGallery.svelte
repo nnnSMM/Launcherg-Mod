@@ -12,7 +12,7 @@
     import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
     import { showErrorToast } from "@/lib/toast";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
-    import { importScreenshotsBounded } from "@/lib/importScreenshots";
+    import { createScreenshotImportQueue } from "@/lib/importScreenshots";
 
     export let gameId: number;
 
@@ -21,6 +21,11 @@
     let screenshots: Screenshot[] = [];
     let isDestroyed = false;
     let loadRequestId = 0;
+    let isLoadCycleActive = false;
+    let loadCycle: Promise<void> = Promise.resolve();
+    let queuedLoadRequest:
+        | { gameId: number; requestId: number }
+        | undefined;
     let gridWidth = 0;
     let viewportHeight = 0;
     let currentPage = 1;
@@ -70,9 +75,12 @@
         return maxColumns;
     };
 
-    const loadScreenshots = async () => {
-        const requestId = ++loadRequestId;
-        const requestedGameId = gameId;
+    const importScreenshots = createScreenshotImportQueue();
+
+    const performScreenshotsLoad = async (
+        requestedGameId: number,
+        requestId: number,
+    ) => {
         try {
             const nextScreenshots =
                 await commandGetGameScreenshots(requestedGameId);
@@ -84,10 +92,47 @@
                 screenshots = nextScreenshots;
             }
         } catch (e) {
-            if (!isDestroyed && requestId === loadRequestId) {
+            if (
+                !isDestroyed
+                && requestId === loadRequestId
+                && requestedGameId === gameId
+            ) {
                 reportError("screenshots.load", e);
             }
         }
+    };
+
+    const loadScreenshots = (requestedGameId = gameId): Promise<void> => {
+        if (isDestroyed) {
+            return Promise.resolve();
+        }
+
+        queuedLoadRequest = {
+            gameId: requestedGameId,
+            requestId: ++loadRequestId,
+        };
+        if (isLoadCycleActive) {
+            return loadCycle;
+        }
+
+        const runLoadCycle = async () => {
+            try {
+                while (!isDestroyed && queuedLoadRequest !== undefined) {
+                    const nextRequest = queuedLoadRequest;
+                    queuedLoadRequest = undefined;
+                    await performScreenshotsLoad(
+                        nextRequest.gameId,
+                        nextRequest.requestId,
+                    );
+                }
+            } finally {
+                isLoadCycleActive = false;
+            }
+        };
+
+        isLoadCycleActive = true;
+        loadCycle = runLoadCycle();
+        return loadCycle;
     };
 
     onMount(() => {
@@ -111,6 +156,7 @@
         return () => {
             isDestroyed = true;
             loadRequestId += 1;
+            queuedLoadRequest = undefined;
             disposeListener();
         };
     });
@@ -144,7 +190,7 @@
             }
 
             const requestedGameId = gameId;
-            await importScreenshotsBounded(
+            await importScreenshots(
                 paths,
                 (path) => commandImportScreenshot(requestedGameId, path),
             );
