@@ -553,11 +553,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?;
 
         let update_result = match checked_thumbnail_dimensions(dimensions) {
-            Some((width, height)) => self
-                .repositories
-                .collection_repository()
-                .upsert_collection_element_thumbnail_size(id, width, height)
-                .await,
+            Some((width, height)) => {
+                self.repositories
+                    .collection_repository()
+                    .upsert_collection_element_thumbnail_size(id, width, height)
+                    .await
+            }
             None => Ok(()),
         };
         drop(permit);
