@@ -7,7 +7,7 @@ use crate::domain::{
     collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
     repository::collection::{
         CollectionRepository, DailyPlayTime, DeletionOperation, GameScreenshotCache,
-        PlayTimeUpdate, ReplacementOperation, ReplacementPreviousState,
+        PlayTimeUpdate, ReplacementOperation, ReplacementOperationStatus, ReplacementPreviousState,
     },
     Id,
 };
@@ -793,6 +793,39 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         Ok(pending.0)
     }
 
+    async fn quarantine_deletion_operation(
+        &self,
+        operation: &DeletionOperation,
+        reason: &str,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        query(
+            "INSERT INTO persistence_recovery_quarantine
+                (journal_kind, operation_id, state, payload, reason)
+             VALUES ('deletion', ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .bind(serde_json::to_string(operation)?)
+        .bind(reason)
+        .execute(&mut transaction)
+        .await?;
+        let deleted = query(
+            "DELETE FROM deletion_operations
+             WHERE operation_id = ? AND state = ?",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .execute(&mut transaction)
+        .await?;
+        if deleted.rows_affected() != 1 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
     async fn remove_deletion_operation(&self, operation_id: &str) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
         query("DELETE FROM deletion_operations WHERE operation_id = ?")
@@ -887,6 +920,75 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         .fetch_one(&*pool)
         .await?;
         Ok(pending.0)
+    }
+
+    async fn quarantine_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+        reason: &str,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        query(
+            "INSERT INTO persistence_recovery_quarantine
+                (journal_kind, operation_id, state, payload, reason)
+             VALUES ('replacement', ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .bind(serde_json::to_string(operation)?)
+        .bind(reason)
+        .execute(&mut transaction)
+        .await?;
+        let deleted = query(
+            "DELETE FROM collection_element_replacement_operations
+             WHERE operation_id = ? AND state = ?",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .execute(&mut transaction)
+        .await?;
+        if deleted.rows_affected() != 1 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn get_replacement_operation_status(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<ReplacementOperationStatus> {
+        let pool = self.pool.0.clone();
+        let active: Option<(String,)> = query_as(
+            "SELECT state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        if let Some((state,)) = active {
+            return match state.as_str() {
+                "pending" => Ok(ReplacementOperationStatus::Pending),
+                "committed" => Ok(ReplacementOperationStatus::Committed),
+                _ => anyhow::bail!("Unknown replacement operation state {state}"),
+            };
+        }
+        let outcome: Option<(String,)> = query_as(
+            "SELECT status
+             FROM collection_element_replacement_outcomes
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        match outcome.map(|(status,)| status).as_deref() {
+            Some("committed") => Ok(ReplacementOperationStatus::Committed),
+            Some("rolled_back") => Ok(ReplacementOperationStatus::RolledBack),
+            Some(status) => anyhow::bail!("Unknown replacement operation outcome {status}"),
+            None => Ok(ReplacementOperationStatus::NotFound),
+        }
     }
 
     async fn rollback_replacement_operation(
@@ -987,6 +1089,17 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         if result.rows_affected() != 1 {
             anyhow::bail!("Replacement rollback operation is missing or no longer pending");
         }
+        query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES (?, 'rolled_back')
+             ON CONFLICT(operation_id) DO UPDATE SET
+                status = excluded.status,
+                completed_at = CURRENT_TIMESTAMP",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
         transaction.commit().await?;
         Ok(true)
     }
@@ -1059,6 +1172,17 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         if result.rows_affected() != 1 {
             anyhow::bail!("Replacement operation is missing or already committed");
         }
+        query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES (?, 'committed')
+             ON CONFLICT(operation_id) DO UPDATE SET
+                status = excluded.status,
+                completed_at = CURRENT_TIMESTAMP",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
         transaction.commit().await?;
         Ok(true)
     }
@@ -1139,6 +1263,30 @@ mod persistence_tests {
                 state TEXT NOT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_replacement_outcomes (
+                operation_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE persistence_recovery_quarantine (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                journal_kind TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                quarantined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )",
         )
         .execute(&pool)
@@ -1864,6 +2012,113 @@ mod persistence_tests {
     }
 
     #[tokio::test]
+    async fn malformed_deletion_journal_is_atomically_quarantined_with_its_payload() {
+        let repository = setup_repository().await;
+        let operation = DeletionOperation {
+            operation_id: "corrupt-deletion".to_string(),
+            entries_json: "{not-json".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_deletion_operation(&operation.operation_id, &operation.entries_json)
+            .await
+            .unwrap();
+
+        assert!(repository
+            .quarantine_deletion_operation(&operation, "corrupt entries JSON")
+            .await
+            .unwrap());
+        assert!(!repository.has_pending_deletion_operations().await.unwrap());
+        let quarantined: (String, String, String) = query_as(
+            "SELECT journal_kind, payload, reason
+             FROM persistence_recovery_quarantine
+             WHERE operation_id = 'corrupt-deletion'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(quarantined.0, "deletion");
+        assert!(quarantined.1.contains("{not-json"));
+        assert_eq!(quarantined.2, "corrupt entries JSON");
+    }
+
+    #[tokio::test]
+    async fn unsafe_replacement_journal_is_excluded_from_later_recovery_passes() {
+        let repository = setup_repository().await;
+        let operation = ReplacementOperation {
+            operation_id: "unsafe-replacement".to_string(),
+            current_id: 1,
+            target_id: 2,
+            previous_registration_json: None,
+            backup_entries_json: "[{\"original\":\"C:/outside\"}]".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_replacement_operation(&operation)
+            .await
+            .unwrap();
+
+        assert!(repository
+            .quarantine_replacement_operation(&operation, "unsafe replacement backups")
+            .await
+            .unwrap());
+        assert!(!repository
+            .has_pending_replacement_operations()
+            .await
+            .unwrap());
+        assert!(repository
+            .get_replacement_operations()
+            .await
+            .unwrap()
+            .is_empty());
+        let payload: (String,) = query_as(
+            "SELECT payload
+             FROM persistence_recovery_quarantine
+             WHERE operation_id = 'unsafe-replacement'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert!(payload.0.contains("C:/outside"));
+    }
+
+    #[tokio::test]
+    async fn quarantine_database_failure_keeps_the_pending_journal_for_retry() {
+        let repository = setup_repository().await;
+        let operation = DeletionOperation {
+            operation_id: "retryable-deletion".to_string(),
+            entries_json: "{not-json".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_deletion_operation(&operation.operation_id, &operation.entries_json)
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_quarantine
+             BEFORE INSERT ON persistence_recovery_quarantine
+             BEGIN
+                 SELECT RAISE(ABORT, 'temporary quarantine database failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        assert!(repository
+            .quarantine_deletion_operation(&operation, "corrupt entries JSON")
+            .await
+            .is_err());
+        assert!(repository.has_pending_deletion_operations().await.unwrap());
+        let quarantine_count: (i32,) =
+            query_as("SELECT COUNT(*) FROM persistence_recovery_quarantine")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(quarantine_count.0, 0);
+    }
+
+    #[tokio::test]
     async fn same_id_replacement_keeps_the_new_row() {
         let repository = setup_repository().await;
         query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'new')")
@@ -1896,6 +2151,56 @@ mod persistence_tests {
         .await
         .unwrap();
         assert_eq!(state, ("new".to_string(), "committed".to_string()));
+        repository
+            .remove_replacement_operation("replace-same-id")
+            .await
+            .unwrap();
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("replace-same-id")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::Committed
+        );
+    }
+
+    #[tokio::test]
+    async fn rolled_back_replacement_status_survives_journal_removal() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'temporary')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-status-rollback".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        assert!(repository
+            .rollback_replacement_operation("replace-status-rollback", &Id::new(2), None)
+            .await
+            .unwrap());
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("replace-status-rollback")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::RolledBack
+        );
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("never-existed")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::NotFound
+        );
     }
 }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   finalize: vi.fn(),
+  getStatus: vi.fn(),
   rollback: vi.fn(),
   registerDetails: vi.fn(),
 }));
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/command", () => ({
   commandPrepareCollectionElementReplacement: mocks.prepare,
   commandFinalizeCollectionElementReplacement: mocks.finalize,
+  commandGetCollectionElementReplacementStatus: mocks.getStatus,
   commandRollbackCollectionElementReplacement: mocks.rollback,
 }));
 
@@ -34,6 +36,7 @@ describe("replaceCollectionElementRegistration", () => {
     vi.clearAllMocks();
     mocks.prepare.mockResolvedValue("replacement-operation");
     mocks.finalize.mockResolvedValue(true);
+    mocks.getStatus.mockResolvedValue("pending");
     mocks.rollback.mockResolvedValue(true);
   });
 
@@ -111,6 +114,19 @@ describe("replaceCollectionElementRegistration", () => {
     await expect(replaceCollectionElementRegistration(1, replacement)).rejects.toBe(error);
 
     expect(mocks.rollback).toHaveBeenCalledWith("replacement-operation");
+  });
+
+  it("treats a lost finalize response as success when the durable status is committed", async () => {
+    mocks.registerDetails.mockResolvedValue(undefined);
+    mocks.finalize.mockRejectedValue(new Error("IPC response lost"));
+    mocks.getStatus.mockResolvedValue("committed");
+
+    await expect(
+      replaceCollectionElementRegistration(1, replacement),
+    ).resolves.toBeUndefined();
+
+    expect(mocks.getStatus).toHaveBeenCalledWith("replacement-operation");
+    expect(mocks.rollback).not.toHaveBeenCalled();
   });
 
   it("does not delete a pre-existing replacement when setup fails", async () => {

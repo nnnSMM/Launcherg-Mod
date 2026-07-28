@@ -52,6 +52,7 @@ describe("Settings lifecycle", () => {
   afterEach(() => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     vi.clearAllMocks();
+    vi.useRealTimers();
     document.body.innerHTML = "";
   });
 
@@ -59,7 +60,7 @@ describe("Settings lifecycle", () => {
     const games = deferred<unknown[]>();
     mocks.invoke.mockReturnValueOnce(games.promise);
     const component = new Settings({ target: document.body });
-    expect(mocks.invoke).toHaveBeenCalledWith("get_all_elements");
+    expect(mocks.invoke).toHaveBeenCalledWith("get_all_elements", {});
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     games.resolve([]);
@@ -69,6 +70,27 @@ describe("Settings lifecycle", () => {
     expect(mocks.invoke).toHaveBeenCalledOnce();
     expect(document.body.textContent).toContain("設定を読み込み中");
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("Modules state未登録なら共通command wrapper経由で再試行する", async () => {
+    vi.useFakeTimers();
+    const stateError =
+      'state not managed for field `modules` on command `get_all_elements`. You must call `.manage()` before using this command';
+    mocks.invoke
+      .mockRejectedValueOnce(stateError)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue(null);
+
+    const component = new Settings({ target: document.body });
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(50);
+    await Promise.resolve();
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "get_all_elements", {});
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "get_all_elements", {});
+    expect(mocks.reportError).not.toHaveBeenCalled();
     component.$destroy();
   });
 });

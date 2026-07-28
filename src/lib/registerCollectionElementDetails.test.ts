@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   commandCreateElementDetails,
   commandGetNotRegisterdDetailElementIds,
+  commandRenewCollectionElementReplacement,
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
 import { reportError } from "@/lib/errors";
 import {
   __resetRegisterCollectionElementDetailsForTest,
   mapRowToElementDetail,
+  REPLACEMENT_DETAIL_HEARTBEAT_INTERVAL_MS,
   registerCollectionElementDetails,
   registerCollectionElementDetailsForStartup,
 } from "./registerCollectionElementDetails";
@@ -15,6 +17,7 @@ import {
 vi.mock("@/lib/command", () => ({
   commandCreateElementDetails: vi.fn(),
   commandGetNotRegisterdDetailElementIds: vi.fn(),
+  commandRenewCollectionElementReplacement: vi.fn(),
 }));
 
 vi.mock("@/lib/scrapeSql", () => ({
@@ -32,6 +35,7 @@ describe("registerCollectionElementDetails", () => {
     vi.mocked(commandGetNotRegisterdDetailElementIds).mockResolvedValue([]);
     vi.mocked(scrapeSql).mockResolvedValue([]);
     vi.mocked(commandCreateElementDetails).mockResolvedValue(undefined);
+    vi.mocked(commandRenewCollectionElementReplacement).mockResolvedValue(undefined);
   });
 
   it("maps rows to element details", () => {
@@ -192,6 +196,37 @@ describe("registerCollectionElementDetails", () => {
       mapRowToElementDetail(row),
     ]);
     expect(commandCreateElementDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews the replacement lease while detail scraping is still pending", async () => {
+    vi.useFakeTimers();
+    vi.mocked(commandGetNotRegisterdDetailElementIds).mockResolvedValue([123]);
+    let resolveScrape!: (rows: string[][]) => void;
+    vi.mocked(scrapeSql).mockImplementation(
+      () =>
+        new Promise<string[][]>((resolve) => {
+          resolveScrape = resolve;
+        }),
+    );
+
+    const registration = registerCollectionElementDetails({
+      operationId: "replacement-operation",
+      targetId: 123,
+    });
+    await vi.waitFor(() => expect(scrapeSql).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(REPLACEMENT_DETAIL_HEARTBEAT_INTERVAL_MS);
+
+    expect(commandRenewCollectionElementReplacement).toHaveBeenCalledWith(
+      "replacement-operation",
+      123,
+    );
+
+    resolveScrape([
+      ["123", "ruby", "2023-01-01", "f", "Brand", "BrandRuby"],
+    ]);
+    await registration;
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
 
   it("allows a later retry after a failed run", async () => {

@@ -89,7 +89,7 @@ mod tests {
         let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
 
         let first_report = migration_runner().run(&mut config).unwrap();
-        assert_eq!(first_report.applied_migrations().len(), 15);
+        assert_eq!(first_report.applied_migrations().len(), 16);
 
         let second_report = migration_runner().run(&mut config).unwrap();
         assert!(second_report.applied_migrations().is_empty());
@@ -131,7 +131,67 @@ mod tests {
             .map(Migration::version)
             .collect();
 
-        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15]);
+        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16]);
+    }
+
+    #[tokio::test]
+    async fn v16_creates_durable_quarantine_and_replacement_outcome_tables() {
+        let database = TempDb::new("v16-recovery-state");
+        let filename = database.filename();
+        let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
+        migration_runner().run(&mut config).unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database.0))
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO persistence_recovery_quarantine
+                (journal_kind, operation_id, state, payload, reason)
+             VALUES ('replacement', 'unsafe-op', 'pending', '{bad-json', 'unsafe path')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES ('committed-op', 'committed')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let quarantine: (String, String) = sqlx::query_as(
+            "SELECT payload, reason
+             FROM persistence_recovery_quarantine
+             WHERE operation_id = 'unsafe-op'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let outcome: (String,) = sqlx::query_as(
+            "SELECT status
+             FROM collection_element_replacement_outcomes
+             WHERE operation_id = 'committed-op'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            quarantine,
+            ("{bad-json".to_string(), "unsafe path".to_string())
+        );
+        assert_eq!(outcome.0, "committed");
+        assert!(sqlx::query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES ('invalid-op', 'pending')",
+        )
+        .execute(&pool)
+        .await
+        .is_err());
     }
 
     #[tokio::test]

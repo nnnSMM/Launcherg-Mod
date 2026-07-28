@@ -34,6 +34,7 @@ use super::screenshot_watcher::ScreenshotWatcher;
 use crate::infrastructure::util::get_save_root_abs_dir;
 
 const PLAY_TIME_JOURNAL_DIR: &str = ".pending-play-time";
+const PLAY_TIME_QUARANTINE_DIR: &str = "quarantine";
 const PLAY_TIME_RECOVERY_BATCH_LIMIT: usize = 64;
 const FINAL_FLUSH_ATTEMPTS: usize = 3;
 const FINAL_FLUSH_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -96,6 +97,73 @@ where
 
 fn play_time_journal_dir(save_root_dir: impl AsRef<Path>) -> PathBuf {
     save_root_dir.as_ref().join(PLAY_TIME_JOURNAL_DIR)
+}
+
+fn quarantine_play_time_journal(path: &Path, reason: &str) -> anyhow::Result<PathBuf> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("play time journal has no parent"))?;
+    let quarantine_dir = parent.join(PLAY_TIME_QUARANTINE_DIR);
+    fs::create_dir_all(&quarantine_dir)?;
+    let filename = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("play time journal has no filename"))?
+        .to_string_lossy();
+    let package_name = format!("{filename}.{}.quarantine", uuid::Uuid::new_v4());
+    let staging = quarantine_dir.join(format!(".{package_name}.staging"));
+    let destination = quarantine_dir.join(package_name);
+    fs::create_dir(&staging)?;
+    let reason_path = staging.join("reason.txt");
+    let prepare_result = (|| -> anyhow::Result<()> {
+        let mut reason_file = fs::File::create(&reason_path)?;
+        reason_file.write_all(reason.as_bytes())?;
+        reason_file.sync_all()?;
+        fs::rename(path, staging.join("journal"))?;
+        Ok(())
+    })();
+    if let Err(error) = prepare_result {
+        if path.exists() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        return Err(error);
+    }
+    // The pending file has already moved into a package containing its reason. Publishing the
+    // package name is cosmetic; if it fails, the staging package is still a complete quarantine.
+    let quarantine_target = match fs::rename(&staging, &destination) {
+        Ok(()) => destination,
+        Err(_) => staging,
+    };
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "persistence_journal_quarantined",
+            "journalKind": "play_time",
+            "target": path.to_string_lossy(),
+            "quarantineTarget": quarantine_target.to_string_lossy(),
+            "reason": reason,
+        })
+    );
+    Ok(quarantine_target)
+}
+
+fn validate_play_time_journal_entry(
+    path: &Path,
+    entry: &PendingPlayTimeJournalEntry,
+) -> anyhow::Result<()> {
+    let file_operation_id = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| anyhow::anyhow!("play time journal filename is not valid UTF-8"))?;
+    if entry.update.operation_id.is_empty() || file_operation_id != entry.update.operation_id {
+        anyhow::bail!("play time journal operation ID does not match its filename");
+    }
+    if entry.element_id <= 0 {
+        anyhow::bail!("play time journal target ID must be positive");
+    }
+    if entry.update.seconds <= 0 {
+        anyhow::bail!("play time journal duration must be positive");
+    }
+    Ok(())
 }
 
 pub(crate) async fn has_pending_play_time_updates(
@@ -181,19 +249,25 @@ where
 
         let mut journal_entries = Vec::new();
         for path in paths {
-            match fs::read(&path)
-                .map_err(anyhow::Error::from)
-                .and_then(|contents| {
-                    serde_json::from_slice::<PendingPlayTimeJournalEntry>(&contents)
-                        .map_err(anyhow::Error::from)
-                }) {
-                Ok(entry) => journal_entries.push((path, entry)),
-                Err(error) => eprintln!(
-                    "Failed to read pending play time journal {}: {}",
-                    path.display(),
-                    error
-                ),
+            let contents = fs::read(&path)?;
+            let entry = match serde_json::from_slice::<PendingPlayTimeJournalEntry>(&contents) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    quarantine_play_time_journal(
+                        &path,
+                        &format!("corrupt play time JSON: {error}"),
+                    )?;
+                    continue;
+                }
+            };
+            if let Err(error) = validate_play_time_journal_entry(&path, &entry) {
+                quarantine_play_time_journal(
+                    &path,
+                    &format!("unsafe play time journal: {error:#}"),
+                )?;
+                continue;
             }
+            journal_entries.push((path, entry));
         }
         journal_entries.sort_by(|(left_path, left), (right_path, right)| {
             left.update
@@ -228,7 +302,14 @@ where
             }
         };
         if registration.is_none() {
-            remove_play_time_journal(path).await?;
+            tokio::task::spawn_blocking(move || {
+                quarantine_play_time_journal(
+                    &path,
+                    "unrecoverable play time target is no longer registered",
+                )
+            })
+            .await
+            .map_err(|error| anyhow::anyhow!("play time quarantine task failed: {error}"))??;
             continue;
         }
         let operation_id = entry.update.operation_id.clone();
@@ -1079,6 +1160,187 @@ mod tests {
         assert!(!play_time_journal_dir(&root)
             .join("committed-before-journal-removal.json")
             .exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn corrupt_play_time_journal_is_quarantined_and_skipped_after_restart() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-corrupt-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let journal_dir = play_time_journal_dir(&root);
+        fs::create_dir_all(&journal_dir).unwrap();
+        fs::write(journal_dir.join("corrupt.json"), b"{not-json").unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
+        let quarantine_packages = fs::read_dir(journal_dir.join(PLAY_TIME_QUARANTINE_DIR))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(quarantine_packages.len(), 1);
+        let quarantine_package = quarantine_packages[0].path();
+        assert_eq!(
+            fs::read(quarantine_package.join("journal")).unwrap(),
+            b"{not-json"
+        );
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("corrupt play time JSON"));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0,
+            "a restarted recovery pass must not see quarantined bytes as pending"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mismatched_play_time_operation_id_is_quarantined() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-unsafe-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        persist_pending_play_time(
+            &root,
+            42,
+            &VecDeque::from([PendingPlayTime {
+                operation_id: "inside".to_string(),
+                seconds: 10,
+                end_time,
+                last_play_at: Some(end_time),
+            }]),
+        )
+        .unwrap();
+        fs::rename(
+            play_time_journal_dir(&root).join("inside.json"),
+            play_time_journal_dir(&root).join("outside.json"),
+        )
+        .unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        recover_pending_play_time_updates(&root, &repositories)
+            .await
+            .unwrap();
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
+        let quarantine_package =
+            fs::read_dir(play_time_journal_dir(&root).join(PLAY_TIME_QUARANTINE_DIR))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("operation ID does not match its filename"));
+        assert!(!fs::read(quarantine_package.join("journal"))
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unregistered_play_time_target_is_quarantined_with_reason_after_restart() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, sqlite::SqlitePoolOptions};
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-unregistered-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        persist_pending_play_time(
+            &root,
+            42,
+            &VecDeque::from([PendingPlayTime {
+                operation_id: "unregistered".to_string(),
+                seconds: 10,
+                end_time,
+                last_play_at: Some(end_time),
+            }]),
+        )
+        .unwrap();
+        let original_bytes =
+            fs::read(play_time_journal_dir(&root).join("unregistered.json")).unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL,
+                exe_path TEXT,
+                lnk_path TEXT,
+                install_at DATETIME
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        let quarantine_package =
+            fs::read_dir(play_time_journal_dir(&root).join(PLAY_TIME_QUARANTINE_DIR))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+        assert_eq!(
+            fs::read(quarantine_package.join("journal")).unwrap(),
+            original_bytes
+        );
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("target is no longer registered"));
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

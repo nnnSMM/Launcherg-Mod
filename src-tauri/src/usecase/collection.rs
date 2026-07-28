@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     future::Future,
     io,
@@ -38,7 +38,7 @@ use crate::{
         },
         repository::collection::{
             CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
-            ReplacementOperation, ReplacementPreviousState,
+            ReplacementOperation, ReplacementOperationStatus, ReplacementPreviousState,
         },
         repository::screenshot::{Screenshot, ScreenshotRepository},
         Id,
@@ -272,6 +272,17 @@ fn ensure_replacement_details_target(
     Ok(())
 }
 
+fn ensure_replacement_source_not_active(
+    current_id: i32,
+    target_id: i32,
+    active_game_id: Option<i32>,
+) -> anyhow::Result<()> {
+    if current_id != target_id && active_game_id == Some(current_id) {
+        anyhow::bail!("Cannot replace a collection element while its game is being tracked");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct StagedRemovalEntry {
     original: PathBuf,
@@ -337,6 +348,22 @@ fn validate_staged_removal_entries(
             &entry.staged,
             DELETION_BACKUP_PREFIX,
         )?;
+    }
+    Ok(())
+}
+
+fn validate_pending_staged_removals_recoverable(
+    entries: &[StagedRemovalEntry],
+) -> anyhow::Result<()> {
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.staged.exists() && entry.original.exists())
+    {
+        anyhow::bail!(
+            "Both original and staged deletion paths exist: {} and {}",
+            entry.original.display(),
+            entry.staged.display()
+        );
     }
     Ok(())
 }
@@ -512,6 +539,33 @@ fn validate_replacement_backup_targets(
     Ok(())
 }
 
+fn validate_pending_replacement_backups_recoverable(
+    entries: &[ReplacementBackupEntry],
+) -> anyhow::Result<()> {
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.existed && !entry.backup.exists())
+    {
+        anyhow::bail!(
+            "Required replacement backup is missing: {}",
+            entry.backup.display()
+        );
+    }
+    Ok(())
+}
+
+fn log_quarantined_journal(kind: &str, operation_id: &str, reason: &str) {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "persistence_journal_quarantined",
+            "journalKind": kind,
+            "operationId": operation_id,
+            "reason": reason,
+        })
+    );
+}
+
 fn stage_replacement_backups(entries: &[ReplacementBackupEntry]) -> anyhow::Result<()> {
     for entry in entries.iter().filter(|entry| entry.existed) {
         let backup_name = entry
@@ -632,6 +686,10 @@ fn discard_replacement_backups(entries: &[ReplacementBackupEntry]) -> anyhow::Re
             failures.join("; ")
         )
     }
+}
+
+fn replacement_stage_rollback_allows_journal_removal(rollback_result: &anyhow::Result<()>) -> bool {
+    rollback_result.is_ok()
 }
 
 impl Drop for StagedRemovals {
@@ -933,6 +991,25 @@ fn checked_thumbnail_dimensions(dimensions: image::ImageResult<(u32, u32)>) -> O
     }
 }
 
+fn renew_active_replacement(
+    active: &mut HashMap<String, ActiveReplacement>,
+    operation_id: &str,
+    target_id: i32,
+    now: Instant,
+) -> anyhow::Result<()> {
+    let replacement = active
+        .get_mut(operation_id)
+        .ok_or_else(|| anyhow::anyhow!("Replacement operation is no longer active"))?;
+    if replacement.target_id != target_id {
+        anyhow::bail!("Replacement heartbeat target does not match its operation");
+    }
+    if !replacement_owner_is_unexpired(replacement, now) {
+        anyhow::bail!("Replacement operation lease has expired");
+    }
+    replacement.expires_at = now + REPLACEMENT_OWNER_LEASE;
+    Ok(())
+}
+
 pub struct CollectionUseCase<R: RepositoriesExt> {
     save_root_dir: String,
     repositories: Arc<R>,
@@ -1000,6 +1077,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .game_mutation_context
             .acquire(game_ids.iter().copied())
             .await?;
+        ensure_replacement_source_not_active(
+            current_id,
+            target_id,
+            self.pause_manager.active_game_id(),
+        )?;
         let mut active = self.active_replacements.lock().await;
         active.insert(
             operation_id.to_string(),
@@ -1055,6 +1137,33 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             return;
         }
         self.spawn_replacement_watchdog(operation_id);
+    }
+
+    pub async fn renew_collection_element_replacement(
+        &self,
+        operation_id: &str,
+        target_id: i32,
+    ) -> anyhow::Result<()> {
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(operation_id)
+            .await;
+        {
+            let mut active = self.active_replacements.lock().await;
+            renew_active_replacement(&mut active, operation_id, target_id, Instant::now())?;
+        }
+        self.spawn_replacement_watchdog(operation_id);
+        Ok(())
+    }
+
+    pub async fn get_collection_element_replacement_status(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<ReplacementOperationStatus> {
+        self.repositories
+            .collection_repository()
+            .get_replacement_operation_status(operation_id)
+            .await
     }
 
     fn spawn_replacement_watchdog(&self, operation_id: &str) {
@@ -1273,26 +1382,24 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 let rollback_result = tokio::task::spawn_blocking(move || {
                     rollback_replacement_files(&rollback_entries)
                 })
-                .await;
-                let remove_result = self
-                    .repositories
-                    .collection_repository()
-                    .remove_replacement_operation(&operation_id)
-                    .await;
+                .await
+                .map_err(|error| anyhow::anyhow!("file rollback task failed: {error}"))
+                .and_then(|result| result);
                 let mut recovery_errors = Vec::new();
-                match rollback_result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(rollback_error)) => {
-                        recovery_errors.push(format!("file rollback failed: {rollback_error:#}"));
-                    }
-                    Err(task_error) => {
-                        recovery_errors.push(format!("file rollback task failed: {task_error}"));
-                    }
+                if let Err(rollback_error) = &rollback_result {
+                    recovery_errors.push(format!("file rollback failed: {rollback_error:#}"));
                 }
-                if let Err(remove_error) = remove_result {
-                    recovery_errors.push(format!(
-                        "replacement journal removal failed: {remove_error:#}"
-                    ));
+                if replacement_stage_rollback_allows_journal_removal(&rollback_result) {
+                    if let Err(remove_error) = self
+                        .repositories
+                        .collection_repository()
+                        .remove_replacement_operation(&operation_id)
+                        .await
+                    {
+                        recovery_errors.push(format!(
+                            "replacement journal removal failed: {remove_error:#}"
+                        ));
+                    }
                 }
                 if !recovery_errors.is_empty() {
                     self.mark_recovery_required();
@@ -1615,6 +1722,47 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         }
     }
 
+    async fn quarantine_deletion_operation(
+        &self,
+        operation: &crate::domain::repository::collection::DeletionOperation,
+        reason: String,
+    ) -> anyhow::Result<()> {
+        if !self
+            .repositories
+            .collection_repository()
+            .quarantine_deletion_operation(operation, &reason)
+            .await?
+        {
+            anyhow::bail!(
+                "Deletion journal {} changed before quarantine",
+                operation.operation_id
+            );
+        }
+        log_quarantined_journal("deletion", &operation.operation_id, &reason);
+        Ok(())
+    }
+
+    async fn quarantine_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+        reason: String,
+    ) -> anyhow::Result<()> {
+        if !self
+            .repositories
+            .collection_repository()
+            .quarantine_replacement_operation(operation, &reason)
+            .await?
+        {
+            anyhow::bail!(
+                "Replacement journal {} changed before quarantine",
+                operation.operation_id
+            );
+        }
+        self.release_replacement(&operation.operation_id).await;
+        log_quarantined_journal("replacement", &operation.operation_id, &reason);
+        Ok(())
+    }
+
     async fn recover_persistence_journals_once(&self) -> anyhow::Result<RecoveryCycleResult> {
         let mut critical_failures = Vec::new();
         let mut retry_needed = false;
@@ -1647,10 +1795,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 match serde_json::from_str(&operation.entries_json) {
                     Ok(entries) => entries,
                     Err(error) => {
-                        critical_failures.push(format!(
-                            "deletion {} has corrupt JSON: {error}",
-                            operation.operation_id
-                        ));
+                        self.quarantine_deletion_operation(
+                            &operation,
+                            format!("corrupt entries JSON: {error}"),
+                        )
+                        .await?;
                         continue;
                     }
                 };
@@ -1659,14 +1808,23 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 &operation.operation_id,
                 &entries,
             ) {
-                critical_failures.push(format!(
-                    "deletion {} has invalid paths: {error}",
-                    operation.operation_id
-                ));
+                self.quarantine_deletion_operation(
+                    &operation,
+                    format!("unsafe deletion paths: {error:#}"),
+                )
+                .await?;
                 continue;
             }
             match operation.state.as_str() {
                 "pending" => {
+                    if let Err(error) = validate_pending_staged_removals_recoverable(&entries) {
+                        self.quarantine_deletion_operation(
+                            &operation,
+                            format!("unrecoverable pending deletion: {error:#}"),
+                        )
+                        .await?;
+                        continue;
+                    }
                     let recovery =
                         tokio::task::spawn_blocking(move || restore_staged_entries(&entries)).await;
                     match recovery {
@@ -1727,10 +1885,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                         }
                     }
                 }
-                state => critical_failures.push(format!(
-                    "deletion {} has unknown state {state}",
-                    operation.operation_id
-                )),
+                state => {
+                    self.quarantine_deletion_operation(
+                        &operation,
+                        format!("unknown deletion state {state}"),
+                    )
+                    .await?;
+                }
             }
         }
         match self
@@ -1764,6 +1925,45 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 retry_needed = true;
                 continue;
             }
+            if !matches!(operation.state.as_str(), "pending" | "committed") {
+                self.quarantine_replacement_operation(
+                    &operation,
+                    format!("unknown replacement state {}", operation.state),
+                )
+                .await?;
+                continue;
+            }
+            if let Err(error) = Self::replacement_previous_state(&operation) {
+                self.quarantine_replacement_operation(
+                    &operation,
+                    format!("invalid replacement previous state: {error:#}"),
+                )
+                .await?;
+                continue;
+            }
+            let backup_entries = match self.replacement_backup_state(&operation) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    self.quarantine_replacement_operation(
+                        &operation,
+                        format!("unsafe replacement backups: {error:#}"),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            if operation.state == "pending" {
+                if let Err(error) =
+                    validate_pending_replacement_backups_recoverable(&backup_entries)
+                {
+                    self.quarantine_replacement_operation(
+                        &operation,
+                        format!("unrecoverable pending replacement: {error:#}"),
+                    )
+                    .await?;
+                    continue;
+                }
+            }
             let result = match operation.state.as_str() {
                 "pending" => {
                     let _operation_guard = self
@@ -1778,9 +1978,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     self.finish_committed_replacement_recovery(&operation.operation_id)
                         .await
                 }
-                state => Err(anyhow::anyhow!(
-                    "Unknown replacement operation state {state}"
-                )),
+                _ => unreachable!("replacement state was validated above"),
             };
             if let Err(error) = result {
                 if operation.state == "committed" {
@@ -1950,7 +2148,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let repositories = self.repositories.clone();
         let pause_manager = self.pause_manager.clone();
         let screenshot_watcher = self.screenshot_watcher.clone();
-        let (tracking_owner, owner_guard) = pause_manager.begin_tracking();
+        let (tracking_owner, owner_guard) = pause_manager.begin_tracking(element_id);
         if let Err(e) = hide_pause_overlay(&handle) {
             eprintln!("Failed to hide pause overlay for new tracking owner: {}", e);
         }
@@ -2439,6 +2637,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         } else {
             _operation_guard = None;
             let _mutation_guards = self.acquire_game_mutations(detail_ids).await?;
+            let missing_ids = self
+                .repositories
+                .collection_repository()
+                .get_not_registered_detail_element_ids()
+                .await?
+                .into_iter()
+                .map(|id| id.value)
+                .collect::<HashSet<_>>();
+            let details = details
+                .into_iter()
+                .filter(|detail| missing_ids.contains(&detail.collection_element_id.value))
+                .collect();
             return self
                 .repositories
                 .collection_repository()
@@ -2640,6 +2850,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         _handle: &Arc<AppHandle>,
         game_id: i32,
     ) -> anyhow::Result<Vec<Screenshot>> {
+        self.get_game_screenshots_with_lock(game_id).await
+    }
+
+    async fn get_game_screenshots_with_lock(
+        &self,
+        game_id: i32,
+    ) -> anyhow::Result<Vec<Screenshot>> {
+        let _game_guards = self.acquire_game_mutations([game_id]).await?;
         let screenshots = self
             .repositories
             .screenshot_repository()
@@ -2678,7 +2896,32 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         _handle: &Arc<AppHandle>,
     ) -> anyhow::Result<Vec<Screenshot>> {
-        let screenshots = self.repositories.screenshot_repository().get_all().await?;
+        self.get_all_screenshots_with_locks().await
+    }
+
+    async fn get_all_screenshots_with_locks(&self) -> anyhow::Result<Vec<Screenshot>> {
+        let initial = self.repositories.screenshot_repository().get_all().await?;
+        let mut locked_ids = initial
+            .iter()
+            .map(|screenshot| screenshot.game_id)
+            .collect::<HashSet<_>>();
+        let (_game_guards, screenshots) = loop {
+            let guards = self
+                .acquire_game_mutations(locked_ids.iter().copied())
+                .await?;
+            // IDs may have been deleted, replaced, or added while the sorted locks were being
+            // acquired. Re-read and widen the lock set before creating thumbnail side effects.
+            let screenshots = self.repositories.screenshot_repository().get_all().await?;
+            let refreshed_ids = screenshots
+                .iter()
+                .map(|screenshot| screenshot.game_id)
+                .collect::<HashSet<_>>();
+            if refreshed_ids.is_subset(&locked_ids) {
+                break (guards, screenshots);
+            }
+            drop(guards);
+            locked_ids.extend(refreshed_ids);
+        };
 
         let root_dir = self.save_root_dir.clone();
 
@@ -3550,6 +3793,345 @@ mod staged_removal_tests {
         assert!(result.is_err());
     }
 
+    #[tokio::test]
+    async fn normal_details_recheck_missing_ids_after_waiting_for_replacement_lock() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query("CREATE TABLE collection_elements (id INTEGER PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_element_details (
+                collection_element_id INTEGER PRIMARY KEY,
+                gamename_ruby TEXT NOT NULL,
+                sellday TEXT NOT NULL,
+                is_nukige INTEGER NOT NULL,
+                brandname TEXT NOT NULL,
+                brandname_ruby TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query("INSERT INTO collection_elements (id) VALUES (10)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+        let pause_manager = Arc::new(PauseManager::new());
+        let watcher = Arc::new(crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
+            Arc::clone(&repositories),
+        ));
+        let use_case = CollectionUseCase::new(
+            TempDir::new("detail-recheck")
+                .0
+                .to_string_lossy()
+                .to_string(),
+            Arc::clone(&repositories),
+            pause_manager,
+            watcher,
+        );
+        use_case
+            .game_mutation_context
+            .recovery_gate
+            .ready
+            .store(true, Ordering::Release);
+        let replacement_guard = use_case.acquire_game_mutations([10]).await.unwrap();
+        let detail = NewCollectionElementDetail::new(
+            Id::new(10),
+            "ruby".to_string(),
+            "brand".to_string(),
+            "brand ruby".to_string(),
+            "2026-01-01".to_string(),
+            false,
+        );
+        let normal_write = {
+            let use_case = use_case.clone();
+            let detail = detail.clone();
+            tokio::spawn(async move { use_case.create_element_details(vec![detail], None).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!normal_write.is_finished());
+
+        repositories
+            .collection_repository()
+            .create_element_details(vec![detail])
+            .await
+            .unwrap();
+        drop(replacement_guard);
+
+        normal_write.await.unwrap().unwrap();
+        let count: (i32,) = query_as(
+            "SELECT COUNT(*) FROM collection_element_details
+             WHERE collection_element_id = 10",
+        )
+        .fetch_one(&*repositories.collection_repository().pool.0)
+        .await
+        .unwrap();
+        assert_eq!(count.0, 1);
+    }
+
+    #[tokio::test]
+    async fn screenshot_thumbnail_reads_wait_for_finalize_and_reread_rows() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, sqlite::SqlitePoolOptions};
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query("CREATE TABLE collection_elements (id INTEGER PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE screenshots (
+                id INTEGER PRIMARY KEY,
+                game_id INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                order_index INTEGER NOT NULL DEFAULT 0
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query("INSERT INTO collection_elements (id) VALUES (10)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool.clone()))));
+        let watcher = Arc::new(crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
+            Arc::clone(&repositories),
+        ));
+        let use_case = CollectionUseCase::new(
+            TempDir::new("screenshot-reread")
+                .0
+                .to_string_lossy()
+                .to_string(),
+            repositories,
+            Arc::new(PauseManager::new()),
+            watcher,
+        );
+        use_case
+            .game_mutation_context
+            .recovery_gate
+            .ready
+            .store(true, Ordering::Release);
+
+        query(
+            "INSERT INTO screenshots (id, game_id, filename, order_index)
+             VALUES (1, 10, 'deleted-before-read.png', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let finalize_guard = use_case.acquire_game_mutations([10]).await.unwrap();
+        let game_read = {
+            let use_case = use_case.clone();
+            tokio::spawn(async move { use_case.get_game_screenshots_with_lock(10).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!game_read.is_finished());
+        query("DELETE FROM screenshots WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        drop(finalize_guard);
+        assert!(game_read.await.unwrap().unwrap().is_empty());
+
+        query(
+            "INSERT INTO screenshots (id, game_id, filename, order_index)
+             VALUES (2, 10, 'deleted-before-all-read.png', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let finalize_guard = use_case.acquire_game_mutations([10]).await.unwrap();
+        let all_read = {
+            let use_case = use_case.clone();
+            tokio::spawn(async move { use_case.get_all_screenshots_with_locks().await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!all_read.is_finished());
+        query("DELETE FROM screenshots WHERE id = 2")
+            .execute(&pool)
+            .await
+            .unwrap();
+        drop(finalize_guard);
+        assert!(all_read.await.unwrap().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn v13_v14_invalid_journals_are_quarantined_once_across_restart() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE deletion_operations (
+                operation_id TEXT PRIMARY KEY,
+                entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_replacement_operations (
+                operation_id TEXT PRIMARY KEY,
+                current_id INTEGER NOT NULL,
+                target_id INTEGER NOT NULL,
+                previous_registration_json TEXT,
+                backup_entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE persistence_recovery_quarantine (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                journal_kind TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                quarantined_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool.clone()))));
+        let watcher = Arc::new(crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
+            Arc::clone(&repositories),
+        ));
+        let save_root = TempDir::new("invalid-journal-restart");
+        let use_case = CollectionUseCase::new(
+            save_root.0.to_string_lossy().to_string(),
+            Arc::clone(&repositories),
+            Arc::new(PauseManager::new()),
+            watcher,
+        );
+
+        repositories
+            .collection_repository()
+            .create_deletion_operation("corrupt-deletion", "{not-json")
+            .await
+            .unwrap();
+        let collision_original = save_root.0.join("collision.png");
+        let collision_staged = save_root
+            .0
+            .join(".launcherg-trash-unrecoverable-deletion-0");
+        fs::write(&collision_original, b"original").unwrap();
+        fs::write(&collision_staged, b"staged").unwrap();
+        repositories
+            .collection_repository()
+            .create_deletion_operation(
+                "unrecoverable-deletion",
+                &serde_json::to_string(&vec![StagedRemovalEntry {
+                    original: collision_original,
+                    staged: collision_staged,
+                }])
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        repositories
+            .collection_repository()
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "unsafe-replacement".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "{not-json".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        fs::create_dir_all(save_root.0.join("game-icons")).unwrap();
+        fs::create_dir_all(save_root.0.join("thumbnails")).unwrap();
+        fs::write(save_root.0.join("game-icons").join("3.png"), b"old icon").unwrap();
+        fs::write(
+            save_root.0.join("thumbnails").join("3.png"),
+            b"old thumbnail",
+        )
+        .unwrap();
+        let missing_backups = replacement_backup_entries(
+            "unrecoverable-replacement",
+            [
+                save_root.0.join("game-icons").join("3.png"),
+                save_root.0.join("thumbnails").join("3.png"),
+            ],
+        )
+        .unwrap();
+        repositories
+            .collection_repository()
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "unrecoverable-replacement".to_string(),
+                current_id: 1,
+                target_id: 3,
+                previous_registration_json: None,
+                backup_entries_json: serde_json::to_string(&missing_backups).unwrap(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        let first_cycle = use_case.recover_persistence_journals_once().await.unwrap();
+        assert!(!first_cycle.retry_needed);
+        assert!(first_cycle.isolation_complete);
+        let reasons: Vec<(String, String)> = query_as(
+            "SELECT operation_id, reason
+             FROM persistence_recovery_quarantine
+             ORDER BY operation_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(reasons.len(), 4);
+        assert!(reasons.iter().any(
+            |(id, reason)| id == "corrupt-deletion" && reason.contains("corrupt entries JSON")
+        ));
+        assert!(reasons
+            .iter()
+            .any(|(id, reason)| id == "unrecoverable-deletion"
+                && reason.contains("unrecoverable pending deletion")));
+        assert!(reasons.iter().any(|(id, reason)| id == "unsafe-replacement"
+            && reason.contains("unsafe replacement backups")));
+        assert!(reasons
+            .iter()
+            .any(|(id, reason)| id == "unrecoverable-replacement"
+                && reason.contains("unrecoverable pending replacement")));
+
+        let restarted_cycle = use_case.recover_persistence_journals_once().await.unwrap();
+        assert!(!restarted_cycle.retry_needed);
+        assert!(restarted_cycle.isolation_complete);
+        let count_after_restart: (i32,) =
+            query_as("SELECT COUNT(*) FROM persistence_recovery_quarantine")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count_after_restart.0, 4);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn watchdog_waits_for_the_finalize_operation_boundary_after_lease_expiry() {
         let coordinator = Arc::new(ReplacementOperationCoordinator::default());
@@ -3593,6 +4175,73 @@ mod staged_removal_tests {
             &owned,
             now + REPLACEMENT_OWNER_LEASE
         ));
+    }
+
+    #[tokio::test]
+    async fn replacement_heartbeat_renews_only_its_unexpired_exact_target() {
+        let now = Instant::now();
+        let context = GameMutationContext::default();
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        let mut active = HashMap::from([(
+            "replacement".to_string(),
+            ActiveReplacement {
+                expires_at: now + Duration::from_secs(1),
+                target_id: 10,
+                _game_guards: context.acquire([10]).await.unwrap(),
+            },
+        )]);
+
+        assert!(renew_active_replacement(&mut active, "replacement", 11, now).is_err());
+        renew_active_replacement(&mut active, "replacement", 10, now).unwrap();
+        assert_eq!(
+            active.get("replacement").unwrap().expires_at,
+            now + REPLACEMENT_OWNER_LEASE
+        );
+        assert!(renew_active_replacement(
+            &mut active,
+            "replacement",
+            10,
+            now + REPLACEMENT_OWNER_LEASE
+        )
+        .is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_replacement_owner_cannot_revive_after_watchdog_wins() {
+        let coordinator = Arc::new(ReplacementOperationCoordinator::default());
+        let active = Arc::new(Mutex::new(HashMap::<String, ActiveReplacement>::new()));
+        let context = GameMutationContext::default();
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        active.lock().await.insert(
+            "replacement".to_string(),
+            ActiveReplacement {
+                expires_at: Instant::now() + REPLACEMENT_OWNER_LEASE,
+                target_id: 10,
+                _game_guards: context.acquire([10]).await.unwrap(),
+            },
+        );
+        tokio::time::advance(REPLACEMENT_OWNER_LEASE).await;
+
+        let watchdog_guard = coordinator.acquire("replacement").await;
+        let late_heartbeat = {
+            let coordinator = Arc::clone(&coordinator);
+            let active = Arc::clone(&active);
+            tokio::spawn(async move {
+                let _operation_guard = coordinator.acquire("replacement").await;
+                renew_active_replacement(
+                    &mut *active.lock().await,
+                    "replacement",
+                    10,
+                    Instant::now(),
+                )
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!late_heartbeat.is_finished());
+        active.lock().await.remove("replacement");
+        drop(watchdog_guard);
+
+        assert!(late_heartbeat.await.unwrap().is_err());
     }
 
     #[test]
@@ -3742,6 +4391,47 @@ mod staged_removal_tests {
     }
 
     #[test]
+    fn successful_stage_rollback_allows_replacement_journal_removal() {
+        let root = TempDir::new("replacement-stage-rollback-success");
+        let original = root.0.join("icon.png");
+        fs::write(&original, b"before").unwrap();
+        let entries = replacement_backup_entries("successful-stage", [original.clone()]).unwrap();
+        stage_replacement_backups(&entries).unwrap();
+        fs::write(&original, b"partial replacement").unwrap();
+
+        let rollback_result = rollback_replacement_files(&entries);
+
+        assert!(replacement_stage_rollback_allows_journal_removal(
+            &rollback_result
+        ));
+        rollback_result.unwrap();
+        assert_eq!(fs::read(original).unwrap(), b"before");
+    }
+
+    #[test]
+    fn failed_stage_rollback_retains_replacement_journal_for_recovery() {
+        let root = TempDir::new("replacement-stage-rollback-failure");
+        let original = root.0.join("icon.png");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("keeps-directory-nonempty"), b"occupied").unwrap();
+        let backup = root.0.join(".launcherg-replacement-backup-failed-stage-0");
+        fs::write(&backup, b"backup").unwrap();
+        let entries = vec![ReplacementBackupEntry {
+            original,
+            backup: backup.clone(),
+            existed: true,
+        }];
+
+        let rollback_result = rollback_replacement_files(&entries);
+
+        assert!(rollback_result.is_err());
+        assert!(!replacement_stage_rollback_allows_journal_removal(
+            &rollback_result
+        ));
+        assert!(backup.exists(), "the retryable backup must remain intact");
+    }
+
+    #[test]
     fn partial_replacement_copy_is_never_restored_over_the_original() {
         let root = TempDir::new("replacement-partial-copy");
         let original = root.0.join("thumbnail.png");
@@ -3802,6 +4492,49 @@ mod staged_removal_tests {
     fn replacement_detail_write_cannot_acquire_unowned_game_ids_out_of_order() {
         assert!(ensure_replacement_details_target(100, [100]).is_ok());
         assert!(ensure_replacement_details_target(100, [100, 1]).is_err());
+    }
+
+    #[test]
+    fn different_id_replacement_rejects_tracking_from_process_discovery_start() {
+        assert!(ensure_replacement_source_not_active(10, 20, Some(10)).is_err());
+        assert!(ensure_replacement_source_not_active(10, 20, None).is_ok());
+        assert!(ensure_replacement_source_not_active(10, 10, Some(10)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn active_source_rejection_precedes_replacement_journal_and_file_changes() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+        let pause_manager = Arc::new(PauseManager::new());
+        let watcher = Arc::new(crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
+            Arc::clone(&repositories),
+        ));
+        let save_root = TempDir::new("active-replacement-rejection");
+        let use_case = CollectionUseCase::new(
+            save_root.0.to_string_lossy().to_string(),
+            repositories,
+            Arc::clone(&pause_manager),
+            watcher,
+        );
+        use_case
+            .game_mutation_context
+            .recovery_gate
+            .ready
+            .store(true, Ordering::Release);
+        pause_manager.begin_tracking(10);
+
+        assert!(use_case
+            .reserve_replacement("must-not-be-recorded", 10, 20)
+            .await
+            .is_err());
+        assert!(use_case.active_replacements.lock().await.is_empty());
+        assert_eq!(fs::read_dir(&save_root.0).unwrap().count(), 0);
     }
 
     #[test]

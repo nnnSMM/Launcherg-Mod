@@ -1,5 +1,6 @@
 import {
   commandFinalizeCollectionElementReplacement,
+  commandGetCollectionElementReplacementStatus,
   commandPrepareCollectionElementReplacement,
   commandRollbackCollectionElementReplacement,
 } from "@/lib/command";
@@ -27,6 +28,21 @@ export const replaceCollectionElementRegistration = async (
     });
     await commandFinalizeCollectionElementReplacement(operationId);
   } catch (error) {
+    let status: Awaited<
+      ReturnType<typeof commandGetCollectionElementReplacementStatus>
+    > | null = null;
+    try {
+      status = await commandGetCollectionElementReplacementStatus(operationId);
+    } catch {
+      // A status lookup failure is not proof that finalization failed. Preserve the original
+      // compensation path, which is serialized and idempotent on the backend.
+    }
+    if (status === "committed") {
+      return;
+    }
+    if (status === "rolled_back" || status === "not_found") {
+      throw error;
+    }
     try {
       await commandRollbackCollectionElementReplacement(operationId);
     } catch (rollbackError) {

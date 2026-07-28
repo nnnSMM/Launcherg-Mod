@@ -1,11 +1,13 @@
 import {
   commandGetNotRegisterdDetailElementIds,
   commandCreateElementDetails,
+  commandRenewCollectionElementReplacement,
 } from "@/lib/command";
 import { scrapeSql } from "@/lib/scrapeSql";
 import { reportError } from "@/lib/errors";
 
 let registerDetailsInFlight: Promise<void> | null = null;
+export const REPLACEMENT_DETAIL_HEARTBEAT_INTERVAL_MS = 30_000;
 
 type ReplacementDetailOwner = {
   operationId: string;
@@ -41,7 +43,32 @@ export const registerCollectionElementDetails = async (
   if (replacementOwner) {
     // The replacement already owns its target mutation lease. It must not inherit a normal
     // global run that may be waiting for that same target lock.
-    return registerCollectionElementDetailsOnce(replacementOwner);
+    let heartbeatError: unknown;
+    let heartbeatInFlight = false;
+    const heartbeat = async () => {
+      if (heartbeatInFlight || heartbeatError) return;
+      heartbeatInFlight = true;
+      try {
+        await commandRenewCollectionElementReplacement(
+          replacementOwner.operationId,
+          replacementOwner.targetId,
+        );
+      } catch (error) {
+        heartbeatError = error;
+      } finally {
+        heartbeatInFlight = false;
+      }
+    };
+    const heartbeatTimer = setInterval(() => {
+      void heartbeat();
+    }, REPLACEMENT_DETAIL_HEARTBEAT_INTERVAL_MS);
+    try {
+      await registerCollectionElementDetailsOnce(replacementOwner);
+      if (heartbeatError) throw heartbeatError;
+    } finally {
+      clearInterval(heartbeatTimer);
+    }
+    return;
   }
   if (registerDetailsInFlight) {
     return registerDetailsInFlight;

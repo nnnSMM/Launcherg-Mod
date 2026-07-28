@@ -252,9 +252,9 @@ mod tests {
     #[test]
     fn stale_owner_cannot_clear_a_newer_watcher() {
         let manager = PauseManager::new();
-        let (stale_owner, stale_guard) = manager.begin_tracking();
+        let (stale_owner, stale_guard) = manager.begin_tracking(1);
         drop(stale_guard);
-        let (current_owner, current_guard) = manager.begin_tracking();
+        let (current_owner, current_guard) = manager.begin_tracking(2);
         drop(current_guard);
 
         let mut watcher = Some((current_owner, ()));

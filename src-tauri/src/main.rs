@@ -382,6 +382,8 @@ fn main() {
             command::prepare_collection_element_replacement,
             command::finalize_collection_element_replacement,
             command::rollback_collection_element_replacement,
+            command::renew_collection_element_replacement,
+            command::get_collection_element_replacement_status,
             command::update_collection_element_icon,
             command::get_default_import_dirs,
             command::play_game,

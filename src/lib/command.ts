@@ -113,6 +113,31 @@ export const commandRollbackCollectionElementReplacement = async (
   });
 };
 
+export const commandRenewCollectionElementReplacement = async (
+  operationId: string,
+  targetId: number,
+) => {
+  return await invoke<void>("renew_collection_element_replacement", {
+    operationId,
+    targetId,
+  });
+};
+
+export type CollectionElementReplacementStatus =
+  | "pending"
+  | "committed"
+  | "rolled_back"
+  | "not_found";
+
+export const commandGetCollectionElementReplacementStatus = async (
+  operationId: string,
+) => {
+  return await invoke<CollectionElementReplacementStatus>(
+    "get_collection_element_replacement_status",
+    { operationId },
+  );
+};
+
 export const commandUpdateCollectionElementIcon = async (
   id: number,
   path: string
@@ -316,6 +341,28 @@ export const commandSetAppSetting = async (
   value: string | null
 ) => {
   return await invoke<void>("set_app_setting", { key, value });
+};
+
+export const commandUpdateShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_shortcut_registration", { newShortcutKey });
+};
+
+export const commandUpdatePauseShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_pause_shortcut_registration", {
+    newShortcutKey,
+  });
+};
+
+export const commandUpdateScreenshotShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_screenshot_shortcut_registration", {
+    newShortcutKey,
+  });
 };
 
 export const commandTogglePauseTracking = async () => {

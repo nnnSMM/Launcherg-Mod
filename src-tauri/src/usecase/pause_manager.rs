@@ -49,6 +49,7 @@ impl PauseToggleGuard<'_> {
 struct PauseState {
     is_paused: bool,
     is_tracking: bool,
+    active_game_id: Option<i32>,
     tracking_session: Option<TrackingSession>,
     tracking_owner: Option<TrackingOwner>,
     next_tracking_owner: u64,
@@ -66,6 +67,7 @@ impl PauseManager {
             state: Arc::new(Mutex::new(PauseState {
                 is_paused: false,
                 is_tracking: false,
+                active_game_id: None,
                 tracking_session: None,
                 tracking_owner: None,
                 next_tracking_owner: 0,
@@ -82,7 +84,7 @@ impl PauseManager {
         lock_state(&self.state).is_tracking
     }
 
-    pub fn begin_tracking(&self) -> (TrackingOwner, TrackingOwnerGuard<'_>) {
+    pub fn begin_tracking(&self, game_id: i32) -> (TrackingOwner, TrackingOwnerGuard<'_>) {
         let transition_guard = lock_transition(&self.ownership_transition);
         let mut state = lock_state(&self.state);
         state.next_tracking_owner = state.next_tracking_owner.wrapping_add(1);
@@ -93,6 +95,7 @@ impl PauseManager {
         let owner = TrackingOwner(state.next_tracking_owner);
         state.is_paused = false;
         state.is_tracking = true;
+        state.active_game_id = Some(game_id);
         state.tracking_owner = Some(owner);
         drop(state);
 
@@ -119,6 +122,7 @@ impl PauseManager {
             game_id,
             process_id,
         });
+        state.active_game_id = Some(game_id);
         state.is_tracking = true;
         true
     }
@@ -147,6 +151,7 @@ impl PauseManager {
 
         state.is_tracking = false;
         state.is_paused = false;
+        state.active_game_id = None;
         state.tracking_session = None;
         state.tracking_owner = None;
         drop(state);
@@ -158,6 +163,10 @@ impl PauseManager {
 
     pub fn tracking_session(&self) -> Option<TrackingSession> {
         lock_state(&self.state).tracking_session.clone()
+    }
+
+    pub fn active_game_id(&self) -> Option<i32> {
+        lock_state(&self.state).active_game_id
     }
 
     pub fn toggle(&self) -> Result<PauseToggleGuard<'_>, String> {
@@ -209,7 +218,7 @@ mod tests {
     use super::*;
 
     fn begin_tracking(manager: &PauseManager) -> TrackingOwner {
-        let (owner, owner_guard) = manager.begin_tracking();
+        let (owner, owner_guard) = manager.begin_tracking(1);
         drop(owner_guard);
         owner
     }
@@ -219,6 +228,17 @@ mod tests {
         let manager = PauseManager::new();
         assert!(!manager.is_paused());
         assert!(!manager.is_tracking());
+        assert_eq!(manager.active_game_id(), None);
+    }
+
+    #[test]
+    fn begin_tracking_exposes_the_game_before_process_discovery() {
+        let manager = PauseManager::new();
+        let (_owner, owner_guard) = manager.begin_tracking(42);
+        drop(owner_guard);
+
+        assert_eq!(manager.active_game_id(), Some(42));
+        assert_eq!(manager.tracking_session(), None);
     }
 
     #[test]
@@ -241,6 +261,7 @@ mod tests {
         assert!(!manager.is_tracking());
         assert!(!manager.is_paused());
         assert_eq!(manager.tracking_session(), None);
+        assert_eq!(manager.active_game_id(), None);
         drop(finish_guard);
     }
 
@@ -392,7 +413,7 @@ mod tests {
         let competing_manager = manager.clone();
         let competing_thread = thread::spawn(move || {
             started_tx.send(()).unwrap();
-            let (next_owner, owner_guard) = competing_manager.begin_tracking();
+            let (next_owner, owner_guard) = competing_manager.begin_tracking(2);
             drop(owner_guard);
             finished_tx.send(next_owner).unwrap();
         });
@@ -417,7 +438,7 @@ mod tests {
         let manager = Arc::new(PauseManager::new());
         begin_tracking(&manager);
         manager.toggle().unwrap();
-        let (_owner, begin_guard) = manager.begin_tracking();
+        let (_owner, begin_guard) = manager.begin_tracking(2);
         assert!(!manager.is_paused());
 
         let (started_tx, started_rx) = mpsc::channel();

@@ -17,6 +17,7 @@ use crate::{
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
+            ReplacementOperationStatus,
         },
         Id,
     },
@@ -1482,6 +1483,29 @@ pub async fn rollback_collection_element_replacement(
     Ok(modules
         .collection_use_case()
         .rollback_collection_element_replacement(&operation_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn renew_collection_element_replacement(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+    target_id: i32,
+) -> Result<(), CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .renew_collection_element_replacement(&operation_id, target_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn get_collection_element_replacement_status(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<ReplacementOperationStatus, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .get_collection_element_replacement_status(&operation_id)
         .await?)
 }
 

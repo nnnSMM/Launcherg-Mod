@@ -33,14 +33,14 @@ pub struct PlayTimeUpdate {
     pub daily_increments: Vec<(NaiveDate, i32)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeletionOperation {
     pub operation_id: String,
     pub entries_json: String,
     pub state: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplacementOperation {
     pub operation_id: String,
     pub current_id: i32,
@@ -48,6 +48,15 @@ pub struct ReplacementOperation {
     pub previous_registration_json: Option<String>,
     pub backup_entries_json: String,
     pub state: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacementOperationStatus {
+    Pending,
+    Committed,
+    RolledBack,
+    NotFound,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +174,11 @@ pub trait CollectionRepository {
         -> Result<()>;
     async fn get_deletion_operations(&self) -> Result<Vec<DeletionOperation>>;
     async fn has_pending_deletion_operations(&self) -> Result<bool>;
+    async fn quarantine_deletion_operation(
+        &self,
+        operation: &DeletionOperation,
+        reason: &str,
+    ) -> Result<bool>;
     async fn remove_deletion_operation(&self, operation_id: &str) -> Result<()>;
     async fn create_replacement_operation(&self, operation: &ReplacementOperation) -> Result<()>;
     async fn get_replacement_operation(
@@ -173,6 +187,15 @@ pub trait CollectionRepository {
     ) -> Result<Option<ReplacementOperation>>;
     async fn get_replacement_operations(&self) -> Result<Vec<ReplacementOperation>>;
     async fn has_pending_replacement_operations(&self) -> Result<bool>;
+    async fn quarantine_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+        reason: &str,
+    ) -> Result<bool>;
+    async fn get_replacement_operation_status(
+        &self,
+        operation_id: &str,
+    ) -> Result<ReplacementOperationStatus>;
     async fn rollback_replacement_operation(
         &self,
         operation_id: &str,
