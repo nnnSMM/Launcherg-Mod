@@ -1121,7 +1121,7 @@ pub fn open_folder(path: String) -> Result<(), CommandError> {
     let err_msg = anyhow::anyhow!("Failed to open folder at path: {}", path);
     std::process::Command::new("explorer")
         .arg(path)
-        .output()
+        .spawn()
         .map_err(|_| err_msg)?;
 
     Ok(())

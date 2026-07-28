@@ -18,6 +18,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
   import InitializationOverlay from "@/components/UI/InitializationOverlay.svelte";
+  import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import { theme } from "@/store/theme";
 
 
@@ -120,7 +121,9 @@
     setDetailPromise = import("@/lib/registerCollectionElementDetails").then(
       ({ registerCollectionElementDetailsForStartup }) =>
         registerCollectionElementDetailsForStartup(),
-    );
+    ).catch((error) => {
+      reportError("startup.collectionElementDetails", error);
+    });
   }
   $: if ($location === "/settings/display") {
     replace("/settings/shortcut");
@@ -256,26 +259,38 @@
 {#if windowLabel === "overlay" && overlayComponentPromise}
   {#await overlayComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.overlay" />
   {/await}
 {:else if windowLabel === "screenshot_window" && screenshotWindowComponentPromise}
   {#await screenshotWindowComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.screenshotWindow" />
   {/await}
 {:else if isScreenshotNotification && screenshotNotificationComponentPromise}
   {#await screenshotNotificationComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.screenshotNotification" />
   {/await}
 {:else if windowLabel === "tray_menu" && trayMenuComponentPromise}
   {#await trayMenuComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.trayMenu" />
   {/await}
 {:else if isLandingRoute && landingComponentPromise}
   {#await landingComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.landing" />
   {/await}
 {:else if isCompanionRoute && companionComponentPromise}
   {#await companionComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.companion" />
   {/await}
 {:else}
   <main
@@ -287,6 +302,8 @@
     {#if titleBarComponentPromise}
       {#await titleBarComponentPromise then module}
         <svelte:component this={module.default} heightClass="h-10" />
+      {:catch error}
+        <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
     {#if $backgroundState.imageUrl}
@@ -317,12 +334,16 @@
                 </div>
               {/key}
             </svelte:component>
+          {:catch error}
+            <LoadFailure {error} scope="component.layout" />
           {/await}
         {/if}
       {/await}
       {#if importDropFilesComponentPromise}
         {#await importDropFilesComponentPromise then module}
           <svelte:component this={module.default} />
+        {:catch error}
+          <LoadFailure {error} scope="component.importDropFiles" />
         {/await}
       {/if}
       <InitializationOverlay />

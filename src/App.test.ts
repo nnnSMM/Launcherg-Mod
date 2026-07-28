@@ -105,6 +105,7 @@ describe("App window initialization", () => {
     document.body.innerHTML = "";
     vi.clearAllMocks();
     vi.resetModules();
+    vi.doUnmock("@/views/TrayMenu.svelte");
     mocks.windowLabel = "tray_menu";
   });
 
@@ -145,6 +146,49 @@ describe("App window initialization", () => {
     });
     await Promise.resolve();
     expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
+
+    app.$destroy();
+  });
+
+  it("keeps the main shell available when detail registration fails", async () => {
+    const error = new Error("detail registration failed");
+    mocks.windowLabel = "main";
+    mocks.registerCollectionElementDetails.mockRejectedValueOnce(error);
+    (window as Window & { __TAURI_INTERNALS__?: unknown })
+      .__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(mocks.reportError).toHaveBeenCalledWith(
+        "startup.collectionElementDetails",
+        error,
+      );
+    });
+    expect(document.querySelector("main")).not.toBeNull();
+
+    app.$destroy();
+  });
+
+  it("shows a reload fallback when a window component fails to load", async () => {
+    const error = new Error("tray component failed");
+    vi.doMock("@/views/TrayMenu.svelte", () => {
+      throw error;
+    });
+    (window as Window & { __TAURI_INTERNALS__?: unknown })
+      .__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "画面の読み込みに失敗しました。",
+      );
+    });
+    expect(mocks.reportError).toHaveBeenCalledWith(
+      "component.trayMenu",
+      expect.any(Error),
+    );
 
     app.$destroy();
   });
