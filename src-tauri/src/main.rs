@@ -7,7 +7,7 @@ mod interface;
 mod usecase;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use interface::{
@@ -50,6 +50,7 @@ fn should_destroy_window_on_close(label: &str) -> bool {
 /// Left single-click opens the tray menu after a delay; double-click bumps this to cancel it.
 struct TrayLeftClickMenuToken {
     generation: AtomicU64,
+    menu_action: Mutex<()>,
     /// After double-click, Windows may emit a trailing left `Click` (Up) that would open the menu;
     /// consume it here instead of scheduling.
     suppress_next_left_menu_open: AtomicBool,
@@ -59,6 +60,7 @@ impl TrayLeftClickMenuToken {
     fn new() -> Self {
         Self {
             generation: AtomicU64::new(0),
+            menu_action: Mutex::new(()),
             suppress_next_left_menu_open: AtomicBool::new(false),
         }
     }
@@ -88,6 +90,25 @@ impl TrayLeftClickMenuToken {
     fn clear_suppress_next_left_menu_open(&self) {
         self.suppress_next_left_menu_open
             .store(false, Ordering::SeqCst);
+    }
+
+    fn run_scheduled_menu_action(&self, expected_generation: u64, action: impl FnOnce()) {
+        let _action_guard = self
+            .menu_action
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.generation_matches(expected_generation) {
+            action();
+        }
+    }
+
+    fn run_immediate_menu_action(&self, action: impl FnOnce()) {
+        let _action_guard = self
+            .menu_action
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.invalidate_scheduled_menu();
+        action();
     }
 }
 
@@ -204,14 +225,15 @@ fn main() {
                             TrayIconEvent::DoubleClick { button, .. } => {
                                 if matches!(button, MouseButton::Left) {
                                     let token_state = app.state::<TrayLeftClickMenuToken>();
-                                    token_state.invalidate_scheduled_menu();
-                                    token_state.arm_suppress_next_left_menu_open();
-                                    if let Err(e) = show_main_window(app) {
-                                        eprintln!(
-                                            "Failed to show main window from tray double-click: {}",
-                                            e
-                                        );
-                                    }
+                                    token_state.run_immediate_menu_action(|| {
+                                        token_state.arm_suppress_next_left_menu_open();
+                                        if let Err(e) = show_main_window(app) {
+                                            eprintln!(
+                                                "Failed to show main window from tray double-click: {}",
+                                                e
+                                            );
+                                        }
+                                    });
                                     let app_reset = app.clone();
                                     tauri::async_runtime::spawn(async move {
                                         tokio::time::sleep(
@@ -236,10 +258,16 @@ fn main() {
                                 match button {
                                     MouseButton::Right => {
                                         app.state::<TrayLeftClickMenuToken>()
-                                            .invalidate_scheduled_menu();
-                                        if let Err(e) = toggle_tray_menu_window(app, position) {
-                                            eprintln!("Failed to toggle tray menu: {}", e);
-                                        }
+                                            .run_immediate_menu_action(|| {
+                                                if let Err(e) =
+                                                    toggle_tray_menu_window(app, position)
+                                                {
+                                                    eprintln!(
+                                                        "Failed to toggle tray menu: {}",
+                                                        e
+                                                    );
+                                                }
+                                            });
                                     }
                                     MouseButton::Left => {
                                         let token_state = app.state::<TrayLeftClickMenuToken>();
@@ -252,14 +280,17 @@ fn main() {
                                             tokio::time::sleep(LEFT_CLICK_TRAY_MENU_DELAY).await;
                                             let token_state =
                                                 app_clone.state::<TrayLeftClickMenuToken>();
-                                            if !token_state.generation_matches(generation) {
-                                                return;
-                                            }
-                                            if let Err(e) =
-                                                toggle_tray_menu_window(&app_clone, position)
-                                            {
-                                                eprintln!("Failed to toggle tray menu: {}", e);
-                                            }
+                                            token_state.run_scheduled_menu_action(generation, || {
+                                                if let Err(e) = toggle_tray_menu_window(
+                                                    &app_clone,
+                                                    position,
+                                                ) {
+                                                    eprintln!(
+                                                        "Failed to toggle tray menu: {}",
+                                                        e
+                                                    );
+                                                }
+                                            });
                                         });
                                     }
                                     _ => {}
@@ -642,9 +673,49 @@ mod tests {
     fn invalidating_a_pending_left_click_prevents_its_delayed_action() {
         let token = TrayLeftClickMenuToken::new();
         let scheduled_generation = token.begin_left_click_schedule();
+        let mut immediate_ran = false;
 
-        token.invalidate_scheduled_menu();
+        token.run_immediate_menu_action(|| immediate_ran = true);
 
+        assert!(immediate_ran);
         assert!(!token.generation_matches(scheduled_generation));
+    }
+
+    #[test]
+    fn an_immediate_action_cannot_be_overtaken_by_a_scheduled_action() {
+        use std::sync::{Arc, Barrier, Mutex};
+        use std::thread;
+
+        let token = Arc::new(TrayLeftClickMenuToken::new());
+        let generation = token.begin_left_click_schedule();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let scheduled_started = Arc::new(Barrier::new(2));
+        let release_scheduled = Arc::new(Barrier::new(2));
+
+        let scheduled_token = Arc::clone(&token);
+        let scheduled_order = Arc::clone(&order);
+        let scheduled_started_thread = Arc::clone(&scheduled_started);
+        let release_scheduled_thread = Arc::clone(&release_scheduled);
+        let scheduled = thread::spawn(move || {
+            scheduled_token.run_scheduled_menu_action(generation, || {
+                scheduled_started_thread.wait();
+                release_scheduled_thread.wait();
+                scheduled_order.lock().unwrap().push("scheduled");
+            });
+        });
+
+        scheduled_started.wait();
+        let immediate_token = Arc::clone(&token);
+        let immediate_order = Arc::clone(&order);
+        let immediate = thread::spawn(move || {
+            immediate_token.run_immediate_menu_action(|| {
+                immediate_order.lock().unwrap().push("immediate");
+            });
+        });
+        release_scheduled.wait();
+
+        scheduled.join().unwrap();
+        immediate.join().unwrap();
+        assert_eq!(*order.lock().unwrap(), ["scheduled", "immediate"]);
     }
 }
