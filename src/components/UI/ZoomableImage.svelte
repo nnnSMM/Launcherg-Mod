@@ -34,12 +34,29 @@
     let activeSrc = "";
     let srcRequestId = 0;
     let cancelPendingPreload: (() => void) | null = null;
+    let displayedLoadTimeout: number | null = null;
     let isDestroyed = false;
     let didImageFail = false;
+    let hasValidDisplayedImage = false;
 
     const IMAGE_PRELOAD_TIMEOUT_MS = 15_000;
 
     const dispatch = createEventDispatcher();
+
+    const dispatchReady = () => {
+        void tick().then(() => {
+            if (!isDestroyed) {
+                dispatch("ready");
+            }
+        });
+    };
+
+    const clearDisplayedLoadTimeout = () => {
+        if (displayedLoadTimeout !== null) {
+            window.clearTimeout(displayedLoadTimeout);
+            displayedLoadTimeout = null;
+        }
+    };
 
     const resetInteractiveState = () => {
         naturalWidth = 0;
@@ -71,13 +88,42 @@
 
         isImagePositioned = true;
         hasInitialLayout = true;
-        void tick().then(() => {
-            if (!isDestroyed) {
-                dispatch("ready");
-            }
-        });
+        dispatchReady();
 
         return true;
+    };
+
+    const showFailureFallback = (failedSrc: string, requestId: number) => {
+        if (
+            isDestroyed ||
+            requestId !== srcRequestId ||
+            activeSrc !== failedSrc
+        ) {
+            return;
+        }
+
+        const wasReady = hasInitialLayout;
+        clearDisplayedLoadTimeout();
+        displayedSrc = "";
+        didImageFail = true;
+        hasValidDisplayedImage = false;
+        resetInteractiveState();
+        if (!wasReady) {
+            // ScreenshotWindow waits for this event before revealing the
+            // window. A broken image must not leave that window hidden.
+            dispatchReady();
+        }
+    };
+
+    const armDisplayedLoadTimeout = (
+        nextSrc: string,
+        requestId: number,
+    ) => {
+        clearDisplayedLoadTimeout();
+        displayedLoadTimeout = window.setTimeout(() => {
+            displayedLoadTimeout = null;
+            showFailureFallback(nextSrc, requestId);
+        }, IMAGE_PRELOAD_TIMEOUT_MS);
     };
 
     const swapDisplayedSource = (
@@ -90,6 +136,7 @@
         const hasLayout = applyInitialLayout(width, height);
         displayedSrc = nextSrc;
         didImageFail = false;
+        hasValidDisplayedImage = width > 0 && height > 0;
 
         if (!hasLayout) {
             naturalWidth = width;
@@ -150,25 +197,39 @@
             return;
         }
         if (!dimensions?.width || !dimensions.height) {
-            didImageFail = true;
+            if (hasValidDisplayedImage) {
+                didImageFail = true;
+            } else {
+                showFailureFallback(nextSrc, requestId);
+            }
             return;
         }
         swapDisplayedSource(nextSrc, dimensions.width, dimensions.height);
+        armDisplayedLoadTimeout(nextSrc, requestId);
     };
 
     $: if (!src) {
         srcRequestId += 1;
         cancelPendingPreload?.();
+        clearDisplayedLoadTimeout();
         activeSrc = "";
         displayedSrc = "";
         didImageFail = false;
+        hasValidDisplayedImage = false;
         resetInteractiveState();
     } else if (src !== activeSrc) {
         cancelPendingPreload?.();
         activeSrc = src;
         const requestId = ++srcRequestId;
         didImageFail = false;
-        void preloadAndSwap(src, requestId);
+        if (displayedSrc) {
+            void preloadAndSwap(src, requestId);
+        } else {
+            // Keep the initial path identical to the legacy behavior: the DOM
+            // image starts loading immediately and owns the ready event.
+            swapDisplayedSource(src, 0, 0);
+            armDisplayedLoadTimeout(src, requestId);
+        }
     }
 
     function resetZoom() {
@@ -193,10 +254,17 @@
     }
 
     function onImageLoad() {
+        clearDisplayedLoadTimeout();
+        didImageFail = false;
+        hasValidDisplayedImage = true;
         if (imgElement) {
             naturalWidth = imgElement.naturalWidth;
             naturalHeight = imgElement.naturalHeight;
         }
+    }
+
+    function onImageError() {
+        showFailureFallback(displayedSrc, srcRequestId);
     }
 
     onDestroy(() => {
@@ -204,6 +272,7 @@
         srcRequestId += 1;
         cancelPendingPreload?.();
         cancelPendingPreload = null;
+        clearDisplayedLoadTimeout();
         if (imgElement) {
             imgElement.onload = null;
             imgElement.onerror = null;
@@ -223,11 +292,7 @@
         isImagePositioned = true;
         hasInitialLayout = true;
 
-        void tick().then(() => {
-            if (!isDestroyed) {
-                dispatch("ready");
-            }
-        });
+        dispatchReady();
     }
 
     // Reactive update for resize
@@ -345,6 +410,7 @@
             src={displayedSrc}
             {alt}
             on:load={onImageLoad}
+            on:error={onImageError}
             class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
             class:invisible={!isImagePositioned}
             style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"

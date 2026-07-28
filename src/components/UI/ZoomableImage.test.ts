@@ -39,15 +39,34 @@ const settleImageLoad = async () => {
   await tick();
 };
 
+const loadDisplayedImage = async (width = 1920, height = 1080) => {
+  const image = document.querySelector("img");
+  expect(image).not.toBeNull();
+  Object.defineProperty(image, "naturalWidth", {
+    configurable: true,
+    value: width,
+  });
+  Object.defineProperty(image, "naturalHeight", {
+    configurable: true,
+    value: height,
+  });
+  image!.dispatchEvent(new Event("load"));
+  await settleImageLoad();
+};
+
 describe("ZoomableImage preload ownership", () => {
   const OriginalImage = globalThis.Image;
 
   beforeEach(() => {
     ControlledImage.instances = [];
     globalThis.Image = ControlledImage as unknown as typeof Image;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     globalThis.Image = OriginalImage;
   });
 
@@ -56,6 +75,11 @@ describe("ZoomableImage preload ownership", () => {
       target: document.body,
       props: { src: "capture-0.png", alt: "capture" },
     });
+
+    expect(document.querySelector("img")?.getAttribute("src")).toBe(
+      "capture-0.png",
+    );
+    expect(ControlledImage.instances).toHaveLength(0);
 
     for (let index = 1; index <= 100; index += 1) {
       component.$set({ src: `capture-${index}.png` });
@@ -86,12 +110,11 @@ describe("ZoomableImage preload ownership", () => {
       target: document.body,
       props: { src: "working.png", alt: "capture" },
     });
-    ControlledImage.instances[0].succeed();
-    await settleImageLoad();
+    await loadDisplayedImage();
 
     component.$set({ src: "broken.png" });
     await tick();
-    ControlledImage.instances[1].fail();
+    ControlledImage.instances[0].fail();
     await settleImageLoad();
 
     expect(document.querySelector("img")?.getAttribute("src")).toBe(
@@ -106,6 +129,10 @@ describe("ZoomableImage preload ownership", () => {
       target: document.body,
       props: { src: "old.png", alt: "capture" },
     });
+    await loadDisplayedImage();
+
+    component.$set({ src: "middle.png" });
+    await tick();
     const oldImage = ControlledImage.instances[0];
     const staleOnload = oldImage.onload;
 
@@ -131,15 +158,20 @@ describe("ZoomableImage preload ownership", () => {
     await tick();
 
     expect(document.body.textContent).toContain("画像を表示できません");
-    expect(ControlledImage.instances[0].src).toBe("");
+    expect(document.querySelector("img")).toBeNull();
+    expect(ControlledImage.instances).toHaveLength(0);
     component.$destroy();
   });
 
   it("cancels the pending loader when the component is destroyed", async () => {
     const component = new ZoomableImage({
       target: document.body,
-      props: { src: "pending.png", alt: "capture" },
+      props: { src: "initial.png", alt: "capture" },
     });
+    await loadDisplayedImage();
+    component.$set({ src: "pending.png" });
+    await tick();
+
     const pendingImage = ControlledImage.instances[0];
     const staleOnload = pendingImage.onload;
 
@@ -151,5 +183,37 @@ describe("ZoomableImage preload ownership", () => {
     staleOnload?.();
     await settleImageLoad();
     expect(document.body.childElementCount).toBe(0);
+  });
+
+  it("emits ready only after the initial DOM image loads", async () => {
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "initial.png", alt: "capture" },
+    });
+    const ready = vi.fn();
+    component.$on("ready", ready);
+
+    await tick();
+    expect(ready).not.toHaveBeenCalled();
+
+    await loadDisplayedImage();
+    expect(ready).toHaveBeenCalledOnce();
+    component.$destroy();
+  });
+
+  it("reveals the failure fallback when the initial DOM image errors", async () => {
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "broken.png", alt: "capture" },
+    });
+    const ready = vi.fn();
+    component.$on("ready", ready);
+
+    document.querySelector("img")!.dispatchEvent(new Event("error"));
+    await settleImageLoad();
+
+    expect(document.body.textContent).toContain("画像を表示できません");
+    expect(ready).toHaveBeenCalledOnce();
+    component.$destroy();
   });
 });
