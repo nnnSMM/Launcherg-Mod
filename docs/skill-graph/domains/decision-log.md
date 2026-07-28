@@ -3,14 +3,71 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-07-18
+updated: 2026-07-28
 links:
   - launcherg-improvement-moc
   - template-decision-record
   - source-skill-graphs-note
+  - stability-black-screen-investigation
 ---
 
 # Decision Log
+
+## 2026-07-28: DBとファイルをまたぐ永続化はjournalで回収可能にする
+
+- Context: ゲーム終了時のプレイ時間更新、ゲーム/スクリーンショット削除、ゲーム差替えは、DBとファイルまたは複数の非同期処理をまたぐ。途中失敗やプロセス終了で一部だけ確定すると、プレイ時間欠落、削除ファイル復活、部分登録、誤ったタブ削除が起き得た。
+- Decision: プレイ時間と削除はV13、差替えはV14 journalで先に回復情報を保存する。V15はrollbackで元の `updated_at` を保護し、V16は破損journalのquarantineと差替えのdurable outcomeを保存する。全mutationはsorted game lockと回収RwLockを通し、差替えはcurrent/target lockと5分leaseを完了まで保持する。
+- Rationale: 正常時の結果を変えず、各クラッシュ境界を「未適用」「適用済み」「cleanup待ち」「診断用に隔離済み」へ判定できる。operation markerとoutcomeにより、DB commit後の応答喪失や再起動も冪等に扱える。
+- Consequence: 回収はmigration後・コマンド公開前に開始し、不完全ならmutation gateを閉じたまま有限間隔で再試行する。corrupt/unsafe/unrecoverableだけはpayloadと理由を残して原子的に退避する。Windowsの電源断相当、AVによるファイル占有、live IPC切断は実機QAとして残す。
+- Links: [[stability-branch-handbook]], [[stability-risk-map]], [[stability-verification-ledger]], [[stability-session-20260728-persistence]]
+
+## 2026-07-28: 非同期画面は表示世代と実処理所有権を分ける
+
+- Context: 「最新requestだけUIへ反映」しても、timeoutしたIPCや `Promise.all` の兄弟処理は裏で継続し、再試行と重なってWebView・DB・worker負荷を増やせる。
+- Decision: Work、ScreenshotWindow、TrayMenuはattemptが実IPCの寿命を所有する。回復要求は1本に限定し、段階的な取得は順次開始して各await後に最新attemptとdestroy状態を再確認する。
+- Rationale: 待機側だけをcancelせず、処理開始数そのものを最大2本へ制限すれば、正常時の取得順と表示を保ったままstalled requestの増殖を止められる。
+- Consequence: Abort APIのない開始済みIPCは完了まで残り得るが、敗者やdestroy済み画面は後段IPCと状態更新を開始しない。実処理数を回帰テストで直接検査する。
+- Links: [[stability-risk-map]], [[stability-session-20260728-async-pressure]], [[quality-gates]]
+
+## 2026-07-28: 使い捨てWebViewはhideせずdestroyする
+
+- Context: スクリーンショット通知は毎回一意labelで生成される一方、close時にhideされ、見えないWebViewとGPU資源がスクリーンショット回数に比例して残った。
+- Decision: 通知とスクリーンショット別窓だけをcloseでdestroyする。通知はUUID labelを使い、10秒watchdogも完全一致した対象だけを破棄する。main、overlay、tray menuは従来どおりhideする。
+- Rationale: 一時画面の資源を確実に解放しつつ、常駐画面の再表示挙動を変えない。
+- Consequence: 黒画面への寄与は有力候補だが、旧事象時のWebView数がないため因果は未確定として扱う。
+- Links: [[stability-black-screen-investigation]], [[known-risks]], [[stability-session-20260728-async-pressure]]
+
+## 2026-07-24: 空キャッシュと状態取得失敗を同一視しない
+
+- Context: 全ゲームキャッシュの最終更新取得は、空テーブルでもDB障害でも例外になり、フロントエンドは両方を「未初期化」と推測して約3万件の全量取得へ進んでいた。既存DBの一時障害でも全量置換を開始し、初期化画面と負荷が長く残る危険があった。
+- Decision: Rustから空テーブルだけを明示的な `None` として返し、IPCでは `null` にする。状態取得エラーは100ms後に一度だけ再確認し、再び失敗した場合は診断を残して同期を見送り、既存キャッシュを触らず初期化画面を解除する。
+- Rationale: 正常な初回初期化と古いキャッシュの増分同期は維持しながら、観測不能を未初期化と推測する危険だけを除ける。
+- Consequence: DB障害中は最新ゲーム情報の同期を次回へ延期する。空テーブル、fresh、stale、一時失敗、継続失敗を別々のテストで固定する。
+- Links: [[stability-black-screen-investigation]], [[known-risks]], [[quality-gates]]
+
+## 2026-07-24: ログは生成前に上限を掛け、SQL本文を記録しない
+
+- Context: 実ログでは1回の起動に約3万件のDELETE/INSERTとHTTP/2 TRACEが記録され、2.5MBのログに86,000行超が発生していた。出力先filterだけでは、SQLxが遅いSQLをWARNへ昇格して巨大な文とbind値を組み立てる負荷を止められない。
+- Decision: logger全体をInfo以下に制限し、アプリtargetはInfo以上、依存targetはWarn以上だけを通す。未使用のWebView sinkを外し、SQLxのstatement logging自体を接続設定で無効化する。stdoutとファイルの運用ログは維持する。
+- Rationale: ログ文字列の生成、転送、整形、ファイル書込みを入口から抑えないと、起動同期と同時にCPU・メモリ・I/Oを消費する。
+- Consequence: アプリの警告・エラー・Info診断は残るが、依存ライブラリのDebug/TraceとSQL本文は通常ログへ出ない。必要な詳細調査は一時的な診断ビルドで行う。
+- Links: [[stability-black-screen-investigation]], [[known-risks]]
+
+## 2026-07-24: 外部writerはstagingへ隔離してから原子的に公開する
+
+- Context: Windows captureやsidecarはタイムアウト後も完了し得る。最終パスへ直接書くと、呼び出し側が失敗扱いした後に部分画像や古い結果が現れ、既存画像との競合も起きる。
+- Decision: screenshot、icon、thumbnailなど外部writerの出力は、最終ファイルと同じディレクトリにある一意なstagingへ限定する。完了後にdecode・寸法を検証し、初回生成はno-clobber、明示的な更新だけは旧ファイルを保護したatomic replaceで公開する。タイムアウトやキャンセル後のcleanup所有者はwriterの終了まで残す。
+- Rationale: OS処理を強制停止できなくても、遅延書込みを最終パスから隔離すれば、正常な既存データと後続処理を守れる。
+- Consequence: 開始済みOS呼出し自体は期限後も短時間残り得る。呼び出しは有限時間で戻り、遅延成果物は公開されず、supervisorがstagingを回収する。
+- Links: [[stability-risk-map]], [[known-risks]], [[quality-gates]]
+
+## 2026-07-24: 非同期資源は接続世代ごとに所有する
+
+- Context: SkyWay context、listener、timer、data stream、画像送信queueをモジュール全体で共有すると、切断後に完了した古い処理が新しい接続へlistenerや送信を混入させ、停止した旧queueが再接続も塞ぐ。
+- Decision: 接続ごとにcleanup registry、stream、auth、画像queueを所有し、すべてのawait境界と送信で現在世代を確認する。同時connectは1つの初期化Promiseを共有し、cleanupは世代内資源を逆順に一度だけ解放する。
+- Rationale: 通常の接続順を変えず、遅延完了、切断、再接続の組合せだけを世代境界で遮断できる。
+- Consequence: Abort APIがないSDK await自体は停止できない場合があるが、後着結果は新接続を変更できない。実機SkyWayとWake Lockは手動QAを残す。
+- Links: [[known-risks]], [[quality-gates]]
 
 ## 2026-07-18: 全ゲームキャッシュ同期は単一所有・原子的置換にする
 
