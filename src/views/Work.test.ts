@@ -99,6 +99,8 @@ const getCurrentElement = (component: WorkView) =>
 const getErrorMessage = (component: WorkView) =>
   (component as any).$capture_state().errorMsg as string | null;
 
+const ELEMENT_REFRESH_DEADLINE_MS = 30_000;
+
 describe("Work view loading", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
@@ -119,6 +121,7 @@ describe("Work view loading", () => {
 
   afterEach(() => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    vi.useRealTimers();
     document.body.innerHTML = "";
   });
 
@@ -290,6 +293,56 @@ describe("Work view loading", () => {
     component.$destroy();
   });
 
+  it("読み込みエラー後は古い成功で解除せず最新の成功で表示を回復する", async () => {
+    const initial = createDeferred<{ id: number; marker: string }>();
+    const failedTrailing = createDeferred<{ id: number; marker: string }>();
+    const staleRecovery = createDeferred<{ id: number; marker: string }>();
+    const latestRecovery = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(initial.promise)
+      .mockReturnValueOnce(failedTrailing.promise)
+      .mockReturnValueOnce(staleRecovery.promise)
+      .mockReturnValueOnce(latestRecovery.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledOnce();
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    mocks.listener?.({ payload: 1 });
+    initial.resolve({ id: 1, marker: "stale-initial" });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+    failedTrailing.reject(new Error("temporary refresh failure"));
+    await vi.waitFor(() => {
+      expect(getErrorMessage(component)).not.toBeNull();
+    });
+
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    staleRecovery.resolve({ id: 1, marker: "stale-recovery" });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(4);
+    });
+    expect(getErrorMessage(component)).not.toBeNull();
+    expect(getCurrentElement(component)).toBeNull();
+
+    latestRecovery.resolve({ id: 1, marker: "recovered" });
+    await vi.waitFor(() => {
+      expect(getErrorMessage(component)).toBeNull();
+      expect(getCurrentElement(component)?.marker).toBe("recovered");
+    });
+    expect(document.body.textContent).not.toContain(
+      "ゲーム情報の読み込みに失敗しました",
+    );
+
+    component.$destroy();
+  });
+
   it("実行中の更新失敗を古いものとして捨て末尾の成功を適用する", async () => {
     const component = new WorkView({
       target: document.body,
@@ -318,6 +371,126 @@ describe("Work view loading", () => {
     await vi.waitFor(() => {
       expect(getCurrentElement(component)?.marker).toBe("latest");
     });
+
+    component.$destroy();
+  });
+
+  it("停止した先頭取得を期限後に追い越して最新の更新を適用する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    vi.useFakeTimers();
+    const stopped = createDeferred<{ id: number; marker: string }>();
+    const latest = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stopped.promise)
+      .mockReturnValueOnce(latest.promise);
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+
+    latest.resolve({ id: 1, marker: "latest-after-deadline" });
+    await latest.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe(
+      "latest-after-deadline",
+    );
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("停止中の実IPCを2件までに抑え空き次第最新要求だけを開始する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    vi.useFakeTimers();
+    const firstStopped = createDeferred<{ id: number; marker: string }>();
+    const secondStopped = createDeferred<{ id: number; marker: string }>();
+    const latest = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(firstStopped.promise)
+      .mockReturnValueOnce(secondStopped.promise)
+      .mockReturnValueOnce(latest.promise);
+
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+
+    firstStopped.reject(new Error("late stale failure"));
+    await firstStopped.promise.catch(() => {});
+    await Promise.resolve();
+    expect(mocks.getElement).toHaveBeenCalledTimes(4);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    latest.resolve({ id: 1, marker: "latest-after-slot" });
+    await latest.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("latest-after-slot");
+
+    secondStopped.resolve({ id: 1, marker: "late-stale-success" });
+    await secondStopped.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("latest-after-slot");
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("最新更新の期限超過を報告し遅延成功が依然最新なら適用する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    vi.useFakeTimers();
+    const delayed = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement.mockReturnValueOnce(delayed.promise);
+    mocks.listener?.({ payload: 1 });
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+
+    expect(mocks.reportError).toHaveBeenCalledWith(
+      "work.collection.refresh",
+      expect.objectContaining({
+        message: expect.stringContaining("deadline exceeded"),
+      }),
+    );
+    expect(getCurrentElement(component)?.marker).toBe("initial");
+    expect(getErrorMessage(component)).toBeNull();
+
+    delayed.resolve({ id: 1, marker: "late-current-success" });
+    await delayed.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe(
+      "late-current-success",
+    );
+    expect(getErrorMessage(component)).toBeNull();
 
     component.$destroy();
   });

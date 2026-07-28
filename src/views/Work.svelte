@@ -17,45 +17,128 @@
   let loadRequestId = 0;
   let elementRefreshRequestId = 0;
   let isDestroyed = false;
-  type ElementRefreshCycle = {
-    isActive: boolean;
-    queued?: { workId: number; requestId: number; showLoadError: boolean };
+  const ELEMENT_REFRESH_DEADLINE_MS = 30_000;
+  type QueuedElementRefresh = {
+    workId: number;
+    requestId: number;
+    showLoadError: boolean;
   };
-  let elementRefreshCycle: ElementRefreshCycle = { isActive: false };
+  type ElementRefreshCycle = {
+    inFlight: number;
+    isRecovering: boolean;
+    queued?: QueuedElementRefresh;
+    deadlineIds: Set<ReturnType<typeof setTimeout>>;
+  };
+  const createElementRefreshCycle = (): ElementRefreshCycle => ({
+    inFlight: 0,
+    isRecovering: false,
+    deadlineIds: new Set(),
+  });
+  let elementRefreshCycle = createElementRefreshCycle();
 
-  const performElementRefresh = async (
+  const isCurrentElementRefresh = (
     workId: number,
     requestId: number,
-    showLoadError: boolean,
+  ) =>
+    !isDestroyed &&
+    requestId === elementRefreshRequestId &&
+    currentWork?.id === workId &&
+    +params.id === workId;
+
+  const applyElementRefreshError = (
+    refresh: QueuedElementRefresh,
+    error: unknown,
   ) => {
-    try {
-      const element = await commandGetCollectionElement(workId);
-      if (
-        !isDestroyed &&
-        requestId === elementRefreshRequestId &&
-        currentWork?.id === workId &&
-        +params.id === workId
-      ) {
-        currentElement = element;
-      }
-    } catch (error) {
-      if (
-        !isDestroyed &&
-        requestId === elementRefreshRequestId &&
-        currentWork?.id === workId &&
-        +params.id === workId
-      ) {
-        if (showLoadError) {
-          reportError("work.load", error);
-          errorMsg = getFriendlyErrorMessage(
-            error,
-            "ゲーム情報の読み込みに失敗しました",
-          );
-        } else {
-          reportError("work.collection.refresh", error);
-        }
-      }
+    if (!isCurrentElementRefresh(refresh.workId, refresh.requestId)) return;
+
+    if (refresh.showLoadError) {
+      reportError("work.load", error);
+      errorMsg = getFriendlyErrorMessage(
+        error,
+        "ゲーム情報の読み込みに失敗しました",
+      );
+    } else {
+      reportError("work.collection.refresh", error);
     }
+  };
+
+  function pumpElementRefreshCycle(cycle: ElementRefreshCycle) {
+    if (
+      isDestroyed ||
+      cycle !== elementRefreshCycle ||
+      cycle.queued === undefined
+    ) {
+      return;
+    }
+
+    const maxInFlight = cycle.isRecovering ? 2 : 1;
+    if (cycle.inFlight >= maxInFlight) return;
+
+    const refresh = cycle.queued;
+    cycle.queued = undefined;
+    startElementRefresh(cycle, refresh);
+  }
+
+  function startElementRefresh(
+    cycle: ElementRefreshCycle,
+    refresh: QueuedElementRefresh,
+  ) {
+    cycle.inFlight += 1;
+    let didReachDeadline = false;
+    let didSettle = false;
+    const deadlineId = setTimeout(() => {
+      cycle.deadlineIds.delete(deadlineId);
+      if (didSettle) return;
+
+      didReachDeadline = true;
+      cycle.isRecovering = true;
+      applyElementRefreshError(
+        refresh,
+        new Error(
+          `Collection element refresh deadline exceeded after ${ELEMENT_REFRESH_DEADLINE_MS}ms`,
+        ),
+      );
+      pumpElementRefreshCycle(cycle);
+    }, ELEMENT_REFRESH_DEADLINE_MS);
+    cycle.deadlineIds.add(deadlineId);
+
+    void commandGetCollectionElement(refresh.workId).then(
+      (element) => {
+        didSettle = true;
+        clearTimeout(deadlineId);
+        cycle.deadlineIds.delete(deadlineId);
+        cycle.inFlight -= 1;
+        if (isCurrentElementRefresh(refresh.workId, refresh.requestId)) {
+          currentElement = element;
+          errorMsg = null;
+        }
+        if (cycle.inFlight === 0) {
+          cycle.isRecovering = false;
+        }
+        pumpElementRefreshCycle(cycle);
+      },
+      (error) => {
+        didSettle = true;
+        clearTimeout(deadlineId);
+        cycle.deadlineIds.delete(deadlineId);
+        cycle.inFlight -= 1;
+        if (!didReachDeadline) {
+          applyElementRefreshError(refresh, error);
+        }
+        if (cycle.inFlight === 0) {
+          cycle.isRecovering = false;
+        }
+        pumpElementRefreshCycle(cycle);
+      },
+    );
+  }
+
+  const retireElementRefreshCycle = () => {
+    elementRefreshCycle.queued = undefined;
+    elementRefreshCycle.deadlineIds.forEach((deadlineId) => {
+      clearTimeout(deadlineId);
+    });
+    elementRefreshCycle.deadlineIds.clear();
   };
 
   const queueElementRefresh = (
@@ -67,36 +150,14 @@
 
     const cycle = elementRefreshCycle;
     cycle.queued = { workId, requestId, showLoadError };
-    if (cycle.isActive) return;
-
-    const runElementRefreshCycle = async () => {
-      try {
-        while (
-          !isDestroyed &&
-          cycle === elementRefreshCycle &&
-          cycle.queued !== undefined
-        ) {
-          const nextRefresh = cycle.queued;
-          cycle.queued = undefined;
-          await performElementRefresh(
-            nextRefresh.workId,
-            nextRefresh.requestId,
-            nextRefresh.showLoadError,
-          );
-        }
-      } finally {
-        cycle.isActive = false;
-      }
-    };
-
-    cycle.isActive = true;
-    void runElementRefreshCycle();
+    pumpElementRefreshCycle(cycle);
   };
 
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
     elementRefreshRequestId += 1;
-    elementRefreshCycle = { isActive: false };
+    retireElementRefreshCycle();
+    elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
       const w = await works.get(id);
@@ -171,7 +232,7 @@
       isDestroyed = true;
       loadRequestId += 1;
       elementRefreshRequestId += 1;
-      elementRefreshCycle.queued = undefined;
+      retireElementRefreshCycle();
       disposeCollectionListener();
     };
   });
