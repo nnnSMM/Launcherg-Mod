@@ -18,6 +18,12 @@
     import { isInsideTopEdgeArea, isNearTopEdge } from "@/lib/edgeDetection";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
     import { reportError } from "@/lib/errors";
+    import {
+        createKeyedSingleFlightLoader,
+        createRequestGeneration,
+        createTrailingSingleFlightLoader,
+        deleteScreenshotsBounded,
+    } from "@/lib/screenshotWindowAsync";
 
     let allScreenshots: Screenshot[] = [];
     let allGames: CollectionElement[] = [];
@@ -61,6 +67,9 @@
     let gridViewportHeight = 0;
     let gridContentWidth = 0;
     let gridScrollRaf = 0;
+    let isComponentAlive = true;
+    const dataRequestGeneration = createRequestGeneration();
+    const argsGeneration = createRequestGeneration();
 
     // Initial args from window creation
     type WindowArgs = {
@@ -69,14 +78,26 @@
         initial_screenshot: Screenshot | null;
     };
 
+    const requestDataLoad = createTrailingSingleFlightLoader(() =>
+        Promise.all([
+            commandGetAllScreenshots(),
+            commandGetAllElements(),
+        ]),
+    );
+
     const fetchData = async (): Promise<Screenshot[]> => {
+        const requestGeneration = dataRequestGeneration.begin();
         try {
-            const [s, g] = await Promise.all([
-                commandGetAllScreenshots(),
-                commandGetAllElements(),
-            ]);
-            allScreenshots = s;
-            allGames = g.sort((a, b) => a.gamename.localeCompare(b.gamename));
+            const [s, g] = await requestDataLoad();
+            if (
+                isComponentAlive
+                && dataRequestGeneration.isCurrent(requestGeneration)
+            ) {
+                allScreenshots = s;
+                allGames = g.sort((a, b) =>
+                    a.gamename.localeCompare(b.gamename),
+                );
+            }
             return s;
         } catch (e) {
             console.error(e);
@@ -246,7 +267,8 @@
                 unlisten = await currentWindow.listen<WindowArgs>(
                     "screenshot-window-args",
                     async (event) => {
-                        if (event.payload.initial_screenshot) {
+                        const eventArgsGeneration = argsGeneration.begin();
+                        if (event.payload.initial_screenshot && isComponentAlive) {
                             handleArgs(event.payload, []);
                             await tick();
                             await currentWindow.emit(
@@ -256,7 +278,12 @@
                         }
 
                         const freshData = await fetchData();
-                        handleArgs(event.payload, freshData);
+                        if (
+                            isComponentAlive
+                            && argsGeneration.isCurrent(eventArgsGeneration)
+                        ) {
+                            handleArgs(event.payload, freshData);
+                        }
                         await tick();
                         await currentWindow.emit(
                             "screenshot-window-args-applied",
@@ -269,16 +296,26 @@
                 const w = window as any;
                 const initialArgs =
                     (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
+                const initialArgsGeneration = initialArgs
+                    ? argsGeneration.begin()
+                    : null;
                 if (initialArgs) {
-                    handleArgs(initialArgs, []);
                     w.__INITIAL_SCREENSHOT_ARGS__ = null;
-                    if (initialArgs.initial_screenshot) {
-                        isBootstrapping = false;
+                    if (isComponentAlive) {
+                        handleArgs(initialArgs, []);
+                        if (initialArgs.initial_screenshot) {
+                            isBootstrapping = false;
+                        }
                     }
                 }
 
                 const freshScreenshots = await fetchData();
-                if (initialArgs) {
+                if (
+                    initialArgs
+                    && isComponentAlive
+                    && initialArgsGeneration !== null
+                    && argsGeneration.isCurrent(initialArgsGeneration)
+                ) {
                     handleArgs(initialArgs, freshScreenshots);
                 }
 
@@ -291,10 +328,17 @@
             }
         };
 
-        return manageAsyncCleanup(
+        const disposeSetup = manageAsyncCleanup(
             setup(),
             (error) => reportError("screenshot.window.setup", error),
         );
+        return () => {
+            isComponentAlive = false;
+            dataRequestGeneration.invalidate();
+            argsGeneration.invalidate();
+            fileSizeRequestId += 1;
+            disposeSetup();
+        };
     });
 
     $: {
@@ -338,6 +382,16 @@
         }
     }
 
+    const requestFileSize = createKeyedSingleFlightLoader(
+        async (filename: string) => {
+            try {
+                return (await stat(filename)).size;
+            } catch {
+                return null;
+            }
+        },
+    );
+
     $: if (currentScreenshot) {
         const cached = fileSizeCache.get(currentScreenshot.id);
         if (cached !== undefined) {
@@ -347,23 +401,17 @@
             const requestId = ++fileSizeRequestId;
             const screenshotId = currentScreenshot.id;
             const filename = currentScreenshot.filename;
-            stat(filename)
-                .then((s) => {
-                    fileSizeCache.set(screenshotId, s.size);
-                    if (
-                        requestId === fileSizeRequestId
-                        && currentScreenshot?.id === screenshotId
-                    ) {
-                        currentFileSize = s.size;
+            requestFileSize(filename)
+                .then((size) => {
+                    if (!isComponentAlive) {
+                        return;
                     }
-                })
-                .catch(() => {
-                    fileSizeCache.set(screenshotId, null);
+                    fileSizeCache.set(screenshotId, size);
                     if (
                         requestId === fileSizeRequestId
                         && currentScreenshot?.id === screenshotId
                     ) {
-                        currentFileSize = null;
+                        currentFileSize = size;
                     }
                 });
         }
@@ -669,9 +717,11 @@
         if (viewMode === "grid" && selectionMode) {
             try {
                 const idsToDelete = [...selectedIds];
-                await Promise.all(
-                    idsToDelete.map((id) => commandDeleteScreenshot(id)),
+                await deleteScreenshotsBounded(
+                    idsToDelete,
+                    commandDeleteScreenshot,
                 );
+                if (!isComponentAlive) return;
                 const deletedIdsSet = new Set(idsToDelete);
                 allScreenshots = allScreenshots.filter(
                     (s) => !deletedIdsSet.has(s.id),
@@ -687,13 +737,18 @@
             }
         } else if (currentScreenshot && viewMode === "viewer") {
             try {
-                await commandDeleteScreenshot(currentScreenshot.id);
-                fileSizeCache.delete(currentScreenshot.id);
+                const screenshotId = currentScreenshot.id;
+                await deleteScreenshotsBounded(
+                    [screenshotId],
+                    commandDeleteScreenshot,
+                );
+                if (!isComponentAlive) return;
+                fileSizeCache.delete(screenshotId);
                 viewerScreenshots = viewerScreenshots.filter(
-                    (s) => s.id !== currentScreenshot!.id,
+                    (s) => s.id !== screenshotId,
                 );
                 allScreenshots = allScreenshots.filter(
-                    (s) => s.id !== currentScreenshot!.id,
+                    (s) => s.id !== screenshotId,
                 );
                 if (viewerScreenshots.length === 0) {
                     backToGrid();
