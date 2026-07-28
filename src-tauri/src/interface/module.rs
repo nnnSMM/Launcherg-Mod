@@ -91,9 +91,7 @@ impl Modules {
             Arc::new(pause_manager.clone()),
             Arc::new(screenshot_watcher.clone()),
         );
-        if let Err(error) = collection_use_case.recover_persistence_journals().await {
-            eprintln!("Failed to recover persistence journals: {}", error);
-        }
+        collection_use_case.initialize_persistence_recovery().await;
 
         Ok(Self {
             collection_use_case,

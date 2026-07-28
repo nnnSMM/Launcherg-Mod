@@ -6,7 +6,8 @@ use super::{models::collection::CollectionElementTable, repository::RepositoryIm
 use crate::domain::{
     collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
     repository::collection::{
-        CollectionRepository, DailyPlayTime, DeletionOperation, GameScreenshotCache, PlayTimeUpdate,
+        CollectionRepository, DailyPlayTime, DeletionOperation, GameScreenshotCache,
+        PlayTimeUpdate, ReplacementOperation, ReplacementPreviousState,
     },
     Id,
 };
@@ -77,6 +78,60 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 install_at.map(|value| value.and_utc().with_timezone(&Local)),
             )
         }))
+    }
+    async fn get_replacement_previous_state(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<Option<ReplacementPreviousState>> {
+        let pool = self.pool.0.clone();
+        let row: Option<(
+            i32,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<chrono::NaiveDateTime>,
+            Option<i32>,
+            Option<i32>,
+            chrono::NaiveDateTime,
+            i32,
+        )> = query_as(
+            "SELECT c.id, c.gamename, c.exe_path, c.lnk_path, c.install_at,
+                    c.thumbnail_width, c.thumbnail_height, c.updated_at,
+                    EXISTS(
+                        SELECT 1 FROM collection_element_details d
+                        WHERE d.collection_element_id = c.id
+                    )
+             FROM collection_elements c
+             WHERE c.id = ?",
+        )
+        .bind(id.value)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(
+            |(
+                id,
+                gamename,
+                exe_path,
+                lnk_path,
+                install_at,
+                thumbnail_width,
+                thumbnail_height,
+                updated_at,
+                detail_existed,
+            )| ReplacementPreviousState {
+                registration: NewCollectionElement::new(
+                    Id::new(id),
+                    gamename,
+                    exe_path,
+                    lnk_path,
+                    install_at.map(|value| value.and_utc().with_timezone(&Local)),
+                ),
+                thumbnail_width,
+                thumbnail_height,
+                updated_at,
+                detail_existed: detail_existed != 0,
+            },
+        ))
     }
     async fn upsert_collection_element(&self, new: &NewCollectionElement) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
@@ -708,7 +763,8 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         let rows = query(
             "SELECT operation_id, entries_json, state
              FROM deletion_operations
-             ORDER BY created_at, operation_id",
+             ORDER BY created_at, operation_id
+             LIMIT 64",
         )
         .fetch_all(&*pool)
         .await?;
@@ -725,6 +781,237 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
     async fn remove_deletion_operation(&self, operation_id: &str) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
         query("DELETE FROM deletion_operations WHERE operation_id = ?")
+            .bind(operation_id)
+            .execute(&*pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn create_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+    ) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query(
+            "INSERT INTO collection_element_replacement_operations
+                (operation_id, current_id, target_id, previous_registration_json,
+                 backup_entries_json, state)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(operation.current_id)
+        .bind(operation.target_id)
+        .bind(&operation.previous_registration_json)
+        .bind(&operation.backup_entries_json)
+        .bind(&operation.state)
+        .execute(&*pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_replacement_operation(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<Option<ReplacementOperation>> {
+        let pool = self.pool.0.clone();
+        let row = query(
+            "SELECT operation_id, current_id, target_id, previous_registration_json,
+                    backup_entries_json, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(|row| ReplacementOperation {
+            operation_id: row.get("operation_id"),
+            current_id: row.get("current_id"),
+            target_id: row.get("target_id"),
+            previous_registration_json: row.get("previous_registration_json"),
+            backup_entries_json: row.get("backup_entries_json"),
+            state: row.get("state"),
+        }))
+    }
+
+    async fn get_replacement_operations(&self) -> anyhow::Result<Vec<ReplacementOperation>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT operation_id, current_id, target_id, previous_registration_json,
+                    backup_entries_json, state
+             FROM collection_element_replacement_operations
+             ORDER BY created_at, operation_id
+             LIMIT 64",
+        )
+        .fetch_all(&*pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ReplacementOperation {
+                operation_id: row.get("operation_id"),
+                current_id: row.get("current_id"),
+                target_id: row.get("target_id"),
+                previous_registration_json: row.get("previous_registration_json"),
+                backup_entries_json: row.get("backup_entries_json"),
+                state: row.get("state"),
+            })
+            .collect())
+    }
+
+    async fn rollback_replacement_operation(
+        &self,
+        operation_id: &str,
+        target_id: &Id<CollectionElement>,
+        previous: Option<&ReplacementPreviousState>,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        let operation: Option<(i32, String)> = query_as(
+            "SELECT target_id, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&mut transaction)
+        .await?;
+        let Some((stored_target_id, state)) = operation else {
+            return Ok(false);
+        };
+        if stored_target_id != target_id.value {
+            anyhow::bail!("Replacement operation target does not match");
+        }
+        if state == "committed" {
+            transaction.commit().await?;
+            return Ok(false);
+        }
+        if state != "pending" {
+            anyhow::bail!("Unknown replacement operation state {state}");
+        }
+
+        if let Some(previous) = previous {
+            let registration = &previous.registration;
+            query(
+                "INSERT INTO collection_elements
+                    (id, gamename, exe_path, lnk_path, install_at,
+                     thumbnail_width, thumbnail_height, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET
+                    gamename = excluded.gamename,
+                    exe_path = excluded.exe_path,
+                    lnk_path = excluded.lnk_path,
+                    install_at = excluded.install_at,
+                    thumbnail_width = excluded.thumbnail_width,
+                    thumbnail_height = excluded.thumbnail_height,
+                    updated_at = excluded.updated_at",
+            )
+            .bind(registration.id.value)
+            .bind(&registration.gamename)
+            .bind(&registration.exe_path)
+            .bind(&registration.lnk_path)
+            .bind(registration.install_at.map(|value| value.naive_utc()))
+            .bind(previous.thumbnail_width)
+            .bind(previous.thumbnail_height)
+            .bind(previous.updated_at)
+            .execute(&mut transaction)
+            .await?;
+            if !previous.detail_existed {
+                query("DELETE FROM collection_element_details WHERE collection_element_id = ?")
+                    .bind(target_id.value)
+                    .execute(&mut transaction)
+                    .await?;
+            }
+        } else {
+            query("DELETE FROM screenshots WHERE game_id = ?")
+                .bind(target_id.value)
+                .execute(&mut transaction)
+                .await?;
+            query("DELETE FROM collection_elements WHERE id = ?")
+                .bind(target_id.value)
+                .execute(&mut transaction)
+                .await?;
+        }
+        query(
+            "DELETE FROM collection_element_replacement_operations
+             WHERE operation_id = ? AND state = 'pending'",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn finalize_replacement_operation(
+        &self,
+        operation_id: &str,
+        current_id: &Id<CollectionElement>,
+        target_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        let operation: Option<(i32, i32, String)> = query_as(
+            "SELECT current_id, target_id, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&mut transaction)
+        .await?;
+        let Some((stored_current_id, stored_target_id, state)) = operation else {
+            return Ok(false);
+        };
+        if stored_current_id != current_id.value || stored_target_id != target_id.value {
+            anyhow::bail!("Replacement operation ids do not match");
+        }
+        if state == "committed" {
+            transaction.commit().await?;
+            return Ok(false);
+        }
+        if state != "pending" {
+            anyhow::bail!("Unknown replacement operation state {state}");
+        }
+
+        if current_id.value != target_id.value {
+            query("DELETE FROM screenshots WHERE game_id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+            query("DELETE FROM collection_elements WHERE id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+        }
+        if let Some(deletion_operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(deletion_operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Replacement deletion operation is missing or already committed");
+            }
+        }
+        let result = query(
+            "UPDATE collection_element_replacement_operations
+             SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+             WHERE operation_id = ? AND state = 'pending'",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        if result.rows_affected() != 1 {
+            anyhow::bail!("Replacement operation is missing or already committed");
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn remove_replacement_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM collection_element_replacement_operations WHERE operation_id = ?")
             .bind(operation_id)
             .execute(&*pool)
             .await?;
@@ -748,9 +1035,29 @@ mod persistence_tests {
         query(
             "CREATE TABLE collection_elements (
                 id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL DEFAULT '',
+                exe_path TEXT,
+                lnk_path TEXT,
+                install_at DATETIME,
                 total_play_time_seconds INTEGER NOT NULL DEFAULT 0,
                 first_play_at DATETIME,
-                last_play_at DATETIME
+                last_play_at DATETIME,
+                thumbnail_width INTEGER,
+                thumbnail_height INTEGER,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_details (
+                collection_element_id INTEGER PRIMARY KEY,
+                gamename_ruby TEXT NOT NULL DEFAULT '',
+                sellday TEXT NOT NULL DEFAULT '',
+                is_nukige INTEGER NOT NULL DEFAULT 0,
+                brandname TEXT NOT NULL DEFAULT '',
+                brandname_ruby TEXT NOT NULL DEFAULT ''
             )",
         )
         .execute(&pool)
@@ -763,6 +1070,21 @@ mod persistence_tests {
                 play_time_seconds INTEGER NOT NULL DEFAULT 0,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (collection_element_id, play_date)
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_replacement_operations (
+                operation_id TEXT PRIMARY KEY,
+                current_id INTEGER NOT NULL,
+                target_id INTEGER NOT NULL,
+                previous_registration_json TEXT,
+                backup_entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )",
         )
         .execute(&pool)
@@ -1132,8 +1454,8 @@ mod persistence_tests {
         let operation_state: (String,) =
             query_as("SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'")
                 .fetch_one(&*repository.pool.0)
-        .await
-        .unwrap();
+                .await
+                .unwrap();
         assert_eq!(operation_state.0, "pending");
 
         query("DROP TRIGGER reject_collection_delete")
@@ -1144,12 +1466,11 @@ mod persistence_tests {
             .delete_collection_element(&Id::new(1), Some("delete-1"))
             .await
             .unwrap();
-        let operation_state: (String,) = query_as(
-            "SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'",
-        )
-        .fetch_one(&*repository.pool.0)
-        .await
-        .unwrap();
+        let operation_state: (String,) =
+            query_as("SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
         assert_eq!(operation_state.0, "committed");
         let remaining: (i32, i32) = query_as(
             "SELECT
@@ -1160,6 +1481,145 @@ mod persistence_tests {
         .await
         .unwrap();
         assert_eq!(remaining, (0, 0));
+    }
+
+    #[tokio::test]
+    async fn replacement_rollback_restores_existing_target_metadata_and_registration() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements
+                (id, gamename, exe_path, thumbnail_width, thumbnail_height, updated_at)
+             VALUES (2, 'old target', 'old.exe', 640, 360, '2024-01-02 03:04:05')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        let previous = repository
+            .get_replacement_previous_state(&Id::new(2))
+            .await
+            .unwrap()
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-rollback".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: Some(serde_json::to_string(&previous).unwrap()),
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query(
+            "UPDATE collection_elements
+             SET gamename = 'new target', exe_path = 'new.exe',
+                 thumbnail_width = 1920, thumbnail_height = 1080,
+                 updated_at = '2025-06-07 08:09:10'
+             WHERE id = 2",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO collection_element_details (collection_element_id)
+             VALUES (2)",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        assert!(repository
+            .rollback_replacement_operation("replace-rollback", &Id::new(2), Some(&previous),)
+            .await
+            .unwrap());
+
+        let restored: (
+            String,
+            Option<String>,
+            Option<i32>,
+            Option<i32>,
+            chrono::NaiveDateTime,
+        ) = query_as(
+            "SELECT gamename, exe_path, thumbnail_width, thumbnail_height, updated_at
+             FROM collection_elements WHERE id = 2",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(
+            restored,
+            (
+                "old target".to_string(),
+                Some("old.exe".to_string()),
+                Some(640),
+                Some(360),
+                previous.updated_at,
+            )
+        );
+        let details: (i32,) = query_as(
+            "SELECT COUNT(*) FROM collection_element_details
+             WHERE collection_element_id = 2",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(details.0, 0);
+    }
+
+    #[tokio::test]
+    async fn replacement_finalize_rolls_back_old_delete_and_both_journal_states() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (1, 'old'), (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_deletion_operation("delete-old", "[]")
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-finalize".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_replacement_commit
+             BEFORE UPDATE OF state ON collection_element_replacement_operations
+             WHEN NEW.state = 'committed'
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced replacement commit failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .finalize_replacement_operation(
+                "replace-finalize",
+                &Id::new(1),
+                &Id::new(2),
+                Some("delete-old"),
+            )
+            .await;
+        assert!(result.is_err());
+        let state: (i32, String, String) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 1),
+                (SELECT state FROM deletion_operations WHERE operation_id = 'delete-old'),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-finalize')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, "pending".to_string(), "pending".to_string()));
     }
 }
 

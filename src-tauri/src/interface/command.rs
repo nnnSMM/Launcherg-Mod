@@ -1389,6 +1389,86 @@ pub async fn upsert_collection_element(
 }
 
 #[tauri::command]
+pub async fn prepare_collection_element_replacement(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    current_id: i32,
+    exe_path: Option<String>,
+    lnk_path: Option<String>,
+    game_cache: AllGameCacheOne,
+) -> Result<String, CommandError> {
+    if let Some(path) = &exe_path {
+        if !std::path::Path::new(path).is_file() {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "指定されたパスはファイルではありません: {}",
+                path
+            )));
+        }
+    }
+    if let Some(path) = &lnk_path {
+        if !std::path::Path::new(path).is_file() {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "指定されたパスはファイルではありません: {}",
+                path
+            )));
+        }
+    }
+
+    let install_at = if let Some(path) = exe_path.clone() {
+        get_file_created_at_sync(&path)
+    } else if let Some(path) = lnk_path.clone() {
+        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
+        let metadata = metadatas
+            .get(path.as_str())
+            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
+        get_file_created_at_sync(&metadata.path)
+    } else {
+        None
+    };
+    let thumbnail_url = game_cache.thumbnail_url;
+    let new_element = NewCollectionElement::new(
+        Id::new(game_cache.id),
+        game_cache.gamename,
+        exe_path,
+        lnk_path,
+        install_at,
+    );
+    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
+    Ok(modules
+        .collection_use_case()
+        .prepare_collection_element_replacement(
+            &Arc::new(handle),
+            current_id,
+            &new_element,
+            thumbnail_urls,
+        )
+        .await?)
+}
+
+#[tauri::command]
+pub async fn finalize_collection_element_replacement(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<bool, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .finalize_collection_element_replacement(&Arc::new(handle), &operation_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn rollback_collection_element_replacement(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<bool, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .rollback_collection_element_replacement(&operation_id)
+        .await?)
+}
+
+#[tauri::command]
 pub async fn update_collection_element_icon(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,

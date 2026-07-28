@@ -43,6 +43,15 @@ const loadCollectionElements = () => {
 
 let collectionElements = loadCollectionElements();
 let pauseState = false;
+let replacementOperationSequence = 0;
+const replacementOperations = new Map<
+  string,
+  {
+    currentId: number;
+    targetId: number;
+    previous: CollectionElement | null;
+  }
+>();
 
 const saveCollectionElements = () => {
   try {
@@ -337,6 +346,61 @@ export const invoke = async <T = unknown>(
       await upsertElement(gameCache, path, await getDemoIconUrlForElementPath(path));
     }
     return created as T;
+  }
+
+  if (cmd === "prepare_collection_element_replacement") {
+    const gameCache = args?.gameCache as AllGameCacheOne | undefined;
+    if (!gameCache) {
+      throw new Error("Replacement game cache is required");
+    }
+    const targetId = gameCache.id;
+    const previous =
+      collectionElements.find((element) => element.id === targetId) ?? null;
+    const path = {
+      exePath: (args?.exePath as string | null | undefined) ?? null,
+      lnkPath: (args?.lnkPath as string | null | undefined) ?? null,
+    };
+    await upsertElement(gameCache, path, await getDemoIconUrlForElementPath(path));
+    const operationId = `demo-replacement-${++replacementOperationSequence}`;
+    replacementOperations.set(operationId, {
+      currentId: Number(args?.currentId),
+      targetId,
+      previous: previous ? clone(previous) : null,
+    });
+    return operationId as T;
+  }
+
+  if (cmd === "finalize_collection_element_replacement") {
+    const operationId = String(args?.operationId ?? "");
+    const operation = replacementOperations.get(operationId);
+    if (!operation) {
+      return false as T;
+    }
+    if (operation.currentId !== operation.targetId) {
+      collectionElements = collectionElements.filter(
+        (element) => element.id !== operation.currentId,
+      );
+      saveCollectionElements();
+    }
+    replacementOperations.delete(operationId);
+    return true as T;
+  }
+
+  if (cmd === "rollback_collection_element_replacement") {
+    const operationId = String(args?.operationId ?? "");
+    const operation = replacementOperations.get(operationId);
+    if (!operation) {
+      return false as T;
+    }
+    collectionElements = collectionElements.filter(
+      (element) => element.id !== operation.targetId,
+    );
+    if (operation.previous) {
+      collectionElements.push(operation.previous);
+    }
+    saveCollectionElements();
+    replacementOperations.delete(operationId);
+    return true as T;
   }
 
   if (cmd === "delete_collection_element" || cmd === "delete_collection_element_logical") {

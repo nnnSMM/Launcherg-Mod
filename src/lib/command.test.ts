@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core';
 
 import {
+    MODULES_STATE_MAX_RETRIES,
     commandGetAllCollectionElementDailyPlayTimes,
     commandGetAllGameCacheLastUpdated,
     commandGetAppSetting,
@@ -110,7 +111,7 @@ describe('command.ts', () => {
             await vi.runAllTimersAsync();
 
             await rejection;
-            expect(invoke).toHaveBeenCalledTimes(21);
+            expect(invoke).toHaveBeenCalledTimes(MODULES_STATE_MAX_RETRIES + 1);
         });
     });
 

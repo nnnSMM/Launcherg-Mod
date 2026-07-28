@@ -12,7 +12,7 @@ import {
 } from "@tauri-apps/api/core";
 
 const MODULES_STATE_RETRY_DELAY_MS = 50;
-const MODULES_STATE_MAX_RETRIES = 20;
+export const MODULES_STATE_MAX_RETRIES = 300;
 
 const isModulesStateNotManagedError = (error: unknown) => {
   const detail =
@@ -81,6 +81,36 @@ export const commandUpsertCollectionElement = async (arg: {
   gameCache: AllGameCacheOne;
 }) => {
   return await invoke<boolean>("upsert_collection_element", arg);
+};
+
+export const commandPrepareCollectionElementReplacement = async (
+  currentId: number,
+  arg: {
+    exePath: string | null;
+    lnkPath: string | null;
+    gameCache: AllGameCacheOne;
+  },
+) => {
+  return await invoke<string>("prepare_collection_element_replacement", {
+    currentId,
+    ...arg,
+  });
+};
+
+export const commandFinalizeCollectionElementReplacement = async (
+  operationId: string,
+) => {
+  return await invoke<boolean>("finalize_collection_element_replacement", {
+    operationId,
+  });
+};
+
+export const commandRollbackCollectionElementReplacement = async (
+  operationId: string,
+) => {
+  return await invoke<boolean>("rollback_collection_element_replacement", {
+    operationId,
+  });
 };
 
 export const commandUpdateCollectionElementIcon = async (

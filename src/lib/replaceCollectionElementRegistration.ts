@@ -1,6 +1,7 @@
 import {
-  commandDeleteCollectionElement,
-  commandUpsertCollectionElement,
+  commandFinalizeCollectionElementReplacement,
+  commandPrepareCollectionElementReplacement,
+  commandRollbackCollectionElementReplacement,
 } from "@/lib/command";
 import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
 import type { AllGameCacheOne } from "@/lib/types";
@@ -15,23 +16,21 @@ export const replaceCollectionElementRegistration = async (
   currentId: number,
   replacement: CollectionElementRegistration,
 ) => {
-  const created = await commandUpsertCollectionElement(replacement);
-  const isReplacement = currentId !== replacement.gameCache.id;
+  const operationId = await commandPrepareCollectionElementReplacement(
+    currentId,
+    replacement,
+  );
   try {
     await registerCollectionElementDetails();
-    if (isReplacement) {
-      await commandDeleteCollectionElement(currentId);
-    }
+    await commandFinalizeCollectionElementReplacement(operationId);
   } catch (error) {
-    if (isReplacement && created) {
-      try {
-        await commandDeleteCollectionElement(replacement.gameCache.id);
-      } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          "ゲーム差替えの失敗後に新しい登録を元に戻せませんでした",
-        );
-      }
+    try {
+      await commandRollbackCollectionElementReplacement(operationId);
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        "ゲーム差替えの失敗後に新しい登録を元に戻せませんでした",
+      );
     }
     throw error;
   }

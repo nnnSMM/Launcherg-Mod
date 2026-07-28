@@ -34,6 +34,7 @@ use super::screenshot_watcher::ScreenshotWatcher;
 use crate::infrastructure::util::get_save_root_abs_dir;
 
 const PLAY_TIME_JOURNAL_DIR: &str = ".pending-play-time";
+const PLAY_TIME_RECOVERY_BATCH_LIMIT: usize = 64;
 const FINAL_FLUSH_ATTEMPTS: usize = 3;
 const FINAL_FLUSH_RETRY_DELAY: Duration = Duration::from_millis(100);
 
@@ -97,6 +98,24 @@ fn play_time_journal_dir(save_root_dir: impl AsRef<Path>) -> PathBuf {
     save_root_dir.as_ref().join(PLAY_TIME_JOURNAL_DIR)
 }
 
+pub(crate) async fn has_pending_play_time_updates(
+    save_root_dir: impl AsRef<Path>,
+) -> anyhow::Result<bool> {
+    let journal_dir = play_time_journal_dir(save_root_dir);
+    tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(journal_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(entries
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json")))
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("pending play time inspection task failed: {error}"))?
+}
+
 fn persist_pending_play_time(
     save_root_dir: impl AsRef<Path>,
     element_id: i32,
@@ -145,41 +164,50 @@ where
     R: RepositoriesExt + Send + Sync + 'static,
 {
     let journal_dir = play_time_journal_dir(save_root_dir);
-    let entries = match fs::read_dir(&journal_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error.into()),
-    };
-    let paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
-        .collect();
-    let mut journal_entries = Vec::new();
-    for path in paths {
-        match fs::read(&path)
-            .map_err(anyhow::Error::from)
-            .and_then(|contents| {
-                serde_json::from_slice::<PendingPlayTimeJournalEntry>(&contents)
-                    .map_err(anyhow::Error::from)
-            }) {
-            Ok(entry) => journal_entries.push((path, entry)),
-            Err(error) => eprintln!(
-                "Failed to read pending play time journal {}: {}",
-                path.display(),
-                error
-            ),
+    let journal_entries = tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(&journal_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect();
+
+        let mut journal_entries = Vec::new();
+        for path in paths {
+            match fs::read(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|contents| {
+                    serde_json::from_slice::<PendingPlayTimeJournalEntry>(&contents)
+                        .map_err(anyhow::Error::from)
+                }) {
+                Ok(entry) => journal_entries.push((path, entry)),
+                Err(error) => eprintln!(
+                    "Failed to read pending play time journal {}: {}",
+                    path.display(),
+                    error
+                ),
+            }
         }
-    }
-    journal_entries.sort_by(|(left_path, left), (right_path, right)| {
-        left.update
-            .end_time
-            .cmp(&right.update.end_time)
-            .then_with(|| left_path.cmp(right_path))
-    });
+        journal_entries.sort_by(|(left_path, left), (right_path, right)| {
+            left.update
+                .end_time
+                .cmp(&right.update.end_time)
+                .then_with(|| left_path.cmp(right_path))
+        });
+        // Apply only a bounded batch, but choose it after the global chronological sort so
+        // first_play_at and per-day totals retain the same ordering as the unbounded recovery.
+        journal_entries.truncate(PLAY_TIME_RECOVERY_BATCH_LIMIT);
+        Ok::<_, anyhow::Error>(journal_entries)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("pending play time scan task failed: {error}"))??;
 
     let mut recovered = 0;
     for (path, entry) in journal_entries {
@@ -200,7 +228,7 @@ where
             }
         };
         if registration.is_none() {
-            fs::remove_file(&path)?;
+            remove_play_time_journal(path).await?;
             continue;
         }
         let operation_id = entry.update.operation_id.clone();
@@ -230,7 +258,7 @@ where
             );
             continue;
         }
-        fs::remove_file(path)?;
+        remove_play_time_journal(path).await?;
         repositories
             .collection_repository()
             .remove_applied_play_time_operation(&operation_id)
@@ -238,6 +266,13 @@ where
         recovered += 1;
     }
     Ok(recovered)
+}
+
+async fn remove_play_time_journal(path: PathBuf) -> anyhow::Result<()> {
+    tokio::task::spawn_blocking(move || fs::remove_file(path))
+        .await
+        .map_err(|error| anyhow::anyhow!("pending play time removal task failed: {error}"))??;
+    Ok(())
 }
 
 async fn flush_pending_play_time<F, Fut>(

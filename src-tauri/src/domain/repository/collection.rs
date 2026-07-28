@@ -5,6 +5,7 @@ use crate::domain::{
 use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
 pub struct GameScreenshotCache {
@@ -39,6 +40,25 @@ pub struct DeletionOperation {
     pub state: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ReplacementOperation {
+    pub operation_id: String,
+    pub current_id: i32,
+    pub target_id: i32,
+    pub previous_registration_json: Option<String>,
+    pub backup_entries_json: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplacementPreviousState {
+    pub registration: NewCollectionElement,
+    pub thumbnail_width: Option<i32>,
+    pub thumbnail_height: Option<i32>,
+    pub updated_at: chrono::NaiveDateTime,
+    pub detail_existed: bool,
+}
+
 #[async_trait]
 pub trait CollectionRepository {
     async fn get_all_elements(&self) -> Result<Vec<CollectionElement>>;
@@ -50,6 +70,10 @@ pub trait CollectionRepository {
         &self,
         id: &Id<CollectionElement>,
     ) -> Result<Option<NewCollectionElement>>;
+    async fn get_replacement_previous_state(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> Result<Option<ReplacementPreviousState>>;
     async fn upsert_collection_element(&self, new_elements: &NewCollectionElement) -> Result<()>;
     async fn upsert_collection_element_thumbnail_size(
         &self,
@@ -141,4 +165,24 @@ pub trait CollectionRepository {
         -> Result<()>;
     async fn get_deletion_operations(&self) -> Result<Vec<DeletionOperation>>;
     async fn remove_deletion_operation(&self, operation_id: &str) -> Result<()>;
+    async fn create_replacement_operation(&self, operation: &ReplacementOperation) -> Result<()>;
+    async fn get_replacement_operation(
+        &self,
+        operation_id: &str,
+    ) -> Result<Option<ReplacementOperation>>;
+    async fn get_replacement_operations(&self) -> Result<Vec<ReplacementOperation>>;
+    async fn rollback_replacement_operation(
+        &self,
+        operation_id: &str,
+        target_id: &Id<CollectionElement>,
+        previous: Option<&ReplacementPreviousState>,
+    ) -> Result<bool>;
+    async fn finalize_replacement_operation(
+        &self,
+        operation_id: &str,
+        current_id: &Id<CollectionElement>,
+        target_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
+    ) -> Result<bool>;
+    async fn remove_replacement_operation(&self, operation_id: &str) -> Result<()>;
 }

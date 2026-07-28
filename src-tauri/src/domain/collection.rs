@@ -34,7 +34,7 @@ pub struct CollectionElement {
     pub updated_at: DateTime<Local>,
 }
 
-#[derive(new, Debug)]
+#[derive(new, Debug, Clone, Serialize, Deserialize)]
 pub struct NewCollectionElement {
     pub id: Id<CollectionElement>,
     pub gamename: String,
