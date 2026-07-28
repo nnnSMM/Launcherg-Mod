@@ -312,6 +312,70 @@ describe("ScreenshotGallery import", () => {
     component.$destroy();
   });
 
+  it("shares the import limit after the originating gallery is remounted", async () => {
+    const previousPaths = Array.from(
+      { length: 6 },
+      (_, index) => `previous${index}.png`
+    );
+    const currentPaths = Array.from(
+      { length: 6 },
+      (_, index) => `current${index}.png`
+    );
+    const release = deferred<void>();
+    let active = 0;
+    let maxActive = 0;
+    mocks.open
+      .mockResolvedValueOnce(previousPaths)
+      .mockResolvedValueOnce(currentPaths);
+    mocks.importScreenshot.mockImplementation(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await release.promise;
+      active -= 1;
+    });
+    const previousComponent = new ScreenshotGallery({
+      target: document.body,
+      props: { gameId: 8 },
+    });
+    await vi.waitFor(() => {
+      expect(mocks.listen).toHaveBeenCalledOnce();
+    });
+
+    clickImport();
+    await vi.waitFor(() => {
+      expect(mocks.importScreenshot).toHaveBeenCalledTimes(4);
+    });
+    previousComponent.$destroy();
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+
+    const currentComponent = new ScreenshotGallery({
+      target: document.body,
+      props: { gameId: 9 },
+    });
+    await vi.waitFor(() => {
+      expect(mocks.listen).toHaveBeenCalledTimes(2);
+    });
+    clickImport();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mocks.importScreenshot).toHaveBeenCalledTimes(4);
+    expect(maxActive).toBe(4);
+
+    release.resolve();
+    await vi.waitFor(() => {
+      expect(mocks.importScreenshot).toHaveBeenCalledTimes(12);
+    });
+    await vi.waitFor(() => {
+      expect(mocks.getScreenshots).toHaveBeenCalledTimes(3);
+    });
+    expect(mocks.importScreenshot.mock.calls).toEqual([
+      ...previousPaths.map((path) => [8, path]),
+      ...currentPaths.map((path) => [9, path]),
+    ]);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    currentComponent.$destroy();
+  });
+
   it("coalesces import events and the final explicit reload", async () => {
     const importResult = deferred<void>();
     const eventLoad = deferred<any[]>();

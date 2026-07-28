@@ -12,7 +12,7 @@
     import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
     import { showErrorToast } from "@/lib/toast";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
-    import { createScreenshotImportQueue } from "@/lib/importScreenshots";
+    import { importScreenshotsBounded } from "@/lib/importScreenshots";
 
     export let gameId: number;
 
@@ -74,8 +74,6 @@
 
         return maxColumns;
     };
-
-    const importScreenshots = createScreenshotImportQueue();
 
     const performScreenshotsLoad = async (
         requestedGameId: number,
@@ -190,7 +188,7 @@
             }
 
             const requestedGameId = gameId;
-            await importScreenshots(
+            await importScreenshotsBounded(
                 paths,
                 (path) => commandImportScreenshot(requestedGameId, path),
             );

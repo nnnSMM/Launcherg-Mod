@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  createScreenshotImportQueue,
   importScreenshotsBounded,
   SCREENSHOT_IMPORT_CONCURRENCY,
 } from "./importScreenshots";
@@ -151,14 +150,15 @@ describe("importScreenshotsBounded", () => {
   });
 
   it("shares the four-operation limit across overlapping batches", async () => {
-    const importScreenshots = createScreenshotImportQueue();
     const release = deferred<void>();
     const firstPaths = Array.from({ length: 6 }, (_, index) => `a${index}`);
     const secondPaths = Array.from({ length: 6 }, (_, index) => `b${index}`);
     const secondBatchError = new Error("second batch failed");
     let active = 0;
     let maxActive = 0;
-    const importScreenshot = vi.fn(async (path: string) => {
+    const startedPaths: string[] = [];
+    const runImport = async (path: string) => {
+      startedPaths.push(path);
       active += 1;
       maxActive = Math.max(maxActive, active);
       try {
@@ -169,13 +169,24 @@ describe("importScreenshotsBounded", () => {
       } finally {
         active -= 1;
       }
-    });
+    };
+    const firstConsumerImporter = vi.fn(runImport);
+    const secondConsumerImporter = vi.fn(runImport);
 
-    const firstBatch = importScreenshots(firstPaths, importScreenshot);
-    const secondBatch = importScreenshots(secondPaths, importScreenshot);
+    const firstBatch = importScreenshotsBounded(
+      firstPaths,
+      firstConsumerImporter
+    );
+    const secondBatch = importScreenshotsBounded(
+      secondPaths,
+      secondConsumerImporter
+    );
     const batchesSettled = Promise.allSettled([firstBatch, secondBatch]);
     await vi.waitFor(() => {
-      expect(importScreenshot).toHaveBeenCalledTimes(
+      expect(
+        firstConsumerImporter.mock.calls.length
+        + secondConsumerImporter.mock.calls.length
+      ).toBe(
         SCREENSHOT_IMPORT_CONCURRENCY
       );
     });
@@ -184,7 +195,7 @@ describe("importScreenshotsBounded", () => {
     release.resolve();
     const results = await batchesSettled;
 
-    expect(importScreenshot.mock.calls.map(([path]) => path)).toEqual([
+    expect(startedPaths).toEqual([
       ...firstPaths,
       ...secondPaths,
     ]);

@@ -8,7 +8,7 @@ type PendingImport = {
   complete: (failure?: ImportFailure) => void;
 };
 
-export const createScreenshotImportQueue = () => {
+const createScreenshotImportQueue = () => {
   const pendingImports: PendingImport[] = [];
   let activeImportCount = 0;
   let isStartingImports = false;
@@ -92,10 +92,9 @@ export const createScreenshotImportQueue = () => {
     });
 };
 
+const sharedScreenshotImportQueue = createScreenshotImportQueue();
+
 export const importScreenshotsBounded = (
   paths: readonly string[],
   importScreenshot: ScreenshotImporter
-) => {
-  const importScreenshots = createScreenshotImportQueue();
-  return importScreenshots(paths, importScreenshot);
-};
+) => sharedScreenshotImportQueue(paths, importScreenshot);
