@@ -44,7 +44,7 @@
       });
 
     void reloadShortcutGameId();
-    void sidebarCollectionElements.refetch().catch((error) => {
+    void sidebarCollectionElements.load().catch((error) => {
       reportError("home.collection.load", error);
     });
     return manageAsyncCleanup(

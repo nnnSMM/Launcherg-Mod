@@ -275,7 +275,7 @@
       opacity: 0,
     });
 
-    void sidebarCollectionElements.refetch();
+    void sidebarCollectionElements.load();
   });
 
   onDestroy(() => {

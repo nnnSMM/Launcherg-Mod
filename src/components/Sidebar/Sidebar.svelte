@@ -28,7 +28,7 @@
   import { reportError } from "@/lib/errors";
 
   onMount(() => {
-    void sidebarCollectionElements.refetch().catch((error) => {
+    void sidebarCollectionElements.load().catch((error) => {
       reportError("sidebar.collection.load", error);
     });
   });

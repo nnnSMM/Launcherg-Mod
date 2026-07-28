@@ -12,21 +12,84 @@ function createSidebarCollectionElements() {
   >([]);
 
   const [loadingStore] = createWritable<boolean>(true); // Initial loading state
-  let refetchRequestId = 0;
+  type DeferredRefresh = {
+    promise: Promise<CollectionElement[]>;
+    resolve: (elements: CollectionElement[]) => void;
+    reject: (reason?: unknown) => void;
+  };
 
-  const refetch = async () => {
-    const requestId = ++refetchRequestId;
+  let activeRequest: Promise<CollectionElement[]> | null = null;
+  let trailingRefresh: DeferredRefresh | null = null;
+
+  const createDeferredRefresh = (): DeferredRefresh => {
+    let resolve!: (elements: CollectionElement[]) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<CollectionElement[]>(
+      (nextResolve, nextReject) => {
+        resolve = nextResolve;
+        reject = nextReject;
+      },
+    );
+    return { promise, resolve, reject };
+  };
+
+  const startRequest = () => {
     loadingStore.set(true);
-    try {
-      const freshElements = await commandGetAllElements();
-      if (requestId === refetchRequestId) {
-        set(freshElements);
-      }
-    } finally {
-      if (requestId === refetchRequestId) {
-        loadingStore.set(false);
-      }
+
+    // Start on the next microtask so independently mounted startup consumers
+    // can join the same IPC request.
+    const request = Promise.resolve().then(() => commandGetAllElements());
+    activeRequest = request;
+
+    void request
+      .then(
+        (freshElements) => {
+          // If a mutation requested a trailing refresh, only that newer result
+          // may become the confirmed store value.
+          if (!trailingRefresh) {
+            set(freshElements);
+          }
+        },
+        () => {
+          // Callers receive the rejection through `request`. Keep the last
+          // confirmed list and continue to a queued refresh when one exists.
+        },
+      )
+      .finally(() => {
+        const queuedRefresh = trailingRefresh;
+        trailingRefresh = null;
+        activeRequest = null;
+
+        if (queuedRefresh) {
+          const nextRequest = startRequest();
+          void nextRequest.then(
+            queuedRefresh.resolve,
+            queuedRefresh.reject,
+          );
+        } else {
+          loadingStore.set(false);
+        }
+      });
+
+    return request;
+  };
+
+  const load = () => {
+    if (trailingRefresh) {
+      return trailingRefresh.promise;
     }
+    return activeRequest ?? startRequest();
+  };
+
+  const refetch = () => {
+    if (!activeRequest) {
+      return startRequest();
+    }
+
+    if (!trailingRefresh) {
+      trailingRefresh = createDeferredRefresh();
+    }
+    return trailingRefresh.promise;
   };
 
   const updateLike = (id: number, isLike: boolean) => {
@@ -53,6 +116,7 @@ function createSidebarCollectionElements() {
   return {
     subscribe,
     value,
+    load,
     refetch,
     updateLike,
     updatePlayStatus,
