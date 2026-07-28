@@ -1,30 +1,13 @@
-// 1440pの従来描画は維持し、4K時だけ巨大な3x3バッファーを縮小する。
-export const WORK_LAYOUT_MAX_OFFSCREEN_DIMENSION = 8192;
-export const WORK_LAYOUT_MAX_OFFSCREEN_PIXELS = 40_000_000;
-
 const MOSAIC_SCALE = 3;
-const OFFSCREEN_PIXEL_MULTIPLIER =
-  1 + MOSAIC_SCALE * MOSAIC_SCALE * 2;
+export const WORK_LAYOUT_CANVAS_FILTER = "url(#ink-water)";
 
 export type WorkLayoutCanvasPlan = {
-  scale: number;
-  tileDrawWidth: number;
-  tileDrawHeight: number;
-  tileBackingWidth: number;
-  tileBackingHeight: number;
-  mosaicBackingWidth: number;
-  mosaicBackingHeight: number;
-  totalOffscreenPixels: number;
-};
-
-type WorkLayoutCanvasLimits = {
-  maxDimension: number;
-  maxPixels: number;
-};
-
-const defaultLimits: WorkLayoutCanvasLimits = {
-  maxDimension: WORK_LAYOUT_MAX_OFFSCREEN_DIMENSION,
-  maxPixels: WORK_LAYOUT_MAX_OFFSCREEN_PIXELS,
+  tileWidth: number;
+  tileHeight: number;
+  tileBackingSize: [number, number];
+  mosaicBackingSize: [number, number];
+  outputSourceRect: [number, number, number, number];
+  outputDestinationRect: [number, number, number, number];
 };
 
 const toBackingDimension = (value: number) =>
@@ -32,59 +15,26 @@ const toBackingDimension = (value: number) =>
 
 export const computeWorkLayoutCanvasPlan = (
   width: number,
+  height: number,
   tileHeight: number,
-  limits: WorkLayoutCanvasLimits = defaultLimits,
 ): WorkLayoutCanvasPlan | null => {
   if (
     !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
     !Number.isFinite(tileHeight) ||
-    !Number.isFinite(limits.maxDimension) ||
-    !Number.isFinite(limits.maxPixels) ||
     width <= 0 ||
+    height <= 0 ||
     tileHeight <= 0 ||
-    limits.maxDimension <= 0 ||
-    limits.maxPixels <= 0
+    height <= tileHeight
   ) {
     return null;
   }
 
-  const requestedMosaicWidth = width * MOSAIC_SCALE;
-  const requestedMosaicHeight = tileHeight * MOSAIC_SCALE;
-  const requestedOffscreenPixels =
-    OFFSCREEN_PIXEL_MULTIPLIER * width * tileHeight;
-
-  if (
-    !Number.isFinite(requestedMosaicWidth) ||
-    !Number.isFinite(requestedMosaicHeight) ||
-    !Number.isFinite(requestedOffscreenPixels)
-  ) {
-    return null;
-  }
-
-  const dimensionScale = Math.min(
-    1,
-    limits.maxDimension /
-      Math.max(requestedMosaicWidth, requestedMosaicHeight),
-  );
-  const pixelScale = Math.min(
-    1,
-    Math.sqrt(limits.maxPixels / requestedOffscreenPixels),
-  );
-  const scale = Math.min(dimensionScale, pixelScale);
-
-  if (!Number.isFinite(scale) || scale <= 0) {
-    return null;
-  }
-
-  const tileDrawWidth = width * scale;
-  const tileDrawHeight = tileHeight * scale;
-  const tileBackingWidth = toBackingDimension(tileDrawWidth);
-  const tileBackingHeight = toBackingDimension(tileDrawHeight);
-  const mosaicBackingWidth = toBackingDimension(
-    tileDrawWidth * MOSAIC_SCALE,
-  );
+  const tileBackingWidth = toBackingDimension(width);
+  const tileBackingHeight = toBackingDimension(tileHeight);
+  const mosaicBackingWidth = toBackingDimension(width * MOSAIC_SCALE);
   const mosaicBackingHeight = toBackingDimension(
-    tileDrawHeight * MOSAIC_SCALE,
+    tileHeight * MOSAIC_SCALE,
   );
 
   if (
@@ -96,19 +46,13 @@ export const computeWorkLayoutCanvasPlan = (
     return null;
   }
 
-  const totalOffscreenPixels =
-    tileBackingWidth * tileBackingHeight +
-    mosaicBackingWidth * mosaicBackingHeight * 2;
-
   return {
-    scale,
-    tileDrawWidth,
-    tileDrawHeight,
-    tileBackingWidth,
-    tileBackingHeight,
-    mosaicBackingWidth,
-    mosaicBackingHeight,
-    totalOffscreenPixels,
+    tileWidth: width,
+    tileHeight,
+    tileBackingSize: [tileBackingWidth, tileBackingHeight],
+    mosaicBackingSize: [mosaicBackingWidth, mosaicBackingHeight],
+    outputSourceRect: [width, 2 * tileHeight, width, tileHeight],
+    outputDestinationRect: [0, tileHeight, width, height - tileHeight],
   };
 };
 

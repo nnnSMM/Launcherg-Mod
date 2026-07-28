@@ -9,6 +9,7 @@
     createLatestImageLoader,
     ensureCanvasBackingStore,
     releaseCanvasBackingStores,
+    WORK_LAYOUT_CANVAS_FILTER,
   } from "@/components/Work/workLayoutCanvas";
   import type { Work, CollectionElement } from "@/lib/types";
 
@@ -114,7 +115,7 @@
     if (h > bleedStartY) {
       const tileH = bleedStartY;
       const iw = img.naturalWidth;
-      const plan = computeWorkLayoutCanvasPlan(w, tileH);
+      const plan = computeWorkLayoutCanvasPlan(w, h, tileH);
       if (!plan) return;
 
       off0Canvas ??= document.createElement("canvas");
@@ -127,8 +128,8 @@
 
       ensureCanvasBackingStore(
         off0,
-        plan.tileBackingWidth,
-        plan.tileBackingHeight,
+        plan.tileBackingSize[0],
+        plan.tileBackingSize[1],
       );
       const off0Ctx = off0.getContext("2d");
       if (!off0Ctx) return;
@@ -136,13 +137,13 @@
       off0Ctx.drawImage(
         img,
         0, 0, iw, sourceHeight,
-        0, 0, plan.tileDrawWidth, plan.tileDrawHeight
+        0, 0, plan.tileWidth, plan.tileHeight
       );
 
       ensureCanvasBackingStore(
         off1,
-        plan.mosaicBackingWidth,
-        plan.mosaicBackingHeight,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
       );
       const off1Ctx = off1.getContext("2d");
       if (!off1Ctx) return;
@@ -154,10 +155,10 @@
           const flipY = row !== 1;
           off1Ctx.save();
           off1Ctx.translate(
-            col * plan.tileDrawWidth +
-              (flipX ? plan.tileDrawWidth : 0),
-            row * plan.tileDrawHeight +
-              (flipY ? plan.tileDrawHeight : 0),
+            col * plan.tileWidth +
+              (flipX ? plan.tileWidth : 0),
+            row * plan.tileHeight +
+              (flipY ? plan.tileHeight : 0),
           );
           off1Ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
           off1Ctx.drawImage(off0, 0, 0);
@@ -167,22 +168,20 @@
 
       ensureCanvasBackingStore(
         off2,
-        plan.mosaicBackingWidth,
-        plan.mosaicBackingHeight,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
       );
       const off2Ctx = off2.getContext("2d");
       if (!off2Ctx) return;
       clearCanvas(off2Ctx, off2.width, off2.height);
-      off2Ctx.filter = "url(#ink-water)";
+      off2Ctx.filter = WORK_LAYOUT_CANVAS_FILTER;
       off2Ctx.drawImage(off1, 0, 0);
 
       // 反転部分をページ最下部まで「伸ばして」描画
       ctx.drawImage(
         off2,
-        plan.tileDrawWidth, 2 * plan.tileDrawHeight,
-        plan.tileDrawWidth, plan.tileDrawHeight,
-        0, bleedStartY,
-        w, h - bleedStartY
+        ...plan.outputSourceRect,
+        ...plan.outputDestinationRect,
       );
     }
   }

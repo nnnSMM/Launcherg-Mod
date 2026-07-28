@@ -1,71 +1,82 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  WORK_LAYOUT_MAX_OFFSCREEN_DIMENSION,
-  WORK_LAYOUT_MAX_OFFSCREEN_PIXELS,
   computeWorkLayoutCanvasPlan,
   createAnimationFrameScheduler,
   createLatestImageLoader,
   ensureCanvasBackingStore,
   releaseCanvasBackingStores,
+  WORK_LAYOUT_CANVAS_FILTER,
   type AnimationFrameDriver,
 } from "./workLayoutCanvas";
 
 describe("computeWorkLayoutCanvasPlan", () => {
-  it("keeps the existing backing dimensions unchanged through 1440p", () => {
-    const fullHd = computeWorkLayoutCanvasPlan(1920, 612);
-    const wideQuadHd = computeWorkLayoutCanvasPlan(2560, 818);
+  it.each([
+    {
+      name: "fractional Full HD",
+      width: 1920,
+      height: 1080,
+      tileHeight: 612.75,
+    },
+    {
+      name: "3440-wide",
+      width: 3440,
+      height: 1440,
+      tileHeight: 818.25,
+    },
+    {
+      name: "4K",
+      width: 3840,
+      height: 2160,
+      tileHeight: 1250.5,
+    },
+  ])(
+    "keeps legacy backing and draw coordinates for $name",
+    ({ width, height, tileHeight }) => {
+      const plan = computeWorkLayoutCanvasPlan(
+        width,
+        height,
+        tileHeight,
+      );
 
-    expect(fullHd).toMatchObject({
-      scale: 1,
-      tileBackingWidth: 1920,
-      tileBackingHeight: 612,
-      mosaicBackingWidth: 5760,
-      mosaicBackingHeight: 1836,
-    });
-    expect(wideQuadHd).toMatchObject({
-      scale: 1,
-      tileBackingWidth: 2560,
-      tileBackingHeight: 818,
-      mosaicBackingWidth: 7680,
-      mosaicBackingHeight: 2454,
-    });
-  });
+      expect(plan).toEqual({
+        tileWidth: width,
+        tileHeight,
+        tileBackingSize: [Math.floor(width), Math.floor(tileHeight)],
+        mosaicBackingSize: [
+          Math.floor(width * 3),
+          Math.floor(tileHeight * 3),
+        ],
+        outputSourceRect: [
+          width,
+          2 * tileHeight,
+          width,
+          tileHeight,
+        ],
+        outputDestinationRect: [
+          0,
+          tileHeight,
+          width,
+          height - tileHeight,
+        ],
+      });
+    },
+  );
 
-  it("uses the same integer conversion as canvas attributes at normal sizes", () => {
-    const plan = computeWorkLayoutCanvasPlan(1920, 612.75);
-
-    expect(plan).toMatchObject({
-      scale: 1,
-      tileBackingHeight: 612,
-      mosaicBackingHeight: 1838,
-    });
-  });
-
-  it("bounds dangerous offscreen dimensions and pixels without changing composition ratios", () => {
-    const plan = computeWorkLayoutCanvasPlan(3840, 1250);
-
-    expect(plan).not.toBeNull();
-    expect(plan!.scale).toBeLessThan(1);
-    expect(plan!.mosaicBackingWidth).toBeLessThanOrEqual(
-      WORK_LAYOUT_MAX_OFFSCREEN_DIMENSION,
-    );
-    expect(plan!.mosaicBackingHeight).toBeLessThanOrEqual(
-      WORK_LAYOUT_MAX_OFFSCREEN_DIMENSION,
-    );
-    expect(plan!.totalOffscreenPixels).toBeLessThanOrEqual(
-      WORK_LAYOUT_MAX_OFFSCREEN_PIXELS,
-    );
-    expect(plan!.tileDrawWidth / plan!.tileDrawHeight).toBeCloseTo(
-      3840 / 1250,
-      10,
-    );
+  it("keeps the legacy SVG filter value", () => {
+    expect(WORK_LAYOUT_CANVAS_FILTER).toBe("url(#ink-water)");
   });
 
   it("does not produce a plan for invalid dimensions", () => {
-    expect(computeWorkLayoutCanvasPlan(0, 612)).toBeNull();
-    expect(computeWorkLayoutCanvasPlan(1920, Number.NaN)).toBeNull();
+    expect(computeWorkLayoutCanvasPlan(0, 1080, 612)).toBeNull();
     expect(
-      computeWorkLayoutCanvasPlan(Number.POSITIVE_INFINITY, 612),
+      computeWorkLayoutCanvasPlan(1920, 1080, Number.NaN),
+    ).toBeNull();
+    expect(
+      computeWorkLayoutCanvasPlan(
+        Number.POSITIVE_INFINITY,
+        1080,
+        612,
+      ),
     ).toBeNull();
   });
 });
@@ -98,14 +109,54 @@ describe("canvas backing-store lifecycle", () => {
     return { canvas, widthSetter, heightSetter };
   };
 
-  it("does not reassign width or height when dimensions are unchanged", () => {
-    const { canvas, widthSetter, heightSetter } = createTrackedCanvas();
+  it("does not reallocate retained canvases across repeated renders", () => {
+    const main = createTrackedCanvas();
+    const tile = createTrackedCanvas();
+    const firstMosaic = createTrackedCanvas();
+    const secondMosaic = createTrackedCanvas();
+    const plan = computeWorkLayoutCanvasPlan(3840, 2160, 1250.5)!;
 
-    expect(ensureCanvasBackingStore(canvas, 1920, 1080)).toBe(true);
-    expect(ensureCanvasBackingStore(canvas, 1920, 1080)).toBe(false);
+    for (let render = 0; render < 5; render += 1) {
+      ensureCanvasBackingStore(main.canvas, 3840, 2160);
+      ensureCanvasBackingStore(
+        tile.canvas,
+        plan.tileBackingSize[0],
+        plan.tileBackingSize[1],
+      );
+      ensureCanvasBackingStore(
+        firstMosaic.canvas,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
+      );
+      ensureCanvasBackingStore(
+        secondMosaic.canvas,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
+      );
+    }
 
-    expect(widthSetter).toHaveBeenCalledOnce();
-    expect(heightSetter).toHaveBeenCalledOnce();
+    for (const tracked of [main, tile, firstMosaic, secondMosaic]) {
+      expect(tracked.widthSetter).toHaveBeenCalledOnce();
+      expect(tracked.heightSetter).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("uses canvas attribute integer conversion before comparing sizes", () => {
+    const tracked = createTrackedCanvas();
+
+    expect(
+      ensureCanvasBackingStore(tracked.canvas, 1920.75, 612.75),
+    ).toBe(true);
+    expect(tracked.canvas).toMatchObject({
+      width: 1920,
+      height: 612,
+    });
+
+    expect(
+      ensureCanvasBackingStore(tracked.canvas, 1920.99, 612.99),
+    ).toBe(false);
+    expect(tracked.widthSetter).toHaveBeenCalledOnce();
+    expect(tracked.heightSetter).toHaveBeenCalledOnce();
   });
 
   it("releases every retained backing store", () => {
