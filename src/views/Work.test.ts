@@ -7,7 +7,22 @@ const mocks = vi.hoisted(() => ({
   refetchSidebar: vi.fn(),
   listen: vi.fn(),
   reportError: vi.fn(),
+  listener: null as null | ((event: { payload: number }) => void),
+  mountCleanups: [] as Array<() => void>,
 }));
+
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {
+    ...actual,
+    onMount: (callback: () => void | (() => void)) => {
+      const cleanup = callback();
+      if (typeof cleanup === "function") {
+        mocks.mountCleanups.push(cleanup);
+      }
+    },
+  };
+});
 
 vi.mock("@/store/works", () => ({
   works: { get: mocks.getWork },
@@ -25,9 +40,37 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: mocks.listen,
 }));
 
-vi.mock("@/components/Work/Work.svelte", () => ({
-  default: class MockWork {},
-}));
+vi.mock("@/components/Work/Work.svelte", async () => {
+  const { SvelteComponent, init, safe_not_equal } =
+    await import("svelte/internal");
+  const instance = (
+    $$self: any,
+    $$props: { work: unknown; element: unknown },
+    $$invalidate: (index: number, value: unknown) => void,
+  ) => {
+    let { work } = $$props;
+    let { element } = $$props;
+    $$self.$$set = (nextProps: typeof $$props) => {
+      if ("work" in nextProps) $$invalidate(0, (work = nextProps.work));
+      if ("element" in nextProps) {
+        $$invalidate(1, (element = nextProps.element));
+      }
+    };
+    return [work, element];
+  };
+
+  return {
+    default: class MockWork extends SvelteComponent {
+      constructor(options: any) {
+        super();
+        init(this, options, instance, null, safe_not_equal, {
+          work: 0,
+          element: 1,
+        }, null);
+      }
+    },
+  };
+});
 
 vi.mock("@/lib/errors", async () => {
   const actual = await vi.importActual<typeof import("@/lib/errors")>(
@@ -48,15 +91,34 @@ const createDeferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+const getCurrentElement = (component: WorkView) =>
+  (component as any).$capture_state().currentElement as
+    | { id: number; marker?: string }
+    | null;
+
+const getErrorMessage = (component: WorkView) =>
+  (component as any).$capture_state().errorMsg as string | null;
+
 describe("Work view loading", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mocks.listener = null;
+    mocks.mountCleanups.length = 0;
+    mocks.getWork.mockImplementation(async (id: number) => ({ id }));
+    mocks.getElement.mockImplementation(async (id: number) => ({
+      id,
+      marker: "initial",
+    }));
     mocks.refetchSidebar.mockResolvedValue(undefined);
-    mocks.listen.mockResolvedValue(vi.fn());
+    mocks.listen.mockImplementation(async (_event, listener) => {
+      mocks.listener = listener;
+      return vi.fn();
+    });
   });
 
   afterEach(() => {
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     document.body.innerHTML = "";
   });
 
@@ -109,5 +171,342 @@ describe("Work view loading", () => {
     expect(mocks.reportError).not.toHaveBeenCalled();
 
     component.$destroy();
+  });
+
+  it("初期要素取得の失敗は従来どおり読み込みエラーとして表示する", async () => {
+    const failure = new Error("element backend unavailable");
+    mocks.getElement.mockRejectedValue(failure);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "ゲーム情報の読み込みに失敗しました",
+      );
+    });
+    expect(mocks.reportError).toHaveBeenCalledWith("work.load", failure);
+
+    component.$destroy();
+  });
+
+  it("更新イベントを実行中1件と最新の末尾1件に集約する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const active = createDeferred<{ id: number; marker: string }>();
+    const trailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(active.promise)
+      .mockReturnValueOnce(trailing.promise);
+
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+    active.resolve({ id: 1, marker: "stale" });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(3);
+    });
+    expect(getCurrentElement(component)?.marker).toBe("initial");
+
+    trailing.resolve({ id: 1, marker: "latest" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("latest");
+    });
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("初期要素取得中の更新を末尾再取得し初期結果を表示しない", async () => {
+    const initial = createDeferred<{ id: number; marker: string }>();
+    const trailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(initial.promise)
+      .mockReturnValueOnce(trailing.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledOnce();
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    mocks.listener?.({ payload: 1 });
+    initial.resolve({ id: 1, marker: "stale-initial" });
+
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+    expect(getCurrentElement(component)).toBeNull();
+
+    trailing.resolve({ id: 1, marker: "latest" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("latest");
+    });
+
+    component.$destroy();
+  });
+
+  it("初期要素取得の失敗後も新しい更新要求を回収する", async () => {
+    const initial = createDeferred<{ id: number; marker: string }>();
+    const trailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(initial.promise)
+      .mockReturnValueOnce(trailing.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledOnce();
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    mocks.listener?.({ payload: 1 });
+    initial.reject(new Error("stale initial failure"));
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    trailing.resolve({ id: 1, marker: "recovered" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("recovered");
+    });
+
+    component.$destroy();
+  });
+
+  it("実行中の更新失敗を古いものとして捨て末尾の成功を適用する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const active = createDeferred<{ id: number; marker: string }>();
+    const trailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(active.promise)
+      .mockReturnValueOnce(trailing.promise);
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+
+    active.reject(new Error("stale refresh failure"));
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(3);
+    });
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    trailing.resolve({ id: 1, marker: "latest" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("latest");
+    });
+
+    component.$destroy();
+  });
+
+  it("最新の静かな更新失敗は表示を維持して従来の分類で報告する", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("initial");
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const failure = new Error("refresh unavailable");
+    mocks.getElement.mockRejectedValueOnce(failure);
+    mocks.listener?.({ payload: 1 });
+    await vi.waitFor(() => {
+      expect(mocks.reportError).toHaveBeenCalledWith(
+        "work.collection.refresh",
+        failure,
+      );
+    });
+
+    expect(getCurrentElement(component)?.marker).toBe("initial");
+    expect(getErrorMessage(component)).toBeNull();
+
+    component.$destroy();
+  });
+
+  it.each(["old-first", "new-first"] as const)(
+    "ルート切替時に要素取得が%sで完了しても新しいゲームだけを適用する",
+    async (completionOrder) => {
+      const oldElement = createDeferred<{ id: number; marker: string }>();
+      const newElement = createDeferred<{ id: number; marker: string }>();
+      mocks.getElement.mockImplementation((id: number) =>
+        id === 1 ? oldElement.promise : newElement.promise,
+      );
+      const component = new WorkView({
+        target: document.body,
+        props: { params: { id: "1" } },
+      });
+      await vi.waitFor(() => {
+        expect(mocks.getElement).toHaveBeenCalledWith(1);
+      });
+
+      component.$set({ params: { id: "2" } });
+      await tick();
+      await vi.waitFor(() => {
+        expect(mocks.getElement).toHaveBeenCalledWith(2);
+      });
+
+      if (completionOrder === "old-first") {
+        oldElement.resolve({ id: 1, marker: "old" });
+        await oldElement.promise;
+        await Promise.resolve();
+        expect(getCurrentElement(component)).toBeNull();
+        newElement.resolve({ id: 2, marker: "new" });
+      } else {
+        newElement.resolve({ id: 2, marker: "new" });
+        await vi.waitFor(() => {
+          expect(getCurrentElement(component)?.id).toBe(2);
+        });
+        oldElement.resolve({ id: 1, marker: "old" });
+      }
+
+      await vi.waitFor(() => {
+        expect(getCurrentElement(component)?.id).toBe(2);
+      });
+      expect(getCurrentElement(component)?.marker).toBe("new");
+
+      component.$destroy();
+    },
+  );
+
+  it("ゲーム切替前の更新応答を切替後の表示へ適用しない", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.id).toBe(1);
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const oldRefresh = createDeferred<{ id: number; marker: string }>();
+    const newInitial = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(oldRefresh.promise)
+      .mockReturnValueOnce(newInitial.promise);
+    mocks.listener?.({ payload: 1 });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+
+    component.$set({ params: { id: "2" } });
+    await tick();
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledWith(2);
+    });
+    oldRefresh.resolve({ id: 1, marker: "stale-refresh" });
+    await oldRefresh.promise;
+    await Promise.resolve();
+    expect(getCurrentElement(component)).toBeNull();
+
+    newInitial.resolve({ id: 2, marker: "new-initial" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("new-initial");
+    });
+
+    component.$destroy();
+  });
+
+  it("前ゲームの更新が停止しても新ゲームの末尾更新を妨げない", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.id).toBe(1);
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const oldRefresh = createDeferred<{ id: number; marker: string }>();
+    const newInitial = createDeferred<{ id: number; marker: string }>();
+    const newTrailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(oldRefresh.promise)
+      .mockReturnValueOnce(newInitial.promise)
+      .mockReturnValueOnce(newTrailing.promise);
+    mocks.listener?.({ payload: 1 });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+
+    component.$set({ params: { id: "2" } });
+    await tick();
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledWith(2);
+    });
+    mocks.listener?.({ payload: 2 });
+    newInitial.resolve({ id: 2, marker: "stale-new-initial" });
+
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(4);
+    });
+    expect(getCurrentElement(component)).toBeNull();
+
+    newTrailing.resolve({ id: 2, marker: "new-latest" });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.marker).toBe("new-latest");
+    });
+
+    oldRefresh.resolve({ id: 1, marker: "old-late" });
+    await oldRefresh.promise;
+    await Promise.resolve();
+    expect(getCurrentElement(component)?.marker).toBe("new-latest");
+
+    component.$destroy();
+  });
+
+  it("破棄後は実行中の更新結果と末尾要求を処理しない", async () => {
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+    await vi.waitFor(() => {
+      expect(getCurrentElement(component)?.id).toBe(1);
+      expect(mocks.listener).not.toBeNull();
+    });
+
+    const active = createDeferred<{ id: number; marker: string }>();
+    const trailing = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(active.promise)
+      .mockReturnValueOnce(trailing.promise);
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    await vi.waitFor(() => {
+      expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    });
+
+    component.$destroy();
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    active.resolve({ id: 1, marker: "after-destroy" });
+    await active.promise;
+    await Promise.resolve();
+
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    expect(mocks.reportError).not.toHaveBeenCalled();
   });
 });

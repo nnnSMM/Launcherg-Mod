@@ -16,21 +16,113 @@
   let errorMsg: string | null = null;
   let loadRequestId = 0;
   let elementRefreshRequestId = 0;
+  let isDestroyed = false;
+  type ElementRefreshCycle = {
+    isActive: boolean;
+    queued?: { workId: number; requestId: number; showLoadError: boolean };
+  };
+  let elementRefreshCycle: ElementRefreshCycle = { isActive: false };
+
+  const performElementRefresh = async (
+    workId: number,
+    requestId: number,
+    showLoadError: boolean,
+  ) => {
+    try {
+      const element = await commandGetCollectionElement(workId);
+      if (
+        !isDestroyed &&
+        requestId === elementRefreshRequestId &&
+        currentWork?.id === workId &&
+        +params.id === workId
+      ) {
+        currentElement = element;
+      }
+    } catch (error) {
+      if (
+        !isDestroyed &&
+        requestId === elementRefreshRequestId &&
+        currentWork?.id === workId &&
+        +params.id === workId
+      ) {
+        if (showLoadError) {
+          reportError("work.load", error);
+          errorMsg = getFriendlyErrorMessage(
+            error,
+            "ゲーム情報の読み込みに失敗しました",
+          );
+        } else {
+          reportError("work.collection.refresh", error);
+        }
+      }
+    }
+  };
+
+  const queueElementRefresh = (
+    workId: number,
+    requestId: number,
+    showLoadError: boolean,
+  ) => {
+    if (isDestroyed) return;
+
+    const cycle = elementRefreshCycle;
+    cycle.queued = { workId, requestId, showLoadError };
+    if (cycle.isActive) return;
+
+    const runElementRefreshCycle = async () => {
+      try {
+        while (
+          !isDestroyed &&
+          cycle === elementRefreshCycle &&
+          cycle.queued !== undefined
+        ) {
+          const nextRefresh = cycle.queued;
+          cycle.queued = undefined;
+          await performElementRefresh(
+            nextRefresh.workId,
+            nextRefresh.requestId,
+            nextRefresh.showLoadError,
+          );
+        }
+      } finally {
+        cycle.isActive = false;
+      }
+    };
+
+    cycle.isActive = true;
+    void runElementRefreshCycle();
+  };
 
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
     elementRefreshRequestId += 1;
+    elementRefreshCycle = { isActive: false };
     errorMsg = null;
     try {
       const w = await works.get(id);
-      if (requestId !== loadRequestId) return;
+      if (isDestroyed || requestId !== loadRequestId) return;
       if (!w) throw new Error("Work not found");
-      const e = await commandGetCollectionElement(w.id);
-      if (requestId !== loadRequestId) return;
-      currentWork = w;
-      currentElement = e;
+      const refreshRequestId = elementRefreshRequestId;
+      try {
+        const e = await commandGetCollectionElement(w.id);
+        if (isDestroyed || requestId !== loadRequestId) return;
+        currentWork = w;
+        if (refreshRequestId === elementRefreshRequestId) {
+          currentElement = e;
+        } else {
+          queueElementRefresh(w.id, elementRefreshRequestId, true);
+        }
+      } catch (error) {
+        if (isDestroyed || requestId !== loadRequestId) return;
+        if (refreshRequestId !== elementRefreshRequestId) {
+          currentWork = w;
+          queueElementRefresh(w.id, elementRefreshRequestId, true);
+          return;
+        }
+        throw error;
+      }
     } catch (error) {
-      if (requestId !== loadRequestId) return;
+      if (isDestroyed || requestId !== loadRequestId) return;
       reportError("work.load", error);
       errorMsg = getFriendlyErrorMessage(
         error,
@@ -46,6 +138,7 @@
   }
 
   onMount(() => {
+    isDestroyed = false;
     const refetchSidebar = () =>
       sidebarCollectionElements.refetch().catch((error) => {
         reportError("work.sidebar.refetch", error);
@@ -55,30 +148,17 @@
 
     const disposeCollectionListener = manageAsyncCleanup(
       listen<number>("collection-element-updated", (event) => {
+        if (isDestroyed) return;
         if (event.payload === +params.id) {
+          const refreshRequestId = ++elementRefreshRequestId;
           // UIの再構築を防ぐため、プロパティの静かな更新のみ行う
-          if (currentWork) {
+          if (currentWork?.id === event.payload) {
             const workId = currentWork.id;
-            const refreshRequestId = ++elementRefreshRequestId;
-            void commandGetCollectionElement(workId)
-              .then((element) => {
-                if (
-                  refreshRequestId === elementRefreshRequestId &&
-                  currentWork?.id === workId &&
-                  +params.id === workId
-                ) {
-                  currentElement = element;
-                }
-              })
-              .catch((error) => {
-                if (
-                  refreshRequestId === elementRefreshRequestId &&
-                  currentWork?.id === workId &&
-                  +params.id === workId
-                ) {
-                  reportError("work.collection.refresh", error);
-                }
-              });
+            queueElementRefresh(
+              workId,
+              refreshRequestId,
+              currentElement === null,
+            );
           }
         }
         // サイドバーのプレイ時間等も最新化
@@ -88,8 +168,10 @@
     );
 
     return () => {
+      isDestroyed = true;
       loadRequestId += 1;
       elementRefreshRequestId += 1;
+      elementRefreshCycle.queued = undefined;
       disposeCollectionListener();
     };
   });
