@@ -43,6 +43,10 @@ fn runtime_log_filter(metadata: &log::Metadata<'_>) -> bool {
     metadata.level() <= max_level
 }
 
+fn should_destroy_window_on_close(label: &str) -> bool {
+    label == "screenshot_window" || command::is_screenshot_notification_label(label)
+}
+
 /// Left single-click opens the tray menu after a delay; double-click bumps this to cancel it.
 struct TrayLeftClickMenuToken {
     generation: AtomicU64,
@@ -128,10 +132,10 @@ fn main() {
         )
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                // For screenshot_window, destroy it
-                // For other windows (main, overlay, tray_menu), just hide them
-                if window.label() == "screenshot_window" {
-                    println!("[main] screenshot_window close requested, destroying");
+                // Ephemeral screenshot windows must release their WebView resources on close.
+                // Persistent windows (main, overlay, tray_menu) keep their existing hide behavior.
+                if should_destroy_window_on_close(window.label()) {
+                    println!("[main] {} close requested, destroying", window.label());
                     let _ = window.destroy();
                 } else {
                     if window.label() == "main" {
@@ -572,7 +576,7 @@ fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::runtime_log_filter;
+    use super::{runtime_log_filter, should_destroy_window_on_close};
 
     fn metadata(level: log::Level, target: &'static str) -> log::Metadata<'static> {
         log::Metadata::builder().level(level).target(target).build()
@@ -608,5 +612,24 @@ mod tests {
             log::Level::Warn,
             "hyper_util::client"
         )));
+    }
+
+    #[test]
+    fn ephemeral_screenshot_windows_are_destroyed_on_close() {
+        assert!(should_destroy_window_on_close("screenshot_window"));
+        assert!(should_destroy_window_on_close(
+            "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02"
+        ));
+    }
+
+    #[test]
+    fn persistent_windows_keep_their_hide_on_close_behavior() {
+        for label in ["main", "overlay", "tray_menu"] {
+            assert!(!should_destroy_window_on_close(label), "{label}");
+        }
+        assert!(!should_destroy_window_on_close("screenshot_notification"));
+        assert!(!should_destroy_window_on_close(
+            "screenshot_notification-preview"
+        ));
     }
 }

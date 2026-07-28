@@ -742,6 +742,45 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn screenshot_notification_labels_are_unique_uuids() {
+        let first = new_screenshot_notification_label();
+        let second = new_screenshot_notification_label();
+
+        assert_ne!(first, second);
+        for label in [first, second] {
+            let uuid = label
+                .strip_prefix(SCREENSHOT_NOTIFICATION_LABEL_PREFIX)
+                .expect("notification label prefix");
+            assert!(uuid::Uuid::parse_str(uuid).is_ok(), "{label}");
+        }
+    }
+
+    #[test]
+    fn screenshot_notification_watchdog_only_matches_its_exact_window() {
+        let expected = "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02";
+
+        assert!(screenshot_notification_watchdog_matches(expected, expected));
+        assert!(!screenshot_notification_watchdog_matches(
+            expected,
+            "screenshot_notification_c35c44a8-a0fe-4ff0-b865-583d673daa63"
+        ));
+        assert!(!screenshot_notification_watchdog_matches(
+            expected,
+            "tray_menu"
+        ));
+        assert!(!screenshot_notification_watchdog_matches(
+            "tray_menu",
+            "tray_menu"
+        ));
+        assert!(!is_screenshot_notification_label(
+            "screenshot_notification_preview"
+        ));
+        assert!(!is_screenshot_notification_label(
+            "screenshot_notification_not-a-uuid"
+        ));
+    }
 }
 
 #[tauri::command]
@@ -2044,6 +2083,55 @@ pub fn restore_foreground_window(hwnd: String) -> Result<(), CommandError> {
 const SCREENSHOT_NOTIFICATION_WIDTH: f64 = 360.0;
 const SCREENSHOT_NOTIFICATION_HEIGHT: f64 = 72.0;
 const SCREENSHOT_NOTIFICATION_MARGIN: f64 = 8.0;
+const SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const SCREENSHOT_NOTIFICATION_LABEL_PREFIX: &str = "screenshot_notification_";
+
+pub(crate) fn is_screenshot_notification_label(label: &str) -> bool {
+    label
+        .strip_prefix(SCREENSHOT_NOTIFICATION_LABEL_PREFIX)
+        .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
+}
+
+fn new_screenshot_notification_label() -> String {
+    format!(
+        "{}{}",
+        SCREENSHOT_NOTIFICATION_LABEL_PREFIX,
+        uuid::Uuid::new_v4()
+    )
+}
+
+fn screenshot_notification_watchdog_matches(expected_label: &str, actual_label: &str) -> bool {
+    is_screenshot_notification_label(expected_label) && expected_label == actual_label
+}
+
+fn schedule_screenshot_notification_watchdog(handle: AppHandle, label: String) {
+    let _watchdog = tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT).await;
+
+        let handle_for_cleanup = handle.clone();
+        let label_for_cleanup = label.clone();
+        if let Err(error) = handle.run_on_main_thread(move || {
+            let Some(window) = handle_for_cleanup.get_webview_window(&label_for_cleanup) else {
+                return;
+            };
+            if screenshot_notification_watchdog_matches(&label_for_cleanup, window.label()) {
+                if let Err(error) = window.destroy() {
+                    log::warn!(
+                        "Failed to destroy expired screenshot notification {}: {}",
+                        label_for_cleanup,
+                        error
+                    );
+                }
+            }
+        }) {
+            log::warn!(
+                "Failed to schedule screenshot notification cleanup for {}: {}",
+                label,
+                error
+            );
+        }
+    });
+}
 
 fn screenshot_notification_position(handle: &AppHandle) -> Option<(f64, f64)> {
     if let Ok(Some(monitor)) = handle.primary_monitor() {
@@ -2084,11 +2172,10 @@ pub fn spawn_screenshot_notification(
             .append_pair("restoreHwnd", &restore_hwnd_string)
             .finish();
         let url = format!("index.html?{}", query);
-        let timestamp = chrono::Local::now().timestamp_millis();
-        let label = format!("screenshot_notification_{}", timestamp);
+        let label = new_screenshot_notification_label();
 
         let mut builder =
-            WebviewWindowBuilder::new(&handle_clone, label, WebviewUrl::App(url.into()))
+            WebviewWindowBuilder::new(&handle_clone, label.clone(), WebviewUrl::App(url.into()))
                 .inner_size(360.0, 72.0)
                 .decorations(false)
                 .transparent(true)
@@ -2105,6 +2192,7 @@ pub fn spawn_screenshot_notification(
         match builder.visible(true).build() {
             Ok(_) => {
                 log::info!("Successfully created screenshot notification window.");
+                schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
             }
             Err(e) => {
                 log::error!("Failed to create screenshot notification window: {:?}", e);
