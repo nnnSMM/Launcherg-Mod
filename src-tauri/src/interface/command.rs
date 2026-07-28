@@ -25,9 +25,13 @@ use crate::{
 };
 use std::{
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
-use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, EventId, Listener, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 #[cfg(target_os = "windows")]
@@ -208,6 +212,193 @@ where
 
 fn screenshot_window_args_ack_event() -> String {
     format!("screenshot-window-args-applied-{}", uuid::Uuid::new_v4())
+}
+
+// The frontend starts one recovery load after 30 seconds. Keep the listener
+// alive long enough for that bounded retry to apply and acknowledge its args.
+const SCREENSHOT_WINDOW_ARGS_ACK_TIMEOUT: Duration = Duration::from_secs(70);
+
+type PendingScreenshotWindowAckCleanup = Box<dyn FnOnce() + Send + 'static>;
+
+struct PendingScreenshotWindowAckInner {
+    request_id: String,
+    completed: std::sync::atomic::AtomicBool,
+    cleanup: Mutex<Option<PendingScreenshotWindowAckCleanup>>,
+}
+
+impl Drop for PendingScreenshotWindowAckInner {
+    fn drop(&mut self) {
+        let cleanup = self
+            .cleanup
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(cleanup) = cleanup {
+            cleanup();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PendingScreenshotWindowAck {
+    inner: Arc<PendingScreenshotWindowAckInner>,
+}
+
+impl PendingScreenshotWindowAck {
+    fn new(request_id: String) -> Self {
+        Self {
+            inner: Arc::new(PendingScreenshotWindowAckInner {
+                request_id,
+                completed: std::sync::atomic::AtomicBool::new(false),
+                cleanup: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn request_id(&self) -> &str {
+        &self.inner.request_id
+    }
+
+    fn install_cleanup(&self, cleanup: impl FnOnce() + Send + 'static) {
+        let mut cleanup = Some(Box::new(cleanup) as PendingScreenshotWindowAckCleanup);
+        let mut registered_cleanup = self
+            .inner
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self
+            .inner
+            .completed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            drop(registered_cleanup);
+            cleanup.take().expect("cleanup is available")();
+        } else {
+            debug_assert!(registered_cleanup.is_none());
+            *registered_cleanup = cleanup.take();
+        }
+    }
+
+    fn complete(&self) -> bool {
+        if self
+            .inner
+            .completed
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return false;
+        }
+
+        let cleanup = self
+            .inner
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(cleanup) = cleanup {
+            cleanup();
+        }
+        true
+    }
+}
+
+#[derive(Default)]
+struct PendingScreenshotWindowAckRegistry {
+    pending: Mutex<Option<PendingScreenshotWindowAck>>,
+}
+
+impl PendingScreenshotWindowAckRegistry {
+    fn replace(&self, pending: PendingScreenshotWindowAck) {
+        let previous = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(pending);
+        if let Some(previous) = previous {
+            previous.complete();
+        }
+    }
+
+    fn complete(&self, request_id: &str) -> bool {
+        let pending = {
+            let mut current = self
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match current.as_ref() {
+                Some(pending) if pending.request_id() == request_id => current.take(),
+                _ => None,
+            }
+        };
+        pending.is_some_and(|pending| pending.complete())
+    }
+
+    fn cancel_current(&self) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        pending.is_some_and(|pending| pending.complete())
+    }
+}
+
+fn screenshot_window_ack_registry() -> Arc<PendingScreenshotWindowAckRegistry> {
+    static REGISTRY: OnceLock<Arc<PendingScreenshotWindowAckRegistry>> = OnceLock::new();
+    Arc::clone(REGISTRY.get_or_init(|| Arc::new(PendingScreenshotWindowAckRegistry::default())))
+}
+
+fn screenshot_window_open_lock() -> &'static Mutex<()> {
+    static OPEN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    OPEN_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+async fn expire_screenshot_window_ack_after(
+    registry: Arc<PendingScreenshotWindowAckRegistry>,
+    request_id: String,
+    timeout: Duration,
+) -> bool {
+    tokio::time::sleep(timeout).await;
+    registry.complete(&request_id)
+}
+
+fn register_screenshot_window_ack(
+    window: &WebviewWindow,
+    request_id: &str,
+    registry: Arc<PendingScreenshotWindowAckRegistry>,
+) {
+    let pending = PendingScreenshotWindowAck::new(request_id.to_owned());
+    let request_id_for_ack = request_id.to_owned();
+    let registry_for_ack = registry.clone();
+    let window_for_ready = window.clone();
+    let listener_id: EventId = window.listen(request_id, move |_| {
+        let _open_guard = screenshot_window_open_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if registry_for_ack.complete(&request_id_for_ack) {
+            let _ = window_for_ready.show();
+            let _ = window_for_ready.set_focus();
+        }
+    });
+
+    let window_for_cleanup = window.clone();
+    pending.install_cleanup(move || window_for_cleanup.unlisten(listener_id));
+    registry.replace(pending);
+
+    let request_id_for_timeout = request_id.to_owned();
+    let _timeout = tauri::async_runtime::spawn(async move {
+        expire_screenshot_window_ack_after(
+            registry,
+            request_id_for_timeout,
+            SCREENSHOT_WINDOW_ARGS_ACK_TIMEOUT,
+        )
+        .await;
+    });
 }
 
 #[cfg(test)]
@@ -401,6 +592,156 @@ mod tests {
         assert!(earlier_event.starts_with("screenshot-window-args-applied-"));
         assert!(later_event.starts_with("screenshot-window-args-applied-"));
     }
+
+    #[test]
+    fn pending_screenshot_ack_cleanup_runs_exactly_once() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        assert!(pending.complete());
+        assert!(!pending.complete());
+        drop(pending);
+
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn completed_screenshot_ack_cleans_up_a_late_listener_registration() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        assert!(pending.complete());
+
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_screenshot_ack_timeout_removes_the_listener() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let registry = Arc::new(PendingScreenshotWindowAckRegistry::default());
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+
+        assert!(
+            expire_screenshot_window_ack_after(registry, "request".to_string(), Duration::ZERO,)
+                .await
+        );
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn newest_screenshot_ack_replaces_every_older_listener() {
+        let registry = PendingScreenshotWindowAckRegistry::default();
+        let show_count = AtomicUsize::new(0);
+        let cleanup_counts = Arc::new([
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        ]);
+
+        for (index, request_id) in ["B", "C", "D"].into_iter().enumerate() {
+            let pending = PendingScreenshotWindowAck::new(request_id.to_string());
+            pending.install_cleanup({
+                let cleanup_counts = cleanup_counts.clone();
+                move || {
+                    cleanup_counts[index].fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            registry.replace(pending);
+        }
+
+        assert_eq!(cleanup_counts[0].load(Ordering::SeqCst), 1);
+        assert_eq!(cleanup_counts[1].load(Ordering::SeqCst), 1);
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 0);
+
+        assert!(!registry.complete("B"));
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 0);
+        if registry.complete("D") {
+            show_count.fetch_add(1, Ordering::SeqCst);
+        }
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 1);
+        assert_eq!(show_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn failed_screenshot_args_emit_removes_its_listener() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let registry = PendingScreenshotWindowAckRegistry::default();
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+
+        assert!(registry.complete("request"));
+        assert!(!registry.complete("request"));
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn screenshot_ack_and_timeout_have_only_one_winner() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let ack_show_count = Arc::new(AtomicUsize::new(0));
+        let registry = Arc::new(PendingScreenshotWindowAckRegistry::default());
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+        let start = Arc::new(tokio::sync::Barrier::new(2));
+
+        let ack = tokio::spawn({
+            let registry = registry.clone();
+            let start = start.clone();
+            let ack_show_count = ack_show_count.clone();
+            async move {
+                start.wait().await;
+                if registry.complete("request") {
+                    ack_show_count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let timeout = tokio::spawn({
+            let registry = registry.clone();
+            async move {
+                start.wait().await;
+                expire_screenshot_window_ack_after(registry, "request".to_string(), Duration::ZERO)
+                    .await
+            }
+        });
+
+        ack.await.unwrap();
+        let timeout_won = timeout.await.unwrap();
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            ack_show_count.load(Ordering::SeqCst) + usize::from(timeout_won),
+            1
+        );
+    }
 }
 
 #[tauri::command]
@@ -410,6 +751,9 @@ pub async fn open_screenshot_window(
     initial_screenshot_id: Option<i32>,
     initial_screenshot: Option<WindowScreenshot>,
 ) -> Result<(), CommandError> {
+    let _open_guard = screenshot_window_open_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     println!(
         "[open_screenshot_window] Called with game_id={:?}, initial_screenshot_id={:?}, has_initial_screenshot={}",
         game_id,
@@ -428,22 +772,23 @@ pub async fn open_screenshot_window(
     if let Some(window) = handle.get_webview_window("screenshot_window") {
         println!("[open_screenshot_window] Window exists, applying args before showing");
         let ack_event = screenshot_window_args_ack_event();
+        let ack_registry = screenshot_window_ack_registry();
         let args = WindowArgs {
             game_id,
             initial_screenshot_id,
             initial_screenshot,
             ack_event: Some(ack_event.clone()),
         };
-        let window_for_ready = window.clone();
-        window.once(&ack_event, move |_| {
-            let _ = window_for_ready.show();
-            let _ = window_for_ready.set_focus();
-        });
+        register_screenshot_window_ack(&window, &ack_event, ack_registry.clone());
         let _ = window.hide();
         let emit_result = window.emit("screenshot-window-args", args.clone());
         println!("[open_screenshot_window] Emit result: {:?}", emit_result);
-        emit_result.map_err(anyhow::Error::from)?;
+        if let Err(error) = emit_result {
+            ack_registry.complete(&ack_event);
+            return Err(anyhow::Error::from(error).into());
+        }
     } else {
+        screenshot_window_ack_registry().cancel_current();
         println!("[open_screenshot_window] Creating new window");
         let args = WindowArgs {
             game_id,
@@ -675,7 +1020,10 @@ pub async fn update_screenshot_shortcut_registration(
     if new_shortcut == old_shortcut {
         modules
             .collection_use_case()
-            .set_app_setting("screenshot_shortcut_key".to_string(), normalized_shortcut_key)
+            .set_app_setting(
+                "screenshot_shortcut_key".to_string(),
+                normalized_shortcut_key,
+            )
             .await?;
         return Ok(());
     }
@@ -704,7 +1052,10 @@ pub async fn update_screenshot_shortcut_registration(
 
     if let Err(e) = modules
         .collection_use_case()
-        .set_app_setting("screenshot_shortcut_key".to_string(), normalized_shortcut_key)
+        .set_app_setting(
+            "screenshot_shortcut_key".to_string(),
+            normalized_shortcut_key,
+        )
         .await
     {
         if new_shortcut_was_registered {
@@ -1366,10 +1717,9 @@ pub async fn save_fullscreen_screenshot(
 ) -> Result<String, CommandError> {
     let tracking_session = modules.pause_manager().tracking_session();
     if tracking_session.as_ref().map(|session| session.game_id) != Some(work_id) {
-        return Err(anyhow::anyhow!(
-            "対象ゲームがLauncherg-Modで起動中として記録されていません"
-        )
-        .into());
+        return Err(
+            anyhow::anyhow!("対象ゲームがLauncherg-Modで起動中として記録されていません").into(),
+        );
     }
 
     let handle = Arc::new(handle);
@@ -1737,19 +2087,16 @@ pub fn spawn_screenshot_notification(
         let timestamp = chrono::Local::now().timestamp_millis();
         let label = format!("screenshot_notification_{}", timestamp);
 
-        let mut builder = WebviewWindowBuilder::new(
-            &handle_clone,
-            label,
-            WebviewUrl::App(url.into())
-        )
-        .inner_size(360.0, 72.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focusable(false)
-        .resizable(false)
-        .shadow(false);
+        let mut builder =
+            WebviewWindowBuilder::new(&handle_clone, label, WebviewUrl::App(url.into()))
+                .inner_size(360.0, 72.0)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focusable(false)
+                .resizable(false)
+                .shadow(false);
 
         if let Some((x, y)) = screenshot_notification_position(&handle_clone) {
             builder = builder.position(x, y);
