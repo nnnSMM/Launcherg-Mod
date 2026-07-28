@@ -94,4 +94,59 @@ describe("recoverable routes", () => {
 
     expect(route.props).toEqual({});
   });
+
+  it("does not let a stale success clear the current route failure", async () => {
+    const first = deferred<{ default: unknown }>();
+    const second = deferred<{ default: unknown }>();
+    const currentError = new Error("current route failure");
+    const { recoverableRoute } = await import("./route");
+    const route = recoverableRoute(
+      "route.concurrent",
+      vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise),
+    ) as unknown as TestRoute;
+
+    const staleLoad = route.component();
+    const currentLoad = route.component();
+    second.reject(currentError);
+    await currentLoad;
+    first.resolve({ default: mocks.homeComponent });
+    await staleLoad;
+
+    expect(route.props).toEqual({
+      error: currentError,
+      scope: "route.concurrent",
+      reportOnMount: false,
+    });
+  });
+
+  it("keeps the current error when two concurrent route loads fail", async () => {
+    const first = deferred<{ default: unknown }>();
+    const second = deferred<{ default: unknown }>();
+    const staleError = new Error("stale route failure");
+    const currentError = new Error("current route failure");
+    const { recoverableRoute } = await import("./route");
+    const route = recoverableRoute(
+      "route.concurrent",
+      vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise),
+    ) as unknown as TestRoute;
+
+    const staleLoad = route.component();
+    const currentLoad = route.component();
+    second.reject(currentError);
+    await currentLoad;
+    first.reject(staleError);
+    await staleLoad;
+
+    expect(route.props).toEqual({
+      error: currentError,
+      scope: "route.concurrent",
+      reportOnMount: false,
+    });
+  });
 });
