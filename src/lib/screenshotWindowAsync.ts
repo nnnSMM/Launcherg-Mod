@@ -14,6 +14,15 @@ const createDeferred = <T>(): Deferred<T> => {
   return { promise, resolve, reject };
 };
 
+export const loadSequentialPair = async <First, Second>(
+  first: () => Promise<First>,
+  second: () => Promise<Second>
+): Promise<[First, Second]> => {
+  const firstValue = await first();
+  const secondValue = await second();
+  return [firstValue, secondValue];
+};
+
 export const createTrailingSingleFlightLoader = <T>(
   load: () => Promise<T>,
   deadlineMs = 30_000

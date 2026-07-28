@@ -25,6 +25,7 @@
         createKeyedSingleFlightLoader,
         createRequestGeneration,
         createTrailingSingleFlightLoader,
+        loadSequentialPair,
         resolveViewerIndexAfterDelete,
     } from "@/lib/screenshotWindowAsync";
 
@@ -83,10 +84,7 @@
     };
 
     const requestDataLoad = createTrailingSingleFlightLoader(() =>
-        Promise.all([
-            commandGetAllScreenshots(),
-            commandGetAllElements(),
-        ]),
+        loadSequentialPair(commandGetAllScreenshots, commandGetAllElements),
     );
 
     const fetchData = async (): Promise<Screenshot[]> => {

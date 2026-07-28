@@ -5,6 +5,7 @@ import {
   createKeyedSingleFlightLoader,
   createRequestGeneration,
   createTrailingSingleFlightLoader,
+  loadSequentialPair,
   resolveViewerIndexAfterDelete,
 } from "./screenshotWindowAsync";
 
@@ -21,6 +22,74 @@ const deferred = <T>() => {
   });
   return { promise, resolve, reject };
 };
+
+describe("loadSequentialPair", () => {
+  it("does not start the second IPC when the first IPC rejects", async () => {
+    const firstError = new Error("first IPC failed");
+    const second = vi.fn<[], Promise<number>>();
+
+    await expect(
+      loadSequentialPair(
+        () => Promise.reject(firstError),
+        second
+      )
+    ).rejects.toBe(firstError);
+
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it("keeps recovery attempts within two actual pending IPCs", async () => {
+    vi.useFakeTimers();
+    const firstStopped = deferred<number>();
+    const recoveryFirst = deferred<number>();
+    const recoverySecond = deferred<string>();
+    const firstStages = [firstStopped, recoveryFirst];
+    let nextFirstStage = 0;
+    let activeIpcs = 0;
+    let peakActiveIpcs = 0;
+    const track = <T>(promise: Promise<T>) => {
+      activeIpcs += 1;
+      peakActiveIpcs = Math.max(peakActiveIpcs, activeIpcs);
+      return promise.finally(() => {
+        activeIpcs -= 1;
+      });
+    };
+    const first = vi.fn(() =>
+      track(firstStages[nextFirstStage++].promise)
+    );
+    const second = vi.fn(() => track(recoverySecond.promise));
+    const requestLoad = createTrailingSingleFlightLoader(
+      () => loadSequentialPair(first, second),
+      30_000
+    );
+
+    const result = requestLoad();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    expect(activeIpcs).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(activeIpcs).toBe(2);
+
+    recoveryFirst.resolve(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second).toHaveBeenCalledOnce();
+    expect(activeIpcs).toBe(2);
+    expect(peakActiveIpcs).toBe(2);
+
+    recoverySecond.resolve("ready");
+    await expect(result).resolves.toEqual([2, "ready"]);
+    expect(activeIpcs).toBe(1);
+
+    requestLoad.dispose();
+    firstStopped.resolve(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(activeIpcs).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe("createTrailingSingleFlightLoader", () => {
   it("shares one trailing load across overlapping refreshes", async () => {
