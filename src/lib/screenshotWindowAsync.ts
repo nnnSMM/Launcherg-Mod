@@ -1,102 +1,3 @@
-export const SCREENSHOT_DELETE_CONCURRENCY = 4;
-
-type ScreenshotDeleter = (id: number) => Promise<void>;
-type DeleteFailure = { error: unknown };
-type PendingDelete = {
-  id: number;
-  deleteScreenshot: ScreenshotDeleter;
-  complete: (failure?: DeleteFailure) => void;
-};
-
-const createScreenshotDeleteQueue = () => {
-  const pendingDeletes: PendingDelete[] = [];
-  let activeDeleteCount = 0;
-  let isStartingDeletes = false;
-
-  const runDelete = async (pendingDelete: PendingDelete) => {
-    let failure: DeleteFailure | undefined;
-    try {
-      await pendingDelete.deleteScreenshot(pendingDelete.id);
-    } catch (error) {
-      failure = { error };
-    } finally {
-      activeDeleteCount -= 1;
-      pendingDelete.complete(failure);
-      startPendingDeletes();
-    }
-  };
-
-  const startPendingDeletes = () => {
-    if (isStartingDeletes) {
-      return;
-    }
-
-    isStartingDeletes = true;
-    try {
-      while (
-        activeDeleteCount < SCREENSHOT_DELETE_CONCURRENCY
-        && pendingDeletes.length > 0
-      ) {
-        const pendingDelete = pendingDeletes.shift();
-        if (!pendingDelete) {
-          return;
-        }
-        activeDeleteCount += 1;
-        void runDelete(pendingDelete);
-      }
-    } finally {
-      isStartingDeletes = false;
-    }
-  };
-
-  return (
-    ids: readonly number[],
-    deleteScreenshot: ScreenshotDeleter
-  ): Promise<void> =>
-    new Promise((resolve, reject) => {
-      if (ids.length === 0) {
-        resolve();
-        return;
-      }
-
-      const failures: Array<DeleteFailure | undefined> = new Array(ids.length);
-      let remainingDeleteCount = ids.length;
-
-      ids.forEach((id, index) => {
-        pendingDeletes.push({
-          id,
-          deleteScreenshot,
-          complete: (failure) => {
-            failures[index] = failure;
-            remainingDeleteCount -= 1;
-            if (remainingDeleteCount > 0) {
-              return;
-            }
-
-            const firstFailure = failures.find(
-              (candidate): candidate is DeleteFailure =>
-                candidate !== undefined
-            );
-            if (firstFailure) {
-              reject(firstFailure.error);
-            } else {
-              resolve();
-            }
-          },
-        });
-      });
-
-      startPendingDeletes();
-    });
-};
-
-const sharedScreenshotDeleteQueue = createScreenshotDeleteQueue();
-
-export const deleteScreenshotsBounded = (
-  ids: readonly number[],
-  deleteScreenshot: ScreenshotDeleter
-) => sharedScreenshotDeleteQueue(ids, deleteScreenshot);
-
 type Deferred<T> = {
   promise: Promise<T>;
   resolve: (value: T | PromiseLike<T>) => void;
@@ -199,4 +100,46 @@ export const createRequestGeneration = () => {
       currentGeneration += 1;
     },
   };
+};
+
+export const applyCurrentRequestAndComplete = async (
+  isCurrent: () => boolean,
+  apply: () => void,
+  beforeComplete: () => Promise<void>,
+  complete: () => Promise<void>
+): Promise<boolean> => {
+  if (!isCurrent()) {
+    return false;
+  }
+
+  apply();
+  await beforeComplete();
+  if (!isCurrent()) {
+    return false;
+  }
+
+  await complete();
+  return true;
+};
+
+export const resolveViewerIndexAfterDelete = (
+  remainingIds: readonly number[],
+  currentIndex: number,
+  deletedIndex: number,
+  deletedId: number,
+  visibleId: number | undefined
+): number => {
+  if (remainingIds.length === 0) {
+    return 0;
+  }
+
+  if (visibleId !== undefined && visibleId !== deletedId) {
+    const visibleIndex = remainingIds.indexOf(visibleId);
+    if (visibleIndex >= 0) {
+      return visibleIndex;
+    }
+  }
+
+  const replacementIndex = deletedIndex >= 0 ? deletedIndex : currentIndex;
+  return Math.min(replacementIndex, remainingIds.length - 1);
 };

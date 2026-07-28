@@ -192,10 +192,24 @@ fn ensure_pause_shortcut_change_allowed(
     Ok(())
 }
 
+fn spawn_screenshot_delete_supervisor<Operation>(
+    operation: Operation,
+) -> tokio::sync::oneshot::Receiver<anyhow::Result<()>>
+where
+    Operation: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
+    let _supervisor = tauri::async_runtime::spawn(async move {
+        let result = operation.await;
+        let _ = result_sender.send(result);
+    });
+    result_receiver
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[test]
     fn normalize_shortcut_key_trims_and_drops_empty_values() {
@@ -318,6 +332,60 @@ mod tests {
         assert!(!metadata_updated.load(Ordering::SeqCst));
         assert!(!destination.exists());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dropped_screenshot_delete_waiter_does_not_cancel_the_supervisor() {
+        let ids = (0..9).collect::<Vec<_>>();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let receiver = spawn_screenshot_delete_supervisor({
+            let release = release.clone();
+            let active = active.clone();
+            let peak = peak.clone();
+            let completed = completed.clone();
+            async move {
+                crate::usecase::collection::run_screenshot_delete_batch(ids, move |_| {
+                    let release = release.clone();
+                    let active = active.clone();
+                    let peak = peak.clone();
+                    let completed = completed.clone();
+                    async move {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(current, Ordering::SeqCst);
+                        let permit = release.acquire().await.unwrap();
+                        permit.forget();
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    }
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while active.load(Ordering::SeqCst) < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(receiver);
+        release.add_permits(9);
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while completed.load(Ordering::SeqCst) < 9 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(completed.load(Ordering::SeqCst), 9);
+        assert_eq!(peak.load(Ordering::SeqCst), 4);
     }
 }
 
@@ -1464,6 +1532,27 @@ pub async fn delete_screenshot(
         .collection_use_case()
         .delete_screenshot(&Arc::new(handle), screenshot_id)
         .await?)
+}
+
+#[tauri::command]
+pub async fn delete_screenshots(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    screenshot_ids: Vec<i32>,
+) -> Result<(), CommandError> {
+    let modules = modules.inner().clone();
+    let handle = Arc::new(handle);
+    let result_receiver = spawn_screenshot_delete_supervisor(async move {
+        modules
+            .collection_use_case()
+            .delete_screenshots(&handle, screenshot_ids)
+            .await
+    });
+
+    result_receiver
+        .await
+        .map_err(|_| anyhow::anyhow!("Screenshot delete supervisor stopped unexpectedly"))??;
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]

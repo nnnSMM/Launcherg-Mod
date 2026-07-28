@@ -385,6 +385,7 @@ fn main() {
             command::app_log,
             command::import_screenshot,
             command::delete_screenshot,
+            command::delete_screenshots,
             command::update_screenshots_order,
             command::update_collection_element_path,
             command::delete_collection_element_logical,

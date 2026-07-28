@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  applyCurrentRequestAndComplete,
   createKeyedSingleFlightLoader,
   createRequestGeneration,
   createTrailingSingleFlightLoader,
-  deleteScreenshotsBounded,
-  SCREENSHOT_DELETE_CONCURRENCY,
+  resolveViewerIndexAfterDelete,
 } from "./screenshotWindowAsync";
 
 const deferred = <T>() => {
@@ -16,130 +16,6 @@ const deferred = <T>() => {
   });
   return { promise, resolve, reject };
 };
-
-describe("deleteScreenshotsBounded", () => {
-  it("deletes every input position once with at most four active operations", async () => {
-    const ids = Array.from({ length: 9 }, (_, index) => index + 1);
-    const release = deferred<void>();
-    let active = 0;
-    let maxActive = 0;
-    const deleteScreenshot = vi.fn(async (_id: number) => {
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      await release.promise;
-      active -= 1;
-    });
-
-    const deleteTask = deleteScreenshotsBounded(ids, deleteScreenshot);
-    await vi.waitFor(() => {
-      expect(deleteScreenshot).toHaveBeenCalledTimes(
-        SCREENSHOT_DELETE_CONCURRENCY
-      );
-    });
-
-    release.resolve();
-    await deleteTask;
-
-    expect(deleteScreenshot.mock.calls.map(([id]) => id)).toEqual(ids);
-    expect(maxActive).toBeLessThanOrEqual(SCREENSHOT_DELETE_CONCURRENCY);
-  });
-
-  it("keeps duplicate input positions and accepts an empty batch", async () => {
-    const deleteScreenshot = vi.fn().mockResolvedValue(undefined);
-
-    await deleteScreenshotsBounded([], deleteScreenshot);
-    await deleteScreenshotsBounded([3, 3, 4], deleteScreenshot);
-
-    expect(deleteScreenshot.mock.calls.map(([id]) => id)).toEqual([3, 3, 4]);
-  });
-
-  it("tries every id after failures and rejects with the first input-order error", async () => {
-    const ids = Array.from({ length: 7 }, (_, index) => index);
-    const firstInputError = new Error("first input error");
-    const earlierRejection = new Error("earlier rejection");
-    const delayedFailure = deferred<void>();
-    const deleteScreenshot = vi.fn((id: number) => {
-      if (id === 1) {
-        return delayedFailure.promise;
-      }
-      if (id === 3) {
-        return Promise.reject(earlierRejection);
-      }
-      if (id === 5) {
-        throw new Error("synchronous failure");
-      }
-      return Promise.resolve();
-    });
-
-    const deleteTask = deleteScreenshotsBounded(ids, deleteScreenshot);
-    await vi.waitFor(() => {
-      expect(deleteScreenshot).toHaveBeenCalledTimes(ids.length);
-    });
-    delayedFailure.reject(firstInputError);
-
-    await expect(deleteTask).rejects.toBe(firstInputError);
-    expect(deleteScreenshot.mock.calls.map(([id]) => id)).toEqual(ids);
-  });
-
-  it("shares the limit across overlapping batches", async () => {
-    const release = deferred<void>();
-    const firstIds = Array.from({ length: 6 }, (_, index) => index);
-    const secondIds = Array.from({ length: 6 }, (_, index) => index + 100);
-    let active = 0;
-    let maxActive = 0;
-    const deleteScreenshot = vi.fn(async (_id: number) => {
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      try {
-        await release.promise;
-      } finally {
-        active -= 1;
-      }
-    });
-
-    const firstBatch = deleteScreenshotsBounded(firstIds, deleteScreenshot);
-    const secondBatch = deleteScreenshotsBounded(secondIds, deleteScreenshot);
-    await vi.waitFor(() => {
-      expect(deleteScreenshot).toHaveBeenCalledTimes(
-        SCREENSHOT_DELETE_CONCURRENCY
-      );
-    });
-
-    release.resolve();
-    await Promise.all([firstBatch, secondBatch]);
-
-    expect(deleteScreenshot.mock.calls.map(([id]) => id)).toEqual([
-      ...firstIds,
-      ...secondIds,
-    ]);
-    expect(maxActive).toBeLessThanOrEqual(SCREENSHOT_DELETE_CONCURRENCY);
-  });
-
-  it("finishes a started batch while a stale lifecycle suppresses its continuation", async () => {
-    const ids = [20, 21, 22, 23, 24, 25];
-    const release = deferred<void>();
-    const deleteScreenshot = vi.fn(async (_id: number) => {
-      await release.promise;
-    });
-    const generation = createRequestGeneration();
-    const lifecycleToken = generation.begin();
-    let applied = false;
-
-    const deleteTask = deleteScreenshotsBounded(ids, deleteScreenshot).then(
-      () => {
-        if (generation.isCurrent(lifecycleToken)) {
-          applied = true;
-        }
-      }
-    );
-    generation.invalidate();
-    release.resolve();
-    await deleteTask;
-
-    expect(deleteScreenshot.mock.calls.map(([id]) => id)).toEqual(ids);
-    expect(applied).toBe(false);
-  });
-});
 
 describe("createTrailingSingleFlightLoader", () => {
   it("shares one trailing load across overlapping refreshes", async () => {
@@ -274,5 +150,79 @@ describe("createRequestGeneration", () => {
     generation.invalidate();
 
     expect(generation.isCurrent(pendingToken)).toBe(false);
+  });
+});
+
+describe("applyCurrentRequestAndComplete", () => {
+  it("applies and completes only while the request stays current", async () => {
+    const beforeComplete = deferred<void>();
+    let current = true;
+    const apply = vi.fn();
+    const complete = vi.fn().mockResolvedValue(undefined);
+
+    const task = applyCurrentRequestAndComplete(
+      () => current,
+      apply,
+      () => beforeComplete.promise,
+      complete
+    );
+    expect(apply).toHaveBeenCalledOnce();
+
+    current = false;
+    beforeComplete.resolve();
+
+    await expect(task).resolves.toBe(false);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("does nothing after lifecycle invalidation", async () => {
+    const apply = vi.fn();
+    const complete = vi.fn().mockResolvedValue(undefined);
+
+    await expect(
+      applyCurrentRequestAndComplete(
+        () => false,
+        apply,
+        () => Promise.resolve(),
+        complete
+      )
+    ).resolves.toBe(false);
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("completes the request after its applied state is flushed", async () => {
+    const order: string[] = [];
+
+    await expect(
+      applyCurrentRequestAndComplete(
+        () => true,
+        () => order.push("apply"),
+        async () => {
+          order.push("flush");
+        },
+        async () => {
+          order.push("complete");
+        }
+      )
+    ).resolves.toBe(true);
+
+    expect(order).toEqual(["apply", "flush", "complete"]);
+  });
+});
+
+describe("resolveViewerIndexAfterDelete", () => {
+  it("keeps the screenshot selected during an in-flight earlier deletion", () => {
+    expect(resolveViewerIndexAfterDelete([2, 3], 1, 0, 1, 2)).toBe(0);
+  });
+
+  it("keeps a later selected screenshot after the preceding index is removed", () => {
+    expect(resolveViewerIndexAfterDelete([1, 3, 4], 2, 1, 2, 3)).toBe(1);
+  });
+
+  it("uses the deleted position and clamps at the final item", () => {
+    expect(resolveViewerIndexAfterDelete([1, 3], 1, 1, 2, 2)).toBe(1);
+    expect(resolveViewerIndexAfterDelete([1, 2], 2, 2, 3, 3)).toBe(1);
   });
 });

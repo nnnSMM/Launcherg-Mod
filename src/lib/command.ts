@@ -320,6 +320,10 @@ export const commandDeleteScreenshot = async (screenshotId: number) => {
   return await invoke<void>("delete_screenshot", { screenshotId });
 };
 
+export const commandDeleteScreenshots = async (screenshotIds: number[]) => {
+  return await invoke<void>("delete_screenshots", { screenshotIds });
+};
+
 export const commandUpdateScreenshotsOrder = async (
   updates: Array<{ id: number; orderIndex: number }>
 ) => {

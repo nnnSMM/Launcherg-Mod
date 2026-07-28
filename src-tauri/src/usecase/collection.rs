@@ -249,6 +249,7 @@ impl DeletionCoordinator {
 }
 
 const THUMBNAIL_SIZE_CONCURRENCY: usize = 4;
+const SCREENSHOT_DELETE_CONCURRENCY: usize = 4;
 
 async fn run_thumbnail_size_backfill<Query, QueryFuture, Backfill, BackfillFuture>(
     lock: &Mutex<()>,
@@ -283,6 +284,47 @@ where
         .map_err(|error| anyhow::anyhow!("Thumbnail size worker failed: {error}"))
 }
 
+pub(crate) async fn run_screenshot_delete_batch<Delete, DeleteFuture>(
+    screenshot_ids: Vec<i32>,
+    delete_screenshot: Delete,
+) -> anyhow::Result<()>
+where
+    Delete: Fn(i32) -> DeleteFuture + Clone,
+    DeleteFuture: Future<Output = anyhow::Result<()>>,
+{
+    use futures::StreamExt as _;
+
+    let results = futures::stream::iter(screenshot_ids.into_iter().enumerate())
+        .map(|(index, screenshot_id)| {
+            let delete_screenshot = delete_screenshot.clone();
+            async move { (index, delete_screenshot(screenshot_id).await) }
+        })
+        .buffer_unordered(SCREENSHOT_DELETE_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+
+    results
+        .into_iter()
+        .filter_map(|(index, result)| result.err().map(|error| (index, error)))
+        .min_by_key(|(index, _)| *index)
+        .map_or(Ok(()), |(_, error)| Err(error))
+}
+
+async fn run_with_screenshot_delete_slot<Operation, OperationFuture>(
+    slots: Arc<Semaphore>,
+    operation: Operation,
+) -> anyhow::Result<()>
+where
+    Operation: FnOnce() -> OperationFuture,
+    OperationFuture: Future<Output = anyhow::Result<()>>,
+{
+    let _permit = slots
+        .acquire_owned()
+        .await
+        .map_err(|_| anyhow::anyhow!("Screenshot delete worker is unavailable"))?;
+    operation().await
+}
+
 fn checked_thumbnail_dimensions(dimensions: image::ImageResult<(u32, u32)>) -> Option<(i32, i32)> {
     match dimensions {
         Ok((width, height)) => match (i32::try_from(width), i32::try_from(height)) {
@@ -310,6 +352,7 @@ pub struct CollectionUseCase<R: RepositoriesExt> {
     deletion_coordinator: Arc<DeletionCoordinator>,
     thumbnail_size_backfill_lock: Mutex<()>,
     thumbnail_size_slots: Arc<Semaphore>,
+    screenshot_delete_slots: Arc<Semaphore>,
 }
 
 impl<R: RepositoriesExt> CollectionUseCase<R> {
@@ -327,6 +370,7 @@ impl<R: RepositoriesExt> CollectionUseCase<R> {
             deletion_coordinator: Arc::new(DeletionCoordinator::default()),
             thumbnail_size_backfill_lock: Mutex::new(()),
             thumbnail_size_slots: Arc::new(Semaphore::new(THUMBNAIL_SIZE_CONCURRENCY)),
+            screenshot_delete_slots: Arc::new(Semaphore::new(SCREENSHOT_DELETE_CONCURRENCY)),
         }
     }
 }
@@ -1134,6 +1178,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         _handle: &Arc<AppHandle>,
         screenshot_id: i32,
     ) -> anyhow::Result<()> {
+        run_with_screenshot_delete_slot(self.screenshot_delete_slots.clone(), || {
+            self.delete_screenshot_inner(_handle, screenshot_id)
+        })
+        .await
+    }
+
+    async fn delete_screenshot_inner(
+        &self,
+        _handle: &Arc<AppHandle>,
+        screenshot_id: i32,
+    ) -> anyhow::Result<()> {
         // Get screenshot details
         let screenshot = self
             .repositories
@@ -1208,6 +1263,19 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
+    pub async fn delete_screenshots(
+        &self,
+        handle: &Arc<AppHandle>,
+        screenshot_ids: Vec<i32>,
+    ) -> anyhow::Result<()> {
+        run_screenshot_delete_batch(screenshot_ids, |screenshot_id| {
+            run_with_screenshot_delete_slot(self.screenshot_delete_slots.clone(), move || {
+                self.delete_screenshot_inner(handle, screenshot_id)
+            })
+        })
+        .await
+    }
+
     pub async fn update_screenshots_order(
         &self,
         updates: Vec<(i32, i32)>, // Vec<(id, order_index)>
@@ -1243,6 +1311,153 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .collection_repository()
             .update_collection_element_path(id, None, None)
             .await
+    }
+}
+
+#[cfg(test)]
+mod screenshot_delete_batch_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn run_fake_delete(
+        slots: Arc<Semaphore>,
+        release: Arc<Semaphore>,
+        active: Arc<AtomicUsize>,
+        peak: Arc<AtomicUsize>,
+        completed: Arc<AtomicUsize>,
+    ) -> anyhow::Result<()> {
+        run_with_screenshot_delete_slot(slots, || async move {
+            let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(current, Ordering::SeqCst);
+            let permit = release.acquire().await.unwrap();
+            permit.forget();
+            active.fetch_sub(1, Ordering::SeqCst);
+            completed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+    }
+
+    async fn wait_for_count(counter: &AtomicUsize, expected: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while counter.load(Ordering::SeqCst) < expected {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_settles_every_id_and_returns_the_first_input_error() {
+        let release_first_error = Arc::new(Semaphore::new(0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let task = tokio::spawn({
+            let release_first_error = release_first_error.clone();
+            let started = started.clone();
+            async move {
+                run_screenshot_delete_batch((0..7).collect(), move |id| {
+                    let release_first_error = release_first_error.clone();
+                    let started = started.clone();
+                    async move {
+                        started.lock().await.push(id);
+                        if id == 1 {
+                            let permit = release_first_error.acquire().await.unwrap();
+                            permit.forget();
+                            return Err(anyhow::anyhow!("first input error"));
+                        }
+                        if id == 3 {
+                            return Err(anyhow::anyhow!("earlier completion error"));
+                        }
+                        Ok(())
+                    }
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while started.lock().await.len() < 7 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        release_first_error.add_permits(1);
+
+        let error = task.await.unwrap().unwrap_err();
+        let mut started_ids = started.lock().await.clone();
+        started_ids.sort_unstable();
+        assert_eq!(started_ids, (0..7).collect::<Vec<_>>());
+        assert_eq!(error.to_string(), "first input error");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn overlapping_batches_and_single_delete_share_four_slots() {
+        let slots = Arc::new(Semaphore::new(SCREENSHOT_DELETE_CONCURRENCY));
+        let release = Arc::new(Semaphore::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+
+        let task = tokio::spawn({
+            let first_slots = slots.clone();
+            let first_release = release.clone();
+            let first_active = active.clone();
+            let first_peak = peak.clone();
+            let first_completed = completed.clone();
+            let second_slots = slots.clone();
+            let second_release = release.clone();
+            let second_active = active.clone();
+            let second_peak = peak.clone();
+            let second_completed = completed.clone();
+            let single_slots = slots.clone();
+            let single_release = release.clone();
+            let single_active = active.clone();
+            let single_peak = peak.clone();
+            let single_completed = completed.clone();
+            async move {
+                tokio::join!(
+                    run_screenshot_delete_batch((0..6).collect(), move |_| {
+                        run_fake_delete(
+                            first_slots.clone(),
+                            first_release.clone(),
+                            first_active.clone(),
+                            first_peak.clone(),
+                            first_completed.clone(),
+                        )
+                    }),
+                    run_screenshot_delete_batch((100..106).collect(), move |_| {
+                        run_fake_delete(
+                            second_slots.clone(),
+                            second_release.clone(),
+                            second_active.clone(),
+                            second_peak.clone(),
+                            second_completed.clone(),
+                        )
+                    }),
+                    run_fake_delete(
+                        single_slots,
+                        single_release,
+                        single_active,
+                        single_peak,
+                        single_completed,
+                    ),
+                )
+            }
+        });
+
+        wait_for_count(&peak, SCREENSHOT_DELETE_CONCURRENCY).await;
+        assert_eq!(slots.available_permits(), 0);
+        release.add_permits(13);
+
+        let (first, second, single) = task.await.unwrap();
+        first.unwrap();
+        second.unwrap();
+        single.unwrap();
+        assert_eq!(completed.load(Ordering::SeqCst), 13);
+        assert_eq!(peak.load(Ordering::SeqCst), SCREENSHOT_DELETE_CONCURRENCY);
+        assert_eq!(slots.available_permits(), SCREENSHOT_DELETE_CONCURRENCY);
     }
 }
 

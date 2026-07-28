@@ -11,6 +11,7 @@ import {
     commandGetAllGameCacheLastUpdated,
     commandGetAppSetting,
     commandGetCollectionElementDailyPlayTimes,
+    commandDeleteScreenshots,
     commandPlayGame,
 } from './command';
 
@@ -161,6 +162,19 @@ describe('command.ts', () => {
 
             expect(await commandPlayGame(1, false)).toBe(12345);
             expect(await commandPlayGame(999, false)).toBeNull();
+        });
+    });
+
+    describe('commandDeleteScreenshots', () => {
+        it('選択IDを1回のIPCにまとめる', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+
+            await commandDeleteScreenshots([3, 4, 5]);
+
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(invoke).toHaveBeenCalledWith('delete_screenshots', {
+                screenshotIds: [3, 4, 5],
+            });
         });
     });
 });

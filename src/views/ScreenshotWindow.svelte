@@ -5,6 +5,7 @@
         commandGetAllScreenshots,
         commandGetAllElements,
         commandDeleteScreenshot,
+        commandDeleteScreenshots,
     } from "@/lib/command";
     import { convertFileSrc } from "@tauri-apps/api/core";
     import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -19,10 +20,11 @@
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
     import { reportError } from "@/lib/errors";
     import {
+        applyCurrentRequestAndComplete,
         createKeyedSingleFlightLoader,
         createRequestGeneration,
         createTrailingSingleFlightLoader,
-        deleteScreenshotsBounded,
+        resolveViewerIndexAfterDelete,
     } from "@/lib/screenshotWindowAsync";
 
     let allScreenshots: Screenshot[] = [];
@@ -174,8 +176,19 @@
 
 
     const emitInitialReady = async () => {
-        if (hasEmittedInitialReady || !currentWindowHandle || isBootstrapping) return;
+        if (
+            !isComponentAlive
+            || hasEmittedInitialReady
+            || !currentWindowHandle
+            || isBootstrapping
+        ) return;
         await tick();
+        if (
+            !isComponentAlive
+            || hasEmittedInitialReady
+            || !currentWindowHandle
+            || isBootstrapping
+        ) return;
         await currentWindowHandle.emit("screenshot-window-ready", { ready: true });
         hasEmittedInitialReady = true;
     };
@@ -264,30 +277,43 @@
             };
 
             try {
+                const initialArgsGeneration = argsGeneration.begin();
+                const applyArgsAndEmit = (
+                    generation: number,
+                    args: WindowArgs,
+                    screenshots: Screenshot[],
+                ) => applyCurrentRequestAndComplete(
+                    () =>
+                        isComponentAlive
+                        && argsGeneration.isCurrent(generation),
+                    () => {
+                        handleArgs(args, screenshots);
+                        isBootstrapping = false;
+                    },
+                    tick,
+                    () => currentWindow.emit(
+                        "screenshot-window-args-applied",
+                        { applied: true },
+                    ),
+                );
+
                 unlisten = await currentWindow.listen<WindowArgs>(
                     "screenshot-window-args",
                     async (event) => {
                         const eventArgsGeneration = argsGeneration.begin();
-                        if (event.payload.initial_screenshot && isComponentAlive) {
-                            handleArgs(event.payload, []);
-                            await tick();
-                            await currentWindow.emit(
-                                "screenshot-window-args-applied",
-                                { applied: true },
+                        if (event.payload.initial_screenshot) {
+                            await applyArgsAndEmit(
+                                eventArgsGeneration,
+                                event.payload,
+                                [],
                             );
                         }
 
                         const freshData = await fetchData();
-                        if (
-                            isComponentAlive
-                            && argsGeneration.isCurrent(eventArgsGeneration)
-                        ) {
-                            handleArgs(event.payload, freshData);
-                        }
-                        await tick();
-                        await currentWindow.emit(
-                            "screenshot-window-args-applied",
-                            { applied: true },
+                        await applyArgsAndEmit(
+                            eventArgsGeneration,
+                            event.payload,
+                            freshData,
                         );
                     },
                 );
@@ -296,9 +322,6 @@
                 const w = window as any;
                 const initialArgs =
                     (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
-                const initialArgsGeneration = initialArgs
-                    ? argsGeneration.begin()
-                    : null;
                 if (initialArgs) {
                     w.__INITIAL_SCREENSHOT_ARGS__ = null;
                     if (isComponentAlive) {
@@ -313,13 +336,17 @@
                 if (
                     initialArgs
                     && isComponentAlive
-                    && initialArgsGeneration !== null
                     && argsGeneration.isCurrent(initialArgsGeneration)
                 ) {
                     handleArgs(initialArgs, freshScreenshots);
                 }
 
-                isBootstrapping = false;
+                if (
+                    isComponentAlive
+                    && argsGeneration.isCurrent(initialArgsGeneration)
+                ) {
+                    isBootstrapping = false;
+                }
                 return cleanup;
             } catch (error) {
                 isBootstrapping = false;
@@ -717,10 +744,7 @@
         if (viewMode === "grid" && selectionMode) {
             try {
                 const idsToDelete = [...selectedIds];
-                await deleteScreenshotsBounded(
-                    idsToDelete,
-                    commandDeleteScreenshot,
-                );
+                await commandDeleteScreenshots(idsToDelete);
                 if (!isComponentAlive) return;
                 const deletedIdsSet = new Set(idsToDelete);
                 allScreenshots = allScreenshots.filter(
@@ -738,11 +762,12 @@
         } else if (currentScreenshot && viewMode === "viewer") {
             try {
                 const screenshotId = currentScreenshot.id;
-                await deleteScreenshotsBounded(
-                    [screenshotId],
-                    commandDeleteScreenshot,
+                const deletedIndex = viewerScreenshots.findIndex(
+                    (screenshot) => screenshot.id === screenshotId,
                 );
+                await commandDeleteScreenshot(screenshotId);
                 if (!isComponentAlive) return;
+                const visibleScreenshotId = currentScreenshot?.id;
                 fileSizeCache.delete(screenshotId);
                 viewerScreenshots = viewerScreenshots.filter(
                     (s) => s.id !== screenshotId,
@@ -752,8 +777,14 @@
                 );
                 if (viewerScreenshots.length === 0) {
                     backToGrid();
-                } else if (currentIndex >= viewerScreenshots.length) {
-                    currentIndex = viewerScreenshots.length - 1;
+                } else {
+                    currentIndex = resolveViewerIndexAfterDelete(
+                        viewerScreenshots.map((screenshot) => screenshot.id),
+                        currentIndex,
+                        deletedIndex,
+                        screenshotId,
+                        visibleScreenshotId,
+                    );
                 }
             } catch (e) {
                 console.error("Failed to delete screenshot", e);
