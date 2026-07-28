@@ -114,6 +114,7 @@ pub trait CollectionRepository {
     ) -> Result<i32>;
     async fn remove_applied_play_time_operation(&self, operation_id: &str) -> Result<()>;
     async fn get_daily_play_times(&self, id: &Id<CollectionElement>) -> Result<Vec<DailyPlayTime>>;
+    async fn get_all_daily_play_times(&self) -> Result<Vec<DailyPlayTime>>;
 
     #[allow(dead_code)]
     async fn delete_element_by_id(&self, id: &Id<CollectionElement>) -> Result<()>;

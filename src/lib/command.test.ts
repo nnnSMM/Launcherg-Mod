@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core';
 
 import {
+    commandGetAllCollectionElementDailyPlayTimes,
     commandGetAllGameCacheLastUpdated,
     commandGetAppSetting,
     commandGetCollectionElementDailyPlayTimes,
@@ -118,6 +119,31 @@ describe('command.ts', () => {
             expect(invoke).toHaveBeenCalledWith(
                 'get_collection_element_daily_play_times',
                 { collectionElementId: 10 },
+            );
+        });
+
+        it('全要素の日別プレイ時間を1回のコマンドで取得する', async () => {
+            const rows = [
+                {
+                    collectionElementId: 10,
+                    playDate: '2026-05-30',
+                    playTimeSeconds: 3600,
+                },
+                {
+                    collectionElementId: 11,
+                    playDate: '2026-05-31',
+                    playTimeSeconds: 1800,
+                },
+            ];
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(rows);
+
+            const result = await commandGetAllCollectionElementDailyPlayTimes();
+
+            expect(result).toEqual(rows);
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(invoke).toHaveBeenCalledWith(
+                'get_all_collection_element_daily_play_times',
+                {},
             );
         });
     });

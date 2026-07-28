@@ -556,6 +556,29 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .collect())
     }
 
+    async fn get_all_daily_play_times(&self) -> anyhow::Result<Vec<DailyPlayTime>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT d.collection_element_id, d.play_date, d.play_time_seconds
+             FROM collection_element_daily_play_times AS d
+             INNER JOIN collection_elements AS c
+                ON c.id = d.collection_element_id
+             WHERE d.play_time_seconds > 0
+             ORDER BY d.collection_element_id ASC, d.play_date ASC",
+        )
+        .fetch_all(&*pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| DailyPlayTime {
+                collection_element_id: row.get::<i64, _>("collection_element_id") as i32,
+                play_date: row.get("play_date"),
+                play_time_seconds: row.get::<i64, _>("play_time_seconds") as i32,
+            })
+            .collect())
+    }
+
     async fn delete_element_by_id(&self, id: &Id<CollectionElement>) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
         query("delete from collection_elements where id = ?") // collection_elements から削除
@@ -1137,5 +1160,75 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(remaining, (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::repositoryimpl::driver::Db;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn all_daily_play_times_are_fetched_once_for_registered_elements() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query("CREATE TABLE collection_elements (id INTEGER PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_element_daily_play_times (
+                collection_element_id INTEGER NOT NULL,
+                play_date TEXT NOT NULL,
+                play_time_seconds INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query("INSERT INTO collection_elements (id) VALUES (1), (2)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "INSERT INTO collection_element_daily_play_times
+                (collection_element_id, play_date, play_time_seconds)
+             VALUES
+                (2, '2026-07-02', 20),
+                (1, '2026-07-03', 30),
+                (1, '2026-07-01', 10),
+                (1, '2026-07-04', 0),
+                (99, '2026-07-05', 50)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let repository = RepositoryImpl::new(Db(Arc::new(pool)));
+        let rows = repository.get_all_daily_play_times().await.unwrap();
+        let values: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.collection_element_id,
+                    row.play_date,
+                    row.play_time_seconds,
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            values,
+            vec![
+                (1, "2026-07-01".to_string(), 10),
+                (1, "2026-07-03".to_string(), 30),
+                (2, "2026-07-02".to_string(), 20),
+            ]
+        );
     }
 }

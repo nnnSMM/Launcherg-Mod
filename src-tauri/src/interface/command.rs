@@ -1141,6 +1141,19 @@ pub async fn get_collection_element_daily_play_times(
 }
 
 #[tauri::command]
+pub async fn get_all_collection_element_daily_play_times(
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<CollectionElementDailyPlayTime>, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .get_all_collection_element_daily_play_times()
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+#[tauri::command]
 pub fn open_folder(path: String) -> Result<(), CommandError> {
     let p = std::path::Path::new(&path);
     let path = match p.is_file() {

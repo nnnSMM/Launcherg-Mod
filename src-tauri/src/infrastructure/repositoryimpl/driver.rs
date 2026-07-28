@@ -40,7 +40,7 @@ impl Db {
             .foreign_keys(true);
         connect_options.disable_statement_logging();
         let pool = SqlitePoolOptions::new()
-            .max_connections(256)
+            .max_connections(8)
             .connect_with(connect_options)
             .await
             .with_context(|| format!("Failed to connect SQLite database: {db_filename}"))?;

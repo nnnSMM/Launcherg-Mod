@@ -870,6 +870,15 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await
     }
 
+    pub async fn get_all_collection_element_daily_play_times(
+        &self,
+    ) -> anyhow::Result<Vec<DailyPlayTime>> {
+        self.repositories
+            .collection_repository()
+            .get_all_daily_play_times()
+            .await
+    }
+
     pub async fn touch_element(&self, id: &Id<CollectionElement>) -> anyhow::Result<()> {
         self.repositories.collection_repository().touch(id).await
     }

@@ -519,6 +519,21 @@ export const invoke = async <T = unknown>(
     return Math.floor((element?.totalPlayTimeSeconds ?? 0) / 60) as T;
   }
 
+  if (cmd === "get_all_collection_element_daily_play_times") {
+    const rows = await Promise.all(
+      collectionElements.map((element) =>
+        invoke<Array<{
+          collectionElementId: number;
+          playDate: string;
+          playTimeSeconds: number;
+        }>>("get_collection_element_daily_play_times", {
+          collectionElementId: element.id,
+        }),
+      ),
+    );
+    return rows.flat() as T;
+  }
+
   if (cmd === "get_collection_element_daily_play_times") {
     const id = Number(args?.collectionElementId);
     const element = collectionElements.find((v) => v.id === id);

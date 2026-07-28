@@ -112,6 +112,17 @@ describe("demo tauri core", () => {
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.every((row) => row.collectionElementId === 27059)).toBe(true);
     expect(rows.reduce((sum, row) => sum + row.playTimeSeconds, 0)).toBe(117360);
+
+    const allRows = await invoke<typeof rows>(
+      "get_all_collection_element_daily_play_times",
+      {},
+    );
+    expect(allRows.length).toBeGreaterThan(rows.length);
+    expect(allRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ collectionElementId: 27059 }),
+      ]),
+    );
   });
 
   it("uses an icon from the selected real folder when the browser exposes file contents", async () => {

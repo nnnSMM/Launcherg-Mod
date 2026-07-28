@@ -169,6 +169,13 @@ export const commandGetCollectionElementDailyPlayTimes = async (
   );
 };
 
+export const commandGetAllCollectionElementDailyPlayTimes = async () => {
+  return await invoke<CollectionElementDailyPlayTime[]>(
+    "get_all_collection_element_daily_play_times",
+    {},
+  );
+};
+
 export const commandOpenFolder = async (path: string) => {
   return await invoke<void>("open_folder", { path });
 };
