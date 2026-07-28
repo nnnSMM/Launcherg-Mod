@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
+    future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
@@ -11,7 +12,7 @@ use sysinfo::PidExt;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
@@ -247,12 +248,68 @@ impl DeletionCoordinator {
     }
 }
 
+const THUMBNAIL_SIZE_CONCURRENCY: usize = 4;
+
+async fn run_thumbnail_size_backfill<Query, QueryFuture, Backfill, BackfillFuture>(
+    lock: &Mutex<()>,
+    query_missing_ids: Query,
+    backfill: Backfill,
+) -> anyhow::Result<()>
+where
+    Query: FnOnce() -> QueryFuture,
+    QueryFuture: Future<Output = anyhow::Result<Vec<Id<CollectionElement>>>>,
+    Backfill: FnOnce(Vec<Id<CollectionElement>>) -> BackfillFuture,
+    BackfillFuture: Future<Output = anyhow::Result<()>>,
+{
+    let _guard = lock.lock().await;
+    let missing_ids = query_missing_ids().await?;
+    backfill(missing_ids).await
+}
+
+async fn run_bounded_blocking_thumbnail_task<T, Operation>(
+    slots: Arc<Semaphore>,
+    operation: Operation,
+) -> anyhow::Result<(OwnedSemaphorePermit, T)>
+where
+    T: Send + 'static,
+    Operation: FnOnce() -> T + Send + 'static,
+{
+    let permit = slots
+        .acquire_owned()
+        .await
+        .map_err(|_| anyhow::anyhow!("Thumbnail size worker is unavailable"))?;
+    tokio::task::spawn_blocking(move || (permit, operation()))
+        .await
+        .map_err(|error| anyhow::anyhow!("Thumbnail size worker failed: {error}"))
+}
+
+fn checked_thumbnail_dimensions(dimensions: image::ImageResult<(u32, u32)>) -> Option<(i32, i32)> {
+    match dimensions {
+        Ok((width, height)) => match (i32::try_from(width), i32::try_from(height)) {
+            (Ok(width), Ok(height)) => Some((width, height)),
+            _ => {
+                eprintln!(
+                    "[upsert_collection_element_thumbnail_size] invalid dimensions: {}x{}",
+                    width, height
+                );
+                None
+            }
+        },
+        Err(error) => {
+            eprintln!("[upsert_collection_element_thumbnail_size] {}", error);
+            None
+        }
+    }
+}
+
 pub struct CollectionUseCase<R: RepositoriesExt> {
     save_root_dir: String,
     repositories: Arc<R>,
     pause_manager: Arc<PauseManager>,
     screenshot_watcher: Arc<crate::usecase::screenshot_watcher::ScreenshotWatcher<R>>,
     deletion_coordinator: Arc<DeletionCoordinator>,
+    thumbnail_size_backfill_lock: Mutex<()>,
+    thumbnail_size_slots: Arc<Semaphore>,
 }
 
 impl<R: RepositoriesExt> CollectionUseCase<R> {
@@ -268,6 +325,8 @@ impl<R: RepositoriesExt> CollectionUseCase<R> {
             pause_manager,
             screenshot_watcher,
             deletion_coordinator: Arc::new(DeletionCoordinator::default()),
+            thumbnail_size_backfill_lock: Mutex::new(()),
+            thumbnail_size_slots: Arc::new(Semaphore::new(THUMBNAIL_SIZE_CONCURRENCY)),
         }
     }
 }
@@ -484,22 +543,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
-        let thumbnail_path = get_thumbnail_path(handle, id);
-        match image::image_dimensions(thumbnail_path) {
-            Ok((width, height)) => {
-                self.repositories
-                    .collection_repository()
-                    .upsert_collection_element_thumbnail_size(id, width as i32, height as i32)
-                    .await?;
-            }
-            Err(e) => {
-                eprintln!(
-                    "[upsert_collection_element_thumbnail_size] {}",
-                    e
-                );
-            }
-        }
-        Ok(())
+        let handle = handle.clone();
+        let blocking_id = id.clone();
+        let (permit, dimensions) =
+            run_bounded_blocking_thumbnail_task(self.thumbnail_size_slots.clone(), move || {
+                let thumbnail_path = get_thumbnail_path(&handle, &blocking_id);
+                image::image_dimensions(thumbnail_path)
+            })
+            .await?;
+
+        let update_result = match checked_thumbnail_dimensions(dimensions) {
+            Some((width, height)) => self
+                .repositories
+                .collection_repository()
+                .upsert_collection_element_thumbnail_size(id, width, height)
+                .await,
+            None => Ok(()),
+        };
+        drop(permit);
+        update_result
     }
     pub async fn concurrency_upsert_collection_element_thumbnail_size(
         &self,
@@ -517,12 +579,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                         .await
                 }
             })
-            .buffered(50)
+            .buffered(THUMBNAIL_SIZE_CONCURRENCY)
             .for_each(|v| async move {
-                if let Err(e) = v { eprintln!(
-                    "[concurency_upsert_collection_element_thumbnail_size] {}",
-                    e
-                ) }
+                if let Err(e) = v {
+                    eprintln!(
+                        "[concurency_upsert_collection_element_thumbnail_size] {}",
+                        e
+                    )
+                }
             })
             .await;
         Ok(())
@@ -846,13 +910,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         handle: &Arc<AppHandle>,
     ) -> anyhow::Result<Vec<CollectionElement>> {
-        let null_size_ids = self
-            .repositories
-            .collection_repository()
-            .get_null_thumbnail_size_element_ids()
-            .await?;
-        self.concurrency_upsert_collection_element_thumbnail_size(handle, null_size_ids)
-            .await?;
+        run_thumbnail_size_backfill(
+            &self.thumbnail_size_backfill_lock,
+            || {
+                self.repositories
+                    .collection_repository()
+                    .get_null_thumbnail_size_element_ids()
+            },
+            |null_size_ids| {
+                self.concurrency_upsert_collection_element_thumbnail_size(handle, null_size_ids)
+            },
+        )
+        .await?;
 
         self.repositories
             .collection_repository()
@@ -1173,6 +1242,255 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .collection_repository()
             .update_collection_element_path(id, None, None)
             .await
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_size_backfill_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Condvar, Mutex as StdMutex,
+    };
+    use tokio::sync::Notify;
+
+    struct BlockingGate {
+        is_open: StdMutex<bool>,
+        changed: Condvar,
+    }
+
+    impl BlockingGate {
+        fn closed() -> Self {
+            Self {
+                is_open: StdMutex::new(false),
+                changed: Condvar::new(),
+            }
+        }
+
+        fn wait(&self) {
+            let mut is_open = self.is_open.lock().unwrap();
+            while !*is_open {
+                is_open = self.changed.wait(is_open).unwrap();
+            }
+        }
+
+        fn open(&self) {
+            *self.is_open.lock().unwrap() = true;
+            self.changed.notify_all();
+        }
+    }
+
+    async fn wait_for_count(counter: &AtomicUsize, expected: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while counter.load(Ordering::SeqCst) < expected {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_backfills_serialize_and_requery_after_the_leader() {
+        let lock = Arc::new(Mutex::new(()));
+        let missing_ids = Arc::new(Mutex::new(vec![Id::new(1)]));
+        let query_count = Arc::new(AtomicUsize::new(0));
+        let dimension_read_count = Arc::new(AtomicUsize::new(0));
+        let leader_entered = Arc::new(Notify::new());
+        let release_leader = Arc::new(Notify::new());
+
+        let spawn_backfill = || {
+            let lock = lock.clone();
+            let missing_ids_for_query = missing_ids.clone();
+            let missing_ids_for_backfill = missing_ids.clone();
+            let query_count = query_count.clone();
+            let dimension_read_count = dimension_read_count.clone();
+            let leader_entered = leader_entered.clone();
+            let release_leader = release_leader.clone();
+            tokio::spawn(async move {
+                run_thumbnail_size_backfill(
+                    &lock,
+                    || async move {
+                        query_count.fetch_add(1, Ordering::SeqCst);
+                        Ok(missing_ids_for_query.lock().await.clone())
+                    },
+                    |ids| async move {
+                        if !ids.is_empty() {
+                            dimension_read_count.fetch_add(ids.len(), Ordering::SeqCst);
+                            leader_entered.notify_one();
+                            release_leader.notified().await;
+                            missing_ids_for_backfill.lock().await.clear();
+                        }
+                        Ok(())
+                    },
+                )
+                .await
+            })
+        };
+
+        let leader = spawn_backfill();
+        leader_entered.notified().await;
+        let follower = spawn_backfill();
+        tokio::task::yield_now().await;
+
+        assert!(!leader.is_finished());
+        assert!(!follower.is_finished());
+        assert_eq!(query_count.load(Ordering::SeqCst), 1);
+
+        release_leader.notify_one();
+        leader.await.unwrap().unwrap();
+        follower.await.unwrap().unwrap();
+
+        assert_eq!(query_count.load(Ordering::SeqCst), 2);
+        assert_eq!(dimension_read_count.load(Ordering::SeqCst), 1);
+        assert!(missing_ids.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn later_null_ids_are_detected_instead_of_caching_completion() {
+        let lock = Mutex::new(());
+        let missing_ids = Arc::new(Mutex::new(vec![Id::new(1)]));
+        let processed_ids = Arc::new(Mutex::new(Vec::new()));
+
+        for next_id in [None, Some(Id::new(2))] {
+            if let Some(next_id) = next_id {
+                missing_ids.lock().await.push(next_id);
+            }
+            let missing_ids_for_query = missing_ids.clone();
+            let missing_ids_for_backfill = missing_ids.clone();
+            let processed_ids = processed_ids.clone();
+            run_thumbnail_size_backfill(
+                &lock,
+                || async move { Ok(missing_ids_for_query.lock().await.clone()) },
+                |ids| async move {
+                    processed_ids
+                        .lock()
+                        .await
+                        .extend(ids.iter().map(|id| id.value));
+                    missing_ids_for_backfill.lock().await.clear();
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(*processed_ids.lock().await, vec![1, 2]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn blocking_thumbnail_tasks_never_exceed_the_global_limit() {
+        let slots = Arc::new(Semaphore::new(THUMBNAIL_SIZE_CONCURRENCY));
+        let gate = Arc::new(BlockingGate::closed());
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+
+        for _ in 0..12 {
+            let slots = slots.clone();
+            let gate = gate.clone();
+            let active = active.clone();
+            let peak = peak.clone();
+            tasks.push(tokio::spawn(async move {
+                let (permit, ()) = run_bounded_blocking_thumbnail_task(slots, move || {
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(current, Ordering::SeqCst);
+                    gate.wait();
+                    active.fetch_sub(1, Ordering::SeqCst);
+                })
+                .await
+                .unwrap();
+                tokio::task::yield_now().await;
+                drop(permit);
+            }));
+        }
+
+        wait_for_count(&peak, THUMBNAIL_SIZE_CONCURRENCY).await;
+        assert_eq!(slots.available_permits(), 0);
+        gate.open();
+
+        for task in tasks {
+            task.await.unwrap();
+        }
+
+        assert_eq!(peak.load(Ordering::SeqCst), THUMBNAIL_SIZE_CONCURRENCY);
+        assert_eq!(slots.available_permits(), THUMBNAIL_SIZE_CONCURRENCY);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_a_waiter_does_not_release_a_running_blocking_slot() {
+        let slots = Arc::new(Semaphore::new(1));
+        let gate = Arc::new(BlockingGate::closed());
+        let active = Arc::new(AtomicUsize::new(0));
+        let first = {
+            let slots = slots.clone();
+            let gate = gate.clone();
+            let active = active.clone();
+            tokio::spawn(async move {
+                run_bounded_blocking_thumbnail_task(slots, move || {
+                    active.fetch_add(1, Ordering::SeqCst);
+                    gate.wait();
+                    active.fetch_sub(1, Ordering::SeqCst);
+                })
+                .await
+            })
+        };
+
+        wait_for_count(&active, 1).await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        assert_eq!(slots.available_permits(), 0);
+
+        let second_started = Arc::new(AtomicBool::new(false));
+        let second_started_notification = Arc::new(Notify::new());
+        let second = {
+            let slots = slots.clone();
+            let second_started = second_started.clone();
+            let second_started_notification = second_started_notification.clone();
+            tokio::spawn(async move {
+                run_bounded_blocking_thumbnail_task(slots, move || {
+                    second_started.store(true, Ordering::SeqCst);
+                    second_started_notification.notify_one();
+                })
+                .await
+            })
+        };
+
+        assert!(tokio::time::timeout(
+            Duration::from_millis(50),
+            second_started_notification.notified()
+        )
+        .await
+        .is_err());
+        assert!(!second_started.load(Ordering::SeqCst));
+
+        gate.open();
+        let (permit, ()) = tokio::time::timeout(Duration::from_secs(2), second)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        drop(permit);
+        assert!(second_started.load(Ordering::SeqCst));
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[test]
+    fn missing_corrupt_and_unrepresentable_images_remain_non_fatal() {
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-thumbnail-dimensions-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let missing = root.join("missing.png");
+        let corrupt = root.join("corrupt.png");
+        fs::write(&corrupt, b"not an image").unwrap();
+
+        assert!(checked_thumbnail_dimensions(image::image_dimensions(missing)).is_none());
+        assert!(checked_thumbnail_dimensions(image::image_dimensions(corrupt)).is_none());
+        assert!(checked_thumbnail_dimensions(Ok((i32::MAX as u32 + 1, 1))).is_none());
+
+        fs::remove_dir_all(root).unwrap();
     }
 }
 
