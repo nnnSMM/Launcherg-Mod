@@ -15,6 +15,16 @@ type TestRoute = {
   props: Record<string, unknown>;
 };
 
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
+    resolve = nextResolve;
+    reject = nextReject;
+  });
+  return { promise, resolve, reject };
+};
+
 describe("recoverable routes", () => {
   afterEach(() => {
     vi.clearAllMocks();
@@ -58,5 +68,30 @@ describe("recoverable routes", () => {
       "route.home",
       expect.any(Error),
     );
+  });
+
+  it("does not let a stale route failure attach fallback props to a newer load", async () => {
+    const first = deferred<{ default: unknown }>();
+    const second = deferred<{ default: unknown }>();
+    const { recoverableRoute } = await import("./route");
+    const loader = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const route = recoverableRoute(
+      "route.concurrent",
+      loader,
+    ) as unknown as TestRoute;
+
+    const staleLoad = route.component();
+    const currentLoad = route.component();
+    second.resolve({ default: mocks.homeComponent });
+    await expect(currentLoad).resolves.toEqual({
+      default: mocks.homeComponent,
+    });
+    first.reject(new Error("stale route failure"));
+    await staleLoad;
+
+    expect(route.props).toEqual({});
   });
 });

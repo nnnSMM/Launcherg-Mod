@@ -11,26 +11,32 @@ type FailureProps = {
   retainForWrap?: boolean;
 };
 
-const recoverableRoute = (
+export const recoverableRoute = (
   scope: string,
   loader: AsyncSvelteComponent,
 ) => {
   // wrap() copies an empty props object, so retain this object until wrap has
   // captured it. The marker is removed before Router can pass props onward.
   const failureProps: FailureProps = { retainForWrap: true };
+  let loadGeneration = 0;
   const route = wrap({
     asyncComponent: async () => {
+      const generation = ++loadGeneration;
       try {
         const component = await loadComponentWithDeadline(loader, scope);
-        delete failureProps.error;
-        delete failureProps.scope;
-        delete failureProps.reportOnMount;
+        if (generation === loadGeneration) {
+          delete failureProps.error;
+          delete failureProps.scope;
+          delete failureProps.reportOnMount;
+        }
         return component;
       } catch (error) {
         reportError(scope, error);
-        failureProps.error = error;
-        failureProps.scope = scope;
-        failureProps.reportOnMount = false;
+        if (generation === loadGeneration) {
+          failureProps.error = error;
+          failureProps.scope = scope;
+          failureProps.reportOnMount = false;
+        }
         return { default: LoadFailure };
       }
     },
