@@ -38,6 +38,23 @@ describe("loadSequentialPair", () => {
     expect(second).not.toHaveBeenCalled();
   });
 
+  it("does not start the second IPC after its owner is retired", async () => {
+    const first = deferred<number>();
+    const second = vi.fn<[], Promise<number>>();
+    let isAlive = true;
+    const result = loadSequentialPair(
+      () => first.promise,
+      second,
+      () => isAlive
+    );
+
+    isAlive = false;
+    first.resolve(1);
+
+    await expect(result).rejects.toThrow("retired");
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("keeps recovery attempts within two actual pending IPCs", async () => {
     vi.useFakeTimers();
     const firstStopped = deferred<number>();
@@ -47,6 +64,7 @@ describe("loadSequentialPair", () => {
     let nextFirstStage = 0;
     let activeIpcs = 0;
     let peakActiveIpcs = 0;
+    let isAlive = true;
     const track = <T>(promise: Promise<T>) => {
       activeIpcs += 1;
       peakActiveIpcs = Math.max(peakActiveIpcs, activeIpcs);
@@ -59,7 +77,7 @@ describe("loadSequentialPair", () => {
     );
     const second = vi.fn(() => track(recoverySecond.promise));
     const requestLoad = createTrailingSingleFlightLoader(
-      () => loadSequentialPair(first, second),
+      () => loadSequentialPair(first, second, () => isAlive),
       30_000
     );
 
@@ -83,9 +101,11 @@ describe("loadSequentialPair", () => {
     await expect(result).resolves.toEqual([2, "ready"]);
     expect(activeIpcs).toBe(1);
 
+    isAlive = false;
     requestLoad.dispose();
     firstStopped.resolve(1);
     await vi.advanceTimersByTimeAsync(0);
+    expect(second).toHaveBeenCalledOnce();
     expect(activeIpcs).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });

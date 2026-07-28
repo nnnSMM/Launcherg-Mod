@@ -16,9 +16,13 @@ const createDeferred = <T>(): Deferred<T> => {
 
 export const loadSequentialPair = async <First, Second>(
   first: () => Promise<First>,
-  second: () => Promise<Second>
+  second: () => Promise<Second>,
+  canStartSecond: () => boolean = () => true
 ): Promise<[First, Second]> => {
   const firstValue = await first();
+  if (!canStartSecond()) {
+    throw new Error("Sequential load retired before its second stage");
+  }
   const secondValue = await second();
   return [firstValue, secondValue];
 };

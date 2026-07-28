@@ -84,7 +84,11 @@
     };
 
     const requestDataLoad = createTrailingSingleFlightLoader(() =>
-        loadSequentialPair(commandGetAllScreenshots, commandGetAllElements),
+        loadSequentialPair(
+            commandGetAllScreenshots,
+            commandGetAllElements,
+            () => isComponentAlive,
+        ),
     );
 
     const fetchData = async (): Promise<Screenshot[]> => {
