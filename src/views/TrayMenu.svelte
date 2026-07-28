@@ -13,48 +13,71 @@
   } from "@/lib/command";
   import Icon from "/icon.png";
   import { reportError } from "@/lib/errors";
+  import {
+    applyCurrentRequest,
+    createRequestGeneration,
+    createTrailingSingleFlightLoader,
+  } from "@/lib/screenshotWindowAsync";
 
   let recentGames: CollectionElement[] = [];
   let shortcutGame: CollectionElement | null = null;
   let isLoading = true;
   let isLaunching = false;
   let isDestroyed = false;
-  let menuRequestId = 0;
-
-  const loadMenu = async () => {
-    const requestId = ++menuRequestId;
-    isLoading = true;
-    try {
+  const MENU_LOAD_DEADLINE_MS = 30_000;
+  const menuRequestGeneration = createRequestGeneration();
+  const requestMenuLoad = createTrailingSingleFlightLoader(
+    async () => {
       const [games, shortcutGameId] = await Promise.all([
         commandGetAllElements(),
         commandGetAppSetting("shortcut_game_id"),
       ]);
-      if (isDestroyed || requestId !== menuRequestId) return;
+      return { games, shortcutGameId };
+    },
+    MENU_LOAD_DEADLINE_MS,
+  );
 
-      recentGames = games
-        .filter((game) => game.lastPlayAt)
-        .sort((a, b) => {
-          const aTime = new Date(a.lastPlayAt ?? 0).getTime();
-          const bTime = new Date(b.lastPlayAt ?? 0).getTime();
-          return bTime - aTime;
-        })
-        .slice(0, 8);
+  const reloadMenu = async () => {
+    const requestGeneration = menuRequestGeneration.begin();
+    isLoading = true;
+    try {
+      const { games, shortcutGameId } = await requestMenuLoad();
+      applyCurrentRequest(
+        () =>
+          !isDestroyed &&
+          menuRequestGeneration.isCurrent(requestGeneration),
+        () => {
+          recentGames = games
+            .filter((game) => game.lastPlayAt)
+            .sort((a, b) => {
+              const aTime = new Date(a.lastPlayAt ?? 0).getTime();
+              const bTime = new Date(b.lastPlayAt ?? 0).getTime();
+              return bTime - aTime;
+            })
+            .slice(0, 8);
 
-      const parsedShortcutId = Number(shortcutGameId);
-      shortcutGame = Number.isFinite(parsedShortcutId)
-        ? games.find((game) => game.id === parsedShortcutId) ?? null
-        : null;
+          const parsedShortcutId = Number(shortcutGameId);
+          shortcutGame = Number.isFinite(parsedShortcutId)
+            ? games.find((game) => game.id === parsedShortcutId) ?? null
+            : null;
+        },
+      );
+    } catch (error) {
+      if (
+        !isDestroyed &&
+        menuRequestGeneration.isCurrent(requestGeneration)
+      ) {
+        reportError("tray.menu.load", error);
+      }
     } finally {
-      if (!isDestroyed && requestId === menuRequestId) {
+      if (
+        !isDestroyed &&
+        menuRequestGeneration.isCurrent(requestGeneration)
+      ) {
         isLoading = false;
       }
     }
   };
-
-  const reloadMenu = () =>
-    loadMenu().catch((error) => {
-      reportError("tray.menu.load", error);
-    });
 
   const hideMenu = async () => {
     await commandHideTrayMenu();
@@ -112,7 +135,8 @@
     void reloadMenu();
     return () => {
       isDestroyed = true;
-      menuRequestId += 1;
+      menuRequestGeneration.invalidate();
+      requestMenuLoad.dispose();
     };
   });
 </script>

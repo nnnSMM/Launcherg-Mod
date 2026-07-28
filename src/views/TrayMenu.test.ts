@@ -4,6 +4,7 @@ import { tick } from "svelte";
 const mocks = vi.hoisted(() => ({
   getAllElements: vi.fn(),
   getAppSetting: vi.fn(),
+  reportError: vi.fn(),
   mountCleanups: [] as Array<() => void>,
 }));
 
@@ -35,17 +36,19 @@ vi.mock("@/lib/command", () => ({
 }));
 
 vi.mock("@/lib/errors", () => ({
-  reportError: vi.fn(),
+  reportError: mocks.reportError,
 }));
 
 import TrayMenu from "./TrayMenu.svelte";
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((nextResolve) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
     resolve = nextResolve;
+    reject = nextReject;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
 const recentGame = (id: number, gamename: string, lastPlayAt: string) =>
@@ -59,46 +62,265 @@ const recentGame = (id: number, gamename: string, lastPlayAt: string) =>
     updatedAt: "",
   }) as any;
 
-describe("TrayMenu reload ordering", () => {
+const getMenuState = (component: TrayMenu) =>
+  (component as any).$capture_state() as {
+    recentGames: Array<{ id: number; gamename: string }>;
+    shortcutGame: { id: number; gamename: string } | null;
+    isLoading: boolean;
+  };
+
+const LOAD_DEADLINE_MS = 30_000;
+
+describe("TrayMenu bounded reloads", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
+    vi.resetAllMocks();
     mocks.mountCleanups.length = 0;
+    mocks.getAllElements.mockResolvedValue([]);
     mocks.getAppSetting.mockResolvedValue(null);
   });
 
   afterEach(() => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
-    vi.clearAllMocks();
+    vi.useRealTimers();
     document.body.innerHTML = "";
   });
 
-  it("古いfocus読み込みが後から完了しても新しい履歴を上書きしない", async () => {
-    const first = deferred<any[]>();
-    const second = deferred<any[]>();
+  it("通常は1件だけ実行しfocus連打を最新末尾1件へ集約する", async () => {
+    vi.useFakeTimers();
+    const firstGames = deferred<any[]>();
+    const firstSetting = deferred<string | null>();
+    const latestGames = deferred<any[]>();
+    const latestSetting = deferred<string | null>();
     mocks.getAllElements
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise);
+      .mockReturnValueOnce(firstGames.promise)
+      .mockReturnValueOnce(latestGames.promise);
+    mocks.getAppSetting
+      .mockReturnValueOnce(firstSetting.promise)
+      .mockReturnValueOnce(latestSetting.promise);
     const component = new TrayMenu({ target: document.body });
 
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
     window.dispatchEvent(new Event("focus"));
-    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
 
-    second.resolve([
-      recentGame(2, "new game", "2026-07-24T10:00:00Z"),
-    ]);
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("new game");
-    });
-
-    first.resolve([
+    firstGames.resolve([
       recentGame(1, "stale game", "2026-07-23T10:00:00Z"),
     ]);
-    await first.promise;
-    await Promise.resolve();
-    await tick();
+    firstSetting.resolve(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain("stale game");
+
+    latestGames.resolve([
+      recentGame(2, "new game", "2026-07-24T10:00:00Z"),
+    ]);
+    latestSetting.resolve(null);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(document.body.textContent).toContain("new game");
-    expect(document.body.textContent).not.toContain("stale game");
+    expect(getMenuState(component).isLoading).toBe(false);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("30秒停止後だけ2件目を開始し遅い旧結果を適用しない", async () => {
+    vi.useFakeTimers();
+    const stoppedGames = deferred<any[]>();
+    const stoppedSetting = deferred<string | null>();
+    const recoveredGames = deferred<any[]>();
+    const recoveredSetting = deferred<string | null>();
+    mocks.getAllElements
+      .mockReturnValueOnce(stoppedGames.promise)
+      .mockReturnValueOnce(recoveredGames.promise);
+    mocks.getAppSetting
+      .mockReturnValueOnce(stoppedSetting.promise)
+      .mockReturnValueOnce(recoveredSetting.promise);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS - 1);
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
+    recoveredGames.resolve([
+      recentGame(2, "recovered game", "2026-07-24T10:00:00Z"),
+    ]);
+    recoveredSetting.resolve("2");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("recovered game");
+    expect(getMenuState(component).shortcutGame?.id).toBe(2);
+    expect(getMenuState(component).isLoading).toBe(false);
+
+    stoppedGames.resolve([
+      recentGame(1, "late stale game", "2026-07-25T10:00:00Z"),
+    ]);
+    stoppedSetting.resolve("1");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(document.body.textContent).toContain("recovered game");
+    expect(document.body.textContent).not.toContain("late stale game");
+    expect(getMenuState(component).shortcutGame?.id).toBe(2);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("停止中の2件が枠を占有している間は3件目を開始しない", async () => {
+    vi.useFakeTimers();
+    const firstGames = deferred<any[]>();
+    const firstSetting = deferred<string | null>();
+    const secondGames = deferred<any[]>();
+    const secondSetting = deferred<string | null>();
+    const latestGames = deferred<any[]>();
+    const latestSetting = deferred<string | null>();
+    mocks.getAllElements
+      .mockReturnValueOnce(firstGames.promise)
+      .mockReturnValueOnce(secondGames.promise)
+      .mockReturnValueOnce(latestGames.promise);
+    mocks.getAppSetting
+      .mockReturnValueOnce(firstSetting.promise)
+      .mockReturnValueOnce(secondSetting.promise)
+      .mockReturnValueOnce(latestSetting.promise);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS * 2);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
+    firstGames.resolve([
+      recentGame(1, "first stale game", "2026-07-23T10:00:00Z"),
+    ]);
+    firstSetting.resolve(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(3);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(3);
+
+    latestGames.resolve([
+      recentGame(3, "latest queued game", "2026-07-25T10:00:00Z"),
+    ]);
+    latestSetting.resolve(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("latest queued game");
+
+    secondGames.resolve([
+      recentGame(2, "second stale game", "2026-07-24T10:00:00Z"),
+    ]);
+    secondSetting.resolve(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("latest queued game");
+    expect(document.body.textContent).not.toContain("second stale game");
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("破棄時に実行中と末尾要求を無効化し遅延rejectを処理する", async () => {
+    vi.useFakeTimers();
+    const stoppedGames = deferred<any[]>();
+    const stoppedSetting = deferred<string | null>();
+    mocks.getAllElements.mockReturnValueOnce(stoppedGames.promise);
+    mocks.getAppSetting.mockReturnValueOnce(stoppedSetting.promise);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("focus"));
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+
+    component.$destroy();
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
+    stoppedGames.reject(new Error("late games failure"));
+    stoppedSetting.reject(new Error("late setting failure"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("最新読み込みの失敗を報告し既存表示を保ったままloadingを解除する", async () => {
+    const initialGame = recentGame(
+      1,
+      "existing game",
+      "2026-07-23T10:00:00Z",
+    );
+    mocks.getAllElements.mockResolvedValueOnce([initialGame]);
+    mocks.getAppSetting.mockResolvedValueOnce("1");
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(getMenuState(component).isLoading).toBe(false);
+    });
+    expect(document.body.textContent).toContain("existing game");
+    expect(getMenuState(component).shortcutGame?.id).toBe(1);
+
+    const failure = new Error("tray data unavailable");
+    const failedGames = deferred<any[]>();
+    mocks.getAllElements.mockReturnValueOnce(failedGames.promise);
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    expect(getMenuState(component).isLoading).toBe(true);
+    expect(document.body.textContent).toContain("読み込み中");
+
+    failedGames.reject(failure);
+    await vi.waitFor(() => {
+      expect(mocks.reportError).toHaveBeenCalledWith(
+        "tray.menu.load",
+        failure,
+      );
+      expect(getMenuState(component).isLoading).toBe(false);
+    });
+    expect(document.body.textContent).toContain("existing game");
+    expect(getMenuState(component).shortcutGame?.id).toBe(1);
+    component.$destroy();
+  });
+
+  it("履歴の降順上位8件と設定済みショートカットを従来どおり算出する", async () => {
+    const games = [
+      recentGame(1, "game 1", "2026-07-20T10:00:00Z"),
+      recentGame(2, "game 2", "2026-07-21T10:00:00Z"),
+      recentGame(3, "game 3", "2026-07-22T10:00:00Z"),
+      recentGame(4, "game 4", "2026-07-23T10:00:00Z"),
+      recentGame(5, "game 5", "2026-07-24T10:00:00Z"),
+      recentGame(6, "game 6", "2026-07-25T10:00:00Z"),
+      recentGame(7, "game 7", "2026-07-26T10:00:00Z"),
+      recentGame(8, "game 8", "2026-07-27T10:00:00Z"),
+      recentGame(9, "game 9", "2026-07-28T10:00:00Z"),
+      { ...recentGame(10, "never played", ""), lastPlayAt: null },
+    ];
+    mocks.getAllElements.mockResolvedValueOnce(games);
+    mocks.getAppSetting.mockResolvedValueOnce("5");
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(getMenuState(component).isLoading).toBe(false);
+    });
+    expect(getMenuState(component).recentGames.map((game) => game.id)).toEqual([
+      9, 8, 7, 6, 5, 4, 3, 2,
+    ]);
+    expect(getMenuState(component).shortcutGame?.id).toBe(5);
+    expect(document.body.textContent).not.toContain("never played");
     component.$destroy();
   });
 });
