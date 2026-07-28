@@ -29,12 +29,28 @@
     queued?: QueuedElementRefresh;
     deadlineIds: Set<ReturnType<typeof setTimeout>>;
   };
+  type InitialElementLoad = {
+    workId: number;
+    settled: boolean;
+    attemptsStarted: number;
+    activeAttempts: number;
+    retryQueued: boolean;
+    hasFirstError: boolean;
+    firstError?: unknown;
+    retryError?: unknown;
+    deadlineId?: ReturnType<typeof setTimeout>;
+    resolve: (element: CollectionElement) => void;
+    reject: (error: unknown) => void;
+  };
   const createElementRefreshCycle = (): ElementRefreshCycle => ({
     inFlight: 0,
     isRecovering: false,
     deadlineIds: new Set(),
   });
   let elementRefreshCycle = createElementRefreshCycle();
+  let initialElementLoad: InitialElementLoad | undefined;
+  let elementRequestsInFlight = 0;
+  let allowSecondElementRequest = false;
 
   const isCurrentElementRefresh = (
     workId: number,
@@ -62,6 +78,36 @@
     }
   };
 
+  const getElementRequestLimit = (cycle: ElementRefreshCycle) =>
+    allowSecondElementRequest || cycle.isRecovering ? 2 : 1;
+
+  const finishElementRequest = () => {
+    elementRequestsInFlight -= 1;
+    if (elementRequestsInFlight === 0) {
+      allowSecondElementRequest = false;
+    }
+  };
+
+  function pumpElementRequests() {
+    if (isDestroyed) return;
+
+    const initial = initialElementLoad;
+    const hasQueuedInitialAttempt =
+      initial !== undefined &&
+      !initial.settled &&
+      (initial.attemptsStarted === 0 ||
+        (initial.retryQueued && initial.attemptsStarted === 1));
+    if (
+      hasQueuedInitialAttempt &&
+      elementRequestsInFlight < getElementRequestLimit(elementRefreshCycle)
+    ) {
+      startInitialElementAttempt(initial);
+      return;
+    }
+
+    pumpElementRefreshCycle(elementRefreshCycle);
+  }
+
   function pumpElementRefreshCycle(cycle: ElementRefreshCycle) {
     if (
       isDestroyed ||
@@ -72,7 +118,12 @@
     }
 
     const maxInFlight = cycle.isRecovering ? 2 : 1;
-    if (cycle.inFlight >= maxInFlight) return;
+    if (
+      cycle.inFlight >= maxInFlight ||
+      elementRequestsInFlight >= getElementRequestLimit(cycle)
+    ) {
+      return;
+    }
 
     const refresh = cycle.queued;
     cycle.queued = undefined;
@@ -84,6 +135,7 @@
     refresh: QueuedElementRefresh,
   ) {
     cycle.inFlight += 1;
+    elementRequestsInFlight += 1;
     let didReachDeadline = false;
     let didSettle = false;
     const deadlineId = setTimeout(() => {
@@ -98,7 +150,7 @@
           `Collection element refresh deadline exceeded after ${ELEMENT_REFRESH_DEADLINE_MS}ms`,
         ),
       );
-      pumpElementRefreshCycle(cycle);
+      pumpElementRequests();
     }, ELEMENT_REFRESH_DEADLINE_MS);
     cycle.deadlineIds.add(deadlineId);
 
@@ -108,6 +160,7 @@
         clearTimeout(deadlineId);
         cycle.deadlineIds.delete(deadlineId);
         cycle.inFlight -= 1;
+        finishElementRequest();
         if (isCurrentElementRefresh(refresh.workId, refresh.requestId)) {
           currentElement = element;
           errorMsg = null;
@@ -115,23 +168,152 @@
         if (cycle.inFlight === 0) {
           cycle.isRecovering = false;
         }
-        pumpElementRefreshCycle(cycle);
+        pumpElementRequests();
       },
       (error) => {
         didSettle = true;
         clearTimeout(deadlineId);
         cycle.deadlineIds.delete(deadlineId);
         cycle.inFlight -= 1;
+        finishElementRequest();
         if (!didReachDeadline) {
           applyElementRefreshError(refresh, error);
         }
         if (cycle.inFlight === 0) {
           cycle.isRecovering = false;
         }
-        pumpElementRefreshCycle(cycle);
+        pumpElementRequests();
       },
     );
   }
+
+  function settleInitialElementLoad(
+    request: InitialElementLoad,
+    element: CollectionElement,
+  ) {
+    request.settled = true;
+    request.retryQueued = false;
+    if (request.deadlineId !== undefined) {
+      clearTimeout(request.deadlineId);
+      request.deadlineId = undefined;
+    }
+    if (initialElementLoad === request) {
+      initialElementLoad = undefined;
+    }
+    request.resolve(element);
+  }
+
+  function rejectInitialElementLoad(
+    request: InitialElementLoad,
+    error: unknown,
+  ) {
+    request.settled = true;
+    request.retryQueued = false;
+    if (request.deadlineId !== undefined) {
+      clearTimeout(request.deadlineId);
+      request.deadlineId = undefined;
+    }
+    if (initialElementLoad === request) {
+      initialElementLoad = undefined;
+    }
+    request.reject(error);
+  }
+
+  function startInitialElementAttempt(request: InitialElementLoad) {
+    const attemptIndex = request.attemptsStarted;
+    request.attemptsStarted += 1;
+    request.retryQueued = false;
+    request.activeAttempts += 1;
+    elementRequestsInFlight += 1;
+
+    if (attemptIndex === 0) {
+      request.deadlineId = setTimeout(() => {
+        request.deadlineId = undefined;
+        if (request.settled || request.attemptsStarted !== 1) return;
+
+        request.retryQueued = true;
+        allowSecondElementRequest = true;
+        pumpElementRequests();
+      }, ELEMENT_REFRESH_DEADLINE_MS);
+    }
+
+    void commandGetCollectionElement(request.workId).then(
+      (element) => {
+        request.activeAttempts -= 1;
+        finishElementRequest();
+        if (!request.settled) {
+          settleInitialElementLoad(request, element);
+        }
+        pumpElementRequests();
+      },
+      (error) => {
+        request.activeAttempts -= 1;
+        finishElementRequest();
+        if (attemptIndex === 0) {
+          request.hasFirstError = true;
+          request.firstError = error;
+          if (request.deadlineId !== undefined) {
+            clearTimeout(request.deadlineId);
+            request.deadlineId = undefined;
+          }
+        } else {
+          request.retryError = error;
+        }
+
+        if (!request.settled) {
+          if (request.attemptsStarted === 1 && !request.retryQueued) {
+            rejectInitialElementLoad(request, error);
+          } else if (
+            request.attemptsStarted === 2 &&
+            request.activeAttempts === 0
+          ) {
+            rejectInitialElementLoad(
+              request,
+              request.hasFirstError ? request.firstError : request.retryError,
+            );
+          }
+        }
+        pumpElementRequests();
+      },
+    );
+  }
+
+  const requestInitialElement = (workId: number) => {
+    let resolve!: (element: CollectionElement) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<CollectionElement>(
+      (nextResolve, nextReject) => {
+        resolve = nextResolve;
+        reject = nextReject;
+      },
+    );
+    const request: InitialElementLoad = {
+      workId,
+      settled: false,
+      attemptsStarted: 0,
+      activeAttempts: 0,
+      retryQueued: false,
+      hasFirstError: false,
+      resolve,
+      reject,
+    };
+    initialElementLoad = request;
+    if (elementRequestsInFlight > 0) {
+      allowSecondElementRequest = true;
+    }
+    pumpElementRequests();
+    return promise;
+  };
+
+  const retireInitialElementLoad = () => {
+    const request = initialElementLoad;
+    if (request === undefined || request.settled) return;
+
+    rejectInitialElementLoad(
+      request,
+      new Error("Initial collection element request retired"),
+    );
+  };
 
   const retireElementRefreshCycle = () => {
     elementRefreshCycle.queued = undefined;
@@ -150,12 +332,13 @@
 
     const cycle = elementRefreshCycle;
     cycle.queued = { workId, requestId, showLoadError };
-    pumpElementRefreshCycle(cycle);
+    pumpElementRequests();
   };
 
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
     elementRefreshRequestId += 1;
+    retireInitialElementLoad();
     retireElementRefreshCycle();
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
@@ -165,7 +348,7 @@
       if (!w) throw new Error("Work not found");
       const refreshRequestId = elementRefreshRequestId;
       try {
-        const e = await commandGetCollectionElement(w.id);
+        const e = await requestInitialElement(w.id);
         if (isDestroyed || requestId !== loadRequestId) return;
         currentWork = w;
         if (refreshRequestId === elementRefreshRequestId) {
@@ -232,6 +415,7 @@
       isDestroyed = true;
       loadRequestId += 1;
       elementRefreshRequestId += 1;
+      retireInitialElementLoad();
       retireElementRefreshCycle();
       disposeCollectionListener();
     };

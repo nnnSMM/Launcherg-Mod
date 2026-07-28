@@ -194,6 +194,277 @@ describe("Work view loading", () => {
     component.$destroy();
   });
 
+  it("initial element request retries once after the deadline", async () => {
+    vi.useFakeTimers();
+    const stalled = createDeferred<{ id: number; marker: string }>();
+    const recovered = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(recovered.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    recovered.resolve({ id: 1, marker: "recovered-initial" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("recovered-initial");
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("initial element retry accepts retry success after the first attempt fails", async () => {
+    vi.useFakeTimers();
+    const stalled = createDeferred<{ id: number; marker: string }>();
+    const recovered = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(recovered.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    stalled.reject(new Error("first attempt failed late"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    recovered.resolve({ id: 1, marker: "retry-success" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("retry-success");
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("initial element retry accepts first-attempt success after retry failure", async () => {
+    vi.useFakeTimers();
+    const stalled = createDeferred<{ id: number; marker: string }>();
+    const retry = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(retry.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    retry.reject(new Error("retry failed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    stalled.resolve({ id: 1, marker: "first-attempt-success" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe(
+      "first-attempt-success",
+    );
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
+  it("initial element retry reports the first attempt error when both fail", async () => {
+    vi.useFakeTimers();
+    const firstFailure = new Error("first attempt failed late");
+    const retryFailure = new Error("retry failed");
+    const stalled = createDeferred<{ id: number; marker: string }>();
+    const retry = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(retry.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    retry.reject(retryFailure);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    stalled.reject(firstFailure);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).toHaveBeenCalledWith("work.load", firstFailure);
+
+    component.$destroy();
+  });
+
+  it("initial element request never starts a third attempt", async () => {
+    vi.useFakeTimers();
+    const stalled = createDeferred<{ id: number; marker: string }>();
+    const stalledRetry = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(stalledRetry.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS * 3);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    expect(getCurrentElement(component)).toBeNull();
+
+    component.$destroy();
+  });
+
+  it("initial and event refresh requests share the two-request ceiling", async () => {
+    vi.useFakeTimers();
+    const stalledInitial = createDeferred<{ id: number; marker: string }>();
+    const recoveredInitial = createDeferred<{ id: number; marker: string }>();
+    const stalledEvent = createDeferred<{ id: number; marker: string }>();
+    const trailingEvent = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalledInitial.promise)
+      .mockReturnValueOnce(recoveredInitial.promise)
+      .mockReturnValueOnce(stalledEvent.promise)
+      .mockReturnValueOnce(trailingEvent.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    recoveredInitial.resolve({ id: 1, marker: "recovered-initial" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("recovered-initial");
+
+    mocks.listener?.({ payload: 1 });
+    mocks.listener?.({ payload: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+
+    stalledInitial.resolve({ id: 1, marker: "late-initial" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(4);
+
+    trailingEvent.resolve({ id: 1, marker: "latest-event" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("latest-event");
+
+    component.$destroy();
+  });
+
+  it("starts a queued initial retry when its first attempt frees a slot", async () => {
+    vi.useFakeTimers();
+    const retiredRoute = createDeferred<{ id: number; marker: string }>();
+    const currentInitial = createDeferred<{ id: number; marker: string }>();
+    const currentRetry = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(retiredRoute.promise)
+      .mockReturnValueOnce(currentInitial.promise)
+      .mockReturnValueOnce(currentRetry.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    component.$set({ params: { id: "2" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    currentInitial.reject(new Error("current initial failed after deadline"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+    expect(mocks.getElement).toHaveBeenLastCalledWith(2);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    currentRetry.resolve({ id: 2, marker: "current-retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("current-retry");
+
+    retiredRoute.resolve({ id: 1, marker: "retired-route" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("current-retry");
+
+    component.$destroy();
+  });
+
+  it("handles retired initial promise and late IPC rejection after destroy", async () => {
+    vi.useFakeTimers();
+    const stalledInitial = createDeferred<{ id: number; marker: string }>();
+    const stalledRetry = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(stalledInitial.promise)
+      .mockReturnValueOnce(stalledRetry.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+    component.$destroy();
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+
+    stalledRetry.reject(new Error("retry rejected after destroy"));
+    stalledInitial.reject(new Error("initial rejected after destroy"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+  });
+
+  it("retired initial attempts cannot overwrite a replacement route", async () => {
+    vi.useFakeTimers();
+    const staleInitial = createDeferred<{ id: number; marker: string }>();
+    const staleRetry = createDeferred<{ id: number; marker: string }>();
+    const replacement = createDeferred<{ id: number; marker: string }>();
+    mocks.getElement
+      .mockReturnValueOnce(staleInitial.promise)
+      .mockReturnValueOnce(staleRetry.promise)
+      .mockReturnValueOnce(replacement.promise);
+    const component = new WorkView({
+      target: document.body,
+      props: { params: { id: "1" } },
+    });
+
+    await vi.advanceTimersByTimeAsync(ELEMENT_REFRESH_DEADLINE_MS);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    component.$set({ params: { id: "2" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(2);
+
+    staleRetry.resolve({ id: 1, marker: "stale-retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getElement).toHaveBeenCalledTimes(3);
+    expect(mocks.getElement).toHaveBeenLastCalledWith(2);
+
+    replacement.resolve({ id: 2, marker: "replacement" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)).toEqual({
+      id: 2,
+      marker: "replacement",
+    });
+
+    staleInitial.resolve({ id: 1, marker: "stale-initial" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCurrentElement(component)?.marker).toBe("replacement");
+    expect(mocks.reportError).not.toHaveBeenCalled();
+
+    component.$destroy();
+  });
+
   it("更新イベントを実行中1件と最新の末尾1件に集約する", async () => {
     const component = new WorkView({
       target: document.body,
