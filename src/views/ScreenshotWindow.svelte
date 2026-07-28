@@ -83,11 +83,11 @@
         ack_event: string | null;
     };
 
-    const requestDataLoad = createTrailingSingleFlightLoader(() =>
+    const requestDataLoad = createTrailingSingleFlightLoader((canContinue) =>
         loadSequentialPair(
             commandGetAllScreenshots,
             commandGetAllElements,
-            () => isComponentAlive,
+            () => isComponentAlive && canContinue(),
         ),
     );
 

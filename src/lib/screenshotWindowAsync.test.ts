@@ -77,7 +77,12 @@ describe("loadSequentialPair", () => {
     );
     const second = vi.fn(() => track(recoverySecond.promise));
     const requestLoad = createTrailingSingleFlightLoader(
-      () => loadSequentialPair(first, second, () => isAlive),
+      (canContinue) =>
+        loadSequentialPair(
+          first,
+          second,
+          () => isAlive && canContinue()
+        ),
       30_000
     );
 
@@ -101,12 +106,13 @@ describe("loadSequentialPair", () => {
     await expect(result).resolves.toEqual([2, "ready"]);
     expect(activeIpcs).toBe(1);
 
-    isAlive = false;
-    requestLoad.dispose();
     firstStopped.resolve(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(second).toHaveBeenCalledOnce();
     expect(activeIpcs).toBe(0);
+
+    isAlive = false;
+    requestLoad.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

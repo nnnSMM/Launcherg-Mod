@@ -28,7 +28,7 @@ export const loadSequentialPair = async <First, Second>(
 };
 
 export const createTrailingSingleFlightLoader = <T>(
-  load: () => Promise<T>,
+  load: (canContinue: () => boolean) => Promise<T>,
   deadlineMs = 30_000
 ) => {
   type LoadRequest = {
@@ -180,7 +180,14 @@ export const createTrailingSingleFlightLoader = <T>(
       }, deadlineMs);
     }
 
-    const underlyingLoad = Promise.resolve().then(load);
+    const underlyingLoad = Promise.resolve().then(() =>
+      load(
+        () =>
+          !isDisposed &&
+          activeLoads.has(activeLoad) &&
+          !request.isSettled
+      )
+    );
     void underlyingLoad.then(
       (value) => finishLoad(activeLoad, { value }),
       (error) => finishLoad(activeLoad, { error })
