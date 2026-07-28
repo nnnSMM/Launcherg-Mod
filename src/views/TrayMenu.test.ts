@@ -102,33 +102,57 @@ describe("TrayMenu bounded reloads", () => {
 
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.getAllElements).toHaveBeenCalledOnce();
-    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.getAllElements).toHaveBeenCalledOnce();
-    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     firstGames.resolve([
       recentGame(1, "stale game", "2026-07-23T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
     firstSetting.resolve(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
-    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain("stale game");
 
     latestGames.resolve([
       recentGame(2, "new game", "2026-07-24T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
     latestSetting.resolve(null);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(document.body.textContent).toContain("new game");
     expect(getMenuState(component).isLoading).toBe(false);
     expect(mocks.reportError).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("ゲーム一覧取得が失敗したattemptでは設定IPCを開始しない", async () => {
+    const failure = new Error("games unavailable");
+    mocks.getAllElements.mockRejectedValueOnce(failure);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.waitFor(() => {
+      expect(mocks.reportError).toHaveBeenCalledWith(
+        "tray.menu.load",
+        failure,
+      );
+      expect(getMenuState(component).isLoading).toBe(false);
+    });
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
+
     component.$destroy();
   });
 
@@ -142,23 +166,26 @@ describe("TrayMenu bounded reloads", () => {
       .mockReturnValueOnce(stoppedGames.promise)
       .mockReturnValueOnce(recoveredGames.promise);
     mocks.getAppSetting
-      .mockReturnValueOnce(stoppedSetting.promise)
-      .mockReturnValueOnce(recoveredSetting.promise);
+      .mockReturnValueOnce(recoveredSetting.promise)
+      .mockReturnValueOnce(stoppedSetting.promise);
     const component = new TrayMenu({ target: document.body });
 
     await vi.advanceTimersByTimeAsync(0);
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS - 1);
     expect(mocks.getAllElements).toHaveBeenCalledOnce();
-    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
-    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     recoveredGames.resolve([
       recentGame(2, "recovered game", "2026-07-24T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
     recoveredSetting.resolve("2");
     await vi.advanceTimersByTimeAsync(0);
     expect(document.body.textContent).toContain("recovered game");
@@ -168,6 +195,9 @@ describe("TrayMenu bounded reloads", () => {
     stoppedGames.resolve([
       recentGame(1, "late stale game", "2026-07-25T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
     stoppedSetting.resolve("1");
     await vi.advanceTimersByTimeAsync(0);
 
@@ -192,33 +222,41 @@ describe("TrayMenu bounded reloads", () => {
       .mockReturnValueOnce(latestGames.promise);
     mocks.getAppSetting
       .mockReturnValueOnce(firstSetting.promise)
-      .mockReturnValueOnce(secondSetting.promise)
-      .mockReturnValueOnce(latestSetting.promise);
+      .mockReturnValueOnce(latestSetting.promise)
+      .mockReturnValueOnce(secondSetting.promise);
     const component = new TrayMenu({ target: document.body });
 
     await vi.advanceTimersByTimeAsync(0);
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
     expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS * 2);
     expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
-    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
 
     firstGames.resolve([
       recentGame(1, "first stale game", "2026-07-23T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+
     firstSetting.resolve(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.getAllElements).toHaveBeenCalledTimes(3);
-    expect(mocks.getAppSetting).toHaveBeenCalledTimes(3);
+    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
 
     latestGames.resolve([
       recentGame(3, "latest queued game", "2026-07-25T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
     latestSetting.resolve(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(document.body.textContent).toContain("latest queued game");
@@ -226,6 +264,9 @@ describe("TrayMenu bounded reloads", () => {
     secondGames.resolve([
       recentGame(2, "second stale game", "2026-07-24T10:00:00Z"),
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(3);
+
     secondSetting.resolve(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(document.body.textContent).toContain("latest queued game");
@@ -236,24 +277,33 @@ describe("TrayMenu bounded reloads", () => {
 
   it("破棄時に実行中と末尾要求を無効化し遅延rejectを処理する", async () => {
     vi.useFakeTimers();
-    const stoppedGames = deferred<any[]>();
-    const stoppedSetting = deferred<string | null>();
-    mocks.getAllElements.mockReturnValueOnce(stoppedGames.promise);
-    mocks.getAppSetting.mockReturnValueOnce(stoppedSetting.promise);
+    const firstSetting = deferred<string | null>();
+    const secondSetting = deferred<string | null>();
+    mocks.getAllElements.mockResolvedValue([]);
+    mocks.getAppSetting
+      .mockReturnValueOnce(firstSetting.promise)
+      .mockReturnValueOnce(secondSetting.promise);
     const component = new TrayMenu({ target: document.body });
 
     await vi.advanceTimersByTimeAsync(0);
     window.dispatchEvent(new Event("focus"));
-    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
 
     component.$destroy();
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS);
-    expect(mocks.getAllElements).toHaveBeenCalledOnce();
-    expect(mocks.getAppSetting).toHaveBeenCalledOnce();
+    expect(mocks.getAllElements).toHaveBeenCalledTimes(2);
+    expect(mocks.getAppSetting).toHaveBeenCalledTimes(2);
 
-    stoppedGames.reject(new Error("late games failure"));
-    stoppedSetting.reject(new Error("late setting failure"));
+    firstSetting.reject(new Error("late first setting failure"));
+    secondSetting.reject(new Error("late second setting failure"));
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.reportError).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
@@ -276,14 +326,15 @@ describe("TrayMenu bounded reloads", () => {
     expect(getMenuState(component).shortcutGame?.id).toBe(1);
 
     const failure = new Error("tray data unavailable");
-    const failedGames = deferred<any[]>();
-    mocks.getAllElements.mockReturnValueOnce(failedGames.promise);
+    const failedSetting = deferred<string | null>();
+    mocks.getAllElements.mockResolvedValueOnce([]);
+    mocks.getAppSetting.mockReturnValueOnce(failedSetting.promise);
     window.dispatchEvent(new Event("focus"));
     await tick();
     expect(getMenuState(component).isLoading).toBe(true);
     expect(document.body.textContent).toContain("読み込み中");
 
-    failedGames.reject(failure);
+    failedSetting.reject(failure);
     await vi.waitFor(() => {
       expect(mocks.reportError).toHaveBeenCalledWith(
         "tray.menu.load",

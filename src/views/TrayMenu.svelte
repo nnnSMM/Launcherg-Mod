@@ -28,10 +28,9 @@
   const menuRequestGeneration = createRequestGeneration();
   const requestMenuLoad = createTrailingSingleFlightLoader(
     async () => {
-      const [games, shortcutGameId] = await Promise.all([
-        commandGetAllElements(),
-        commandGetAppSetting("shortcut_game_id"),
-      ]);
+      const games = await commandGetAllElements();
+      const shortcutGameId =
+        await commandGetAppSetting("shortcut_game_id");
       return { games, shortcutGameId };
     },
     MENU_LOAD_DEADLINE_MS,
