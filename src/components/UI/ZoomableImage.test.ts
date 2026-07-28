@@ -147,6 +147,47 @@ describe("ZoomableImage preload ownership", () => {
     component.$destroy();
   });
 
+  it("does not let stale DOM events affect the replacement image", async () => {
+    vi.useFakeTimers();
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "old.png", alt: "capture" },
+    });
+    const ready = vi.fn();
+    component.$on("ready", ready);
+    const oldDisplayedImage = document.querySelector("img")!;
+
+    component.$set({ src: "new.png" });
+    await tick();
+    ControlledImage.instances[0].succeed();
+    await settleImageLoad();
+
+    const newDisplayedImage = document.querySelector("img")!;
+    expect(newDisplayedImage).not.toBe(oldDisplayedImage);
+    expect(newDisplayedImage.getAttribute("src")).toBe("new.png");
+    expect(ready).toHaveBeenCalledOnce();
+
+    Object.defineProperty(oldDisplayedImage, "naturalWidth", {
+      configurable: true,
+      value: 1920,
+    });
+    Object.defineProperty(oldDisplayedImage, "naturalHeight", {
+      configurable: true,
+      value: 1080,
+    });
+    oldDisplayedImage.dispatchEvent(new Event("load"));
+    oldDisplayedImage.dispatchEvent(new Event("error"));
+    await settleImageLoad();
+
+    expect(document.querySelector("img")).toBe(newDisplayedImage);
+    expect(ready).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick();
+    expect(document.body.textContent).toContain("画像を表示できません");
+    component.$destroy();
+  });
+
   it("shows a small fallback after the initial preload deadline", async () => {
     vi.useFakeTimers();
     const component = new ZoomableImage({
@@ -160,6 +201,73 @@ describe("ZoomableImage preload ownership", () => {
     expect(document.body.textContent).toContain("画像を表示できません");
     expect(document.querySelector("img")).toBeNull();
     expect(ControlledImage.instances).toHaveLength(0);
+    component.$destroy();
+  });
+
+  it("keeps the deadline armed when an initial load has zero dimensions", async () => {
+    vi.useFakeTimers();
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "zero-dimensions.png", alt: "capture" },
+    });
+    const ready = vi.fn();
+    component.$on("ready", ready);
+
+    document.querySelector("img")!.dispatchEvent(new Event("load"));
+    await settleImageLoad();
+
+    expect(ready).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("画像を表示できません");
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick();
+    expect(document.body.textContent).toContain("画像を表示できません");
+    expect(ready).toHaveBeenCalledOnce();
+    component.$destroy();
+  });
+
+  it("falls back when the replacement DOM image errors", async () => {
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "working.png", alt: "capture" },
+    });
+    await loadDisplayedImage();
+
+    component.$set({ src: "replacement.png" });
+    await tick();
+    ControlledImage.instances[0].succeed();
+    await settleImageLoad();
+    expect(document.querySelector("img")?.getAttribute("src")).toBe(
+      "replacement.png",
+    );
+
+    document.querySelector("img")!.dispatchEvent(new Event("error"));
+    await settleImageLoad();
+    expect(document.body.textContent).toContain("画像を表示できません");
+    expect(document.querySelector("img")).toBeNull();
+    component.$destroy();
+  });
+
+  it("ignores stale DOM events after the source is cleared", async () => {
+    vi.useFakeTimers();
+    const component = new ZoomableImage({
+      target: document.body,
+      props: { src: "cleared.png", alt: "capture" },
+    });
+    const ready = vi.fn();
+    component.$on("ready", ready);
+    const clearedImage = document.querySelector("img")!;
+
+    component.$set({ src: "" });
+    await tick();
+    clearedImage.dispatchEvent(new Event("load"));
+    clearedImage.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick();
+
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.body.textContent).not.toContain("画像を表示できません");
+    expect(ready).not.toHaveBeenCalled();
     component.$destroy();
   });
 

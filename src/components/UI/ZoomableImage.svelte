@@ -29,7 +29,7 @@
     let maxScale = 8.0;
     let fitScale = 1.0;
 
-    let imgElement: HTMLImageElement;
+    let imgElement: HTMLImageElement | undefined;
     let displayedSrc = "";
     let activeSrc = "";
     let srcRequestId = 0;
@@ -253,17 +253,27 @@
         translateY = (containerHeight - naturalHeight * scale) / 2;
     }
 
-    function onImageLoad() {
+    function onImageLoad(event: Event) {
+        const loadedImage = event.currentTarget as HTMLImageElement;
+        if (isDestroyed || loadedImage !== imgElement) {
+            return;
+        }
+        if (!loadedImage.naturalWidth || !loadedImage.naturalHeight) {
+            return;
+        }
+
         clearDisplayedLoadTimeout();
         didImageFail = false;
         hasValidDisplayedImage = true;
-        if (imgElement) {
-            naturalWidth = imgElement.naturalWidth;
-            naturalHeight = imgElement.naturalHeight;
-        }
+        naturalWidth = loadedImage.naturalWidth;
+        naturalHeight = loadedImage.naturalHeight;
     }
 
-    function onImageError() {
+    function onImageError(event: Event) {
+        const failedImage = event.currentTarget as HTMLImageElement;
+        if (isDestroyed || failedImage !== imgElement) {
+            return;
+        }
         showFailureFallback(displayedSrc, srcRequestId);
     }
 
@@ -405,19 +415,21 @@
         width/height not set (auto) -> native size.
     -->
     {#if displayedSrc}
-        <img
-            bind:this={imgElement}
-            src={displayedSrc}
-            {alt}
-            on:load={onImageLoad}
-            on:error={onImageError}
-            class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
-            class:invisible={!isImagePositioned}
-            style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
-            on:click={handleClick}
-            on:keydown={() => {}}
-            draggable="false"
-        />
+        {#key displayedSrc}
+            <img
+                bind:this={imgElement}
+                src={displayedSrc}
+                {alt}
+                on:load={onImageLoad}
+                on:error={onImageError}
+                class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
+                class:invisible={!isImagePositioned}
+                style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
+                on:click={handleClick}
+                on:keydown={() => {}}
+                draggable="false"
+            />
+        {/key}
     {:else if didImageFail}
         <div
             class="absolute inset-0 flex items-center justify-center text-sm text-white/70"
