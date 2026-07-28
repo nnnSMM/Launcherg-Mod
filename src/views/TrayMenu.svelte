@@ -29,6 +29,9 @@
   const requestMenuLoad = createTrailingSingleFlightLoader(
     async () => {
       const games = await commandGetAllElements();
+      if (isDestroyed) {
+        throw new Error("Tray menu load retired before settings");
+      }
       const shortcutGameId =
         await commandGetAppSetting("shortcut_game_id");
       return { games, shortcutGameId };

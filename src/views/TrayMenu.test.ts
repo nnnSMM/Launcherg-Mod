@@ -374,4 +374,24 @@ describe("TrayMenu bounded reloads", () => {
     expect(document.body.textContent).not.toContain("never played");
     component.$destroy();
   });
+
+  it("does not start the settings IPC after the menu is destroyed", async () => {
+    vi.useFakeTimers();
+    const stoppedGames = deferred<any[]>();
+    mocks.getAllElements.mockReturnValueOnce(stoppedGames.promise);
+    const component = new TrayMenu({ target: document.body });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAllElements).toHaveBeenCalledOnce();
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
+
+    component.$destroy();
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    stoppedGames.resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.getAppSetting).not.toHaveBeenCalled();
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
