@@ -23,7 +23,10 @@ use crate::{
     usecase::error::UseCaseError,
     usecase::models::collection::CreateCollectionElementDetail,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
@@ -192,6 +195,7 @@ fn ensure_pause_shortcut_change_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn normalize_shortcut_key_trims_and_drops_empty_values() {
@@ -254,6 +258,66 @@ mod tests {
         let shortcut = parse_shortcut_key(Some("Ctrl+Shift+P")).unwrap();
 
         assert!(ensure_pause_shortcut_change_allowed(true, shortcut, shortcut).is_ok());
+    }
+
+    #[tokio::test]
+    async fn game_image_metadata_is_updated_only_after_the_file_is_published() {
+        let directory = std::env::temp_dir().join(format!(
+            "launcherg-image-metadata-order-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source_path = directory.join("source.png");
+        let destination = directory.join("thumbnail.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&source_path)
+            .unwrap();
+        let metadata_updated = AtomicBool::new(false);
+
+        publish_game_image_before_metadata(
+            "thumbnail".to_string(),
+            source_path.to_string_lossy().to_string(),
+            Some(destination.to_string_lossy().to_string()),
+            || async {
+                assert!(image::open(&destination).is_ok());
+                metadata_updated.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(metadata_updated.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_game_image_publish_does_not_update_metadata() {
+        let directory = std::env::temp_dir().join(format!(
+            "launcherg-image-metadata-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source_path = directory.join("invalid.png");
+        let destination = directory.join("thumbnail.png");
+        std::fs::write(&source_path, b"invalid image").unwrap();
+        let metadata_updated = AtomicBool::new(false);
+
+        let result = publish_game_image_before_metadata(
+            "thumbnail".to_string(),
+            source_path.to_string_lossy().to_string(),
+            Some(destination.to_string_lossy().to_string()),
+            || async {
+                metadata_updated.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!metadata_updated.load(Ordering::SeqCst));
+        assert!(!destination.exists());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
 
@@ -1246,26 +1310,39 @@ pub async fn update_game_image(
         "icon" => Some(get_icon_path(&handle, id)),
         _ => None,
     };
+    publish_game_image_before_metadata(image_type, new_image_path, destination, || async {
+        modules.collection_use_case().touch_element(id).await?;
+        modules
+            .collection_use_case()
+            .upsert_collection_element_thumbnail_size(&handle, id)
+            .await
+    })
+    .await?;
+
+    Ok(())
+}
+
+async fn publish_game_image_before_metadata<F, Fut>(
+    image_type: String,
+    new_image_path: String,
+    destination: Option<String>,
+    update_metadata: F,
+) -> anyhow::Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
     if let Some(destination) = destination {
-        let image_type_for_task = image_type.clone();
         tokio::task::spawn_blocking(move || {
             replace_game_image_atomically(
-                &image_type_for_task,
+                &image_type,
                 std::path::Path::new(&new_image_path),
                 std::path::Path::new(&destination),
             )
         })
-        .await
-        .map_err(anyhow::Error::from)??;
+        .await??;
     }
-    modules.collection_use_case().touch_element(id).await?;
-
-    modules
-        .collection_use_case()
-        .upsert_collection_element_thumbnail_size(&handle, id)
-        .await?;
-
-    Ok(())
+    update_metadata().await
 }
 
 #[tauri::command]

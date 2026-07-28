@@ -7,12 +7,13 @@ pub struct LnkMetadata {
 }
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     future::Future,
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::Context;
@@ -30,7 +31,10 @@ use windows::{
         Storage::FileSystem::WIN32_FIND_DATAW,
         System::Com::{CoCreateInstance, CoInitialize, CoUninitialize, CLSCTX_INPROC_SERVER},
         System::Com::{IPersistFile, STGM_READ},
-        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+        System::Threading::{
+            OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        },
         UI::Shell::{IShellLinkW, ShellLink},
     },
 };
@@ -1119,6 +1123,15 @@ fn validate_png_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+static IMAGE_PUBLISH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn lock_image_publication() -> anyhow::Result<std::sync::MutexGuard<'static, ()>> {
+    IMAGE_PUBLISH_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Image publication lock is poisoned"))
+}
+
 fn remove_icon_staging_file(staging_path: &Path) {
     if let Err(error) = std::fs::remove_file(staging_path) {
         if error.kind() != std::io::ErrorKind::NotFound {
@@ -1136,6 +1149,7 @@ fn publish_validated_icon(
     final_path: &Path,
 ) -> anyhow::Result<()> {
     validate_png_file(staging_file.path())?;
+    let _publish_guard = lock_image_publication()?;
 
     if let Err(error) = atomic_move_no_clobber(staging_file.path(), final_path) {
         // If a concurrent producer already published a complete icon, keeping that winner is
@@ -1169,6 +1183,7 @@ pub fn save_ico_to_png(
     let final_path = PathBuf::from(save_png_path);
     Ok(spawn_icon_supervisor(async move {
         let staging_file = StagedImageFile::new(&final_path)?;
+        StagingJanitor::global().schedule(staging_file.path());
         let staging_path_string = staging_file
             .path()
             .to_str()
@@ -1227,6 +1242,7 @@ pub fn replace_game_image_atomically(
         _ => return Err(anyhow::anyhow!("Unsupported replacement image type")),
     }
 
+    let _publish_guard = lock_image_publication()?;
     atomic_move_replace(staging_file.path(), final_path)?;
     staging_file.disarm();
     Ok(())
@@ -1302,6 +1318,7 @@ pub fn save_exe_file_png(
 
     Ok(spawn_icon_supervisor(async move {
         let staging_file = StagedImageFile::new(&final_path)?;
+        StagingJanitor::global().schedule(staging_file.path());
         let staging_path_string = staging_file
             .path()
             .to_str()
@@ -1361,18 +1378,30 @@ pub fn save_exe_file_png(
         if let Err(error) = child.kill() {
             eprintln!("[save_exe_file_png] failed to kill extract-icon: {}", error);
         }
-        if wait_for_confirmed_process_exit(
+        let exited_after_child_kill = wait_for_confirmed_process_exit(
             &mut rx,
             process_monitor.as_ref(),
             ICON_KILL_GRACE_TIMEOUT,
         )
-        .await
-        {
-            drop(staging_file);
-        } else {
-            let _cleanup_supervisor =
-                supervise_delayed_icon_cleanup(rx, process_monitor, staging_file);
+        .await;
+        if !exited_after_child_kill {
+            if let Some(monitor) = process_monitor.as_ref() {
+                if let Err(error) = monitor.terminate() {
+                    eprintln!(
+                        "[save_exe_file_png] failed to terminate extract-icon by handle: {}",
+                        error
+                    );
+                }
+                if !wait_for_confirmed_process_exit(&mut rx, Some(monitor), ICON_KILL_GRACE_TIMEOUT)
+                    .await
+                {
+                    eprintln!(
+                        "[save_exe_file_png] extract-icon exit could not be confirmed after termination"
+                    );
+                }
+            }
         }
+        drop(staging_file);
 
         // The sidecar only knows its unique staging path, so a delayed exit cannot race this
         // independently staged fallback or mutate the final icon.
@@ -1383,14 +1412,17 @@ pub fn save_exe_file_png(
 const ICON_EXTRACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const ICON_KILL_GRACE_TIMEOUT: Duration = Duration::from_secs(3);
 const ICON_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const ICON_UNCONFIRMED_CLEANUP_ATTEMPTS: usize = 40;
+const STAGING_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+const STAGING_STALE_AGE: Duration = Duration::from_secs(5 * 60);
+const STAGING_JANITOR_DIRECTORY_LIMIT: usize = 8;
+const STAGING_JANITOR_QUEUE_LIMIT: usize = 8;
 
 struct ProcessExitMonitor(HANDLE);
 
 impl ProcessExitMonitor {
     fn open(process_id: u32) -> anyhow::Result<Self> {
         Ok(Self(unsafe {
-            OpenProcess(PROCESS_SYNCHRONIZE, false, process_id)?
+            OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, process_id)?
         }))
     }
 
@@ -1408,6 +1440,11 @@ impl ProcessExitMonitor {
                 wait_result
             ))
         }
+    }
+
+    fn terminate(&self) -> anyhow::Result<()> {
+        unsafe { TerminateProcess(self.0, 1) }?;
+        Ok(())
     }
 }
 
@@ -1485,50 +1522,108 @@ async fn wait_for_confirmed_process_exit(
     }
 }
 
-fn supervise_delayed_icon_cleanup(
-    mut rx: tauri::async_runtime::Receiver<CommandEvent>,
-    mut process_monitor: Option<ProcessExitMonitor>,
-    staging_file: StagedImageFile,
-) -> JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
-        let mut receiver_open = true;
-        loop {
-            if let Some(monitor) = process_monitor.as_ref() {
-                match monitor.has_exited() {
-                    Ok(true) => break,
-                    Ok(false) => {}
-                    Err(error) => {
-                        eprintln!(
-                            "[save_exe_file_png] delayed process monitor failed: {}",
-                            error
-                        );
-                        process_monitor = None;
+struct StagingDirectorySet {
+    directories: VecDeque<PathBuf>,
+}
+
+impl StagingDirectorySet {
+    fn new() -> Self {
+        Self {
+            directories: VecDeque::with_capacity(STAGING_JANITOR_DIRECTORY_LIMIT),
+        }
+    }
+
+    fn remember(&mut self, directory: PathBuf) {
+        if let Some(position) = self
+            .directories
+            .iter()
+            .position(|existing| existing == &directory)
+        {
+            self.directories.remove(position);
+        }
+        self.directories.push_back(directory);
+        while self.directories.len() > STAGING_JANITOR_DIRECTORY_LIMIT {
+            self.directories.pop_front();
+        }
+    }
+}
+
+struct StagingJanitor {
+    sender: tokio::sync::mpsc::Sender<PathBuf>,
+}
+
+impl StagingJanitor {
+    fn global() -> &'static Self {
+        static JANITOR: OnceLock<StagingJanitor> = OnceLock::new();
+        JANITOR.get_or_init(|| {
+            let (sender, mut receiver) = tokio::sync::mpsc::channel(STAGING_JANITOR_QUEUE_LIMIT);
+            let _worker = tauri::async_runtime::spawn(async move {
+                let mut directories = StagingDirectorySet::new();
+                let mut interval = tokio::time::interval(STAGING_SWEEP_INTERVAL);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        directory = receiver.recv() => {
+                            let Some(directory) = directory else {
+                                break;
+                            };
+                            directories.remember(directory);
+                        }
+                        _ = interval.tick() => {
+                            let now = SystemTime::now();
+                            for directory in &directories.directories {
+                                sweep_stale_launcherg_staging_files(
+                                    directory,
+                                    now,
+                                    STAGING_STALE_AGE,
+                                );
+                            }
+                        }
                     }
                 }
-            }
+            });
+            Self { sender }
+        })
+    }
 
-            if receiver_open {
-                match tokio::time::timeout(ICON_PROCESS_POLL_INTERVAL, rx.recv()).await {
-                    Ok(Some(CommandEvent::Terminated(_))) => break,
-                    Ok(Some(_)) => {}
-                    Ok(None) => receiver_open = false,
-                    Err(_) => {}
-                }
-            } else if process_monitor.is_some() {
-                tokio::time::sleep(ICON_PROCESS_POLL_INTERVAL).await;
-            } else {
-                // If neither event delivery nor a process handle is available, repeatedly remove
-                // the isolated staging path over a settling window. This also catches a delayed
-                // writer that recreates the file after an earlier best-effort deletion.
-                for _ in 0..ICON_UNCONFIRMED_CLEANUP_ATTEMPTS {
-                    staging_file.remove_current_output();
-                    tokio::time::sleep(ICON_PROCESS_POLL_INTERVAL).await;
-                }
-                break;
+    fn schedule(&self, staging_path: &Path) {
+        let Some(directory) = staging_path.parent() else {
+            return;
+        };
+        if let Err(error) = self.sender.try_send(directory.to_path_buf()) {
+            if !matches!(error, tokio::sync::mpsc::error::TrySendError::Full(_)) {
+                eprintln!("[staging_janitor] failed to schedule cleanup: {}", error);
             }
         }
-        drop(staging_file);
-    })
+    }
+}
+
+fn is_launcherg_staging_file(path: &Path) -> bool {
+    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    filename.starts_with('.') && filename.contains(".launcherg-") && filename.contains("-staging-")
+}
+
+fn sweep_stale_launcherg_staging_files(directory: &Path, now: SystemTime, stale_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !is_launcherg_staging_file(&path) {
+            continue;
+        }
+        let is_stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= stale_age);
+        if is_stale {
+            remove_icon_staging_file(&path);
+        }
+    }
 }
 
 const PLAY_HISTORIES_ROOT_DIR: &str = "play-histories";
@@ -1590,6 +1685,11 @@ const SCREENSHOT_THUMBNAIL_MAX_WIDTH: u32 = 640;
 const SCREENSHOT_THUMBNAIL_QUALITY: u8 = 78;
 const THUMBNAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const THUMBNAIL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const THUMBNAIL_PIPELINE_CONCURRENCY: usize = 4;
+const THUMBNAIL_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const THUMBNAIL_MAX_DIMENSION: u32 = 8192;
+const THUMBNAIL_MAX_PIXELS: u64 = 16 * 1024 * 1024;
+const THUMBNAIL_MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn get_screenshot_file_path(
     save_root_dir: &str,
@@ -1667,41 +1767,57 @@ pub fn save_thumbnail_from_candidates(
     let handle_cloned = handle.clone();
     tauri::async_runtime::spawn(async move {
         let save_path = get_thumbnail_path(&handle_cloned, &collection_element_id);
-        let existing_thumbnail_path = PathBuf::from(&save_path);
-        let existing_thumbnail_is_valid = tokio::task::spawn_blocking(move || {
-            validate_png_file(&existing_thumbnail_path).is_ok()
-        })
-        .await?;
-        if existing_thumbnail_is_valid {
-            return Ok(());
-        }
-
         let src_urls: Vec<String> = src_urls
             .into_iter()
             .filter(|url| !url.trim().is_empty())
             .collect();
-        if src_urls.is_empty() {
-            return Ok(());
-        }
 
-        let client = thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
-        let mut last_error: Option<anyhow::Error> = None;
-        for src_url in src_urls {
-            match save_thumbnail_url(&client, &src_url, &save_path).await {
-                Ok(_) => return Ok(()),
-                Err(e) => {
-                    eprintln!("[save_thumbnail_from_candidates] failed {}: {}", src_url, e);
-                    last_error = Some(e);
+        with_thumbnail_pipeline_slot(async move {
+            let existing_thumbnail_path = PathBuf::from(&save_path);
+            let existing_thumbnail_is_valid = tokio::task::spawn_blocking(move || {
+                validate_png_file(&existing_thumbnail_path).is_ok()
+            })
+            .await?;
+            if existing_thumbnail_is_valid || src_urls.is_empty() {
+                return Ok(());
+            }
+
+            let client =
+                thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
+            let mut last_error: Option<anyhow::Error> = None;
+            for src_url in src_urls {
+                match save_thumbnail_url(&client, &src_url, &save_path).await {
+                    Ok(_) => return Ok(()),
+                    Err(e) => {
+                        eprintln!("[save_thumbnail_from_candidates] failed {}: {}", src_url, e);
+                        last_error = Some(e);
+                    }
                 }
             }
-        }
 
-        if let Some(e) = last_error {
-            return Err(e);
-        }
+            if let Some(e) = last_error {
+                return Err(e);
+            }
 
-        Ok(())
+            Ok(())
+        })
+        .await
     })
+}
+
+async fn with_thumbnail_pipeline_slot<F, T>(operation: F) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    static PIPELINE_LIMIT: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let permit = PIPELINE_LIMIT
+        .get_or_init(|| tokio::sync::Semaphore::new(THUMBNAIL_PIPELINE_CONCURRENCY))
+        .acquire()
+        .await
+        .map_err(|_| anyhow::anyhow!("Thumbnail pipeline limiter is closed"))?;
+    let result = operation.await;
+    drop(permit);
+    result
 }
 
 fn thumbnail_http_client(
@@ -1719,27 +1835,90 @@ async fn save_thumbnail_url(
     src_url: &str,
     save_path: &str,
 ) -> anyhow::Result<()> {
-    let response = client.get(src_url).send().await?;
+    let mut response = client.get(src_url).send().await?;
     if !response.status().is_success() {
         return Err(anyhow::anyhow!(
             "thumbnail request returned {}",
             response.status()
         ));
     }
-    let bytes = response.bytes().await?;
+    let bytes = read_bounded_thumbnail_body(&mut response, THUMBNAIL_RESPONSE_MAX_BYTES).await?;
 
     let final_path = PathBuf::from(save_path);
     tokio::task::spawn_blocking(move || save_thumbnail_bytes_atomically(&bytes, &final_path))
         .await?
 }
 
-fn save_thumbnail_bytes_atomically(bytes: &[u8], final_path: &Path) -> anyhow::Result<()> {
-    let staging_file = StagedImageFile::new_for(final_path, "thumbnail", "png")?;
-    let image = image::load_from_memory(bytes)?;
-    let (width, height) = image.dimensions();
+async fn read_bounded_thumbnail_body(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+) -> anyhow::Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(anyhow::anyhow!(
+            "thumbnail response exceeds {} bytes",
+            max_bytes
+        ));
+    }
+    let mut bytes = Vec::with_capacity(
+        response
+            .content_length()
+            .unwrap_or_default()
+            .min(max_bytes as u64) as usize,
+    );
+    while let Some(chunk) = response.chunk().await? {
+        let next_length = bytes
+            .len()
+            .checked_add(chunk.len())
+            .context("Thumbnail response length overflowed")?;
+        if next_length > max_bytes {
+            return Err(anyhow::anyhow!(
+                "thumbnail response exceeds {} bytes",
+                max_bytes
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn validate_downloaded_thumbnail_dimensions(bytes: &[u8]) -> anyhow::Result<(u32, u32)> {
+    let reader = image::io::Reader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let (width, height) = reader.into_dimensions()?;
+    validate_thumbnail_dimensions(width, height)?;
+    Ok((width, height))
+}
+
+fn validate_thumbnail_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
     if width == 0 || height == 0 {
         return Err(anyhow::anyhow!("Downloaded thumbnail has zero dimensions"));
     }
+    if width > THUMBNAIL_MAX_DIMENSION || height > THUMBNAIL_MAX_DIMENSION {
+        return Err(anyhow::anyhow!(
+            "Downloaded thumbnail dimensions exceed {} pixels",
+            THUMBNAIL_MAX_DIMENSION
+        ));
+    }
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .context("Downloaded thumbnail dimensions overflowed")?;
+    let decoded_bytes = pixels
+        .checked_mul(4)
+        .context("Downloaded thumbnail decoded size overflowed")?;
+    if pixels > THUMBNAIL_MAX_PIXELS || decoded_bytes > THUMBNAIL_MAX_DECODED_BYTES {
+        return Err(anyhow::anyhow!(
+            "Downloaded thumbnail decoded image exceeds the safety limit"
+        ));
+    }
+    Ok(())
+}
+
+fn save_thumbnail_bytes_atomically(bytes: &[u8], final_path: &Path) -> anyhow::Result<()> {
+    validate_downloaded_thumbnail_dimensions(bytes)?;
+    let staging_file = StagedImageFile::new_for(final_path, "thumbnail", "png")?;
+    let image = image::load_from_memory(bytes)?;
     image.save(staging_file.path())?;
     validate_png_file(staging_file.path())?;
     publish_downloaded_thumbnail(staging_file, final_path)
@@ -1749,50 +1928,15 @@ fn publish_downloaded_thumbnail(
     mut staging_file: StagedImageFile,
     final_path: &Path,
 ) -> anyhow::Result<()> {
-    let first_error = match atomic_move_no_clobber(staging_file.path(), final_path) {
-        Ok(()) => {
-            staging_file.disarm();
-            return Ok(());
-        }
-        Err(error) => error,
-    };
-
-    // Repairs need a process-local critical section so two producers cannot both validate the
-    // same corrupt destination and then have the slower one remove the faster one's valid result.
-    static THUMBNAIL_REPAIR_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _repair_guard = THUMBNAIL_REPAIR_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Thumbnail repair lock is poisoned"))?;
-
-    // A complete concurrent producer wins. An invalid pre-existing file is only removed after
-    // this staging file has been fully encoded and decoded again.
+    let _publish_guard = lock_image_publication()?;
+    // Manual replacement and automatic repair share this critical section. A complete manual
+    // image published while the download was in flight must remain the winner.
     if validate_png_file(final_path).is_ok() {
         return Ok(());
     }
-    if !final_path.exists() {
-        return Err(first_error);
-    }
-
-    if let Err(error) = std::fs::remove_file(final_path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            return Err(error).with_context(|| {
-                format!(
-                    "Failed to remove invalid thumbnail {}",
-                    final_path.to_string_lossy()
-                )
-            });
-        }
-    }
-
-    match atomic_move_no_clobber(staging_file.path(), final_path) {
-        Ok(()) => {
-            staging_file.disarm();
-            Ok(())
-        }
-        Err(_) if validate_png_file(final_path).is_ok() => Ok(()),
-        Err(error) => Err(error),
-    }
+    atomic_move_replace(staging_file.path(), final_path)?;
+    staging_file.disarm();
+    Ok(())
 }
 
 pub async fn get_exe_path_from_lnk(path: &str) -> anyhow::Result<String> {
@@ -1989,28 +2133,40 @@ mod timeout_tests {
     }
 
     #[tokio::test]
-    async fn unconfirmed_sidecar_cleanup_removes_a_delayed_recreated_staging_file() {
+    async fn staging_sweep_removes_a_delayed_recreated_staging_file_only() {
         let directory = TempDir::new("unconfirmed-sidecar-cleanup");
         let final_path = directory.0.join("icon.png");
-        write_default_icon_atomically(&final_path).unwrap();
-        let fallback_bytes = std::fs::read(&final_path).unwrap();
-        let staging_file = StagedImageFile::new(&final_path).unwrap();
-        let staging_path = staging_file.path().to_path_buf();
-        let (sender, receiver) = tauri::async_runtime::channel(1);
-        drop(sender);
-        let cleanup = supervise_delayed_icon_cleanup(receiver, None, staging_file);
-        let delayed_writer_path = staging_path.clone();
-        let delayed_writer = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            std::fs::write(delayed_writer_path, b"late sidecar output").unwrap();
-        });
+        let staging_path = unique_image_staging_path(&final_path, "icon", "png").unwrap();
+        let ordinary_hidden_file = directory.0.join(".keep-me");
+        std::fs::write(&staging_path, b"first sidecar output").unwrap();
+        std::fs::write(&ordinary_hidden_file, b"user file").unwrap();
 
-        delayed_writer.await.unwrap();
-        cleanup.await.unwrap();
-
+        sweep_stale_launcherg_staging_files(&directory.0, SystemTime::now(), Duration::ZERO);
         assert!(!staging_path.exists());
-        assert_eq!(std::fs::read(&final_path).unwrap(), fallback_bytes);
-        assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
+        assert!(ordinary_hidden_file.exists());
+
+        std::fs::write(&staging_path, b"late recreated sidecar output").unwrap();
+        sweep_stale_launcherg_staging_files(&directory.0, SystemTime::now(), Duration::ZERO);
+        assert!(!staging_path.exists());
+        assert!(ordinary_hidden_file.exists());
+    }
+
+    #[test]
+    fn staging_janitor_directory_memory_is_bounded_and_deduplicated() {
+        let mut directories = StagingDirectorySet::new();
+        for index in 0..(STAGING_JANITOR_DIRECTORY_LIMIT + 10) {
+            directories.remember(PathBuf::from(format!("directory-{index}")));
+        }
+        directories.remember(PathBuf::from("directory-17"));
+
+        assert_eq!(
+            directories.directories.len(),
+            STAGING_JANITOR_DIRECTORY_LIMIT
+        );
+        assert_eq!(
+            directories.directories.back(),
+            Some(&PathBuf::from("directory-17"))
+        );
     }
 
     #[tokio::test]
@@ -2131,6 +2287,126 @@ mod timeout_tests {
         assert_ne!(std::fs::read(&final_path).unwrap(), old_image);
         validate_png_file(&final_path).unwrap();
         assert!(!has_staging_file(&directory.0));
+    }
+
+    #[test]
+    fn manual_thumbnail_wins_regardless_of_automatic_publish_order() {
+        let directory = TempDir::new("manual-thumbnail-wins");
+        let final_path = directory.0.join("thumbnail.png");
+        let manual_path = directory.0.join("manual.png");
+        let auto_image = test_png_bytes([10, 20, 30, 255]);
+        let manual_image = test_png_bytes([200, 180, 160, 255]);
+        std::fs::write(&manual_path, &manual_image).unwrap();
+
+        replace_game_image_atomically("thumbnail", &manual_path, &final_path).unwrap();
+        save_thumbnail_bytes_atomically(&auto_image, &final_path).unwrap();
+        assert_eq!(
+            image::open(&final_path)
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0,
+            [200, 180, 160, 255]
+        );
+
+        std::fs::remove_file(&final_path).unwrap();
+        save_thumbnail_bytes_atomically(&auto_image, &final_path).unwrap();
+        replace_game_image_atomically("thumbnail", &manual_path, &final_path).unwrap();
+        assert_eq!(
+            image::open(&final_path)
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0,
+            [200, 180, 160, 255]
+        );
+        assert!(!has_staging_file(&directory.0));
+    }
+
+    #[test]
+    fn manual_icon_keeps_the_existing_ico_container_format() {
+        let directory = TempDir::new("manual-icon-format");
+        let source_path = directory.0.join("source.png");
+        let final_path = directory.0.join("icon.png");
+        std::fs::write(&source_path, test_png_bytes([10, 20, 30, 255])).unwrap();
+
+        replace_game_image_atomically("icon", &source_path, &final_path).unwrap();
+
+        validate_ico_file(&final_path).unwrap();
+        assert_eq!(&std::fs::read(&final_path).unwrap()[..4], &[0, 0, 1, 0]);
+        assert!(!has_staging_file(&directory.0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn fifty_thumbnail_pipelines_never_exceed_the_decode_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let operations = (0..50).map(|_| {
+            let active = active.clone();
+            let peak = peak.clone();
+            tokio::spawn(async move {
+                with_thumbnail_pipeline_slot(async move {
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(current, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+            })
+        });
+        for result in futures::future::join_all(operations).await {
+            result.unwrap().unwrap();
+        }
+
+        assert_eq!(peak.load(Ordering::SeqCst), THUMBNAIL_PIPELINE_CONCURRENCY);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn oversized_thumbnail_dimensions_are_rejected_before_decode() {
+        assert!(validate_thumbnail_dimensions(4096, 4096).is_ok());
+        assert!(validate_thumbnail_dimensions(THUMBNAIL_MAX_DIMENSION + 1, 1).is_err());
+        assert!(validate_thumbnail_dimensions(8192, 8192).is_err());
+    }
+
+    #[tokio::test]
+    async fn chunked_thumbnail_body_has_a_hard_size_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+                      28\r\n1234567890123456789012345678901234567890\r\n\
+                      28\r\n1234567890123456789012345678901234567890\r\n\
+                      0\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let client = thumbnail_http_client(Duration::from_secs(1), Duration::from_secs(1)).unwrap();
+        let mut response = client
+            .get(format!("http://{address}/thumbnail.png"))
+            .send()
+            .await
+            .unwrap();
+
+        let error = read_bounded_thumbnail_body(&mut response, 64)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+
+        assert!(error.to_string().contains("exceeds 64 bytes"));
     }
 
     #[tokio::test]
