@@ -113,6 +113,178 @@ describe("createTrailingSingleFlightLoader", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("recovers one standalone request with exactly one second underlying load", async () => {
+    vi.useFakeTimers();
+    const stopped = deferred<number>();
+    const recovered = deferred<number>();
+    const acknowledged = vi.fn();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(stopped.promise)
+      .mockReturnValueOnce(recovered.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const result = requestLoad().then((value) => {
+      acknowledged(value);
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    recovered.resolve(2);
+
+    await expect(result).resolves.toBe(2);
+    expect(acknowledged).toHaveBeenCalledOnce();
+    expect(acknowledged).toHaveBeenCalledWith(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    requestLoad.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("prefers a successful standalone attempt over the other attempt's failure", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const recovery = deferred<number>();
+    const outcome = vi.fn();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const result = requestLoad();
+    void result.then(outcome, outcome);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    recovery.reject(new Error("recovery failed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).not.toHaveBeenCalled();
+
+    first.resolve(1);
+    await expect(result).resolves.toBe(1);
+    expect(outcome).toHaveBeenCalledOnce();
+    requestLoad.dispose();
+  });
+
+  it("uses the recovery success after the first standalone attempt fails", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const recovery = deferred<number>();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const result = requestLoad();
+    await vi.advanceTimersByTimeAsync(30_000);
+    first.reject(new Error("first failed"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    recovery.resolve(2);
+    await expect(result).resolves.toBe(2);
+    requestLoad.dispose();
+  });
+
+  it("rejects with the first attempt error only after both standalone attempts fail", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const recovery = deferred<number>();
+    const firstError = new Error("first attempt failed");
+    const recoveryError = new Error("recovery attempt failed");
+    const outcome = vi.fn();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const result = requestLoad();
+    void result.then(outcome, outcome);
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    recovery.reject(recoveryError);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).not.toHaveBeenCalled();
+
+    first.reject(firstError);
+    await expect(result).rejects.toBe(firstError);
+    expect(outcome).toHaveBeenCalledOnce();
+    requestLoad.dispose();
+  });
+
+  it("keeps standalone recovery and a later trailing request within two underlying loads", async () => {
+    vi.useFakeTimers();
+    const firstStopped = deferred<number>();
+    const recovery = deferred<number>();
+    const latest = deferred<number>();
+    const loads = [firstStopped, recovery, latest];
+    let nextLoad = 0;
+    let activeLoads = 0;
+    let peakActiveLoads = 0;
+    const load = vi.fn<[], Promise<number>>(() => {
+      const entry = loads[nextLoad++];
+      activeLoads += 1;
+      peakActiveLoads = Math.max(peakActiveLoads, activeLoads);
+      return entry.promise.finally(() => {
+        activeLoads -= 1;
+      });
+    });
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const first = requestLoad();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    const latestOne = requestLoad();
+    const latestTwo = requestLoad();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    recovery.resolve(2);
+    await expect(first).resolves.toBe(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(3);
+
+    latest.resolve(3);
+    await expect(latestOne).resolves.toBe(3);
+    await expect(latestTwo).resolves.toBe(3);
+    expect(peakActiveLoads).toBe(2);
+    requestLoad.dispose();
+  });
+
+  it("rejects a recovering standalone waiter on dispose and ignores both late completions", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const recovery = deferred<number>();
+    const outcome = vi.fn();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const result = requestLoad();
+    void result.then(outcome, outcome);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    requestLoad.dispose();
+    await expect(result).rejects.toThrow("disposed");
+    expect(outcome).toHaveBeenCalledOnce();
+
+    first.resolve(1);
+    recovery.resolve(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("keeps two stopped underlying loads and one latest trailing request", async () => {
     vi.useFakeTimers();
     const firstStopped = deferred<number>();

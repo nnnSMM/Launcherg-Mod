@@ -18,29 +18,84 @@ export const createTrailingSingleFlightLoader = <T>(
   load: () => Promise<T>,
   deadlineMs = 30_000
 ) => {
-  type ActiveLoad = {
+  type LoadRequest = {
     waiter: Deferred<T>;
+    activeAttempts: number;
+    nextAttemptIndex: number;
+    errors: Map<number, unknown>;
+    isSettled: boolean;
+    isRecoveryEligible: boolean;
+    hasStartedRecovery: boolean;
+  };
+
+  type ActiveLoad = {
+    request: LoadRequest;
+    attemptIndex: number;
     deadlineId: ReturnType<typeof setTimeout> | null;
   };
 
   const activeLoads = new Set<ActiveLoad>();
-  let trailingLoad: Deferred<T> | null = null;
+  const pendingRecoveryRequests = new Set<LoadRequest>();
+  let trailingLoad: LoadRequest | null = null;
   let isRecovering = false;
   let isDisposed = false;
 
+  const createLoadRequest = (): LoadRequest => ({
+    waiter: createDeferred<T>(),
+    activeAttempts: 0,
+    nextAttemptIndex: 0,
+    errors: new Map(),
+    isSettled: false,
+    isRecoveryEligible: false,
+    hasStartedRecovery: false,
+  });
+
+  const settleRequest = (
+    request: LoadRequest,
+    result: { value: T } | { error: unknown }
+  ) => {
+    if (request.isSettled) {
+      return;
+    }
+    request.isSettled = true;
+    pendingRecoveryRequests.delete(request);
+    if ("value" in result) {
+      request.waiter.resolve(result.value);
+    } else {
+      request.waiter.reject(result.error);
+    }
+  };
+
+  const firstAttemptError = (request: LoadRequest): unknown =>
+    [...request.errors.entries()].sort(
+      ([leftIndex], [rightIndex]) => leftIndex - rightIndex
+    )[0]?.[1];
+
   const pump = () => {
-    if (isDisposed || !trailingLoad) {
+    if (isDisposed) {
       return;
     }
 
     const maxActiveLoads = isRecovering ? 2 : 1;
-    if (activeLoads.size >= maxActiveLoads) {
-      return;
-    }
+    while (activeLoads.size < maxActiveLoads) {
+      if (trailingLoad) {
+        const nextLoad = trailingLoad;
+        trailingLoad = null;
+        startLoad(nextLoad, false);
+        continue;
+      }
 
-    const nextLoad = trailingLoad;
-    trailingLoad = null;
-    startLoad(nextLoad);
+      const recoveryRequest = [...pendingRecoveryRequests]
+        .reverse()
+        .find(
+          (request) => !request.isSettled && !request.hasStartedRecovery
+        );
+      if (!recoveryRequest) {
+        return;
+      }
+      pendingRecoveryRequests.delete(recoveryRequest);
+      startLoad(recoveryRequest, true);
+    }
   };
 
   const finishLoad = (
@@ -53,11 +108,26 @@ export const createTrailingSingleFlightLoader = <T>(
     if (!activeLoads.delete(activeLoad) || isDisposed) {
       return;
     }
+    const { request } = activeLoad;
+    request.activeAttempts -= 1;
 
     if ("value" in result) {
-      activeLoad.waiter.resolve(result.value);
+      settleRequest(request, result);
     } else {
-      activeLoad.waiter.reject(result.error);
+      request.errors.set(activeLoad.attemptIndex, result.error);
+      if (!request.isSettled) {
+        if (request.hasStartedRecovery) {
+          if (request.activeAttempts === 0) {
+            settleRequest(request, {
+              error: firstAttemptError(request),
+            });
+          }
+        } else if (request.isRecoveryEligible) {
+          pendingRecoveryRequests.add(request);
+        } else {
+          settleRequest(request, result);
+        }
+      }
     }
 
     if (activeLoads.size === 0) {
@@ -66,19 +136,36 @@ export const createTrailingSingleFlightLoader = <T>(
     pump();
   };
 
-  const startLoad = (waiter: Deferred<T>) => {
+  const startLoad = (request: LoadRequest, isRecovery: boolean) => {
+    if (isRecovery) {
+      request.hasStartedRecovery = true;
+      pendingRecoveryRequests.delete(request);
+    }
     const activeLoad: ActiveLoad = {
-      waiter,
+      request,
+      attemptIndex: request.nextAttemptIndex,
       deadlineId: null,
     };
-    activeLoad.deadlineId = setTimeout(() => {
-      if (isDisposed || !activeLoads.has(activeLoad)) {
-        return;
-      }
-      isRecovering = true;
-      pump();
-    }, deadlineMs);
+    request.nextAttemptIndex += 1;
+    request.activeAttempts += 1;
     activeLoads.add(activeLoad);
+    if (!isRecovery) {
+      activeLoad.deadlineId = setTimeout(() => {
+        if (
+          isDisposed ||
+          !activeLoads.has(activeLoad) ||
+          request.isSettled
+        ) {
+          return;
+        }
+        isRecovering = true;
+        if (!trailingLoad) {
+          request.isRecoveryEligible = true;
+          pendingRecoveryRequests.add(request);
+        }
+        pump();
+      }, deadlineMs);
+    }
 
     const underlyingLoad = Promise.resolve().then(load);
     void underlyingLoad.then(
@@ -94,15 +181,15 @@ export const createTrailingSingleFlightLoader = <T>(
 
     const maxActiveLoads = isRecovering ? 2 : 1;
     if (activeLoads.size < maxActiveLoads && !trailingLoad) {
-      const waiter = createDeferred<T>();
-      startLoad(waiter);
-      return waiter.promise;
+      const request = createLoadRequest();
+      startLoad(request, false);
+      return request.waiter.promise;
     }
 
     if (trailingLoad === null) {
-      trailingLoad = createDeferred<T>();
+      trailingLoad = createLoadRequest();
     }
-    return trailingLoad.promise;
+    return trailingLoad.waiter.promise;
   }) as (() => Promise<T>) & { dispose: () => void };
 
   requestLoad.dispose = () => {
@@ -111,15 +198,26 @@ export const createTrailingSingleFlightLoader = <T>(
     }
     isDisposed = true;
     const disposeError = new Error("Async loader has been disposed");
+    const requests = new Set<LoadRequest>();
     for (const activeLoad of activeLoads) {
       if (activeLoad.deadlineId !== null) {
         clearTimeout(activeLoad.deadlineId);
       }
-      activeLoad.waiter.reject(disposeError);
+      requests.add(activeLoad.request);
+    }
+    for (const request of pendingRecoveryRequests) {
+      requests.add(request);
+    }
+    if (trailingLoad) {
+      requests.add(trailingLoad);
+    }
+    for (const request of requests) {
+      settleRequest(request, { error: disposeError });
     }
     activeLoads.clear();
-    trailingLoad?.reject(disposeError);
+    pendingRecoveryRequests.clear();
     trailingLoad = null;
+    isRecovering = false;
   };
 
   return requestLoad;
