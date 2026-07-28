@@ -13,6 +13,7 @@ import {
     commandGetCollectionElementDailyPlayTimes,
     commandDeleteScreenshots,
     commandPlayGame,
+    commandResumePauseTracking,
 } from './command';
 
 describe('command.ts', () => {
@@ -41,6 +42,16 @@ describe('command.ts', () => {
 
             expect(invoke).toHaveBeenCalledWith('get_app_setting', { key: 'language' });
             expect(invoke).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('commandResumePauseTracking', () => {
+        it('uses the idempotent resume command', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+
+            await expect(commandResumePauseTracking()).resolves.toBe(false);
+
+            expect(invoke).toHaveBeenCalledWith('resume_pause_tracking');
         });
     });
 

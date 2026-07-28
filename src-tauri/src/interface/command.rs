@@ -1880,6 +1880,14 @@ pub async fn toggle_pause_tracking(
 }
 
 #[tauri::command]
+pub async fn resume_pause_tracking(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<bool, CommandError> {
+    super::logic::resume_pause_and_notify(&handle, &modules).map_err(CommandError::Anyhow)
+}
+
+#[tauri::command]
 pub async fn get_pause_state(modules: State<'_, Arc<Modules>>) -> Result<bool, CommandError> {
     Ok(modules.pause_manager().is_paused())
 }

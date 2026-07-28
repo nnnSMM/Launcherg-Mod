@@ -290,6 +290,10 @@ export const commandTogglePauseTracking = async () => {
   return await invoke<boolean>("toggle_pause_tracking");
 };
 
+export const commandResumePauseTracking = async () => {
+  return await invoke<boolean>("resume_pause_tracking");
+};
+
 export const commandGetPauseState = async () => {
   return await invoke<boolean>("get_pause_state");
 };

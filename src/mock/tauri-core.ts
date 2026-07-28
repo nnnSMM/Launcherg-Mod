@@ -624,6 +624,11 @@ export const invoke = async <T = unknown>(
     return pauseState as T;
   }
 
+  if (cmd === "resume_pause_tracking") {
+    pauseState = false;
+    return pauseState as T;
+  }
+
   if (cmd === "get_pause_state") return pauseState as T;
   if (cmd === "get_tracking_state") {
     return {

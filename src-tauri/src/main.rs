@@ -235,6 +235,8 @@ fn main() {
                                 }
                                 match button {
                                     MouseButton::Right => {
+                                        app.state::<TrayLeftClickMenuToken>()
+                                            .invalidate_scheduled_menu();
                                         if let Err(e) = toggle_tray_menu_window(app, position) {
                                             eprintln!("Failed to toggle tray menu: {}", e);
                                         }
@@ -380,6 +382,7 @@ fn main() {
             command::update_pause_shortcut_registration,
             command::update_screenshot_shortcut_registration,
             command::toggle_pause_tracking,
+            command::resume_pause_tracking,
             command::restore_foreground_window,
             command::get_pause_state,
             command::get_tracking_state,
@@ -576,7 +579,9 @@ fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{runtime_log_filter, should_destroy_window_on_close};
+    use super::{
+        runtime_log_filter, should_destroy_window_on_close, TrayLeftClickMenuToken,
+    };
 
     fn metadata(level: log::Level, target: &'static str) -> log::Metadata<'static> {
         log::Metadata::builder().level(level).target(target).build()
@@ -631,5 +636,15 @@ mod tests {
         assert!(!should_destroy_window_on_close(
             "screenshot_notification-preview"
         ));
+    }
+
+    #[test]
+    fn invalidating_a_pending_left_click_prevents_its_delayed_action() {
+        let token = TrayLeftClickMenuToken::new();
+        let scheduled_generation = token.begin_left_click_schedule();
+
+        token.invalidate_scheduled_menu();
+
+        assert!(!token.generation_matches(scheduled_generation));
     }
 }

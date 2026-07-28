@@ -51,6 +51,21 @@ pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Re
         .pause_manager()
         .toggle()
         .map_err(|e| anyhow::anyhow!(e))?;
+    apply_pause_transition(app, pause_toggle)
+}
+
+pub fn resume_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
+    let pause_toggle = modules
+        .pause_manager()
+        .resume()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    apply_pause_transition(app, pause_toggle)
+}
+
+fn apply_pause_transition(
+    app: &AppHandle,
+    pause_toggle: crate::usecase::pause_manager::PauseToggleGuard<'_>,
+) -> anyhow::Result<bool> {
     let is_paused = pause_toggle.is_paused();
 
     if let Some(window) = app.get_webview_window("overlay") {

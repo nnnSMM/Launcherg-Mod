@@ -28,6 +28,7 @@ pub struct TrackingOwnerGuard<'a> {
 
 #[derive(Debug)]
 pub struct PauseToggleGuard<'a> {
+    previous_is_paused: bool,
     is_paused: bool,
     state: &'a Mutex<PauseState>,
     _owner_guard: TrackingOwnerGuard<'a>,
@@ -40,7 +41,7 @@ impl PauseToggleGuard<'_> {
 
     /// Restore the state from before this toggle while the ownership transition is still locked.
     pub fn rollback(self) {
-        lock_state(self.state).is_paused = !self.is_paused;
+        lock_state(self.state).is_paused = self.previous_is_paused;
     }
 }
 
@@ -166,12 +167,35 @@ impl PauseManager {
             return Err("No active game tracking session".to_string());
         }
 
+        let previous_is_paused = state.is_paused;
         state.is_paused = !state.is_paused;
         let is_paused = state.is_paused;
         drop(state);
 
         Ok(PauseToggleGuard {
+            previous_is_paused,
             is_paused,
+            state: &self.state,
+            _owner_guard: TrackingOwnerGuard {
+                _guard: transition_guard,
+            },
+        })
+    }
+
+    pub fn resume(&self) -> Result<PauseToggleGuard<'_>, String> {
+        let transition_guard = lock_transition(&self.ownership_transition);
+        let mut state = lock_state(&self.state);
+        if !state.is_tracking {
+            return Err("No active game tracking session".to_string());
+        }
+
+        let previous_is_paused = state.is_paused;
+        state.is_paused = false;
+        drop(state);
+
+        Ok(PauseToggleGuard {
+            previous_is_paused,
+            is_paused: false,
             state: &self.state,
             _owner_guard: TrackingOwnerGuard {
                 _guard: transition_guard,
@@ -258,6 +282,31 @@ mod tests {
         let result2 = manager.toggle();
         assert!(result2.is_ok());
         assert!(!result2.unwrap().is_paused()); // true -> false
+    }
+
+    #[test]
+    fn resume_is_idempotent() {
+        let manager = PauseManager::new();
+        begin_tracking(&manager);
+        manager.toggle().unwrap();
+
+        assert!(!manager.resume().unwrap().is_paused());
+        assert!(!manager.resume().unwrap().is_paused());
+        assert!(!manager.is_paused());
+    }
+
+    #[test]
+    fn failed_resume_restores_the_previous_state() {
+        let manager = PauseManager::new();
+        begin_tracking(&manager);
+        manager.toggle().unwrap();
+
+        manager.resume().unwrap().rollback();
+        assert!(manager.is_paused());
+
+        manager.resume().unwrap();
+        manager.resume().unwrap().rollback();
+        assert!(!manager.is_paused());
     }
 
     #[test]
