@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use derive_new::new;
+use futures::StreamExt;
 use tauri::AppHandle;
 
 use crate::domain::all_game_cache::{AllGameCache, AllGameCacheOne};
@@ -16,8 +17,8 @@ use crate::{
         distance::get_comparable_distance,
         explorer::file::FileExplorer,
         file::{
-            get_file_paths_by_exts, get_lnk_metadatas, get_most_probable_game_candidate,
-            get_play_history_path, normalize, save_icon_to_png,
+            acquire_file_discovery_slot, get_file_paths_by_exts, get_lnk_metadatas,
+            get_most_probable_game_candidate, get_play_history_path, normalize, save_icon_to_png,
         },
         Id,
     },
@@ -66,6 +67,48 @@ const IGNORE_WORD_WHEN_CONFLICT: [&str; 29] = [
 
 const SHOULD_UPDATE_WORD_WHEN_CONFLICT: [&str; 6] = ["adv", "64", "cmvs", "bgi", "実行", "起動"];
 
+const FILE_DISCOVERY_CONCURRENCY: usize = 4;
+
+pub(super) async fn settle_bounded_in_order<F, T>(
+    futures: impl IntoIterator<Item = F>,
+    concurrency: usize,
+) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    futures::stream::iter(futures)
+        .buffered(concurrency)
+        .collect()
+        .await
+}
+
+pub(super) fn spawn_bounded_settlement<I, F, T>(
+    futures: I,
+    concurrency: usize,
+) -> tauri::async_runtime::JoinHandle<Vec<T>>
+where
+    I: IntoIterator<Item = F> + Send + 'static,
+    I::IntoIter: Send,
+    F: std::future::Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn(async move { settle_bounded_in_order(futures, concurrency).await })
+}
+
+async fn settle_icon_jobs(
+    handle: Arc<AppHandle>,
+    jobs: Vec<(String, Id<CollectionElement>)>,
+) -> anyhow::Result<()> {
+    let tasks = jobs.into_iter().map(move |(icon_path, id)| {
+        let handle = handle.clone();
+        async move { save_icon_to_png(&handle, &icon_path, &id)?.await? }
+    });
+    spawn_bounded_settlement(tasks, FILE_DISCOVERY_CONCURRENCY)
+        .await?
+        .into_iter()
+        .collect()
+}
+
 fn emit_progress_with_time(
     f: Arc<impl Fn(String) -> anyhow::Result<()>>,
     start: Instant,
@@ -85,17 +128,29 @@ impl<R: ExplorersExt> FileUseCase<R> {
         &self,
         explore_dir_paths: Vec<String>,
     ) -> anyhow::Result<Vec<String>> {
-        let files_tasks = explore_dir_paths.into_iter().map(|dir_path| {
+        let files_tasks = explore_dir_paths.into_iter().map(|dir_path| async move {
+            let _slot = acquire_file_discovery_slot().await?;
             tauri::async_runtime::spawn_blocking(move || {
                 get_file_paths_by_exts(dir_path, vec!["lnk".to_string(), "exe".to_string()])
             })
+            .await
+            .map_err(anyhow::Error::from)
         });
-        Ok(futures::future::try_join_all(files_tasks)
-            .await?
-            .into_iter()
-            .filter_map(|v| v.ok())
-            .flatten()
-            .collect())
+        let results = settle_bounded_in_order(files_tasks, FILE_DISCOVERY_CONCURRENCY).await;
+        let mut files = Vec::new();
+        let mut first_task_error = None;
+        for result in results {
+            match result {
+                Ok(Ok(paths)) => files.extend(paths),
+                Ok(Err(_)) => {}
+                Err(error) if first_task_error.is_none() => first_task_error = Some(error),
+                Err(_) => {}
+            }
+        }
+        if let Some(error) = first_task_error {
+            return Err(error);
+        }
+        Ok(files)
     }
     // 各ゲームとして一番の候補の配列から重複したものを踏まえて各ゲームに対して最高1つのファイルパスにする
     pub fn get_map_of_one_filepath_per_game(
@@ -291,11 +346,10 @@ impl<R: ExplorersExt> FileUseCase<R> {
         )?;
 
         let mut collection_elements = vec![];
-        let mut save_icon_tasks = vec![];
+        let mut save_icon_jobs = vec![];
         for (id, exe_path) in exe_id_path_vec.into_iter() {
             // icon
-            let task = save_icon_to_png(handle, &exe_path, &Id::new(id))?;
-            save_icon_tasks.push(task);
+            save_icon_jobs.push((exe_path.clone(), Id::new(id)));
 
             // new collection element
             if let Some(gamename) = all_erogamescape_game_map.get(&id) {
@@ -319,8 +373,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
                 } else {
                     &metadata.path
                 };
-                let task = save_icon_to_png(handle, icon_path, &id)?;
-                save_icon_tasks.push(task);
+                save_icon_jobs.push((icon_path.clone(), id.clone()));
 
                 install_at = get_file_created_at_sync(&metadata.path);
             } else {
@@ -337,10 +390,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
                 ));
             }
         }
-        futures::future::try_join_all(save_icon_tasks)
-            .await?
-            .into_iter()
-            .collect::<anyhow::Result<()>>()?;
+        settle_icon_jobs(handle.clone(), save_icon_jobs).await?;
 
         emit_progress_with_time(emit_progress.clone(), start, "icon の保存が完了しました。")?;
 

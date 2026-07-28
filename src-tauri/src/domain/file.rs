@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{async_runtime::JoinHandle, AppHandle};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use walkdir::WalkDir;
 use windows::{
     core::{ComInterface, PCWSTR},
@@ -966,6 +967,20 @@ mod tests {
 }
 
 const ICONS_ROOT_DIR: &str = "game-icons";
+const FILE_DISCOVERY_CONCURRENCY: usize = 4;
+
+fn file_discovery_slots() -> &'static Arc<Semaphore> {
+    static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SLOTS.get_or_init(|| Arc::new(Semaphore::new(FILE_DISCOVERY_CONCURRENCY)))
+}
+
+pub(crate) async fn acquire_file_discovery_slot() -> anyhow::Result<OwnedSemaphorePermit> {
+    file_discovery_slots()
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| anyhow::anyhow!("File discovery concurrency limiter is closed"))
+}
 pub fn get_icon_path(
     handle: &Arc<AppHandle>,
     collection_element_id: &Id<CollectionElement>,
@@ -1007,21 +1022,36 @@ pub fn save_icon_to_png(
         return Ok(tauri::async_runtime::spawn(async { Ok(()) }));
     }
 
-    let is_ico = file_path.to_lowercase().ends_with("ico");
+    let handle = handle.clone();
+    let source_path = file_path.to_string();
+    Ok(spawn_icon_supervisor(async move {
+        let _slot = acquire_file_discovery_slot().await?;
 
-    if is_ico {
-        return save_ico_to_png(file_path, &save_png_path);
-    }
+        // Another request may have completed while this request waited for the shared slot.
+        if Path::new(&save_png_path).exists() {
+            return Ok(());
+        }
 
-    // EXE/LNKなどの場合、子孫フォルダ含め .ico があればそれを優先
-    if let Some(sibling_ico) = find_icon_in_dir_recursive(file_path) {
-        return save_ico_to_png(&sibling_ico, &save_png_path);
-    }
+        let is_ico = source_path.to_lowercase().ends_with("ico");
 
-    if Path::new(file_path).exists() {
-        return save_exe_file_png(handle, file_path, &save_png_path);
-    }
-    save_default_icon(&save_png_path)
+        if is_ico {
+            return save_ico_to_png(&source_path, &save_png_path)?.await?;
+        }
+
+        // EXE/LNKなどの場合、子孫フォルダ含め .ico があればそれを優先
+        let path_for_search = source_path.clone();
+        let sibling_ico =
+            tokio::task::spawn_blocking(move || find_icon_in_dir_recursive(&path_for_search))
+                .await?;
+        if let Some(sibling_ico) = sibling_ico {
+            return save_ico_to_png(&sibling_ico, &save_png_path)?.await?;
+        }
+
+        if Path::new(&source_path).exists() {
+            return save_exe_file_png(&handle, &source_path, &save_png_path)?.await?;
+        }
+        save_default_icon(&save_png_path)?.await?
+    }))
 }
 
 pub fn save_default_icon(save_png_path: &str) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
@@ -1189,26 +1219,29 @@ pub fn save_ico_to_png(
             .to_str()
             .context("ICO staging path is not valid UTF-8")?
             .to_string();
-        match save_ico_to_png_sync(&source_path, &staging_path_string) {
-            Ok(()) => {
-                if let Err(error) = publish_validated_icon(staging_file, &final_path) {
-                    eprintln!(
-                        "[save_ico_to_png] converted PNG was not published: {}",
-                        error
-                    );
-                    return write_default_icon_atomically(&final_path);
+        tokio::task::spawn_blocking(move || {
+            match save_ico_to_png_sync(&source_path, &staging_path_string) {
+                Ok(()) => {
+                    if let Err(error) = publish_validated_icon(staging_file, &final_path) {
+                        eprintln!(
+                            "[save_ico_to_png] converted PNG was not published: {}",
+                            error
+                        );
+                        return write_default_icon_atomically(&final_path);
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-            Err(error) => {
-                eprintln!("[save_ico_to_png] ICO conversion failed: {}", error);
-                drop(staging_file);
-                if final_path.exists() && validate_png_file(&final_path).is_ok() {
-                    return Ok(());
+                Err(error) => {
+                    eprintln!("[save_ico_to_png] ICO conversion failed: {}", error);
+                    drop(staging_file);
+                    if final_path.exists() && validate_png_file(&final_path).is_ok() {
+                        return Ok(());
+                    }
+                    write_default_icon_atomically(&final_path)
                 }
-                write_default_icon_atomically(&final_path)
             }
-        }
+        })
+        .await?
     }))
 }
 
@@ -2042,6 +2075,30 @@ mod timeout_tests {
             wait_for_command_termination(&mut receiver, Duration::from_secs(1)).await,
             CommandWaitOutcome::Terminated
         );
+    }
+
+    #[tokio::test]
+    async fn file_discovery_slots_bound_process_wide_pressure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..12).map(|_| {
+            let active = active.clone();
+            let peak = peak.clone();
+            async move {
+                let _slot = acquire_file_discovery_slot().await.unwrap();
+                let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now_active, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+
+        futures::future::join_all(tasks).await;
+
+        assert_eq!(peak.load(Ordering::SeqCst), FILE_DISCOVERY_CONCURRENCY);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

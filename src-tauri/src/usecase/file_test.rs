@@ -1,9 +1,10 @@
 #[cfg(test)]
 mod tests {
     use crate::domain::all_game_cache::AllGameCacheOne;
-    use crate::usecase::file::FileUseCase;
+    use crate::usecase::file::{settle_bounded_in_order, spawn_bounded_settlement, FileUseCase};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     // FileUseCase は R: ExplorersExt を要求するため、テスト用のダミー実装を用意する
     use crate::domain::explorer::file::FileExplorer;
@@ -88,5 +89,91 @@ mod tests {
             Some("C:/Games/beta/beta.exe")
         );
         assert_eq!(progress.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn bounded_settlement_preserves_input_order_and_concurrency_limit() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..9).map(|index| {
+            let active = active.clone();
+            let peak = peak.clone();
+            let completed = completed.clone();
+            async move {
+                let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now_active, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis((9 - index) as u64)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                completed.fetch_add(1, Ordering::SeqCst);
+                index
+            }
+        });
+
+        let results = settle_bounded_in_order(tasks, 4).await;
+
+        assert_eq!(results, (0..9).collect::<Vec<_>>());
+        assert_eq!(completed.load(Ordering::SeqCst), 9);
+        assert_eq!(peak.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn bounded_settlement_waits_for_all_and_keeps_first_input_error() {
+        let completed = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..5).map(|index| {
+            let completed = completed.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(if index == 0 { 20 } else { 1 })).await;
+                completed.fetch_add(1, Ordering::SeqCst);
+                match index {
+                    0 => Err(anyhow::anyhow!("first input error")),
+                    1 => Err(anyhow::anyhow!("later input error")),
+                    _ => Ok(index),
+                }
+            }
+        });
+
+        let results = settle_bounded_in_order(tasks, 4).await;
+        let first_error = results
+            .into_iter()
+            .collect::<anyhow::Result<Vec<_>>>()
+            .unwrap_err();
+
+        assert_eq!(completed.load(Ordering::SeqCst), 5);
+        assert_eq!(first_error.to_string(), "first input error");
+    }
+
+    #[tokio::test]
+    async fn bounded_settlement_supervisor_outlives_an_aborted_waiter() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let completed = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..6).map({
+            let started = started.clone();
+            let completed = completed.clone();
+            move |_| {
+                let started = started.clone();
+                let completed = completed.clone();
+                async move {
+                    started.notify_one();
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    completed.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let waiter = tokio::spawn(async move {
+            spawn_bounded_settlement(tasks, 2).await.unwrap();
+        });
+        started.notified().await;
+
+        waiter.abort();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while completed.load(Ordering::SeqCst) < 6 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(completed.load(Ordering::SeqCst), 6);
     }
 }
