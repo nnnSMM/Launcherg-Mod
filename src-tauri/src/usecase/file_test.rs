@@ -1,9 +1,12 @@
 #[cfg(test)]
 mod tests {
     use crate::domain::all_game_cache::AllGameCacheOne;
-    use crate::usecase::file::{settle_bounded_in_order, spawn_bounded_settlement, FileUseCase};
+    use crate::domain::file::acquire_file_discovery_slot;
+    use crate::usecase::file::{
+        settle_bounded_in_order, settle_file_path_tasks, spawn_bounded_settlement, FileUseCase,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
     // FileUseCase は R: ExplorersExt を要求するため、テスト用のダミー実装を用意する
@@ -175,5 +178,110 @@ mod tests {
         .unwrap();
 
         assert_eq!(completed.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test]
+    async fn directory_supervisor_keeps_slots_until_blocking_tasks_settle_after_waiter_abort() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let blocking_started = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let release_first_wave = Arc::new((Mutex::new(false), Condvar::new()));
+        let tasks = (0..9).map({
+            let active = active.clone();
+            let peak = peak.clone();
+            let blocking_started = blocking_started.clone();
+            let completed = completed.clone();
+            let release_first_wave = release_first_wave.clone();
+            move |index| {
+                let active = active.clone();
+                let peak = peak.clone();
+                let blocking_started = blocking_started.clone();
+                let completed = completed.clone();
+                let release_first_wave = release_first_wave.clone();
+                async move {
+                    let _slot = acquire_file_discovery_slot().await?;
+                    let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now_active, Ordering::SeqCst);
+                    let blocking_result = tokio::task::spawn_blocking(move || {
+                        blocking_started.fetch_add(1, Ordering::SeqCst);
+                        if index < 4 {
+                            let (lock, condvar) = &*release_first_wave;
+                            let mut released = lock.lock().unwrap();
+                            while !*released {
+                                let (next, timeout) = condvar
+                                    .wait_timeout(released, Duration::from_secs(2))
+                                    .unwrap();
+                                released = next;
+                                if timeout.timed_out() {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(vec![format!("directory-{index}")])
+                    })
+                    .await
+                    .map_err(anyhow::Error::from);
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    completed.fetch_add(1, Ordering::SeqCst);
+                    blocking_result
+                }
+            }
+        });
+        let waiter = tokio::spawn(async move { settle_file_path_tasks(tasks).await });
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while blocking_started.load(Ordering::SeqCst) < 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(active.load(Ordering::SeqCst), 4);
+        assert_eq!(completed.load(Ordering::SeqCst), 0);
+        let fifth_slot_was_blocked =
+            tokio::time::timeout(Duration::from_millis(20), acquire_file_discovery_slot())
+                .await
+                .is_err();
+
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        {
+            let (lock, condvar) = &*release_first_wave;
+            *lock.lock().unwrap() = true;
+            condvar.notify_all();
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while completed.load(Ordering::SeqCst) < 9 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(fifth_slot_was_blocked);
+        assert_eq!(completed.load(Ordering::SeqCst), 9);
+        assert_eq!(peak.load(Ordering::SeqCst), 4);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        let mut recovered_slots = Vec::new();
+        for _ in 0..4 {
+            recovered_slots.push(
+                tokio::time::timeout(Duration::from_secs(1), acquire_file_discovery_slot())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), acquire_file_discovery_slot())
+                .await
+                .is_err()
+        );
+        drop(recovered_slots);
+        let _recovered_slot =
+            tokio::time::timeout(Duration::from_secs(1), acquire_file_discovery_slot())
+                .await
+                .unwrap()
+                .unwrap();
     }
 }

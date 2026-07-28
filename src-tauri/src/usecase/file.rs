@@ -95,6 +95,29 @@ where
     tauri::async_runtime::spawn(async move { settle_bounded_in_order(futures, concurrency).await })
 }
 
+pub(super) async fn settle_file_path_tasks<I, F>(tasks: I) -> anyhow::Result<Vec<String>>
+where
+    I: IntoIterator<Item = F> + Send + 'static,
+    I::IntoIter: Send,
+    F: std::future::Future<Output = anyhow::Result<anyhow::Result<Vec<String>>>> + Send + 'static,
+{
+    let results = spawn_bounded_settlement(tasks, FILE_DISCOVERY_CONCURRENCY).await?;
+    let mut files = Vec::new();
+    let mut first_task_error = None;
+    for result in results {
+        match result {
+            Ok(Ok(paths)) => files.extend(paths),
+            Ok(Err(_)) => {}
+            Err(error) if first_task_error.is_none() => first_task_error = Some(error),
+            Err(_) => {}
+        }
+    }
+    if let Some(error) = first_task_error {
+        return Err(error);
+    }
+    Ok(files)
+}
+
 async fn settle_icon_jobs(
     handle: Arc<AppHandle>,
     jobs: Vec<(String, Id<CollectionElement>)>,
@@ -136,21 +159,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
             .await
             .map_err(anyhow::Error::from)
         });
-        let results = settle_bounded_in_order(files_tasks, FILE_DISCOVERY_CONCURRENCY).await;
-        let mut files = Vec::new();
-        let mut first_task_error = None;
-        for result in results {
-            match result {
-                Ok(Ok(paths)) => files.extend(paths),
-                Ok(Err(_)) => {}
-                Err(error) if first_task_error.is_none() => first_task_error = Some(error),
-                Err(_) => {}
-            }
-        }
-        if let Some(error) = first_task_error {
-            return Err(error);
-        }
-        Ok(files)
+        settle_file_path_tasks(files_tasks).await
     }
     // 各ゲームとして一番の候補の配列から重複したものを踏まえて各ゲームに対して最高1つのファイルパスにする
     pub fn get_map_of_one_filepath_per_game(

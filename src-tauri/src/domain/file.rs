@@ -2078,30 +2078,6 @@ mod timeout_tests {
     }
 
     #[tokio::test]
-    async fn file_discovery_slots_bound_process_wide_pressure() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let active = Arc::new(AtomicUsize::new(0));
-        let peak = Arc::new(AtomicUsize::new(0));
-        let tasks = (0..12).map(|_| {
-            let active = active.clone();
-            let peak = peak.clone();
-            async move {
-                let _slot = acquire_file_discovery_slot().await.unwrap();
-                let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now_active, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                active.fetch_sub(1, Ordering::SeqCst);
-            }
-        });
-
-        futures::future::join_all(tasks).await;
-
-        assert_eq!(peak.load(Ordering::SeqCst), FILE_DISCOVERY_CONCURRENCY);
-        assert_eq!(active.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
     async fn invalid_extracted_png_is_never_published_or_left_behind() {
         let directory = TempDir::new("invalid-extracted-icon");
         let final_path = directory.0.join("icon.png");
