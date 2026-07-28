@@ -15,47 +15,114 @@ const createDeferred = <T>(): Deferred<T> => {
 };
 
 export const createTrailingSingleFlightLoader = <T>(
-  load: () => Promise<T>
+  load: () => Promise<T>,
+  deadlineMs = 30_000
 ) => {
-  let activeLoad: Promise<T> | null = null;
+  type ActiveLoad = {
+    waiter: Deferred<T>;
+    deadlineId: ReturnType<typeof setTimeout> | null;
+  };
+
+  const activeLoads = new Set<ActiveLoad>();
   let trailingLoad: Deferred<T> | null = null;
+  let isRecovering = false;
+  let isDisposed = false;
 
-  const finishLoad = (completedLoad: Promise<T>) => {
-    if (activeLoad !== completedLoad) {
+  const pump = () => {
+    if (isDisposed || !trailingLoad) {
       return;
     }
 
-    activeLoad = null;
-    const queuedLoad = trailingLoad;
+    const maxActiveLoads = isRecovering ? 2 : 1;
+    if (activeLoads.size >= maxActiveLoads) {
+      return;
+    }
+
+    const nextLoad = trailingLoad;
     trailingLoad = null;
-    if (!queuedLoad) {
+    startLoad(nextLoad);
+  };
+
+  const finishLoad = (
+    activeLoad: ActiveLoad,
+    result: { value: T } | { error: unknown }
+  ) => {
+    if (activeLoad.deadlineId !== null) {
+      clearTimeout(activeLoad.deadlineId);
+    }
+    if (!activeLoads.delete(activeLoad) || isDisposed) {
       return;
     }
 
-    const nextLoad = startLoad();
-    void nextLoad.then(queuedLoad.resolve, queuedLoad.reject);
-  };
-
-  const startLoad = (): Promise<T> => {
-    const nextLoad = Promise.resolve().then(load);
-    activeLoad = nextLoad;
-    void nextLoad.then(
-      () => finishLoad(nextLoad),
-      () => finishLoad(nextLoad)
-    );
-    return nextLoad;
-  };
-
-  return (): Promise<T> => {
-    if (!activeLoad) {
-      return startLoad();
+    if ("value" in result) {
+      activeLoad.waiter.resolve(result.value);
+    } else {
+      activeLoad.waiter.reject(result.error);
     }
 
-    if (!trailingLoad) {
+    if (activeLoads.size === 0) {
+      isRecovering = false;
+    }
+    pump();
+  };
+
+  const startLoad = (waiter: Deferred<T>) => {
+    const activeLoad: ActiveLoad = {
+      waiter,
+      deadlineId: null,
+    };
+    activeLoad.deadlineId = setTimeout(() => {
+      if (isDisposed || !activeLoads.has(activeLoad)) {
+        return;
+      }
+      isRecovering = true;
+      pump();
+    }, deadlineMs);
+    activeLoads.add(activeLoad);
+
+    const underlyingLoad = Promise.resolve().then(load);
+    void underlyingLoad.then(
+      (value) => finishLoad(activeLoad, { value }),
+      (error) => finishLoad(activeLoad, { error })
+    );
+  };
+
+  const requestLoad = (() => {
+    if (isDisposed) {
+      return Promise.reject(new Error("Async loader has been disposed"));
+    }
+
+    const maxActiveLoads = isRecovering ? 2 : 1;
+    if (activeLoads.size < maxActiveLoads && !trailingLoad) {
+      const waiter = createDeferred<T>();
+      startLoad(waiter);
+      return waiter.promise;
+    }
+
+    if (trailingLoad === null) {
       trailingLoad = createDeferred<T>();
     }
     return trailingLoad.promise;
+  }) as (() => Promise<T>) & { dispose: () => void };
+
+  requestLoad.dispose = () => {
+    if (isDisposed) {
+      return;
+    }
+    isDisposed = true;
+    const disposeError = new Error("Async loader has been disposed");
+    for (const activeLoad of activeLoads) {
+      if (activeLoad.deadlineId !== null) {
+        clearTimeout(activeLoad.deadlineId);
+      }
+      activeLoad.waiter.reject(disposeError);
+    }
+    activeLoads.clear();
+    trailingLoad?.reject(disposeError);
+    trailingLoad = null;
   };
+
+  return requestLoad;
 };
 
 export const createKeyedSingleFlightLoader = <Key, Value>(
@@ -100,6 +167,17 @@ export const createRequestGeneration = () => {
       currentGeneration += 1;
     },
   };
+};
+
+export const applyCurrentRequest = (
+  isCurrent: () => boolean,
+  apply: () => void
+): boolean => {
+  if (!isCurrent()) {
+    return false;
+  }
+  apply();
+  return true;
 };
 
 export const applyCurrentRequestAndComplete = async (

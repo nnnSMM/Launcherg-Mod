@@ -20,6 +20,7 @@
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
     import { reportError } from "@/lib/errors";
     import {
+        applyCurrentRequest,
         applyCurrentRequestAndComplete,
         createKeyedSingleFlightLoader,
         createRequestGeneration,
@@ -78,6 +79,7 @@
         game_id: number | null;
         initial_screenshot_id: number | null;
         initial_screenshot: Screenshot | null;
+        ack_event: string | null;
     };
 
     const requestDataLoad = createTrailingSingleFlightLoader(() =>
@@ -102,7 +104,9 @@
             }
             return s;
         } catch (e) {
-            console.error(e);
+            if (isComponentAlive) {
+                console.error(e);
+            }
             return [];
         }
     };
@@ -291,18 +295,21 @@
                         isBootstrapping = false;
                     },
                     tick,
-                    () => currentWindow.emit(
-                        "screenshot-window-args-applied",
-                        { applied: true },
-                    ),
+                    () => args.ack_event
+                        ? currentWindow.emit(
+                            args.ack_event,
+                            { applied: true },
+                        )
+                        : Promise.resolve(),
                 );
 
                 unlisten = await currentWindow.listen<WindowArgs>(
                     "screenshot-window-args",
                     async (event) => {
                         const eventArgsGeneration = argsGeneration.begin();
+                        let hasAcknowledged = false;
                         if (event.payload.initial_screenshot) {
-                            await applyArgsAndEmit(
+                            hasAcknowledged = await applyArgsAndEmit(
                                 eventArgsGeneration,
                                 event.payload,
                                 [],
@@ -310,11 +317,22 @@
                         }
 
                         const freshData = await fetchData();
-                        await applyArgsAndEmit(
-                            eventArgsGeneration,
-                            event.payload,
-                            freshData,
-                        );
+                        if (hasAcknowledged) {
+                            applyCurrentRequest(
+                                () =>
+                                    isComponentAlive
+                                    && argsGeneration.isCurrent(
+                                        eventArgsGeneration,
+                                    ),
+                                () => handleArgs(event.payload, freshData),
+                            );
+                        } else {
+                            await applyArgsAndEmit(
+                                eventArgsGeneration,
+                                event.payload,
+                                freshData,
+                            );
+                        }
                     },
                 );
 
@@ -324,12 +342,17 @@
                     (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
                 if (initialArgs) {
                     w.__INITIAL_SCREENSHOT_ARGS__ = null;
-                    if (isComponentAlive) {
-                        handleArgs(initialArgs, []);
-                        if (initialArgs.initial_screenshot) {
-                            isBootstrapping = false;
-                        }
-                    }
+                    applyCurrentRequest(
+                        () =>
+                            isComponentAlive
+                            && argsGeneration.isCurrent(initialArgsGeneration),
+                        () => {
+                            handleArgs(initialArgs, []);
+                            if (initialArgs.initial_screenshot) {
+                                isBootstrapping = false;
+                            }
+                        },
+                    );
                 }
 
                 const freshScreenshots = await fetchData();
@@ -363,6 +386,7 @@
             isComponentAlive = false;
             dataRequestGeneration.invalidate();
             argsGeneration.invalidate();
+            requestDataLoad.dispose();
             fileSizeRequestId += 1;
             disposeSetup();
         };

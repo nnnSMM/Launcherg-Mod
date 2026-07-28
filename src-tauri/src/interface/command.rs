@@ -206,6 +206,10 @@ where
     result_receiver
 }
 
+fn screenshot_window_args_ack_event() -> String {
+    format!("screenshot-window-args-applied-{}", uuid::Uuid::new_v4())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,6 +391,16 @@ mod tests {
         assert_eq!(completed.load(Ordering::SeqCst), 9);
         assert_eq!(peak.load(Ordering::SeqCst), 4);
     }
+
+    #[test]
+    fn screenshot_window_args_ack_events_are_request_specific() {
+        let earlier_event = screenshot_window_args_ack_event();
+        let later_event = screenshot_window_args_ack_event();
+
+        assert_ne!(earlier_event, later_event);
+        assert!(earlier_event.starts_with("screenshot-window-args-applied-"));
+        assert!(later_event.starts_with("screenshot-window-args-applied-"));
+    }
 }
 
 #[tauri::command]
@@ -408,17 +422,20 @@ pub async fn open_screenshot_window(
         game_id: Option<i32>,
         initial_screenshot_id: Option<i32>,
         initial_screenshot: Option<WindowScreenshot>,
+        ack_event: Option<String>,
     }
-    let args = WindowArgs {
-        game_id,
-        initial_screenshot_id,
-        initial_screenshot,
-    };
 
     if let Some(window) = handle.get_webview_window("screenshot_window") {
         println!("[open_screenshot_window] Window exists, applying args before showing");
+        let ack_event = screenshot_window_args_ack_event();
+        let args = WindowArgs {
+            game_id,
+            initial_screenshot_id,
+            initial_screenshot,
+            ack_event: Some(ack_event.clone()),
+        };
         let window_for_ready = window.clone();
-        window.once("screenshot-window-args-applied", move |_| {
+        window.once(&ack_event, move |_| {
             let _ = window_for_ready.show();
             let _ = window_for_ready.set_focus();
         });
@@ -428,6 +445,12 @@ pub async fn open_screenshot_window(
         emit_result.map_err(anyhow::Error::from)?;
     } else {
         println!("[open_screenshot_window] Creating new window");
+        let args = WindowArgs {
+            game_id,
+            initial_screenshot_id,
+            initial_screenshot,
+            ack_event: None,
+        };
         let json_args = serde_json::to_string(&args).unwrap_or_default();
         let init_script = format!("window.__INITIAL_SCREENSHOT_ARGS__ = {};", json_args);
 

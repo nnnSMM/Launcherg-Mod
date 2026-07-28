@@ -1,11 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  applyCurrentRequest,
   applyCurrentRequestAndComplete,
   createKeyedSingleFlightLoader,
   createRequestGeneration,
   createTrailingSingleFlightLoader,
   resolveViewerIndexAfterDelete,
 } from "./screenshotWindowAsync";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const deferred = <T>() => {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -81,6 +86,138 @@ describe("createTrailingSingleFlightLoader", () => {
     loads[1].resolve(2);
     await expect(second).resolves.toBe(2);
   });
+
+  it("starts the latest trailing load after a permanently pending load reaches its deadline", async () => {
+    vi.useFakeTimers();
+    const stopped = deferred<number>();
+    const recovered = deferred<number>();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(stopped.promise)
+      .mockReturnValueOnce(recovered.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const first = requestLoad();
+    const firstOutcome = first.catch((error) => error);
+    const latest = requestLoad();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    recovered.resolve(2);
+    await expect(latest).resolves.toBe(2);
+
+    requestLoad.dispose();
+    await expect(firstOutcome).resolves.toBeInstanceOf(Error);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps two stopped underlying loads and one latest trailing request", async () => {
+    vi.useFakeTimers();
+    const firstStopped = deferred<number>();
+    const secondStopped = deferred<number>();
+    const latestLoad = deferred<number>();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(firstStopped.promise)
+      .mockReturnValueOnce(secondStopped.promise)
+      .mockReturnValueOnce(latestLoad.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const first = requestLoad();
+    const second = requestLoad();
+    const secondOutcome = second.catch((error) => error);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    const latestOne = requestLoad();
+    const latestTwo = requestLoad();
+    const latestThree = requestLoad();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    firstStopped.resolve(1);
+    await expect(first).resolves.toBe(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(3);
+
+    latestLoad.resolve(3);
+    await expect(latestOne).resolves.toBe(3);
+    await expect(latestTwo).resolves.toBe(3);
+    await expect(latestThree).resolves.toBe(3);
+
+    requestLoad.dispose();
+    await expect(secondOutcome).resolves.toBeInstanceOf(Error);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears the deadline timer when a normal load settles", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<number>();
+    const requestLoad = createTrailingSingleFlightLoader(
+      () => pending.promise,
+      30_000
+    );
+
+    const result = requestLoad();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    pending.resolve(1);
+
+    await expect(result).resolves.toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not start a trailing load after lifecycle disposal", async () => {
+    vi.useFakeTimers();
+    const stopped = deferred<number>();
+    const load = vi.fn(() => stopped.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+
+    const active = requestLoad();
+    const trailing = requestLoad();
+    requestLoad.dispose();
+
+    await expect(active).rejects.toThrow("disposed");
+    await expect(trailing).rejects.toThrow("disposed");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(load).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("allows only the latest request generation to apply recovered data", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const latest = deferred<number>();
+    const load = vi
+      .fn<[], Promise<number>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(latest.promise);
+    const requestLoad = createTrailingSingleFlightLoader(load, 30_000);
+    const generation = createRequestGeneration();
+    const applied: number[] = [];
+    const fetchAndApply = async () => {
+      const requestGeneration = generation.begin();
+      const value = await requestLoad();
+      applyCurrentRequest(
+        () => generation.isCurrent(requestGeneration),
+        () => applied.push(value)
+      );
+    };
+
+    const staleTask = fetchAndApply();
+    const latestTask = fetchAndApply();
+    await vi.advanceTimersByTimeAsync(30_000);
+    latest.resolve(2);
+    await latestTask;
+    expect(applied).toEqual([2]);
+
+    first.resolve(1);
+    await staleTask;
+    expect(applied).toEqual([2]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe("createKeyedSingleFlightLoader", () => {
@@ -150,6 +287,29 @@ describe("createRequestGeneration", () => {
     generation.invalidate();
 
     expect(generation.isCurrent(pendingToken)).toBe(false);
+  });
+});
+
+describe("applyCurrentRequest", () => {
+  it("does not let injected initial args replace a newer listener event", () => {
+    const generation = createRequestGeneration();
+    const initialArgsGeneration = generation.begin();
+    const eventArgsGeneration = generation.begin();
+    const applied: string[] = [];
+
+    expect(
+      applyCurrentRequest(
+        () => generation.isCurrent(eventArgsGeneration),
+        () => applied.push("listener")
+      )
+    ).toBe(true);
+    expect(
+      applyCurrentRequest(
+        () => generation.isCurrent(initialArgsGeneration),
+        () => applied.push("injected")
+      )
+    ).toBe(false);
+    expect(applied).toEqual(["listener"]);
   });
 });
 
