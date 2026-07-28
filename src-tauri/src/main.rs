@@ -615,9 +615,7 @@ fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        runtime_log_filter, should_destroy_window_on_close, TrayLeftClickMenuToken,
-    };
+    use super::{runtime_log_filter, should_destroy_window_on_close, TrayLeftClickMenuToken};
 
     fn metadata(level: log::Level, target: &'static str) -> log::Metadata<'static> {
         log::Metadata::builder().level(level).target(target).build()
