@@ -1192,7 +1192,7 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
-    let new_elements = modules
+    let (new_elements, _game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
             &handle,
@@ -1200,6 +1200,11 @@ pub async fn create_elements_in_pc(
             all_game_cache,
             emit_progress,
             process_each_game_file_callback,
+            |game_ids| {
+                modules
+                    .collection_use_case()
+                    .acquire_game_mutations(game_ids)
+            },
         )
         .await?;
 
@@ -1207,9 +1212,13 @@ pub async fn create_elements_in_pc(
         .all_game_cache_use_case()
         .get_by_ids(new_elements.iter().map(|v| v.id.value).collect())
         .await?;
+    let new_element_ids = new_elements
+        .iter()
+        .map(|element| element.id.clone())
+        .collect::<Vec<Id<_>>>();
     modules
         .collection_use_case()
-        .concurrency_save_thumbnails_from_candidates(
+        .concurrency_save_thumbnails_from_candidates_unchecked(
             &handle,
             new_elements_game_caches
                 .into_iter()
@@ -1229,16 +1238,12 @@ pub async fn create_elements_in_pc(
 
     modules
         .collection_use_case()
-        .upsert_collection_elements(&new_elements)
+        .upsert_collection_elements_unchecked(&new_elements)
         .await?;
 
-    let new_element_ids = new_elements
-        .iter()
-        .map(|v| v.id.clone())
-        .collect::<Vec<Id<_>>>();
     modules
         .collection_use_case()
-        .concurrency_upsert_collection_element_thumbnail_size(&handle, new_element_ids)
+        .concurrency_upsert_collection_element_thumbnail_size_unchecked(&handle, new_element_ids)
         .await?;
 
     modules
@@ -1283,6 +1288,10 @@ pub async fn upload_image(
     id: i32,
     base64_image: String,
 ) -> Result<String, CommandError> {
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([id])
+        .await?;
     Ok(modules
         .file_use_case()
         .upload_image(&Arc::new(handle), id, base64_image)
@@ -1337,6 +1346,10 @@ pub async fn upsert_collection_element(
     );
     let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
     let handle = Arc::new(handle);
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([new_element.id.value])
+        .await?;
     let previous = modules
         .collection_use_case()
         .get_collection_element_registration(&new_element.id)
@@ -1349,19 +1362,23 @@ pub async fn upsert_collection_element(
     let upsert_result = async {
         modules
             .collection_use_case()
-            .upsert_collection_element(&new_element)
+            .upsert_collection_element_unchecked(&new_element)
             .await?;
         modules
             .collection_use_case()
-            .save_element_icon(&handle, &new_element)
+            .save_element_icon_unchecked(&handle, &new_element)
             .await?;
         modules
             .collection_use_case()
-            .save_element_thumbnail_from_candidates(&handle, &new_element.id, thumbnail_urls)
+            .save_element_thumbnail_from_candidates_unchecked(
+                &handle,
+                &new_element.id,
+                thumbnail_urls,
+            )
             .await?;
         modules
             .collection_use_case()
-            .upsert_collection_element_thumbnail_size(&handle, &new_element.id)
+            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id)
             .await
     }
     .await;
@@ -1628,10 +1645,14 @@ pub async fn get_not_registered_detail_element_ids(
 pub async fn create_element_details(
     modules: State<'_, Arc<Modules>>,
     details: Vec<CreateCollectionElementDetail>,
+    replacement_operation_id: Option<String>,
 ) -> Result<(), CommandError> {
     Ok(modules
         .collection_use_case()
-        .create_element_details(details.into_iter().map(|v| v.into()).collect())
+        .create_element_details(
+            details.into_iter().map(|v| v.into()).collect(),
+            replacement_operation_id.as_deref(),
+        )
         .await?)
 }
 
@@ -1818,6 +1839,10 @@ pub async fn save_screenshot_by_pid(
     work_id: i32,
     process_id: u32,
 ) -> Result<String, CommandError> {
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([work_id])
+        .await?;
     let upload_path = modules
         .file_use_case()
         .get_new_upload_image_path(&Arc::new(handle.clone()), work_id)?;
@@ -1840,6 +1865,10 @@ pub async fn save_fullscreen_screenshot(
             anyhow::anyhow!("対象ゲームがLauncherg-Modで起動中として記録されていません").into(),
         );
     }
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([work_id])
+        .await?;
 
     let handle = Arc::new(handle);
     let upload_path = modules
@@ -1857,7 +1886,7 @@ pub async fn save_fullscreen_screenshot(
     spawn_screenshot_notification(handle.as_ref(), work_id, &filename, &upload_path);
     modules
         .collection_use_case()
-        .register_screenshot_file(&handle, work_id, upload_path.clone())
+        .register_screenshot_file_unchecked(&handle, work_id, upload_path.clone())
         .await?;
     Ok(upload_path)
 }
@@ -1910,6 +1939,10 @@ pub async fn update_game_image(
 ) -> Result<(), CommandError> {
     let id = &Id::new(element_id);
     let handle = Arc::new(handle);
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([element_id])
+        .await?;
 
     let destination = match image_type.as_str() {
         "thumbnail" => Some(get_thumbnail_path(&handle, id)),
@@ -1917,10 +1950,13 @@ pub async fn update_game_image(
         _ => None,
     };
     publish_game_image_before_metadata(image_type, new_image_path, destination, || async {
-        modules.collection_use_case().touch_element(id).await?;
         modules
             .collection_use_case()
-            .upsert_collection_element_thumbnail_size(&handle, id)
+            .touch_element_unchecked(id)
+            .await?;
+        modules
+            .collection_use_case()
+            .upsert_collection_element_thumbnail_size_unchecked(&handle, id)
             .await
     })
     .await?;

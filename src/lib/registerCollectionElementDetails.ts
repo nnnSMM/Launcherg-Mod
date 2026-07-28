@@ -7,8 +7,18 @@ import { reportError } from "@/lib/errors";
 
 let registerDetailsInFlight: Promise<void> | null = null;
 
-const registerCollectionElementDetailsOnce = async () => {
-  const ids = await commandGetNotRegisterdDetailElementIds();
+type ReplacementDetailOwner = {
+  operationId: string;
+  targetId: number;
+};
+
+const registerCollectionElementDetailsOnce = async (
+  replacementOwner?: ReplacementDetailOwner,
+) => {
+  const missingIds = await commandGetNotRegisterdDetailElementIds();
+  const ids = replacementOwner
+    ? missingIds.filter((id) => id === replacementOwner.targetId)
+    : missingIds;
   if (!ids.length) {
     return;
   }
@@ -17,19 +27,29 @@ const registerCollectionElementDetailsOnce = async () => {
     ", "
   )});`;
   const rows = await scrapeSql(query, 6);
-  await commandCreateElementDetails(rows.map(mapRowToElementDetail));
+  const details = rows.map(mapRowToElementDetail);
+  if (replacementOwner) {
+    await commandCreateElementDetails(details, replacementOwner.operationId);
+  } else {
+    await commandCreateElementDetails(details);
+  }
 };
 
-export const registerCollectionElementDetails = async () => {
+export const registerCollectionElementDetails = async (
+  replacementOwner?: ReplacementDetailOwner,
+) => {
+  if (replacementOwner) {
+    // The replacement already owns its target mutation lease. It must not inherit a normal
+    // global run that may be waiting for that same target lock.
+    return registerCollectionElementDetailsOnce(replacementOwner);
+  }
   if (registerDetailsInFlight) {
     return registerDetailsInFlight;
   }
 
-  registerDetailsInFlight = registerCollectionElementDetailsOnce().finally(
-    () => {
-      registerDetailsInFlight = null;
-    },
-  );
+  registerDetailsInFlight = registerCollectionElementDetailsOnce().finally(() => {
+    registerDetailsInFlight = null;
+  });
   return registerDetailsInFlight;
 };
 

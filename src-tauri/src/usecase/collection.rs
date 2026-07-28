@@ -3,7 +3,7 @@ use std::{
     fs,
     future::Future,
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex as StdMutex, Weak,
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use tokio::sync::{
-    Mutex, Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore,
+    Mutex, Notify, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore,
 };
 use tokio::time::{Duration, Instant};
 
@@ -54,6 +54,12 @@ const RECOVERY_STARTUP_DELAYS: [Duration; 3] = [
     Duration::from_millis(100),
     Duration::from_millis(250),
 ];
+const REPLACEMENT_OWNER_LEASE: Duration = Duration::from_secs(5 * 60);
+
+#[cfg(test)]
+async fn wait_for_replacement_owner_lease() {
+    tokio::time::sleep(REPLACEMENT_OWNER_LEASE).await;
+}
 
 struct RecoveryGate {
     ready: AtomicBool,
@@ -64,6 +70,7 @@ struct RecoveryGate {
     last_outcome: StdMutex<Option<(u64, RecoveryCycleOutcome)>>,
     wake_worker: Notify,
     cycle_completed: Notify,
+    mutation_isolation: Arc<RwLock<()>>,
 }
 
 impl Default for RecoveryGate {
@@ -77,14 +84,31 @@ impl Default for RecoveryGate {
             last_outcome: StdMutex::new(None),
             wake_worker: Notify::new(),
             cycle_completed: Notify::new(),
+            mutation_isolation: Arc::new(RwLock::new(())),
         }
     }
 }
 
 #[derive(Clone, Debug)]
 enum RecoveryCycleOutcome {
-    Success { retry_needed: bool },
+    Success(RecoveryCycleResult),
     Failure(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RecoveryCycleResult {
+    retry_needed: bool,
+    isolation_complete: bool,
+}
+
+#[cfg(test)]
+impl RecoveryCycleResult {
+    fn complete(retry_needed: bool) -> Self {
+        Self {
+            retry_needed,
+            isolation_complete: true,
+        }
+    }
 }
 
 fn claim_recovery_worker(gate: &RecoveryGate) -> bool {
@@ -131,7 +155,7 @@ async fn wait_for_recovery_generation(
 async fn run_recovery_worker<F, Fut>(gate: Arc<RecoveryGate>, mut recover: F)
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = anyhow::Result<bool>>,
+    Fut: Future<Output = anyhow::Result<RecoveryCycleResult>>,
 {
     let mut retry_delay = Duration::from_secs(1);
     loop {
@@ -148,8 +172,13 @@ where
         }
 
         let generation = gate.requested_generation.load(Ordering::Acquire);
+        // Recovery performs its own database and file mutations. Close the shared gate for the
+        // whole cycle so no foreground or background mutation can enter while journals are
+        // being reconciled.
+        gate.ready.store(false, Ordering::Release);
+        let mutation_isolation_guard = Arc::clone(&gate.mutation_isolation).write_owned().await;
         let outcome = match recover().await {
-            Ok(retry_needed) => RecoveryCycleOutcome::Success { retry_needed },
+            Ok(result) => RecoveryCycleOutcome::Success(result),
             Err(error) => RecoveryCycleOutcome::Failure(format!("{error:#}")),
         };
         *gate
@@ -159,7 +188,10 @@ where
         gate.completed_generation
             .store(generation, Ordering::Release);
         match &outcome {
-            RecoveryCycleOutcome::Success { .. } => {
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                isolation_complete: true,
+                ..
+            }) => {
                 gate.ready.store(true, Ordering::Release);
                 // A critical failure can request a newer generation while this cycle is
                 // finishing. Recheck after publishing ready so the older success can never
@@ -168,17 +200,23 @@ where
                     gate.ready.store(false, Ordering::Release);
                 }
             }
-            RecoveryCycleOutcome::Failure(_) => {
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                isolation_complete: false,
+                ..
+            })
+            | RecoveryCycleOutcome::Failure(_) => {
                 gate.ready.store(false, Ordering::Release);
             }
         }
+        drop(mutation_isolation_guard);
         gate.cycle_completed.notify_waiters();
 
         let retry_needed = !matches!(
             outcome,
-            RecoveryCycleOutcome::Success {
-                retry_needed: false
-            }
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: false,
+                ..
+            })
         );
         if let RecoveryCycleOutcome::Failure(error) = &outcome {
             eprintln!("Persistence recovery worker will retry: {error}");
@@ -213,6 +251,27 @@ fn ensure_recovery_gate_ready(gate: &RecoveryGate) -> anyhow::Result<()> {
     }
 }
 
+fn ensure_replacement_completion_allowed(
+    is_owned: bool,
+    recovery_gate: &RecoveryGate,
+) -> anyhow::Result<()> {
+    if is_owned {
+        Ok(())
+    } else {
+        ensure_recovery_gate_ready(recovery_gate)
+    }
+}
+
+fn ensure_replacement_details_target(
+    target_id: i32,
+    detail_ids: impl IntoIterator<Item = i32>,
+) -> anyhow::Result<()> {
+    if detail_ids.into_iter().any(|id| id != target_id) {
+        anyhow::bail!("Replacement detail write contains an ID outside its target");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct StagedRemovalEntry {
     original: PathBuf,
@@ -243,10 +302,34 @@ fn validate_recovery_path(
 }
 
 fn validate_staged_removal_entries(
+    save_root_dir: &Path,
     operation_id: &str,
     entries: &[StagedRemovalEntry],
 ) -> anyhow::Result<()> {
+    if !save_root_dir.is_absolute() {
+        anyhow::bail!("Recovery save root must be absolute");
+    }
     for (index, entry) in entries.iter().enumerate() {
+        if !entry.original.is_absolute() {
+            anyhow::bail!("Recovery original path must be absolute");
+        }
+        let relative = entry
+            .original
+            .strip_prefix(save_root_dir)
+            .map_err(|_| anyhow::anyhow!("Recovery original path is outside the save root"))?;
+        if relative.as_os_str().is_empty()
+            || relative.components().any(|component| {
+                matches!(
+                    component,
+                    Component::ParentDir
+                        | Component::CurDir
+                        | Component::RootDir
+                        | Component::Prefix(_)
+                )
+            })
+        {
+            anyhow::bail!("Recovery original path is not lexically contained by the save root");
+        }
         validate_recovery_path(
             operation_id,
             index,
@@ -401,6 +484,30 @@ fn validate_replacement_backup_entries(
             &entry.backup,
             REPLACEMENT_BACKUP_PREFIX,
         )?;
+    }
+    Ok(())
+}
+
+fn validate_replacement_backup_targets(
+    save_root_dir: &Path,
+    operation: &ReplacementOperation,
+    entries: &[ReplacementBackupEntry],
+) -> anyhow::Result<()> {
+    let expected_originals = [
+        save_root_dir
+            .join("game-icons")
+            .join(format!("{}.png", operation.target_id)),
+        save_root_dir
+            .join("thumbnails")
+            .join(format!("{}.png", operation.target_id)),
+    ];
+    if entries.len() != expected_originals.len()
+        || entries
+            .iter()
+            .zip(expected_originals)
+            .any(|(entry, expected)| entry.original != expected)
+    {
+        anyhow::bail!("Replacement backup paths do not match the expected target images");
     }
     Ok(())
 }
@@ -604,18 +711,18 @@ fn discard_staged_entries(entries: &[StagedRemovalEntry]) -> anyhow::Result<()> 
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-enum DeletionTarget {
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum GameMutationTarget {
     Game(i32),
 }
 
 #[derive(Default)]
-struct DeletionCoordinator {
-    locks: Mutex<HashMap<DeletionTarget, Weak<Mutex<()>>>>,
+struct GameMutationCoordinator {
+    locks: Mutex<HashMap<GameMutationTarget, Weak<Mutex<()>>>>,
 }
 
-impl DeletionCoordinator {
-    async fn acquire(&self, target: DeletionTarget) -> OwnedMutexGuard<()> {
+impl GameMutationCoordinator {
+    async fn acquire(&self, target: GameMutationTarget) -> OwnedMutexGuard<()> {
         let target_lock = {
             let mut locks = self.locks.lock().await;
             locks.retain(|_, candidate| candidate.strong_count() > 0);
@@ -630,6 +737,104 @@ impl DeletionCoordinator {
         };
         target_lock.lock_owned().await
     }
+
+    async fn acquire_games(
+        &self,
+        game_ids: impl IntoIterator<Item = i32>,
+    ) -> Vec<OwnedMutexGuard<()>> {
+        let mut targets: Vec<_> = game_ids.into_iter().map(GameMutationTarget::Game).collect();
+        targets.sort();
+        targets.dedup();
+        let mut guards = Vec::with_capacity(targets.len());
+        for target in targets {
+            guards.push(self.acquire(target).await);
+        }
+        guards
+    }
+}
+
+async fn acquire_game_mutations_after_recovery_gate(
+    coordinator: &GameMutationCoordinator,
+    recovery_gate: &RecoveryGate,
+    game_ids: impl IntoIterator<Item = i32>,
+) -> anyhow::Result<GameMutationGuards> {
+    ensure_recovery_gate_ready(recovery_gate)?;
+    let isolation_guard = Arc::clone(&recovery_gate.mutation_isolation)
+        .read_owned()
+        .await;
+    ensure_recovery_gate_ready(recovery_gate)?;
+    let game_guards = coordinator.acquire_games(game_ids).await;
+    if let Err(error) = ensure_recovery_gate_ready(recovery_gate) {
+        drop(game_guards);
+        drop(isolation_guard);
+        return Err(error);
+    }
+    Ok(GameMutationGuards {
+        _isolation_guard: isolation_guard,
+        _game_guards: game_guards,
+    })
+}
+
+pub(crate) struct GameMutationGuards {
+    _isolation_guard: OwnedRwLockReadGuard<()>,
+    _game_guards: Vec<OwnedMutexGuard<()>>,
+}
+
+pub(crate) struct GameMutationContext {
+    coordinator: GameMutationCoordinator,
+    recovery_gate: Arc<RecoveryGate>,
+}
+
+impl Default for GameMutationContext {
+    fn default() -> Self {
+        Self {
+            coordinator: GameMutationCoordinator::default(),
+            recovery_gate: Arc::new(RecoveryGate::default()),
+        }
+    }
+}
+
+impl GameMutationContext {
+    pub(crate) async fn acquire(
+        &self,
+        game_ids: impl IntoIterator<Item = i32>,
+    ) -> anyhow::Result<GameMutationGuards> {
+        acquire_game_mutations_after_recovery_gate(&self.coordinator, &self.recovery_gate, game_ids)
+            .await
+    }
+}
+
+#[derive(Default)]
+struct ReplacementOperationCoordinator {
+    locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+}
+
+impl ReplacementOperationCoordinator {
+    async fn acquire(&self, operation_id: &str) -> OwnedMutexGuard<()> {
+        let operation_lock = {
+            let mut locks = self.locks.lock().await;
+            locks.retain(|_, candidate| candidate.strong_count() > 0);
+            match locks.get(operation_id).and_then(Weak::upgrade) {
+                Some(existing) => existing,
+                None => {
+                    let created = Arc::new(Mutex::new(()));
+                    locks.insert(operation_id.to_string(), Arc::downgrade(&created));
+                    created
+                }
+            }
+        };
+        operation_lock.lock_owned().await
+    }
+}
+
+struct ActiveReplacement {
+    expires_at: Instant,
+    target_id: i32,
+    _game_guards: GameMutationGuards,
+}
+
+fn replacement_owner_is_unexpired(replacement: &ActiveReplacement, now: Instant) -> bool {
+    now < replacement.expires_at
 }
 
 const THUMBNAIL_SIZE_CONCURRENCY: usize = 4;
@@ -733,12 +938,12 @@ pub struct CollectionUseCase<R: RepositoriesExt> {
     repositories: Arc<R>,
     pause_manager: Arc<PauseManager>,
     screenshot_watcher: Arc<crate::usecase::screenshot_watcher::ScreenshotWatcher<R>>,
-    deletion_coordinator: Arc<DeletionCoordinator>,
     thumbnail_size_backfill_lock: Arc<Mutex<()>>,
     thumbnail_size_slots: Arc<Semaphore>,
     screenshot_delete_slots: Arc<Semaphore>,
-    active_replacements: Arc<Mutex<HashMap<i32, String>>>,
-    recovery_gate: Arc<RecoveryGate>,
+    game_mutation_context: Arc<GameMutationContext>,
+    replacement_operation_coordinator: Arc<ReplacementOperationCoordinator>,
+    active_replacements: Arc<Mutex<HashMap<String, ActiveReplacement>>>,
 }
 
 impl<R: RepositoriesExt> CollectionUseCase<R> {
@@ -748,17 +953,18 @@ impl<R: RepositoriesExt> CollectionUseCase<R> {
         pause_manager: Arc<PauseManager>,
         screenshot_watcher: Arc<crate::usecase::screenshot_watcher::ScreenshotWatcher<R>>,
     ) -> Self {
+        let game_mutation_context = screenshot_watcher.game_mutation_context();
         Self {
             save_root_dir,
             repositories,
             pause_manager,
             screenshot_watcher,
-            deletion_coordinator: Arc::new(DeletionCoordinator::default()),
             thumbnail_size_backfill_lock: Arc::new(Mutex::new(())),
             thumbnail_size_slots: Arc::new(Semaphore::new(THUMBNAIL_SIZE_CONCURRENCY)),
             screenshot_delete_slots: Arc::new(Semaphore::new(SCREENSHOT_DELETE_CONCURRENCY)),
+            game_mutation_context,
+            replacement_operation_coordinator: Arc::new(ReplacementOperationCoordinator::default()),
             active_replacements: Arc::new(Mutex::new(HashMap::new())),
-            recovery_gate: Arc::new(RecoveryGate::default()),
         }
     }
 }
@@ -770,12 +976,12 @@ impl<R: RepositoriesExt> Clone for CollectionUseCase<R> {
             repositories: self.repositories.clone(),
             pause_manager: self.pause_manager.clone(),
             screenshot_watcher: self.screenshot_watcher.clone(),
-            deletion_coordinator: self.deletion_coordinator.clone(),
             thumbnail_size_backfill_lock: self.thumbnail_size_backfill_lock.clone(),
             thumbnail_size_slots: self.thumbnail_size_slots.clone(),
             screenshot_delete_slots: self.screenshot_delete_slots.clone(),
+            game_mutation_context: self.game_mutation_context.clone(),
+            replacement_operation_coordinator: self.replacement_operation_coordinator.clone(),
             active_replacements: self.active_replacements.clone(),
-            recovery_gate: self.recovery_gate.clone(),
         }
     }
 }
@@ -787,52 +993,199 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         current_id: i32,
         target_id: i32,
     ) -> anyhow::Result<()> {
+        let mut game_ids = vec![current_id, target_id];
+        game_ids.sort_unstable();
+        game_ids.dedup();
+        let game_guards = self
+            .game_mutation_context
+            .acquire(game_ids.iter().copied())
+            .await?;
         let mut active = self.active_replacements.lock().await;
-        for id in [current_id, target_id] {
-            if let Some(existing) = active.get(&id) {
-                anyhow::bail!(
-                    "Collection element {id} is already being changed by replacement {existing}"
-                );
-            }
-        }
-        active.insert(current_id, operation_id.to_string());
-        active.insert(target_id, operation_id.to_string());
+        active.insert(
+            operation_id.to_string(),
+            ActiveReplacement {
+                expires_at: Instant::now() + REPLACEMENT_OWNER_LEASE,
+                target_id,
+                _game_guards: game_guards,
+            },
+        );
+        drop(active);
+        self.spawn_replacement_watchdog(operation_id);
         Ok(())
     }
 
     async fn release_replacement(&self, operation_id: &str) {
+        self.active_replacements.lock().await.remove(operation_id);
+    }
+
+    pub(crate) async fn acquire_game_mutations(
+        &self,
+        game_ids: impl IntoIterator<Item = i32>,
+    ) -> anyhow::Result<GameMutationGuards> {
+        self.game_mutation_context.acquire(game_ids).await
+    }
+
+    async fn is_replacement_expired(&self, operation_id: &str) -> bool {
         self.active_replacements
             .lock()
             .await
-            .retain(|_, active_operation_id| active_operation_id != operation_id);
+            .get(operation_id)
+            .is_some_and(|replacement| Instant::now() >= replacement.expires_at)
     }
 
-    async fn ensure_no_active_replacement(&self, game_id: i32) -> anyhow::Result<()> {
-        if let Some(operation_id) = self.active_replacements.lock().await.get(&game_id) {
-            anyhow::bail!(
-                "Collection element {game_id} is being changed by replacement {operation_id}"
-            );
+    async fn is_replacement_owned(&self, operation_id: &str) -> bool {
+        self.active_replacements
+            .lock()
+            .await
+            .contains_key(operation_id)
+    }
+
+    async fn is_replacement_owned_and_unexpired(&self, operation_id: &str) -> bool {
+        self.active_replacements
+            .lock()
+            .await
+            .get(operation_id)
+            .is_some_and(|replacement| replacement_owner_is_unexpired(replacement, Instant::now()))
+    }
+
+    async fn arm_replacement_watchdog(&self, operation_id: &str) {
+        if let Some(replacement) = self.active_replacements.lock().await.get_mut(operation_id) {
+            replacement.expires_at = Instant::now() + REPLACEMENT_OWNER_LEASE;
+        } else {
+            return;
         }
-        Ok(())
+        self.spawn_replacement_watchdog(operation_id);
+    }
+
+    fn spawn_replacement_watchdog(&self, operation_id: &str) {
+        self.spawn_replacement_watchdog_after(operation_id, REPLACEMENT_OWNER_LEASE);
+    }
+
+    fn spawn_replacement_watchdog_after(&self, operation_id: &str, delay: Duration) {
+        let this = self.clone();
+        let operation_id = operation_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let recovery = this
+                .recover_expired_collection_element_replacement(&operation_id)
+                .await;
+            match recovery {
+                Ok(true) => {
+                    // A cancelled finalize can leave a separate old-file deletion journal behind
+                    // even when replacement rollback/cleanup itself succeeds.
+                    this.wake_recovery_worker();
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!(
+                        "Expired replacement recovery {} will retry: {error:#}",
+                        operation_id
+                    );
+                    this.spawn_replacement_watchdog_after(&operation_id, Duration::from_secs(1));
+                }
+            }
+        });
+    }
+
+    async fn recover_expired_collection_element_replacement(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<bool> {
+        if !self.is_replacement_expired(operation_id).await {
+            return Ok(false);
+        }
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(operation_id)
+            .await;
+        if !self.is_replacement_expired(operation_id).await {
+            return Ok(false);
+        }
+        let operation = self
+            .repositories
+            .collection_repository()
+            .get_replacement_operation(operation_id)
+            .await?;
+        match operation {
+            Some(operation) if operation.state == "pending" => {
+                self.mark_recovery_required();
+                self.rollback_collection_element_replacement_locked(operation_id)
+                    .await?;
+            }
+            Some(operation) if operation.state == "committed" => {
+                self.finish_replacement_backup_cleanup(&operation).await?;
+                self.release_replacement(operation_id).await;
+            }
+            Some(operation) => {
+                self.mark_recovery_required();
+                anyhow::bail!("Unknown replacement operation state {}", operation.state);
+            }
+            None => {
+                self.release_replacement(operation_id).await;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn finish_committed_replacement_recovery(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<()> {
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(operation_id)
+            .await;
+        let current = self
+            .repositories
+            .collection_repository()
+            .get_replacement_operation(operation_id)
+            .await?;
+        match current {
+            Some(current) if current.state == "committed" => {
+                self.finish_replacement_backup_cleanup(&current).await?;
+                self.release_replacement(operation_id).await;
+                Ok(())
+            }
+            None => {
+                self.release_replacement(operation_id).await;
+                Ok(())
+            }
+            Some(current) => anyhow::bail!(
+                "Replacement {} changed to unexpected state {}",
+                current.operation_id,
+                current.state
+            ),
+        }
     }
 
     fn replacement_previous_state(
         operation: &ReplacementOperation,
     ) -> anyhow::Result<Option<ReplacementPreviousState>> {
-        operation
+        let previous = operation
             .previous_registration_json
             .as_deref()
             .map(serde_json::from_str)
             .transpose()
-            .map_err(Into::into)
+            .map_err(anyhow::Error::from)?;
+        if previous
+            .as_ref()
+            .is_some_and(|previous: &ReplacementPreviousState| {
+                previous.registration.id.value != operation.target_id
+            })
+        {
+            anyhow::bail!("Replacement previous state target does not match");
+        }
+        Ok(previous)
     }
 
     fn replacement_backup_state(
+        &self,
         operation: &ReplacementOperation,
     ) -> anyhow::Result<Vec<ReplacementBackupEntry>> {
         let entries: Vec<ReplacementBackupEntry> =
             serde_json::from_str(&operation.backup_entries_json)?;
         validate_replacement_backup_entries(&operation.operation_id, &entries)?;
+        validate_replacement_backup_targets(Path::new(&self.save_root_dir), operation, &entries)?;
         Ok(entries)
     }
 
@@ -840,7 +1193,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         operation: &ReplacementOperation,
     ) -> anyhow::Result<()> {
-        let entries = Self::replacement_backup_state(operation)?;
+        let entries = self.replacement_backup_state(operation)?;
         tokio::task::spawn_blocking(move || {
             cleanup_replacement_copy_staging(&entries)?;
             discard_replacement_backups(&entries)
@@ -863,8 +1216,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let operation_id = uuid::Uuid::new_v4().to_string();
         self.reserve_replacement(&operation_id, current_id, new_element.id.value)
             .await?;
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(&operation_id)
+            .await;
 
         let result = async {
+            if current_id != new_element.id.value
+                && self
+                    .repositories
+                    .collection_repository()
+                    .get_collection_element_registration(&Id::new(current_id))
+                    .await?
+                    .is_none()
+            {
+                return Err(UseCaseError::CollectionElementIsNotFound.into());
+            }
             let previous = self
                 .repositories
                 .collection_repository()
@@ -939,21 +1306,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     .collection_repository()
                     .upsert_collection_element(new_element)
                     .await?;
-                self.save_element_icon(handle, new_element).await?;
-                self.save_element_thumbnail_from_candidates(
+                self.save_element_icon_unchecked(handle, new_element)
+                    .await?;
+                self.save_element_thumbnail_from_candidates_unchecked(
                     handle,
                     &new_element.id,
                     thumbnail_urls,
                 )
                 .await?;
-                self.upsert_collection_element_thumbnail_size(handle, &new_element.id)
+                self.upsert_collection_element_thumbnail_size_unchecked(handle, &new_element.id)
                     .await
             }
             .await;
 
             if let Err(prepare_error) = prepare_result {
                 let rollback_result = self
-                    .rollback_collection_element_replacement(&operation_id)
+                    .rollback_collection_element_replacement_locked(&operation_id)
                     .await;
                 return match rollback_result {
                     Ok(_) => Err(prepare_error),
@@ -966,6 +1334,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     }
                 };
             }
+            self.arm_replacement_watchdog(&operation_id).await;
             Ok(operation_id.clone())
         }
         .await;
@@ -977,6 +1346,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     }
 
     pub async fn rollback_collection_element_replacement(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<bool> {
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(operation_id)
+            .await;
+        ensure_replacement_completion_allowed(
+            self.is_replacement_owned(operation_id).await,
+            &self.game_mutation_context.recovery_gate,
+        )?;
+        self.rollback_collection_element_replacement_locked(operation_id)
+            .await
+    }
+
+    async fn rollback_collection_element_replacement_locked(
         &self,
         operation_id: &str,
     ) -> anyhow::Result<bool> {
@@ -1014,7 +1399,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
         };
-        let entries = match Self::replacement_backup_state(&operation) {
+        let entries = match self.replacement_backup_state(&operation) {
             Ok(entries) => entries,
             Err(error) => {
                 self.mark_recovery_required();
@@ -1047,7 +1432,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             )
             .await
         {
-            Ok(rolled_back) => rolled_back,
+            Ok(true) => true,
+            Ok(false) => {
+                self.mark_recovery_required();
+                anyhow::bail!(
+                    "Replacement rollback lost ownership before the database restore completed"
+                );
+            }
             Err(error) => {
                 self.mark_recovery_required();
                 return Err(error);
@@ -1062,7 +1453,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         operation_id: &str,
     ) -> anyhow::Result<bool> {
-        self.ensure_recovery_ready()?;
+        let _operation_guard = self
+            .replacement_operation_coordinator
+            .acquire(operation_id)
+            .await;
+        ensure_replacement_completion_allowed(
+            self.is_replacement_owned(operation_id).await,
+            &self.game_mutation_context.recovery_gate,
+        )?;
         let operation = self
             .repositories
             .collection_repository()
@@ -1070,7 +1468,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?
             .ok_or_else(|| anyhow::anyhow!("Replacement operation was not found"))?;
         if operation.state == "committed" {
-            self.finish_replacement_backup_cleanup(&operation).await?;
+            if let Err(error) = self.finish_replacement_backup_cleanup(&operation).await {
+                self.wake_recovery_worker();
+                return Err(error);
+            }
             self.release_replacement(operation_id).await;
             return Ok(false);
         }
@@ -1125,21 +1526,40 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 staged_files.operation_id(),
             )
             .await;
-        if let Err(database_error) = finalize_result {
-            let restore_result = staged_files.restore();
-            if restore_result.is_ok() {
-                self.remove_staged_removal_journal(&staged_files).await;
-            }
-            return match restore_result {
-                Ok(()) => Err(database_error),
-                Err(restore_error) => {
-                    self.mark_recovery_required();
-                    Err(anyhow::anyhow!(
-                        "{database_error:#}; failed to restore replacement deletion files: \
-                         {restore_error:#}"
-                    ))
+        match finalize_result {
+            Ok(true) => {}
+            Ok(false) => {
+                let restore_result = staged_files.restore();
+                if restore_result.is_ok() {
+                    self.remove_staged_removal_journal(&staged_files).await;
                 }
-            };
+                self.mark_recovery_required();
+                return match restore_result {
+                    Ok(()) => Err(anyhow::anyhow!(
+                        "Replacement finalization lost ownership before commit"
+                    )),
+                    Err(restore_error) => Err(anyhow::anyhow!(
+                        "Replacement finalization lost ownership before commit; failed to restore \
+                         replacement deletion files: {restore_error:#}"
+                    )),
+                };
+            }
+            Err(database_error) => {
+                let restore_result = staged_files.restore();
+                if restore_result.is_ok() {
+                    self.remove_staged_removal_journal(&staged_files).await;
+                }
+                return match restore_result {
+                    Ok(()) => Err(database_error),
+                    Err(restore_error) => {
+                        self.mark_recovery_required();
+                        Err(anyhow::anyhow!(
+                            "{database_error:#}; failed to restore replacement deletion files: \
+                             {restore_error:#}"
+                        ))
+                    }
+                };
+            }
         }
 
         match staged_files.discard() {
@@ -1165,6 +1585,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
 
     async fn register_staged_removals(&self, staged: &StagedRemovals) -> anyhow::Result<()> {
         if let Some(operation_id) = staged.operation_id() {
+            validate_staged_removal_entries(
+                Path::new(&self.save_root_dir),
+                operation_id,
+                &staged.entries,
+            )?;
             self.repositories
                 .collection_repository()
                 .create_deletion_operation(operation_id, &staged.entries_json()?)
@@ -1190,9 +1615,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         }
     }
 
-    async fn recover_persistence_journals_once(&self) -> anyhow::Result<bool> {
+    async fn recover_persistence_journals_once(&self) -> anyhow::Result<RecoveryCycleResult> {
         let mut critical_failures = Vec::new();
         let mut retry_needed = false;
+        let mut isolation_complete = true;
         if let Err(error) = super::game_tracker::recover_pending_play_time_updates(
             &self.save_root_dir,
             &self.repositories,
@@ -1228,7 +1654,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                         continue;
                     }
                 };
-            if let Err(error) = validate_staged_removal_entries(&operation.operation_id, &entries) {
+            if let Err(error) = validate_staged_removal_entries(
+                Path::new(&self.save_root_dir),
+                &operation.operation_id,
+                &entries,
+            ) {
                 critical_failures.push(format!(
                     "deletion {} has invalid paths: {error}",
                     operation.operation_id
@@ -1303,6 +1733,21 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 )),
             }
         }
+        match self
+            .repositories
+            .collection_repository()
+            .has_pending_deletion_operations()
+            .await
+        {
+            Ok(true) => {
+                retry_needed = true;
+                isolation_complete = false;
+            }
+            Ok(false) => {}
+            Err(error) => critical_failures.push(format!(
+                "failed to inspect pending deletion operations: {error:#}"
+            )),
+        }
 
         let replacement_operations = self
             .repositories
@@ -1311,12 +1756,28 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?;
         retry_needed |= replacement_operations.len() >= RECOVERY_BATCH_LIMIT;
         for operation in replacement_operations {
-            let result = match operation.state.as_str() {
-                "pending" => self
-                    .rollback_collection_element_replacement(&operation.operation_id)
+            if operation.state == "pending"
+                && self
+                    .is_replacement_owned_and_unexpired(&operation.operation_id)
                     .await
-                    .map(|_| ()),
-                "committed" => self.finish_replacement_backup_cleanup(&operation).await,
+            {
+                retry_needed = true;
+                continue;
+            }
+            let result = match operation.state.as_str() {
+                "pending" => {
+                    let _operation_guard = self
+                        .replacement_operation_coordinator
+                        .acquire(&operation.operation_id)
+                        .await;
+                    self.rollback_collection_element_replacement_locked(&operation.operation_id)
+                        .await
+                        .map(|_| ())
+                }
+                "committed" => {
+                    self.finish_committed_replacement_recovery(&operation.operation_id)
+                        .await
+                }
                 state => Err(anyhow::anyhow!(
                     "Unknown replacement operation state {state}"
                 )),
@@ -1336,9 +1797,27 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 }
             }
         }
+        match self
+            .repositories
+            .collection_repository()
+            .has_pending_replacement_operations()
+            .await
+        {
+            Ok(true) => {
+                retry_needed = true;
+                isolation_complete = false;
+            }
+            Ok(false) => {}
+            Err(error) => critical_failures.push(format!(
+                "failed to inspect pending replacement operations: {error:#}"
+            )),
+        }
 
         if critical_failures.is_empty() {
-            Ok(retry_needed)
+            Ok(RecoveryCycleResult {
+                retry_needed,
+                isolation_complete,
+            })
         } else {
             anyhow::bail!(
                 "Persistence recovery is incomplete: {}",
@@ -1354,14 +1833,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
-            let generation = request_recovery_cycle(&self.recovery_gate);
+            let generation = request_recovery_cycle(&self.game_mutation_context.recovery_gate);
             match tokio::time::timeout(
                 Duration::from_secs(3),
-                wait_for_recovery_generation(&self.recovery_gate, generation),
+                wait_for_recovery_generation(&self.game_mutation_context.recovery_gate, generation),
             )
             .await
             {
-                Ok(RecoveryCycleOutcome::Success { .. }) => return,
+                Ok(RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                    isolation_complete: true,
+                    ..
+                })) => return,
+                Ok(RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                    isolation_complete: false,
+                    ..
+                })) => {
+                    last_error = Some(
+                        "persistence recovery has more journal batches to process".to_string(),
+                    );
+                }
                 Ok(RecoveryCycleOutcome::Failure(error)) => {
                     eprintln!("Persistence recovery attempt failed: {error}");
                     last_error = Some(error);
@@ -1379,11 +1869,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     }
 
     fn ensure_recovery_worker_started(&self) {
-        if !claim_recovery_worker(&self.recovery_gate) {
+        if !claim_recovery_worker(&self.game_mutation_context.recovery_gate) {
             return;
         }
         let this = self.clone();
-        let gate = Arc::clone(&self.recovery_gate);
+        let gate = Arc::clone(&self.game_mutation_context.recovery_gate);
         tauri::async_runtime::spawn(async move {
             let worker = this.clone();
             run_recovery_worker(gate, move || {
@@ -1402,16 +1892,16 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
 
     fn wake_recovery_worker(&self) {
         self.ensure_recovery_worker_started();
-        request_recovery_cycle(&self.recovery_gate);
+        request_recovery_cycle(&self.game_mutation_context.recovery_gate);
     }
 
     fn mark_recovery_required(&self) {
-        mark_recovery_gate_required(&self.recovery_gate);
+        mark_recovery_gate_required(&self.game_mutation_context.recovery_gate);
         self.ensure_recovery_worker_started();
     }
 
     fn ensure_recovery_ready(&self) -> anyhow::Result<()> {
-        ensure_recovery_gate_ready(&self.recovery_gate)
+        ensure_recovery_gate_ready(&self.game_mutation_context.recovery_gate)
     }
 
     /// ゲームを起動し、プレイ時間を追跡する
@@ -1427,10 +1917,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         element_id: i32,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(element_id).await?;
+        let _game_guards = self.acquire_game_mutations([element_id]).await?;
         let element = self.get_element_by_element_id(&Id::new(element_id)).await?;
 
-        self.update_element_last_play_at(&Id::new(element_id))
+        self.repositories
+            .collection_repository()
+            .update_element_last_play_at_by_id(&Id::new(element_id), Local::now())
             .await?;
 
         let tracking_started_at = Instant::now();
@@ -1442,7 +1934,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 // パス関連のエラーの場合、未インストール状態にする
                 if let Some(io_error) = e.downcast_ref::<std::io::Error>() {
                     if is_path_related_error(io_error) {
-                        self.delete_collection_element_logical(&Id::new(element_id))
+                        self.repositories
+                            .collection_repository()
+                            .update_collection_element_path(&Id::new(element_id), None, None)
                             .await?;
                     }
                 }
@@ -1508,12 +2002,20 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn upsert_collection_element(
         &self,
         source: &NewCollectionElement,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(source.id.value).await?;
+        let _game_guards = self.acquire_game_mutations([source.id.value]).await?;
+        self.upsert_collection_element_unchecked(source).await
+    }
+
+    pub(crate) async fn upsert_collection_element_unchecked(
+        &self,
+        source: &NewCollectionElement,
+    ) -> anyhow::Result<()> {
         self.repositories
             .collection_repository()
             .upsert_collection_element(source)
@@ -1526,6 +2028,16 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.upsert_collection_element_thumbnail_size_unchecked(handle, id)
+            .await
+    }
+
+    pub(crate) async fn upsert_collection_element_thumbnail_size_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<()> {
         let handle = handle.clone();
         let blocking_id = id.clone();
         let (permit, dimensions) =
@@ -1552,6 +2064,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         ids: Vec<Id<CollectionElement>>,
     ) -> anyhow::Result<()> {
+        self.concurrency_upsert_collection_element_thumbnail_size_with_mode(handle, ids, false)
+            .await
+    }
+
+    pub(crate) async fn concurrency_upsert_collection_element_thumbnail_size_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        ids: Vec<Id<CollectionElement>>,
+    ) -> anyhow::Result<()> {
+        self.concurrency_upsert_collection_element_thumbnail_size_with_mode(handle, ids, true)
+            .await
+    }
+
+    async fn concurrency_upsert_collection_element_thumbnail_size_with_mode(
+        &self,
+        handle: &Arc<AppHandle>,
+        ids: Vec<Id<CollectionElement>>,
+        unchecked: bool,
+    ) -> anyhow::Result<()> {
         use futures::StreamExt as _;
 
         futures::stream::iter(ids.into_iter())
@@ -1559,8 +2090,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 let id = id.clone();
                 let handle_cloned = handle.clone();
                 async move {
-                    self.upsert_collection_element_thumbnail_size(&handle_cloned, &id)
-                        .await
+                    if unchecked {
+                        self.upsert_collection_element_thumbnail_size_unchecked(&handle_cloned, &id)
+                            .await
+                    } else {
+                        self.upsert_collection_element_thumbnail_size(&handle_cloned, &id)
+                            .await
+                    }
                 }
             })
             .buffered(THUMBNAIL_SIZE_CONCURRENCY)
@@ -1575,17 +2111,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await;
         Ok(())
     }
+    #[allow(dead_code)]
     pub async fn upsert_collection_elements(
         &self,
         source: &[NewCollectionElement],
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         for v in source.iter() {
-            self.ensure_no_active_replacement(v.id.value).await?;
-            self.repositories
-                .collection_repository()
-                .upsert_collection_element(v)
-                .await?
+            let _game_guards = self.acquire_game_mutations([v.id.value]).await?;
+            self.upsert_collection_element_unchecked(v).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn upsert_collection_elements_unchecked(
+        &self,
+        source: &[NewCollectionElement],
+    ) -> anyhow::Result<()> {
+        for element in source {
+            self.upsert_collection_element_unchecked(element).await?;
         }
         Ok(())
     }
@@ -1632,7 +2176,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?
             .is_some()
         {
-            self.delete_collection_element_by_id(handle, id).await?;
+            self.delete_collection_element_by_id_unchecked(handle, id)
+                .await?;
             return Ok(());
         }
 
@@ -1658,13 +2203,23 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         path: String,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         let save_icon_path = get_icon_path(handle, id);
         fs::copy(path, save_icon_path)?;
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn save_element_icon(
+        &self,
+        handle: &Arc<AppHandle>,
+        element: &NewCollectionElement,
+    ) -> anyhow::Result<()> {
+        let _game_guards = self.acquire_game_mutations([element.id.value]).await?;
+        self.save_element_icon_unchecked(handle, element).await
+    }
+
+    pub(crate) async fn save_element_icon_unchecked(
         &self,
         handle: &Arc<AppHandle>,
         element: &NewCollectionElement,
@@ -1696,20 +2251,58 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         id: &Id<CollectionElement>,
         src_urls: Vec<String>,
     ) -> anyhow::Result<()> {
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.save_element_thumbnail_from_candidates_unchecked(handle, id, src_urls)
+            .await
+    }
+
+    pub(crate) async fn save_element_thumbnail_from_candidates_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        id: &Id<CollectionElement>,
+        src_urls: Vec<String>,
+    ) -> anyhow::Result<()> {
         save_thumbnail_from_candidates(handle, id, src_urls).await?
     }
 
+    #[allow(dead_code)]
     pub async fn concurrency_save_thumbnails_from_candidates(
         &self,
         handle: &Arc<AppHandle>,
         args: Vec<(Id<CollectionElement>, Vec<String>)>,
     ) -> anyhow::Result<()> {
+        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, false)
+            .await
+    }
+
+    pub(crate) async fn concurrency_save_thumbnails_from_candidates_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        args: Vec<(Id<CollectionElement>, Vec<String>)>,
+    ) -> anyhow::Result<()> {
+        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, true)
+            .await
+    }
+
+    async fn concurrency_save_thumbnails_from_candidates_with_mode(
+        &self,
+        handle: &Arc<AppHandle>,
+        args: Vec<(Id<CollectionElement>, Vec<String>)>,
+        unchecked: bool,
+    ) -> anyhow::Result<()> {
         use futures::StreamExt as _;
 
         futures::stream::iter(args.into_iter())
-            .map(|(id, urls)| save_thumbnail_from_candidates(handle, &id, urls))
+            .map(|(id, urls)| async move {
+                if unchecked {
+                    self.save_element_thumbnail_from_candidates_unchecked(handle, &id, urls)
+                        .await
+                } else {
+                    self.save_element_thumbnail_from_candidates(handle, &id, urls)
+                        .await
+                }
+            })
             .buffered(50)
-            .map(|v| v?)
             .for_each(|v| async move {
                 if let Err(e) = v {
                     eprintln!("[concurrency_save_thumbnails_from_candidates] {}", e)
@@ -1725,11 +2318,16 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
-        let _deletion_guard = self
-            .deletion_coordinator
-            .acquire(DeletionTarget::Game(id.value))
-            .await;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.delete_collection_element_by_id_unchecked(handle, id)
+            .await
+    }
+
+    async fn delete_collection_element_by_id_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<()> {
         let existed = self
             .repositories
             .collection_repository()
@@ -1817,20 +2415,49 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     pub async fn create_element_details(
         &self,
         details: Vec<NewCollectionElementDetail>,
+        replacement_operation_id: Option<&str>,
     ) -> anyhow::Result<()> {
-        self.ensure_recovery_ready()?;
+        let detail_ids = details
+            .iter()
+            .map(|detail| detail.collection_element_id.value)
+            .collect::<Vec<_>>();
+        let _operation_guard;
+        if let Some(operation_id) = replacement_operation_id {
+            _operation_guard = Some(
+                self.replacement_operation_coordinator
+                    .acquire(operation_id)
+                    .await,
+            );
+            let target_id = self
+                .active_replacements
+                .lock()
+                .await
+                .get(operation_id)
+                .map(|replacement| replacement.target_id)
+                .ok_or_else(|| anyhow::anyhow!("Replacement operation is no longer active"))?;
+            ensure_replacement_details_target(target_id, detail_ids)?;
+        } else {
+            _operation_guard = None;
+            let _mutation_guards = self.acquire_game_mutations(detail_ids).await?;
+            return self
+                .repositories
+                .collection_repository()
+                .create_element_details(details)
+                .await;
+        }
         self.repositories
             .collection_repository()
             .create_element_details(details)
             .await
     }
 
+    #[allow(dead_code)]
     pub async fn update_element_last_play_at(
         &self,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         self.repositories
             .collection_repository()
             .update_element_last_play_at_by_id(id, Local::now())
@@ -1843,7 +2470,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         is_like: bool,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         self.repositories
             .collection_repository()
             .update_element_like_at_by_id(id, is_like.then_some(Local::now()))
@@ -1857,6 +2484,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         play_status: i32,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         self.repositories
             .collection_repository()
             .update_element_play_status_by_id(id, play_status)
@@ -1871,7 +2499,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         seconds: i32,
     ) -> anyhow::Result<i32> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         if seconds == 0 {
             return Ok(0);
         }
@@ -1955,9 +2583,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await
     }
 
+    #[allow(dead_code)]
     pub async fn touch_element(&self, id: &Id<CollectionElement>) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.touch_element_unchecked(id).await
+    }
+
+    pub(crate) async fn touch_element_unchecked(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<()> {
         self.repositories.collection_repository().touch(id).await
     }
 
@@ -1989,6 +2625,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         cache: GameScreenshotCache,
     ) -> anyhow::Result<()> {
+        self.ensure_recovery_ready()?;
+        let _game_guards = self
+            .acquire_game_mutations([cache.collection_element_id])
+            .await?;
         self.repositories
             .collection_repository()
             .upsert_game_screenshot_cache(cache)
@@ -2076,7 +2716,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         file_path: String,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(game_id).await?;
+        let _game_guards = self.acquire_game_mutations([game_id]).await?;
+        self.import_screenshot_unchecked(handle, game_id, file_path)
+            .await
+    }
+
+    async fn import_screenshot_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        game_id: i32,
+        file_path: String,
+    ) -> anyhow::Result<()> {
         let path = std::path::Path::new(&file_path);
         if !path.exists() {
             return Err(anyhow::anyhow!("File not found"));
@@ -2099,12 +2749,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let dest_path = dest_dir.join(&filename);
         std::fs::copy(path, &dest_path)?;
 
-        self.register_screenshot_file(handle, game_id, dest_path.to_string_lossy().to_string())
-            .await?;
+        self.register_screenshot_file_unchecked(
+            handle,
+            game_id,
+            dest_path.to_string_lossy().to_string(),
+        )
+        .await?;
 
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn register_screenshot_file(
         &self,
         handle: &Arc<AppHandle>,
@@ -2112,7 +2767,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         file_path: String,
     ) -> anyhow::Result<String> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(game_id).await?;
+        let _game_guards = self.acquire_game_mutations([game_id]).await?;
+        self.register_screenshot_file_unchecked(handle, game_id, file_path)
+            .await
+    }
+
+    pub(crate) async fn register_screenshot_file_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        game_id: i32,
+        file_path: String,
+    ) -> anyhow::Result<String> {
         let path = std::path::Path::new(&file_path);
         if !path.exists() {
             return Err(anyhow::anyhow!("File not found"));
@@ -2165,12 +2830,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .get_by_id(screenshot_id)
             .await?
             .ok_or(anyhow::anyhow!("Screenshot not found"))?;
-        self.ensure_no_active_replacement(screenshot.game_id)
-            .await?;
-        let _deletion_guard = self
-            .deletion_coordinator
-            .acquire(DeletionTarget::Game(screenshot.game_id))
-            .await;
+        let _game_guards = self.acquire_game_mutations([screenshot.game_id]).await?;
         let screenshot = self
             .repositories
             .screenshot_repository()
@@ -2262,6 +2922,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         updates: Vec<(i32, i32)>, // Vec<(id, order_index)>
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
+        let mut game_ids = Vec::new();
+        for (screenshot_id, _) in &updates {
+            if let Some(screenshot) = self
+                .repositories
+                .screenshot_repository()
+                .get_by_id(*screenshot_id)
+                .await?
+            {
+                game_ids.push(screenshot.game_id);
+            }
+        }
+        let _game_guards = self.acquire_game_mutations(game_ids).await?;
         self.repositories
             .screenshot_repository()
             .update_orders(&updates)
@@ -2274,7 +2946,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         path: String,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         let is_lnk = path.to_lowercase().ends_with(".lnk");
         let (exe_path, lnk_path) = if is_lnk {
             (None, Some(path))
@@ -2292,7 +2964,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
-        self.ensure_no_active_replacement(id.value).await?;
+        let _game_guards = self.acquire_game_mutations([id.value]).await?;
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, None, None)
@@ -2760,6 +3432,29 @@ mod staged_removal_tests {
     }
 
     #[test]
+    fn rejected_finalization_restores_committed_staging_instead_of_reporting_success() {
+        let root = TempDir::new("replacement-finalize-rejected");
+        let original = root.0.join("old-game.png");
+        fs::write(&original, b"old game").unwrap();
+        let mut staged = StagedRemovals::prepare([original.clone()]).unwrap();
+        staged.stage_all().unwrap();
+        staged.mark_committed();
+
+        let repository_result = Ok::<bool, anyhow::Error>(false);
+        let result = match repository_result {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                staged.restore().unwrap();
+                Err(anyhow::anyhow!("replacement finalization lost ownership"))
+            }
+            Err(error) => Err(error),
+        };
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(original).unwrap(), b"old game");
+    }
+
+    #[test]
     fn startup_recovery_restores_pending_and_discards_committed_entries() {
         let root = TempDir::new("deletion-recovery");
         let pending_original = root.0.join("pending.png");
@@ -2786,10 +3481,10 @@ mod staged_removal_tests {
     }
 
     #[tokio::test]
-    async fn deletion_coordinator_serializes_operations_for_the_same_game() {
+    async fn game_mutation_coordinator_serializes_operations_for_the_same_game() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let coordinator = Arc::new(DeletionCoordinator::default());
+        let coordinator = Arc::new(GameMutationCoordinator::default());
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
         let mut tasks = Vec::new();
@@ -2798,7 +3493,7 @@ mod staged_removal_tests {
             let active = active.clone();
             let max_active = max_active.clone();
             tasks.push(tokio::spawn(async move {
-                let _guard = coordinator.acquire(DeletionTarget::Game(1)).await;
+                let _guard = coordinator.acquire(GameMutationTarget::Game(1)).await;
                 let current = active.fetch_add(1, Ordering::SeqCst) + 1;
                 max_active.fetch_max(current, Ordering::SeqCst);
                 tokio::task::yield_now().await;
@@ -2812,6 +3507,94 @@ mod staged_removal_tests {
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }
 
+    #[tokio::test]
+    async fn multi_game_mutations_sort_and_deduplicate_locks_without_deadlock() {
+        let coordinator = Arc::new(GameMutationCoordinator::default());
+        let first = coordinator.acquire_games([2, 1, 2]).await;
+        assert_eq!(first.len(), 2);
+
+        let waiting = {
+            let coordinator = Arc::clone(&coordinator);
+            tokio::spawn(async move { coordinator.acquire_games([1, 2]).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        drop(first);
+        let second = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn recovery_gate_is_rechecked_after_waiting_for_a_game_lock() {
+        let context = Arc::new(GameMutationContext::default());
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        let held = context.coordinator.acquire_games([1]).await;
+
+        let waiting = {
+            let context = Arc::clone(&context);
+            tokio::spawn(async move { context.acquire([1]).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        mark_recovery_gate_required(&context.recovery_gate);
+        drop(held);
+        let result = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watchdog_waits_for_the_finalize_operation_boundary_after_lease_expiry() {
+        let coordinator = Arc::new(ReplacementOperationCoordinator::default());
+        let finalize_guard = coordinator.acquire("replacement").await;
+        let watchdog_started = Arc::new(tokio::sync::Barrier::new(2));
+        let watchdog = {
+            let coordinator = Arc::clone(&coordinator);
+            let watchdog_started = Arc::clone(&watchdog_started);
+            tokio::spawn(async move {
+                watchdog_started.wait().await;
+                wait_for_replacement_owner_lease().await;
+                coordinator.acquire("replacement").await
+            })
+        };
+        watchdog_started.wait().await;
+
+        tokio::time::advance(REPLACEMENT_OWNER_LEASE).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !watchdog.is_finished(),
+            "the watchdog must not cross an in-flight finalize boundary"
+        );
+
+        drop(finalize_guard);
+        let watchdog_guard = watchdog.await.unwrap();
+        drop(watchdog_guard);
+    }
+
+    #[tokio::test]
+    async fn pending_replacement_owned_by_the_frontend_is_deferred_until_lease_expiry() {
+        let now = Instant::now();
+        let context = GameMutationContext::default();
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        let owned = ActiveReplacement {
+            expires_at: now + REPLACEMENT_OWNER_LEASE,
+            target_id: 1,
+            _game_guards: context.acquire([1]).await.unwrap(),
+        };
+        assert!(replacement_owner_is_unexpired(&owned, now));
+        assert!(!replacement_owner_is_unexpired(
+            &owned,
+            now + REPLACEMENT_OWNER_LEASE
+        ));
+    }
+
     #[test]
     fn recovery_rejects_staging_paths_outside_the_original_parent() {
         let root = TempDir::new("invalid-recovery-path");
@@ -2820,7 +3603,118 @@ mod staged_removal_tests {
             staged: root.0.join("other").join(".launcherg-trash-operation-0"),
         }];
 
-        assert!(validate_staged_removal_entries("operation", &entries).is_err());
+        assert!(validate_staged_removal_entries(&root.0, "operation", &entries).is_err());
+    }
+
+    #[test]
+    fn recovery_rejects_same_parent_journal_paths_outside_the_save_root() {
+        let root = TempDir::new("root-bound-recovery-path");
+        let outside_parent = root
+            .0
+            .parent()
+            .unwrap()
+            .join(format!("launcherg-outside-{}", uuid::Uuid::new_v4()));
+        let entries = vec![StagedRemovalEntry {
+            original: outside_parent.join("original.png"),
+            staged: outside_parent.join(".launcherg-trash-operation-0"),
+        }];
+
+        assert!(validate_staged_removal_entries(&root.0, "operation", &entries).is_err());
+    }
+
+    #[test]
+    fn recovery_accepts_only_lexically_contained_save_root_paths() {
+        let root = TempDir::new("lexical-recovery-path");
+        let valid_parent = root.0.join("game-icons");
+        let valid = vec![StagedRemovalEntry {
+            original: valid_parent.join("1.png"),
+            staged: valid_parent.join(".launcherg-trash-operation-0"),
+        }];
+        assert!(validate_staged_removal_entries(&root.0, "operation", &valid).is_ok());
+
+        let traversal_parent = root.0.join("game-icons").join("..").join("..");
+        let traversal = vec![StagedRemovalEntry {
+            original: traversal_parent.join("outside.png"),
+            staged: traversal_parent.join(".launcherg-trash-operation-0"),
+        }];
+        assert!(validate_staged_removal_entries(&root.0, "operation", &traversal).is_err());
+    }
+
+    #[test]
+    fn replacement_recovery_accepts_only_the_two_expected_target_images() {
+        let root = TempDir::new("replacement-target-validation");
+        let operation = ReplacementOperation {
+            operation_id: "operation".to_string(),
+            current_id: 1,
+            target_id: 2,
+            previous_registration_json: None,
+            backup_entries_json: "[]".to_string(),
+            state: "pending".to_string(),
+        };
+        let expected = replacement_backup_entries(
+            &operation.operation_id,
+            [
+                root.0.join("game-icons").join("2.png"),
+                root.0.join("thumbnails").join("2.png"),
+            ],
+        )
+        .unwrap();
+        assert!(validate_replacement_backup_targets(&root.0, &operation, &expected).is_ok());
+
+        let duplicate = replacement_backup_entries(
+            &operation.operation_id,
+            [
+                root.0.join("game-icons").join("2.png"),
+                root.0.join("game-icons").join("2.png"),
+            ],
+        )
+        .unwrap();
+        assert!(validate_replacement_backup_targets(&root.0, &operation, &duplicate).is_err());
+
+        let outside = replacement_backup_entries(
+            &operation.operation_id,
+            [
+                root.0.join("game-icons").join("2.png"),
+                root.0.join("outside.png"),
+            ],
+        )
+        .unwrap();
+        assert!(validate_replacement_backup_targets(&root.0, &operation, &outside).is_err());
+        assert!(validate_replacement_backup_targets(&root.0, &operation, &expected[..1]).is_err());
+    }
+
+    #[test]
+    fn replacement_previous_state_must_belong_to_the_target_id() {
+        let previous = ReplacementPreviousState {
+            registration: NewCollectionElement::new(
+                Id::new(3),
+                "previous".to_string(),
+                None,
+                None,
+                None,
+            ),
+            thumbnail_width: None,
+            thumbnail_height: None,
+            updated_at: chrono::NaiveDateTime::parse_from_str(
+                "2024-01-02 03:04:05",
+                "%Y-%m-%d %H:%M:%S",
+            )
+            .unwrap(),
+            detail_existed: false,
+        };
+        let operation = ReplacementOperation {
+            operation_id: "operation".to_string(),
+            current_id: 1,
+            target_id: 2,
+            previous_registration_json: Some(serde_json::to_string(&previous).unwrap()),
+            backup_entries_json: "[]".to_string(),
+            state: "pending".to_string(),
+        };
+
+        assert!(CollectionUseCase::<
+            crate::infrastructure::repositoryimpl::repository::Repositories,
+        >::replacement_previous_state(&operation)
+        .is_err());
     }
 
     #[test]
@@ -2896,11 +3790,195 @@ mod staged_removal_tests {
     }
 
     #[test]
+    fn admitted_replacement_can_complete_while_recovery_writer_is_waiting() {
+        let gate = RecoveryGate::default();
+        gate.ready.store(false, Ordering::Release);
+
+        assert!(ensure_replacement_completion_allowed(true, &gate).is_ok());
+        assert!(ensure_replacement_completion_allowed(false, &gate).is_err());
+    }
+
+    #[test]
+    fn replacement_detail_write_cannot_acquire_unowned_game_ids_out_of_order() {
+        assert!(ensure_replacement_details_target(100, [100]).is_ok());
+        assert!(ensure_replacement_details_target(100, [100, 1]).is_err());
+    }
+
+    #[test]
     fn startup_recovery_deadline_fits_inside_frontend_managed_state_wait() {
         let retry_delays: Duration = RECOVERY_STARTUP_DELAYS.into_iter().sum();
         let maximum = retry_delays + Duration::from_secs(3 * RECOVERY_STARTUP_DELAYS.len() as u64);
 
         assert!(maximum < Duration::from_secs(15));
+    }
+
+    #[tokio::test]
+    async fn recovery_cycle_closes_the_shared_mutation_gate_until_completion() {
+        let gate = Arc::new(RecoveryGate::default());
+        gate.ready.store(true, Ordering::Release);
+        let cycle_started = Arc::new(tokio::sync::Barrier::new(2));
+        let finish_cycle = Arc::new(tokio::sync::Barrier::new(2));
+        let worker = {
+            let gate = Arc::clone(&gate);
+            let cycle_started = Arc::clone(&cycle_started);
+            let finish_cycle = Arc::clone(&finish_cycle);
+            tokio::spawn(async move {
+                run_recovery_worker(gate, move || {
+                    let cycle_started = Arc::clone(&cycle_started);
+                    let finish_cycle = Arc::clone(&finish_cycle);
+                    async move {
+                        cycle_started.wait().await;
+                        finish_cycle.wait().await;
+                        Ok(RecoveryCycleResult::complete(false))
+                    }
+                })
+                .await
+            })
+        };
+
+        let generation = request_recovery_cycle(&gate);
+        cycle_started.wait().await;
+        assert!(ensure_recovery_gate_ready(&gate).is_err());
+
+        finish_cycle.wait().await;
+        assert!(matches!(
+            wait_for_recovery_generation(&gate, generation).await,
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: false,
+                isolation_complete: true
+            })
+        ));
+        assert!(ensure_recovery_gate_ready(&gate).is_ok());
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn recovery_keeps_mutations_isolated_between_incomplete_batches() {
+        use std::sync::atomic::AtomicUsize;
+
+        let gate = Arc::new(RecoveryGate::default());
+        gate.ready.store(true, Ordering::Release);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let worker = {
+            let gate = Arc::clone(&gate);
+            let calls = Arc::clone(&calls);
+            tokio::spawn(async move {
+                run_recovery_worker(gate, move || {
+                    let calls = Arc::clone(&calls);
+                    async move {
+                        if calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                            Ok(RecoveryCycleResult {
+                                retry_needed: true,
+                                isolation_complete: false,
+                            })
+                        } else {
+                            Ok(RecoveryCycleResult::complete(false))
+                        }
+                    }
+                })
+                .await
+            })
+        };
+
+        let first_generation = request_recovery_cycle(&gate);
+        assert!(matches!(
+            wait_for_recovery_generation(&gate, first_generation).await,
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: true,
+                isolation_complete: false
+            })
+        ));
+        assert!(
+            ensure_recovery_gate_ready(&gate).is_err(),
+            "an incomplete journal batch must not reopen foreground mutations"
+        );
+
+        let second_generation = request_recovery_cycle(&gate);
+        assert!(matches!(
+            wait_for_recovery_generation(&gate, second_generation).await,
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: false,
+                isolation_complete: true
+            })
+        ));
+        assert!(ensure_recovery_gate_ready(&gate).is_ok());
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn committed_cleanup_retry_does_not_block_foreground_mutations() {
+        let gate = Arc::new(RecoveryGate::default());
+        let worker = {
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                run_recovery_worker(gate, || async { Ok(RecoveryCycleResult::complete(true)) })
+                    .await
+            })
+        };
+
+        let generation = request_recovery_cycle(&gate);
+        assert!(matches!(
+            wait_for_recovery_generation(&gate, generation).await,
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: true,
+                isolation_complete: true
+            })
+        ));
+        assert!(
+            ensure_recovery_gate_ready(&gate).is_ok(),
+            "best-effort cleanup must retry without making the app permanently read-only"
+        );
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn recovery_waits_for_an_admitted_mutation_before_touching_journals() {
+        let context = Arc::new(GameMutationContext::default());
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        let mutation_guards = context.acquire([1]).await.unwrap();
+        let recovery_started = Arc::new(Notify::new());
+        let finish_recovery = Arc::new(tokio::sync::Barrier::new(2));
+        let worker = {
+            let gate = Arc::clone(&context.recovery_gate);
+            let recovery_started = Arc::clone(&recovery_started);
+            let finish_recovery = Arc::clone(&finish_recovery);
+            tokio::spawn(async move {
+                run_recovery_worker(gate, move || {
+                    let recovery_started = Arc::clone(&recovery_started);
+                    let finish_recovery = Arc::clone(&finish_recovery);
+                    async move {
+                        recovery_started.notify_one();
+                        finish_recovery.wait().await;
+                        Ok(RecoveryCycleResult::complete(false))
+                    }
+                })
+                .await
+            })
+        };
+
+        let started = recovery_started.notified();
+        let generation = request_recovery_cycle(&context.recovery_gate);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while ensure_recovery_gate_ready(&context.recovery_gate).is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(ensure_recovery_gate_ready(&context.recovery_gate).is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), started)
+                .await
+                .is_err(),
+            "journal recovery must wait until the admitted mutation drops its read guard"
+        );
+
+        let started = recovery_started.notified();
+        drop(mutation_guards);
+        started.await;
+        finish_recovery.wait().await;
+        wait_for_recovery_generation(&context.recovery_gate, generation).await;
+        worker.abort();
     }
 
     #[tokio::test]
@@ -2937,7 +4015,7 @@ mod staged_removal_tests {
                     }
                     tokio::time::sleep(Duration::from_millis(75)).await;
                     active.fetch_sub(1, Ordering::AcqRel);
-                    Ok(false)
+                    Ok(RecoveryCycleResult::complete(false))
                 }
             })
             .await;
@@ -2968,9 +4046,10 @@ mod staged_removal_tests {
             )
             .await
             .unwrap(),
-            RecoveryCycleOutcome::Success {
-                retry_needed: false
-            }
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: false,
+                isolation_complete: true
+            })
         ));
         assert_eq!(peak.load(Ordering::Acquire), 1);
 
@@ -2982,9 +4061,10 @@ mod staged_removal_tests {
             )
             .await
             .unwrap(),
-            RecoveryCycleOutcome::Success {
-                retry_needed: false
-            }
+            RecoveryCycleOutcome::Success(RecoveryCycleResult {
+                retry_needed: false,
+                isolation_complete: true
+            })
         ));
         assert_eq!(calls.load(Ordering::Acquire), 3);
         assert_eq!(peak.load(Ordering::Acquire), 1);

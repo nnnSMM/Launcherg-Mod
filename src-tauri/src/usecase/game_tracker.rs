@@ -631,6 +631,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
     async fn commit_play_time(&self, play_time: PendingPlayTime) -> anyhow::Result<()> {
         let id = Id::new(self.element_id);
+        let game_mutation_context = self.screenshot_watcher.game_mutation_context();
+        let _game_guards = game_mutation_context.acquire([self.element_id]).await?;
         let applied_seconds = self
             .repositories
             .collection_repository()
@@ -962,15 +964,17 @@ mod tests {
         assert_eq!(entry.update.last_play_at, Some(end_time));
         assert!(fs::read_dir(play_time_journal_dir(&root))
             .unwrap()
-            .all(|entry| entry.unwrap().path().extension().is_some_and(|ext| ext == "json")));
+            .all(|entry| entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "json")));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
     async fn recovery_is_idempotent_after_database_commit_before_journal_removal() {
-        use crate::infrastructure::repositoryimpl::{
-            driver::Db, repository::Repositories,
-        };
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
         use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
 
         let root = std::env::temp_dir().join(format!(

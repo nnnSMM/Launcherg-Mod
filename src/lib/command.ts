@@ -164,10 +164,12 @@ export const commandGetNotRegisterdDetailElementIds = async () => {
 };
 
 export const commandCreateElementDetails = async (
-  details: CollectionElementDetail[]
+  details: CollectionElementDetail[],
+  replacementOperationId?: string,
 ) => {
   return await invoke<void>("create_element_details", {
     details,
+    replacementOperationId,
   });
 };
 

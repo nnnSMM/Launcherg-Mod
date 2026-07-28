@@ -763,7 +763,10 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         let rows = query(
             "SELECT operation_id, entries_json, state
              FROM deletion_operations
-             ORDER BY created_at, operation_id
+             ORDER BY
+                CASE state WHEN 'pending' THEN 0 ELSE 1 END,
+                created_at,
+                operation_id
              LIMIT 64",
         )
         .fetch_all(&*pool)
@@ -776,6 +779,18 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 state: row.get("state"),
             })
             .collect())
+    }
+
+    async fn has_pending_deletion_operations(&self) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let pending: (bool,) = query_as(
+            "SELECT EXISTS(
+                SELECT 1 FROM deletion_operations WHERE state = 'pending'
+             )",
+        )
+        .fetch_one(&*pool)
+        .await?;
+        Ok(pending.0)
     }
 
     async fn remove_deletion_operation(&self, operation_id: &str) -> anyhow::Result<()> {
@@ -839,7 +854,10 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             "SELECT operation_id, current_id, target_id, previous_registration_json,
                     backup_entries_json, state
              FROM collection_element_replacement_operations
-             ORDER BY created_at, operation_id
+             ORDER BY
+                CASE state WHEN 'pending' THEN 0 ELSE 1 END,
+                created_at,
+                operation_id
              LIMIT 64",
         )
         .fetch_all(&*pool)
@@ -855,6 +873,20 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 state: row.get("state"),
             })
             .collect())
+    }
+
+    async fn has_pending_replacement_operations(&self) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let pending: (bool,) = query_as(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM collection_element_replacement_operations
+                WHERE state = 'pending'
+             )",
+        )
+        .fetch_one(&*pool)
+        .await?;
+        Ok(pending.0)
     }
 
     async fn rollback_replacement_operation(
@@ -890,6 +922,15 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         if let Some(previous) = previous {
             let registration = &previous.registration;
             query(
+                "INSERT INTO collection_element_updated_at_restore_guards
+                    (collection_element_id)
+                 VALUES (?)
+                 ON CONFLICT(collection_element_id) DO NOTHING",
+            )
+            .bind(target_id.value)
+            .execute(&mut transaction)
+            .await?;
+            query(
                 "INSERT INTO collection_elements
                     (id, gamename, exe_path, lnk_path, install_at,
                      thumbnail_width, thumbnail_height, updated_at)
@@ -919,6 +960,13 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                     .execute(&mut transaction)
                     .await?;
             }
+            query(
+                "DELETE FROM collection_element_updated_at_restore_guards
+                 WHERE collection_element_id = ?",
+            )
+            .bind(target_id.value)
+            .execute(&mut transaction)
+            .await?;
         } else {
             query("DELETE FROM screenshots WHERE game_id = ?")
                 .bind(target_id.value)
@@ -929,13 +977,16 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 .execute(&mut transaction)
                 .await?;
         }
-        query(
+        let result = query(
             "DELETE FROM collection_element_replacement_operations
              WHERE operation_id = ? AND state = 'pending'",
         )
         .bind(operation_id)
         .execute(&mut transaction)
         .await?;
+        if result.rows_affected() != 1 {
+            anyhow::bail!("Replacement rollback operation is missing or no longer pending");
+        }
         transaction.commit().await?;
         Ok(true)
     }
@@ -976,10 +1027,13 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 .bind(current_id.value)
                 .execute(&mut transaction)
                 .await?;
-            query("DELETE FROM collection_elements WHERE id = ?")
+            let result = query("DELETE FROM collection_elements WHERE id = ?")
                 .bind(current_id.value)
                 .execute(&mut transaction)
                 .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Replacement source collection element is missing");
+            }
         }
         if let Some(deletion_operation_id) = deletion_operation_id {
             let result = query(
@@ -1086,6 +1140,32 @@ mod persistence_tests {
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_updated_at_restore_guards (
+                collection_element_id INTEGER PRIMARY KEY
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TRIGGER update_collection_elements_updated_at
+             AFTER UPDATE ON collection_elements
+             FOR EACH ROW
+             WHEN NOT EXISTS (
+                 SELECT 1
+                 FROM collection_element_updated_at_restore_guards
+                 WHERE collection_element_id = OLD.id
+             )
+             BEGIN
+                 UPDATE collection_elements
+                 SET updated_at = CURRENT_TIMESTAMP
+                 WHERE id = OLD.id;
+             END",
         )
         .execute(&pool)
         .await
@@ -1564,6 +1644,76 @@ mod persistence_tests {
         .await
         .unwrap();
         assert_eq!(details.0, 0);
+        let guards: (i32,) =
+            query_as("SELECT COUNT(*) FROM collection_element_updated_at_restore_guards")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(guards.0, 0);
+    }
+
+    #[tokio::test]
+    async fn replacement_rollback_guard_and_restore_roll_back_together_on_late_failure() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements (id, gamename, updated_at)
+             VALUES (2, 'old target', '2024-01-02 03:04:05')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        let previous = repository
+            .get_replacement_previous_state(&Id::new(2))
+            .await
+            .unwrap()
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-rollback-failure".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: Some(serde_json::to_string(&previous).unwrap()),
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query("UPDATE collection_elements SET gamename = 'new target' WHERE id = 2")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_replacement_rollback_completion
+             BEFORE DELETE ON collection_element_replacement_operations
+             WHEN OLD.operation_id = 'replace-rollback-failure'
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced rollback completion failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .rollback_replacement_operation(
+                "replace-rollback-failure",
+                &Id::new(2),
+                Some(&previous),
+            )
+            .await;
+        assert!(result.is_err());
+
+        let state: (String, i32, String) = query_as(
+            "SELECT
+                (SELECT gamename FROM collection_elements WHERE id = 2),
+                (SELECT COUNT(*) FROM collection_element_updated_at_restore_guards),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-rollback-failure')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, ("new target".to_string(), 0, "pending".to_string()));
     }
 
     #[tokio::test]
@@ -1620,6 +1770,132 @@ mod persistence_tests {
         .await
         .unwrap();
         assert_eq!(state, (1, "pending".to_string(), "pending".to_string()));
+    }
+
+    #[tokio::test]
+    async fn replacement_finalize_requires_the_old_row_to_exist() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-missing-old".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        let result = repository
+            .finalize_replacement_operation("replace-missing-old", &Id::new(1), &Id::new(2), None)
+            .await;
+
+        assert!(result.is_err());
+        let state: (i32, String) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 2),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-missing-old')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, "pending".to_string()));
+    }
+
+    #[tokio::test]
+    async fn pending_recovery_is_not_starved_by_sixty_four_committed_cleanups() {
+        let repository = setup_repository().await;
+        for index in 0..64 {
+            query(
+                "INSERT INTO deletion_operations
+                    (operation_id, entries_json, state, created_at)
+                 VALUES (?, '[]', 'committed', '2000-01-01 00:00:00')",
+            )
+            .bind(format!("committed-deletion-{index:02}"))
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+            query(
+                "INSERT INTO collection_element_replacement_operations
+                    (operation_id, current_id, target_id, backup_entries_json, state, created_at)
+                 VALUES (?, 1, 2, '[]', 'committed', '2000-01-01 00:00:00')",
+            )
+            .bind(format!("committed-replacement-{index:02}"))
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        }
+        query(
+            "INSERT INTO deletion_operations
+                (operation_id, entries_json, state, created_at)
+             VALUES ('pending-deletion', '[]', 'pending', '2001-01-01 00:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO collection_element_replacement_operations
+                (operation_id, current_id, target_id, backup_entries_json, state, created_at)
+             VALUES ('pending-replacement', 1, 2, '[]', 'pending',
+                     '2001-01-01 00:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let deletions = repository.get_deletion_operations().await.unwrap();
+        let replacements = repository.get_replacement_operations().await.unwrap();
+
+        assert_eq!(deletions.len(), 64);
+        assert_eq!(deletions[0].operation_id, "pending-deletion");
+        assert_eq!(replacements.len(), 64);
+        assert_eq!(replacements[0].operation_id, "pending-replacement");
+        assert!(repository.has_pending_deletion_operations().await.unwrap());
+        assert!(repository
+            .has_pending_replacement_operations()
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn same_id_replacement_keeps_the_new_row() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-same-id".to_string(),
+                current_id: 2,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        assert!(repository
+            .finalize_replacement_operation("replace-same-id", &Id::new(2), &Id::new(2), None,)
+            .await
+            .unwrap());
+        let state: (String, String) = query_as(
+            "SELECT
+                (SELECT gamename FROM collection_elements WHERE id = 2),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-same-id')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, ("new".to_string(), "committed".to_string()));
     }
 }
 

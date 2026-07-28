@@ -61,6 +61,10 @@ describe("replaceCollectionElementRegistration", () => {
 
     resolvePrepare();
     await vi.waitFor(() => expect(mocks.registerDetails).toHaveBeenCalledOnce());
+    expect(mocks.registerDetails).toHaveBeenCalledWith({
+      operationId: "replacement-operation",
+      targetId: 2,
+    });
     expect(mocks.finalize).not.toHaveBeenCalled();
 
     resolveDetails();

@@ -164,6 +164,7 @@ pub trait CollectionRepository {
     async fn create_deletion_operation(&self, operation_id: &str, entries_json: &str)
         -> Result<()>;
     async fn get_deletion_operations(&self) -> Result<Vec<DeletionOperation>>;
+    async fn has_pending_deletion_operations(&self) -> Result<bool>;
     async fn remove_deletion_operation(&self, operation_id: &str) -> Result<()>;
     async fn create_replacement_operation(&self, operation: &ReplacementOperation) -> Result<()>;
     async fn get_replacement_operation(
@@ -171,6 +172,7 @@ pub trait CollectionRepository {
         operation_id: &str,
     ) -> Result<Option<ReplacementOperation>>;
     async fn get_replacement_operations(&self) -> Result<Vec<ReplacementOperation>>;
+    async fn has_pending_replacement_operations(&self) -> Result<bool>;
     async fn rollback_replacement_operation(
         &self,
         operation_id: &str,

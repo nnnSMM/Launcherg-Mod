@@ -123,6 +123,77 @@ describe("registerCollectionElementDetails", () => {
     expect(commandCreateElementDetails).not.toHaveBeenCalled();
   });
 
+  it("keeps replacement detail writes under the replacement owner", async () => {
+    vi.mocked(commandGetNotRegisterdDetailElementIds).mockResolvedValue([
+      123,
+      124,
+    ]);
+    vi.mocked(scrapeSql).mockResolvedValue([
+      ["123", "ruby", "2023-01-01", "f", "Brand", "BrandRuby"],
+    ]);
+
+    await registerCollectionElementDetails({
+      operationId: "replacement-operation",
+      targetId: 123,
+    });
+
+    expect(scrapeSql).toHaveBeenCalledWith(
+      expect.stringContaining("IN (123)"),
+      6,
+    );
+    expect(scrapeSql).not.toHaveBeenCalledWith(
+      expect.stringContaining("124"),
+      6,
+    );
+    expect(commandCreateElementDetails).toHaveBeenCalledWith(
+      [
+        {
+          collectionElementId: 123,
+          gamenameRuby: "ruby",
+          sellday: "2023-01-01",
+          isNukige: false,
+          brandname: "Brand",
+          brandnameRuby: "BrandRuby",
+        },
+      ],
+      "replacement-operation",
+    );
+  });
+
+  it("does not share a normal in-flight scrape with a replacement owner", async () => {
+    const row = ["123", "ruby", "2023-01-01", "f", "Brand", "BrandRuby"];
+    vi.mocked(commandGetNotRegisterdDetailElementIds).mockResolvedValue([123]);
+    let resolveNormal!: (rows: string[][]) => void;
+    vi.mocked(scrapeSql)
+      .mockImplementationOnce(
+        () =>
+          new Promise<string[][]>((resolve) => {
+            resolveNormal = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([row]);
+
+    const normal = registerCollectionElementDetails();
+    await vi.waitFor(() => expect(scrapeSql).toHaveBeenCalledTimes(1));
+    const replacement = registerCollectionElementDetails({
+      operationId: "replacement-operation",
+      targetId: 123,
+    });
+
+    await replacement;
+    expect(commandCreateElementDetails).toHaveBeenCalledWith(
+      [mapRowToElementDetail(row)],
+      "replacement-operation",
+    );
+
+    resolveNormal([row]);
+    await normal;
+    expect(commandCreateElementDetails).toHaveBeenCalledWith([
+      mapRowToElementDetail(row),
+    ]);
+    expect(commandCreateElementDetails).toHaveBeenCalledTimes(2);
+  });
+
   it("allows a later retry after a failed run", async () => {
     vi.mocked(commandGetNotRegisterdDetailElementIds)
       .mockRejectedValueOnce(new Error("load failed"))

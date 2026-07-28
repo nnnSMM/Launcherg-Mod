@@ -89,7 +89,7 @@ mod tests {
         let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
 
         let first_report = migration_runner().run(&mut config).unwrap();
-        assert_eq!(first_report.applied_migrations().len(), 14);
+        assert_eq!(first_report.applied_migrations().len(), 15);
 
         let second_report = migration_runner().run(&mut config).unwrap();
         assert!(second_report.applied_migrations().is_empty());
@@ -131,6 +131,68 @@ mod tests {
             .map(Migration::version)
             .collect();
 
-        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14]);
+        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15]);
+    }
+
+    #[tokio::test]
+    async fn v15_guard_preserves_explicit_updated_at_and_normal_updates_still_refresh_it() {
+        let database = TempDb::new("v15-updated-at-guard");
+        let filename = database.filename();
+        let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
+        migration_runner().run(&mut config).unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database.0))
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO collection_elements (id, gamename, updated_at)
+             VALUES (1, 'before', '2000-01-02 03:04:05')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO collection_element_updated_at_restore_guards
+                (collection_element_id)
+             VALUES (1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE collection_elements
+             SET gamename = 'restored', updated_at = '2001-02-03 04:05:06'
+             WHERE id = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "DELETE FROM collection_element_updated_at_restore_guards
+             WHERE collection_element_id = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let restored: (String,) =
+            sqlx::query_as("SELECT updated_at FROM collection_elements WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(restored.0, "2001-02-03 04:05:06");
+
+        sqlx::query("UPDATE collection_elements SET gamename = 'normal' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refreshed: (String,) =
+            sqlx::query_as("SELECT updated_at FROM collection_elements WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_ne!(refreshed.0, restored.0);
     }
 }

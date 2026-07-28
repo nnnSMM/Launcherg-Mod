@@ -1,6 +1,6 @@
 use std::io::prelude::*;
 use std::sync::Mutex;
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, future::Future, sync::Arc, time::Instant};
 
 use derive_new::new;
 use futures::StreamExt;
@@ -268,16 +268,20 @@ impl<R: ExplorersExt> FileUseCase<R> {
         })
         .await?
     }
-    pub async fn filter_files_to_collection_elements<
-        F: Fn() -> anyhow::Result<()> + Send + 'static,
-    >(
+    pub async fn filter_files_to_collection_elements<F, A, AFut, G>(
         &self,
         handle: &Arc<AppHandle>,
         files: Vec<String>,
         all_game_cache: AllGameCache,
         emit_progress: Arc<impl Fn(String) -> anyhow::Result<()>>,
         process_each_game_file_callback: Arc<Mutex<F>>,
-    ) -> anyhow::Result<Vec<NewCollectionElement>> {
+        acquire_game_guards: A,
+    ) -> anyhow::Result<(Vec<NewCollectionElement>, G)>
+    where
+        F: Fn() -> anyhow::Result<()> + Send + 'static,
+        A: FnOnce(Vec<i32>) -> AFut,
+        AFut: Future<Output = anyhow::Result<G>>,
+    {
         let start = Instant::now();
 
         let normalized_all_games = Arc::new(
@@ -353,6 +357,14 @@ impl<R: ExplorersExt> FileUseCase<R> {
             start,
             ".lnk, .exe ファイルのゲームとの紐づけが完了しました。",
         )?;
+        let game_guards = acquire_game_guards(
+            exe_id_path_vec
+                .iter()
+                .chain(&lnk_id_path_vec)
+                .map(|(id, _)| *id)
+                .collect(),
+        )
+        .await?;
 
         let mut collection_elements = vec![];
         let mut save_icon_jobs = vec![];
@@ -403,7 +415,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
 
         emit_progress_with_time(emit_progress.clone(), start, "icon の保存が完了しました。")?;
 
-        Ok(collection_elements)
+        Ok((collection_elements, game_guards))
     }
     pub fn get_new_upload_image_path(
         &self,

@@ -21,7 +21,10 @@ export const replaceCollectionElementRegistration = async (
     replacement,
   );
   try {
-    await registerCollectionElementDetails();
+    await registerCollectionElementDetails({
+      operationId,
+      targetId: replacement.gameCache.id,
+    });
     await commandFinalizeCollectionElementReplacement(operationId);
   } catch (error) {
     try {

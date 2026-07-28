@@ -6,16 +6,19 @@ use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter};
 
 use crate::domain::file::ensure_screenshot_thumbnail;
+use crate::domain::repository::collection::CollectionRepository;
 use crate::domain::repository::repositories::RepositoriesExt;
 use crate::domain::repository::screenshot::ScreenshotRepository;
 use crate::domain::Id;
 
+use super::collection::GameMutationContext;
 use super::pause_manager::TrackingOwner;
 
 #[derive(Clone)]
 pub struct ScreenshotWatcher<R: RepositoriesExt> {
     repositories: Arc<R>,
     watcher: Arc<Mutex<Option<(TrackingOwner, RecommendedWatcher)>>>,
+    game_mutation_context: Arc<GameMutationContext>,
 }
 
 fn clear_watcher_if_owner<T>(watcher: &mut Option<(TrackingOwner, T)>, owner: TrackingOwner) {
@@ -29,7 +32,12 @@ impl<R: RepositoriesExt> ScreenshotWatcher<R> {
         Self {
             repositories,
             watcher: Arc::new(Mutex::new(None)),
+            game_mutation_context: Arc::new(GameMutationContext::default()),
         }
+    }
+
+    pub(crate) fn game_mutation_context(&self) -> Arc<GameMutationContext> {
+        Arc::clone(&self.game_mutation_context)
     }
 }
 
@@ -41,6 +49,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
         owner: TrackingOwner,
     ) -> anyhow::Result<()> {
         let repositories = self.repositories.clone();
+        let game_mutation_context = Arc::clone(&self.game_mutation_context);
         let handle = handle.clone();
         let game_id: Id<crate::domain::collection::CollectionElement> = Id::new(game_id);
 
@@ -127,6 +136,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
                                         match copy_screenshot(
                                             &handle,
                                             &repositories,
+                                            &game_mutation_context,
                                             &game_id,
                                             &path,
                                         )
@@ -170,11 +180,21 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
 async fn copy_screenshot<R: RepositoriesExt>(
     handle: &Arc<AppHandle>,
     repositories: &Arc<R>,
+    game_mutation_context: &Arc<GameMutationContext>,
     game_id: &Id<crate::domain::collection::CollectionElement>,
     src_path: &Path,
 ) -> anyhow::Result<()> {
     use crate::infrastructure::util::get_save_root_abs_dir;
 
+    let _game_guards = game_mutation_context.acquire([game_id.value]).await?;
+    if repositories
+        .collection_repository()
+        .get_collection_element_registration(game_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
     let save_root_dir = get_save_root_abs_dir(handle);
     let game_id_value = game_id.value;
     let src_path = src_path.to_path_buf();
