@@ -12,6 +12,7 @@
     import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
     import { showErrorToast } from "@/lib/toast";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+    import { importScreenshotsBounded } from "@/lib/importScreenshots";
 
     export let gameId: number;
 
@@ -142,11 +143,15 @@
                 }
             }
 
-            await Promise.all(
-                paths.map((path) => commandImportScreenshot(gameId, path)),
+            const requestedGameId = gameId;
+            await importScreenshotsBounded(
+                paths,
+                (path) => commandImportScreenshot(requestedGameId, path),
             );
 
-            await loadScreenshots();
+            if (!isDestroyed && requestedGameId === gameId) {
+                await loadScreenshots();
+            }
         } catch (e) {
             reportError("screenshots.import", e);
             showErrorToast(getFriendlyErrorMessage(e, "スクリーンショットのインポートに失敗しました"));
