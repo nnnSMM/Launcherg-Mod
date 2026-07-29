@@ -1,9 +1,14 @@
 import Toastify from "toastify-js";
 
-export const showInfoToast = (text: string, duration = 3000) => {
+export const showInfoToast = (
+  text: string,
+  duration = 3000,
+  onClick?: () => void,
+) => {
   Toastify({
     text,
     duration: duration,
+    onClick,
     gravity: "bottom", // `top` or `bottom`
     position: "right", // `left`, `center` or `right`
     stopOnFocus: true, // Prevents dismissing of toast on hover
@@ -12,6 +17,7 @@ export const showInfoToast = (text: string, duration = 3000) => {
       border: "1px solid rgb(var(--color-editor-border))",
       color: "rgb(var(--color-toast-text))",
       "border-radius": "0.5rem",
+      ...(onClick ? { cursor: "pointer" } : {}),
     },
   }).showToast();
 };

@@ -5,6 +5,7 @@
   import ImportManually from "@/components/Sidebar/ImportManually.svelte";
   import { commandUpsertCollectionElement } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
+  import { showGameRegistrationToast } from "@/lib/gameRegistrationToast";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import type { AllGameCacheOne } from "@/lib/types";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
@@ -94,7 +95,7 @@
     await commandUpsertCollectionElement(arg);
     await registerCollectionElementDetails();
     await sidebarCollectionElements.refetch();
-    showInfoToast(`${arg.gameCache.gamename}を登録しました。`);
+    showGameRegistrationToast(arg.gameCache);
     isOpenImportFileDrop = false;
     setTimeout(next, 0);
   };

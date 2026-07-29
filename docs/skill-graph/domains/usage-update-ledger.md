@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-05-10
+updated: 2026-07-29
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -22,6 +22,16 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### 登録完了トーストからゲーム詳細へ移動
+
+- status: pending
+- target sections: ゲームの登録と管理
+- summary: 手動追加の登録完了トーストをクリックすると、追加したゲームの詳細画面へ移動できる。
+- details:
+  - タイトルバーからの手動追加と、EXE・ショートカットのドラッグ＆ドロップ追加を対象にする。
+  - 従来の登録完了メッセージと表示時間は維持する。
+- screenshot needed: 不要
 
 ### 探す画面と高機能検索
 

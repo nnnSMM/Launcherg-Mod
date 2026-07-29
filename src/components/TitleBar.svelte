@@ -22,6 +22,7 @@
   } from "@/lib/command";
   import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
+  import { showGameRegistrationToast } from "@/lib/gameRegistrationToast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import type { AllGameCacheOne } from "@/lib/types";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -116,7 +117,7 @@
       } catch (e) {
         reportError("import.manual.details", e);
       }
-      showInfoToast(`${arg.gameCache.gamename}\u3092\u767b\u9332\u3057\u307e\u3057\u305f\u3002`);
+      showGameRegistrationToast(arg.gameCache);
     } catch (e) {
       reportError("import.manual.upsert", e);
       showErrorToast(getFriendlyErrorMessage(e, `${arg.gameCache.gamename}\u306e\u767b\u9332\u306b\u5931\u6557\u3057\u307e\u3057\u305f`));
