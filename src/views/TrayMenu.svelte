@@ -12,35 +12,72 @@
     commandShowMainWindow,
   } from "@/lib/command";
   import Icon from "/icon.png";
+  import { reportError } from "@/lib/errors";
+  import {
+    applyCurrentRequest,
+    createRequestGeneration,
+    createTrailingSingleFlightLoader,
+    loadSequentialPair,
+  } from "@/lib/screenshotWindowAsync";
 
   let recentGames: CollectionElement[] = [];
   let shortcutGame: CollectionElement | null = null;
   let isLoading = true;
   let isLaunching = false;
+  let isDestroyed = false;
+  const MENU_LOAD_DEADLINE_MS = 30_000;
+  const menuRequestGeneration = createRequestGeneration();
+  const requestMenuLoad = createTrailingSingleFlightLoader(
+    async (canContinue) => {
+      const [games, shortcutGameId] = await loadSequentialPair(
+        commandGetAllElements,
+        () => commandGetAppSetting("shortcut_game_id"),
+        () => !isDestroyed && canContinue(),
+      );
+      return { games, shortcutGameId };
+    },
+    MENU_LOAD_DEADLINE_MS,
+  );
 
-  const loadMenu = async () => {
+  const reloadMenu = async () => {
+    const requestGeneration = menuRequestGeneration.begin();
     isLoading = true;
     try {
-      const [games, shortcutGameId] = await Promise.all([
-        commandGetAllElements(),
-        commandGetAppSetting("shortcut_game_id"),
-      ]);
+      const { games, shortcutGameId } = await requestMenuLoad();
+      applyCurrentRequest(
+        () =>
+          !isDestroyed &&
+          menuRequestGeneration.isCurrent(requestGeneration),
+        () => {
+          recentGames = games
+            .filter((game) => game.lastPlayAt)
+            .sort((a, b) => {
+              const aTime = new Date(a.lastPlayAt ?? 0).getTime();
+              const bTime = new Date(b.lastPlayAt ?? 0).getTime();
+              return bTime - aTime;
+            })
+            .slice(0, 8);
 
-      recentGames = games
-        .filter((game) => game.lastPlayAt)
-        .sort((a, b) => {
-          const aTime = new Date(a.lastPlayAt ?? 0).getTime();
-          const bTime = new Date(b.lastPlayAt ?? 0).getTime();
-          return bTime - aTime;
-        })
-        .slice(0, 8);
-
-      const parsedShortcutId = Number(shortcutGameId);
-      shortcutGame = Number.isFinite(parsedShortcutId)
-        ? games.find((game) => game.id === parsedShortcutId) ?? null
-        : null;
+          const parsedShortcutId = Number(shortcutGameId);
+          shortcutGame = Number.isFinite(parsedShortcutId)
+            ? games.find((game) => game.id === parsedShortcutId) ?? null
+            : null;
+        },
+      );
+    } catch (error) {
+      if (
+        !isDestroyed &&
+        menuRequestGeneration.isCurrent(requestGeneration)
+      ) {
+        reportError("tray.menu.load", error);
+      }
     } finally {
-      isLoading = false;
+      if (
+        !isDestroyed &&
+        menuRequestGeneration.isCurrent(requestGeneration)
+      ) {
+        isLoading = false;
+      }
     }
   };
 
@@ -96,11 +133,17 @@
   };
 
   onMount(() => {
-    void loadMenu();
+    isDestroyed = false;
+    void reloadMenu();
+    return () => {
+      isDestroyed = true;
+      menuRequestGeneration.invalidate();
+      requestMenuLoad.dispose();
+    };
   });
 </script>
 
-<svelte:window on:focus={() => void loadMenu()} on:keydown={handleKeydown} />
+<svelte:window on:focus={() => void reloadMenu()} on:keydown={handleKeydown} />
 
 <main class="tray-root h-screen w-screen overflow-hidden font-sans select-none">
   <section

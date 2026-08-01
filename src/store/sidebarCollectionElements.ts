@@ -6,21 +6,122 @@ import type {
 } from "@/lib/types";
 import { createWritable } from "@/lib/utils";
 
+export const COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS = 30_000;
+
+const withCollectionElementsDeadline = <T>(operation: Promise<T>) =>
+  new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      callback();
+    };
+    const timeout = setTimeout(() => {
+      finish(() =>
+        reject(
+          new Error(
+            `Collection elements request timed out after ${COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS}ms`,
+          ),
+        ),
+      );
+    }, COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS);
+
+    void operation.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+
 function createSidebarCollectionElements() {
   const [{ subscribe, update, set }, value] = createWritable<
     CollectionElement[]
   >([]);
 
   const [loadingStore] = createWritable<boolean>(true); // Initial loading state
+  type DeferredRefresh = {
+    promise: Promise<CollectionElement[]>;
+    resolve: (elements: CollectionElement[]) => void;
+    reject: (reason?: unknown) => void;
+  };
 
-  const refetch = async () => {
+  let activeRequest: Promise<CollectionElement[]> | null = null;
+  let trailingRefresh: DeferredRefresh | null = null;
+
+  const createDeferredRefresh = (): DeferredRefresh => {
+    let resolve!: (elements: CollectionElement[]) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<CollectionElement[]>(
+      (nextResolve, nextReject) => {
+        resolve = nextResolve;
+        reject = nextReject;
+      },
+    );
+    // Event handlers may intentionally ignore refresh results. Mark the
+    // shared promise as handled without changing what callers observe.
+    void promise.catch(() => {});
+    return { promise, resolve, reject };
+  };
+
+  const startRequest = () => {
     loadingStore.set(true);
-    try {
-      const freshElements = await commandGetAllElements();
-      set(freshElements);
-    } finally {
-      loadingStore.set(false);
+
+    const managedRequest = (async () => {
+      try {
+        // Start on the next microtask so independently mounted startup
+        // consumers can join the same IPC request.
+        const freshElements = await withCollectionElementsDeadline(
+          Promise.resolve().then(() => commandGetAllElements()),
+        );
+
+        // If a mutation requested a trailing refresh, only that newer result
+        // may become the confirmed store value.
+        if (!trailingRefresh) {
+          set(freshElements);
+        }
+        return freshElements;
+      } finally {
+        const queuedRefresh = trailingRefresh;
+        trailingRefresh = null;
+        activeRequest = null;
+
+        if (queuedRefresh) {
+          const nextRequest = startRequest();
+          void nextRequest.then(
+            queuedRefresh.resolve,
+            queuedRefresh.reject,
+          );
+        } else {
+          loadingStore.set(false);
+        }
+      }
+    })();
+
+    // Preserve rejection for callers while preventing ignored UI-triggered
+    // requests from becoming global unhandled rejections.
+    void managedRequest.catch(() => {});
+    activeRequest = managedRequest;
+    return managedRequest;
+  };
+
+  const load = () => {
+    if (trailingRefresh) {
+      return trailingRefresh.promise;
     }
+    return activeRequest ?? startRequest();
+  };
+
+  const refetch = () => {
+    if (!activeRequest) {
+      return startRequest();
+    }
+
+    if (!trailingRefresh) {
+      trailingRefresh = createDeferredRefresh();
+    }
+    return trailingRefresh.promise;
   };
 
   const updateLike = (id: number, isLike: boolean) => {
@@ -47,6 +148,7 @@ function createSidebarCollectionElements() {
   return {
     subscribe,
     value,
+    load,
     refetch,
     updateLike,
     updatePlayStatus,

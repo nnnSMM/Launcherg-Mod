@@ -8,6 +8,7 @@ use windows::Win32::{
 };
 
 use super::module::{Modules, ModulesExt};
+use crate::usecase::game_tracker::hide_pause_overlay;
 
 static PAUSE_FOREGROUND_WINDOW: OnceLock<Mutex<Option<isize>>> = OnceLock::new();
 
@@ -46,22 +47,47 @@ fn restore_foreground_window() {
 fn restore_foreground_window() {}
 
 pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
-    let is_paused = modules
+    let pause_toggle = modules
         .pause_manager()
         .toggle()
         .map_err(|e| anyhow::anyhow!(e))?;
+    apply_pause_transition(app, pause_toggle)
+}
+
+pub fn resume_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
+    let pause_toggle = modules
+        .pause_manager()
+        .resume()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    apply_pause_transition(app, pause_toggle)
+}
+
+fn apply_pause_transition(
+    app: &AppHandle,
+    pause_toggle: crate::usecase::pause_manager::PauseToggleGuard<'_>,
+) -> anyhow::Result<bool> {
+    let is_paused = pause_toggle.is_paused();
 
     if let Some(window) = app.get_webview_window("overlay") {
         if is_paused {
             remember_foreground_window();
-            window.show()?;
+            if let Err(error) = window.show() {
+                restore_foreground_window();
+                pause_toggle.rollback();
+                return Err(error.into());
+            }
             window.set_focus()?;
         } else {
-            window.hide()?;
+            if let Err(error) = hide_pause_overlay(app) {
+                // Keep the internal state aligned with the still-visible overlay. The next
+                // shortcut press can then retry the same resume transition.
+                pause_toggle.rollback();
+                return Err(error.into());
+            }
             restore_foreground_window();
         }
     }
-
     app.emit("pause-toggled", is_paused)?;
+    drop(pause_toggle);
     Ok(is_paused)
 }

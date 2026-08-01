@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { createEventDispatcher, tick } from "svelte";
+    import { createEventDispatcher, onDestroy, tick } from "svelte";
 
     export let src: string;
     export let alt: string = "";
@@ -29,12 +29,34 @@
     let maxScale = 8.0;
     let fitScale = 1.0;
 
-    let imgElement: HTMLImageElement;
+    let imgElement: HTMLImageElement | undefined;
     let displayedSrc = "";
     let activeSrc = "";
     let srcRequestId = 0;
+    let cancelPendingPreload: (() => void) | null = null;
+    let displayedLoadTimeout: number | null = null;
+    let isDestroyed = false;
+    let didImageFail = false;
+    let hasValidDisplayedImage = false;
+
+    const IMAGE_PRELOAD_TIMEOUT_MS = 15_000;
 
     const dispatch = createEventDispatcher();
+
+    const dispatchReady = () => {
+        void tick().then(() => {
+            if (!isDestroyed) {
+                dispatch("ready");
+            }
+        });
+    };
+
+    const clearDisplayedLoadTimeout = () => {
+        if (displayedLoadTimeout !== null) {
+            window.clearTimeout(displayedLoadTimeout);
+            displayedLoadTimeout = null;
+        }
+    };
 
     const resetInteractiveState = () => {
         naturalWidth = 0;
@@ -66,11 +88,42 @@
 
         isImagePositioned = true;
         hasInitialLayout = true;
-        void tick().then(() => {
-            dispatch("ready");
-        });
+        dispatchReady();
 
         return true;
+    };
+
+    const showFailureFallback = (failedSrc: string, requestId: number) => {
+        if (
+            isDestroyed ||
+            requestId !== srcRequestId ||
+            activeSrc !== failedSrc
+        ) {
+            return;
+        }
+
+        const wasReady = hasInitialLayout;
+        clearDisplayedLoadTimeout();
+        displayedSrc = "";
+        didImageFail = true;
+        hasValidDisplayedImage = false;
+        resetInteractiveState();
+        if (!wasReady) {
+            // ScreenshotWindow waits for this event before revealing the
+            // window. A broken image must not leave that window hidden.
+            dispatchReady();
+        }
+    };
+
+    const armDisplayedLoadTimeout = (
+        nextSrc: string,
+        requestId: number,
+    ) => {
+        clearDisplayedLoadTimeout();
+        displayedLoadTimeout = window.setTimeout(() => {
+            displayedLoadTimeout = null;
+            showFailureFallback(nextSrc, requestId);
+        }, IMAGE_PRELOAD_TIMEOUT_MS);
     };
 
     const swapDisplayedSource = (
@@ -78,9 +131,12 @@
         width: number,
         height: number,
     ) => {
+        if (isDestroyed) return;
         resetInteractiveState();
         const hasLayout = applyInitialLayout(width, height);
         displayedSrc = nextSrc;
+        didImageFail = false;
+        hasValidDisplayedImage = width > 0 && height > 0;
 
         if (!hasLayout) {
             naturalWidth = width;
@@ -90,46 +146,89 @@
 
     const preloadAndSwap = async (nextSrc: string, requestId: number) => {
         const preloadImage = new Image();
-        const { width, height } = await new Promise<{
+        const dimensions = await new Promise<{
             width: number;
             height: number;
-        }>((resolve) => {
-            const cleanup = () => {
+        } | null>((resolve) => {
+            let isSettled = false;
+            const finish = (
+                result: { width: number; height: number } | null,
+                cancelImage = false,
+            ) => {
+                if (isSettled) return;
+                isSettled = true;
+                window.clearTimeout(timeout);
                 preloadImage.onload = null;
                 preloadImage.onerror = null;
+                if (cancelImage) {
+                    preloadImage.src = "";
+                }
+                if (cancelPendingPreload === cancel) {
+                    cancelPendingPreload = null;
+                }
+                resolve(result);
             };
 
             preloadImage.onload = () => {
-                cleanup();
-                resolve({
+                finish({
                     width: preloadImage.naturalWidth,
                     height: preloadImage.naturalHeight,
                 });
             };
 
             preloadImage.onerror = () => {
-                cleanup();
-                resolve({ width: 0, height: 0 });
+                finish(null);
             };
 
+            const timeout = window.setTimeout(
+                () => finish(null, true),
+                IMAGE_PRELOAD_TIMEOUT_MS,
+            );
+            const cancel = () => finish(null, true);
+            cancelPendingPreload = cancel;
             preloadImage.src = nextSrc;
         });
 
-        if (requestId !== srcRequestId || activeSrc !== nextSrc) return;
-        swapDisplayedSource(nextSrc, width, height);
+        if (
+            isDestroyed ||
+            requestId !== srcRequestId ||
+            activeSrc !== nextSrc
+        ) {
+            return;
+        }
+        if (!dimensions?.width || !dimensions.height) {
+            if (hasValidDisplayedImage) {
+                didImageFail = true;
+            } else {
+                showFailureFallback(nextSrc, requestId);
+            }
+            return;
+        }
+        swapDisplayedSource(nextSrc, dimensions.width, dimensions.height);
+        armDisplayedLoadTimeout(nextSrc, requestId);
     };
 
     $: if (!src) {
+        srcRequestId += 1;
+        cancelPendingPreload?.();
+        clearDisplayedLoadTimeout();
         activeSrc = "";
         displayedSrc = "";
+        didImageFail = false;
+        hasValidDisplayedImage = false;
         resetInteractiveState();
     } else if (src !== activeSrc) {
+        cancelPendingPreload?.();
         activeSrc = src;
         const requestId = ++srcRequestId;
-        if (!displayedSrc) {
-            swapDisplayedSource(src, 0, 0);
-        } else {
+        didImageFail = false;
+        if (displayedSrc) {
             void preloadAndSwap(src, requestId);
+        } else {
+            // Keep the initial path identical to the legacy behavior: the DOM
+            // image starts loading immediately and owns the ready event.
+            swapDisplayedSource(src, 0, 0);
+            armDisplayedLoadTimeout(src, requestId);
         }
     }
 
@@ -154,12 +253,42 @@
         translateY = (containerHeight - naturalHeight * scale) / 2;
     }
 
-    function onImageLoad() {
-        if (imgElement) {
-            naturalWidth = imgElement.naturalWidth;
-            naturalHeight = imgElement.naturalHeight;
+    function onImageLoad(event: Event) {
+        const loadedImage = event.currentTarget as HTMLImageElement;
+        if (isDestroyed || loadedImage !== imgElement) {
+            return;
         }
+        if (!loadedImage.naturalWidth || !loadedImage.naturalHeight) {
+            return;
+        }
+
+        clearDisplayedLoadTimeout();
+        didImageFail = false;
+        hasValidDisplayedImage = true;
+        naturalWidth = loadedImage.naturalWidth;
+        naturalHeight = loadedImage.naturalHeight;
     }
+
+    function onImageError(event: Event) {
+        const failedImage = event.currentTarget as HTMLImageElement;
+        if (isDestroyed || failedImage !== imgElement) {
+            return;
+        }
+        showFailureFallback(displayedSrc, srcRequestId);
+    }
+
+    onDestroy(() => {
+        isDestroyed = true;
+        srcRequestId += 1;
+        cancelPendingPreload?.();
+        cancelPendingPreload = null;
+        clearDisplayedLoadTimeout();
+        if (imgElement) {
+            imgElement.onload = null;
+            imgElement.onerror = null;
+            imgElement.src = "";
+        }
+    });
 
     // Wait until both image and container are measurable, then show fitted image.
     $: if (
@@ -173,9 +302,7 @@
         isImagePositioned = true;
         hasInitialLayout = true;
 
-        tick().then(() => {
-            dispatch("ready");
-        });
+        dispatchReady();
     }
 
     // Reactive update for resize
@@ -287,16 +414,28 @@
         transform-origin top-left (0 0) to make math simple.
         width/height not set (auto) -> native size.
     -->
-    <img
-        bind:this={imgElement}
-        src={displayedSrc}
-        {alt}
-        on:load={onImageLoad}
-        class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
-        class:invisible={!isImagePositioned}
-        style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
-        on:click={handleClick}
-        on:keydown={() => {}}
-        draggable="false"
-    />
+    {#if displayedSrc}
+        {#key displayedSrc}
+            <img
+                bind:this={imgElement}
+                src={displayedSrc}
+                {alt}
+                on:load={onImageLoad}
+                on:error={onImageError}
+                class="absolute top-0 left-0 max-w-none max-h-none origin-top-left"
+                class:invisible={!isImagePositioned}
+                style="transform: translate({translateX}px, {translateY}px) scale({scale}); cursor: {isZoomed ? (isDragging ? 'grabbing' : 'grab') : 'default'} !important;"
+                on:click={handleClick}
+                on:keydown={() => {}}
+                draggable="false"
+            />
+        {/key}
+    {:else if didImageFail}
+        <div
+            class="absolute inset-0 flex items-center justify-center text-sm text-white/70"
+            role="status"
+        >
+            画像を表示できません
+        </div>
+    {/if}
 </div>

@@ -3,9 +3,10 @@ id: maintenance-routine
 title: Skill Graph Maintenance Routine
 type: workflow
 status: active
-updated: 2026-05-10
+updated: 2026-07-24
 links:
   - launcherg-improvement-moc
+  - stability-branch-moc
   - decision-log
   - idea-bank
   - template-session-log
@@ -28,6 +29,7 @@ links:
 - 改善候補は [[idea-bank]]。
 - 作業後の学びは [[template-session-log]] の形で必要に応じて新規ノート化する。
 - 既存ノートが肥大化したら、1テーマに切り出してMOCへリンクする。
+- 安定化ブランチの作業では [[stability-branch-moc]] を入口にし、検証結果を [[stability-verification-ledger]]、再開可能な作業状態をセッションログへ残す。
 
 ## 品質基準
 

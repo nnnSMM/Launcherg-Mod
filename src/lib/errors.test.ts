@@ -24,6 +24,12 @@ describe("classifyError", () => {
   it("SQLite の失敗を database に分類する", () => {
     expect(classifyError("sqlite error: database is locked")).toBe("database");
   });
+
+  it("HTTP 404 をローカルパスなしではなく network に分類する", () => {
+    expect(classifyError("thumbnail request returned 404 Not Found")).toBe(
+      "network",
+    );
+  });
 });
 
 describe("getFriendlyErrorMessage", () => {

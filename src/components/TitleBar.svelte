@@ -22,6 +22,7 @@
   } from "@/lib/command";
   import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
+  import { showGameRegistrationToast } from "@/lib/gameRegistrationToast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import type { AllGameCacheOne } from "@/lib/types";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -32,6 +33,7 @@
   import UpdateBadge from "@/components/Update/UpdateBadge.svelte";
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
   import QrCode from "@/components/Work/QRCode.svelte";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -115,26 +117,37 @@
       } catch (e) {
         reportError("import.manual.details", e);
       }
-      showInfoToast(`${arg.gameCache.gamename}\u3092\u767b\u9332\u3057\u307e\u3057\u305f\u3002`);
+      showGameRegistrationToast(arg.gameCache);
     } catch (e) {
       reportError("import.manual.upsert", e);
       showErrorToast(getFriendlyErrorMessage(e, `${arg.gameCache.gamename}\u306e\u767b\u9332\u306b\u5931\u6557\u3057\u307e\u3057\u305f`));
     } finally {
-      await sidebarCollectionElements.refetch();
+      try {
+        await sidebarCollectionElements.refetch();
+      } catch (error) {
+        reportError("import.manual.refetch", error);
+      }
       isOpenImportManually = false;
     }
   };
 
-  onMount(async () => {
-    isMaximized = await appWindow.isMaximized();
-
-    const unlisten = await appWindow.onResized(async () => {
+  onMount(() => {
+    const setup = async () => {
       isMaximized = await appWindow.isMaximized();
-    });
-
-    return () => {
-      unlisten();
+      return appWindow.onResized(() => {
+        void appWindow
+          .isMaximized()
+          .then((nextIsMaximized) => {
+            isMaximized = nextIsMaximized;
+          })
+          .catch((error) => reportError("window.resize", error));
+      });
     };
+
+    return manageAsyncCleanup(
+      setup(),
+      (error) => reportError("window.resize.listen", error),
+    );
   });
 
   async function saveMainWindowStateIfNeeded() {

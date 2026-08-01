@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { reportError } from "@/lib/errors";
 
   const win = getCurrentWindow();
   const params = new URLSearchParams(window.location.search);
@@ -13,27 +14,60 @@
   let visible = true;
   let didImageFail = false;
   let didRestoreForeground = false;
+  let isClosing = false;
+  let restoreTimer: number | null = null;
+  let autoCloseTimer: number | null = null;
+  let closeTimer: number | null = null;
 
   const restoreForeground = () => {
     if (didRestoreForeground || !restoreHwnd || restoreHwnd === "0") {
       return;
     }
     didRestoreForeground = true;
-    void invoke("restore_foreground_window", { hwnd: restoreHwnd });
+    void invoke("restore_foreground_window", { hwnd: restoreHwnd }).catch(
+      (error) => reportError("screenshot.notification.restore", error),
+    );
   };
 
   const closeAfterFade = () => {
+    if (isClosing) return;
+    isClosing = true;
     restoreForeground();
     visible = false;
-    window.setTimeout(() => {
-      void win.close();
+    if (autoCloseTimer !== null) {
+      window.clearTimeout(autoCloseTimer);
+      autoCloseTimer = null;
+    }
+    closeTimer = window.setTimeout(() => {
+      closeTimer = null;
+      void win.close().catch((error) => {
+        reportError("screenshot.notification.close", error);
+        isClosing = false;
+        visible = true;
+      });
     }, 40);
   };
 
   onMount(() => {
-    window.setTimeout(restoreForeground, 0);
-    const timer = window.setTimeout(closeAfterFade, 3600);
-    return () => window.clearTimeout(timer);
+    restoreTimer = window.setTimeout(() => {
+      restoreTimer = null;
+      restoreForeground();
+    }, 0);
+    autoCloseTimer = window.setTimeout(() => {
+      autoCloseTimer = null;
+      closeAfterFade();
+    }, 3600);
+    return () => {
+      if (restoreTimer !== null) {
+        window.clearTimeout(restoreTimer);
+      }
+      if (autoCloseTimer !== null) {
+        window.clearTimeout(autoCloseTimer);
+      }
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+      }
+    };
   });
 </script>
 

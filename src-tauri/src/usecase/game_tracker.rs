@@ -3,24 +3,380 @@
 //! このモジュールはゲームプロセスの起動、監視、プレイ時間の追跡を担当します。
 //! テスト可能な小さなユニットに分割されています。
 
-use std::sync::Arc;
+use std::{
+    collections::VecDeque,
+    fs,
+    future::Future,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessExt, System, SystemExt};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::time::{interval, Duration, Instant};
 
 use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
-        collection::CollectionElement, file::get_exe_path_from_lnk,
-        repository::collection::CollectionRepository, Id,
+        collection::CollectionElement,
+        file::get_exe_path_from_lnk,
+        repository::collection::{CollectionRepository, PlayTimeUpdate},
+        Id,
     },
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-use super::pause_manager::PauseManager;
+use super::pause_manager::{PauseManager, TrackingOwner};
 use super::screenshot_watcher::ScreenshotWatcher;
+use crate::infrastructure::util::get_save_root_abs_dir;
+
+const PLAY_TIME_JOURNAL_DIR: &str = ".pending-play-time";
+const PLAY_TIME_QUARANTINE_DIR: &str = "quarantine";
+const PLAY_TIME_RECOVERY_BATCH_LIMIT: usize = 64;
+const FINAL_FLUSH_ATTEMPTS: usize = 3;
+const FINAL_FLUSH_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PendingPlayTime {
+    operation_id: String,
+    seconds: i32,
+    end_time: DateTime<Local>,
+    last_play_at: Option<DateTime<Local>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PendingPlayTimeJournalEntry {
+    element_id: i32,
+    update: PendingPlayTime,
+}
+
+fn enqueue_elapsed_play_time(
+    pending: &mut VecDeque<PendingPlayTime>,
+    observed_until: &mut Instant,
+    paused: bool,
+    now: Instant,
+    end_time: DateTime<Local>,
+) {
+    if !paused {
+        let seconds = now.duration_since(*observed_until).as_secs() as i32;
+        if seconds > 0 {
+            pending.push_back(PendingPlayTime {
+                operation_id: uuid::Uuid::new_v4().to_string(),
+                seconds,
+                end_time,
+                last_play_at: None,
+            });
+        }
+    }
+    *observed_until = now;
+}
+
+async fn flush_pending_play_time_with_retries<F, Fut>(
+    pending: &mut VecDeque<PendingPlayTime>,
+    max_attempts: usize,
+    retry_delay: Duration,
+    mut commit: F,
+) -> anyhow::Result<()>
+where
+    F: FnMut(PendingPlayTime) -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    let max_attempts = max_attempts.max(1);
+    for attempt in 0..max_attempts {
+        match flush_pending_play_time(pending, &mut commit).await {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt + 1 == max_attempts => return Err(error),
+            Err(_) => tokio::time::sleep(retry_delay).await,
+        }
+    }
+    unreachable!("at least one flush attempt is always made")
+}
+
+fn play_time_journal_dir(save_root_dir: impl AsRef<Path>) -> PathBuf {
+    save_root_dir.as_ref().join(PLAY_TIME_JOURNAL_DIR)
+}
+
+fn quarantine_play_time_journal(path: &Path, reason: &str) -> anyhow::Result<PathBuf> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("play time journal has no parent"))?;
+    let quarantine_dir = parent.join(PLAY_TIME_QUARANTINE_DIR);
+    fs::create_dir_all(&quarantine_dir)?;
+    let filename = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("play time journal has no filename"))?
+        .to_string_lossy();
+    let package_name = format!("{filename}.{}.quarantine", uuid::Uuid::new_v4());
+    let staging = quarantine_dir.join(format!(".{package_name}.staging"));
+    let destination = quarantine_dir.join(package_name);
+    fs::create_dir(&staging)?;
+    let reason_path = staging.join("reason.txt");
+    let prepare_result = (|| -> anyhow::Result<()> {
+        let mut reason_file = fs::File::create(&reason_path)?;
+        reason_file.write_all(reason.as_bytes())?;
+        reason_file.sync_all()?;
+        fs::rename(path, staging.join("journal"))?;
+        Ok(())
+    })();
+    if let Err(error) = prepare_result {
+        if path.exists() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        return Err(error);
+    }
+    // The pending file has already moved into a package containing its reason. Publishing the
+    // package name is cosmetic; if it fails, the staging package is still a complete quarantine.
+    let quarantine_target = match fs::rename(&staging, &destination) {
+        Ok(()) => destination,
+        Err(_) => staging,
+    };
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "persistence_journal_quarantined",
+            "journalKind": "play_time",
+            "target": path.to_string_lossy(),
+            "quarantineTarget": quarantine_target.to_string_lossy(),
+            "reason": reason,
+        })
+    );
+    Ok(quarantine_target)
+}
+
+fn validate_play_time_journal_entry(
+    path: &Path,
+    entry: &PendingPlayTimeJournalEntry,
+) -> anyhow::Result<()> {
+    let file_operation_id = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| anyhow::anyhow!("play time journal filename is not valid UTF-8"))?;
+    if entry.update.operation_id.is_empty() || file_operation_id != entry.update.operation_id {
+        anyhow::bail!("play time journal operation ID does not match its filename");
+    }
+    if entry.element_id <= 0 {
+        anyhow::bail!("play time journal target ID must be positive");
+    }
+    if entry.update.seconds <= 0 {
+        anyhow::bail!("play time journal duration must be positive");
+    }
+    Ok(())
+}
+
+pub(crate) async fn has_pending_play_time_updates(
+    save_root_dir: impl AsRef<Path>,
+) -> anyhow::Result<bool> {
+    let journal_dir = play_time_journal_dir(save_root_dir);
+    tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(journal_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(entries
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json")))
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("pending play time inspection task failed: {error}"))?
+}
+
+fn persist_pending_play_time(
+    save_root_dir: impl AsRef<Path>,
+    element_id: i32,
+    pending: &VecDeque<PendingPlayTime>,
+) -> anyhow::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    let journal_dir = play_time_journal_dir(save_root_dir);
+    fs::create_dir_all(&journal_dir)?;
+    for update in pending {
+        let entry = PendingPlayTimeJournalEntry {
+            element_id,
+            update: update.clone(),
+        };
+        let final_path = journal_dir.join(format!("{}.json", update.operation_id));
+        if final_path.exists() {
+            continue;
+        }
+        let staging_path = journal_dir.join(format!(
+            ".{}.{}.tmp",
+            update.operation_id,
+            uuid::Uuid::new_v4()
+        ));
+        let write_result = (|| -> anyhow::Result<()> {
+            let mut file = fs::File::create(&staging_path)?;
+            file.write_all(&serde_json::to_vec(&entry)?)?;
+            file.sync_all()?;
+            fs::rename(&staging_path, &final_path)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&staging_path);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn recover_pending_play_time_updates<R>(
+    save_root_dir: impl AsRef<Path>,
+    repositories: &Arc<R>,
+) -> anyhow::Result<usize>
+where
+    R: RepositoriesExt + Send + Sync + 'static,
+{
+    let journal_dir = play_time_journal_dir(save_root_dir);
+    let journal_entries = tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(&journal_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect();
+
+        let mut journal_entries = Vec::new();
+        for path in paths {
+            let contents = fs::read(&path)?;
+            let entry = match serde_json::from_slice::<PendingPlayTimeJournalEntry>(&contents) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    quarantine_play_time_journal(
+                        &path,
+                        &format!("corrupt play time JSON: {error}"),
+                    )?;
+                    continue;
+                }
+            };
+            if let Err(error) = validate_play_time_journal_entry(&path, &entry) {
+                quarantine_play_time_journal(
+                    &path,
+                    &format!("unsafe play time journal: {error:#}"),
+                )?;
+                continue;
+            }
+            journal_entries.push((path, entry));
+        }
+        journal_entries.sort_by(|(left_path, left), (right_path, right)| {
+            left.update
+                .end_time
+                .cmp(&right.update.end_time)
+                .then_with(|| left_path.cmp(right_path))
+        });
+        // Apply only a bounded batch, but choose it after the global chronological sort so
+        // first_play_at and per-day totals retain the same ordering as the unbounded recovery.
+        journal_entries.truncate(PLAY_TIME_RECOVERY_BATCH_LIMIT);
+        Ok::<_, anyhow::Error>(journal_entries)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("pending play time scan task failed: {error}"))??;
+
+    let mut recovered = 0;
+    for (path, entry) in journal_entries {
+        let id = Id::new(entry.element_id);
+        let registration = match repositories
+            .collection_repository()
+            .get_collection_element_registration(&id)
+            .await
+        {
+            Ok(registration) => registration,
+            Err(error) => {
+                eprintln!(
+                    "Failed to check pending play time target for {}: {}",
+                    path.display(),
+                    error
+                );
+                continue;
+            }
+        };
+        if registration.is_none() {
+            tokio::task::spawn_blocking(move || {
+                quarantine_play_time_journal(
+                    &path,
+                    "unrecoverable play time target is no longer registered",
+                )
+            })
+            .await
+            .map_err(|error| anyhow::anyhow!("play time quarantine task failed: {error}"))??;
+            continue;
+        }
+        let operation_id = entry.update.operation_id.clone();
+        if let Err(error) = repositories
+            .collection_repository()
+            .apply_play_time_update(
+                &id,
+                PlayTimeUpdate {
+                    operation_id: Some(operation_id.clone()),
+                    retain_operation_marker: true,
+                    total_delta_seconds: entry.update.seconds,
+                    first_play_at_if_null: (entry.update.seconds > 0)
+                        .then_some(entry.update.end_time),
+                    last_play_at: entry.update.last_play_at,
+                    daily_increments: split_play_time_by_local_date(
+                        entry.update.end_time,
+                        entry.update.seconds,
+                    ),
+                },
+            )
+            .await
+        {
+            eprintln!(
+                "Failed to recover pending play time journal {}: {}",
+                path.display(),
+                error
+            );
+            continue;
+        }
+        remove_play_time_journal(path).await?;
+        repositories
+            .collection_repository()
+            .remove_applied_play_time_operation(&operation_id)
+            .await?;
+        recovered += 1;
+    }
+    Ok(recovered)
+}
+
+async fn remove_play_time_journal(path: PathBuf) -> anyhow::Result<()> {
+    tokio::task::spawn_blocking(move || fs::remove_file(path))
+        .await
+        .map_err(|error| anyhow::anyhow!("pending play time removal task failed: {error}"))??;
+    Ok(())
+}
+
+async fn flush_pending_play_time<F, Fut>(
+    pending: &mut VecDeque<PendingPlayTime>,
+    mut commit: F,
+) -> anyhow::Result<()>
+where
+    F: FnMut(PendingPlayTime) -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    while let Some(play_time) = pending.front().cloned() {
+        commit(play_time).await?;
+        pending.pop_front();
+    }
+    Ok(())
+}
+
+pub(crate) fn hide_pause_overlay(handle: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = handle.get_webview_window("overlay") {
+        window.hide()?;
+    }
+    Ok(())
+}
 
 pub(crate) fn split_play_time_by_local_date(
     end_time: DateTime<Local>,
@@ -250,6 +606,7 @@ pub struct GameProcessMonitor<R: RepositoriesExt + Send + Sync + 'static> {
     pause_manager: Arc<PauseManager>,
     screenshot_watcher: Arc<ScreenshotWatcher<R>>,
     element_id: i32,
+    tracking_owner: TrackingOwner,
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
@@ -259,6 +616,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         pause_manager: Arc<PauseManager>,
         screenshot_watcher: Arc<ScreenshotWatcher<R>>,
         element_id: i32,
+        tracking_owner: TrackingOwner,
     ) -> Self {
         Self {
             handle,
@@ -266,6 +624,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             pause_manager,
             screenshot_watcher,
             element_id,
+            tracking_owner,
         }
     }
 
@@ -279,14 +638,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         {
             if !pause_shortcut_key.is_empty() {
                 if let Ok(shortcut) = pause_shortcut_key.parse::<Shortcut>() {
-                    if !self
-                        .handle
-                        .global_shortcut()
-                        .is_registered(shortcut) && self
-                            .handle
-                            .global_shortcut()
-                            .register(shortcut)
-                            .is_ok() {
+                    let _owner_guard = self
+                        .pause_manager
+                        .current_owner_guard(self.tracking_owner)?;
+                    if self.handle.global_shortcut().is_registered(shortcut)
+                        || self.handle.global_shortcut().register(shortcut).is_ok()
+                    {
                         return Some(shortcut);
                     }
                 }
@@ -353,34 +710,35 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         }
     }
 
-    async fn commit_play_time(&self, seconds: i32, end_time: DateTime<Local>) {
-        if seconds <= 0 {
-            return;
-        }
-
+    async fn commit_play_time(&self, play_time: PendingPlayTime) -> anyhow::Result<()> {
         let id = Id::new(self.element_id);
-        let _ = self
+        let game_mutation_context = self.screenshot_watcher.game_mutation_context();
+        let _game_guards = game_mutation_context.acquire([self.element_id]).await?;
+        let applied_seconds = self
             .repositories
             .collection_repository()
-            .add_play_time_seconds(&id, seconds)
-            .await;
-        let _ = self
-            .repositories
-            .collection_repository()
-            .update_element_first_play_at_if_null_by_id(&id, end_time)
-            .await;
+            .apply_play_time_update(
+                &id,
+                PlayTimeUpdate {
+                    operation_id: Some(play_time.operation_id),
+                    retain_operation_marker: false,
+                    total_delta_seconds: play_time.seconds,
+                    first_play_at_if_null: (play_time.seconds > 0).then_some(play_time.end_time),
+                    last_play_at: play_time.last_play_at,
+                    daily_increments: split_play_time_by_local_date(
+                        play_time.end_time,
+                        play_time.seconds,
+                    ),
+                },
+            )
+            .await?;
 
-        for (play_date, daily_seconds) in split_play_time_by_local_date(end_time, seconds) {
+        if applied_seconds != 0 {
             let _ = self
-                .repositories
-                .collection_repository()
-                .add_daily_play_time_seconds(&id, play_date, daily_seconds)
-                .await;
+                .handle
+                .emit("collection-element-updated", self.element_id);
         }
-
-        let _ = self
-            .handle
-            .emit("collection-element-updated", self.element_id);
+        Ok(())
     }
 
     /// プロセスを監視してプレイ時間を記録
@@ -393,38 +751,85 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         println!("Start monitoring process (PID: {}) for game", pid);
 
         // スクリーンショットウォッチャーを開始
-        if let Err(e) = self
-            .screenshot_watcher
-            .start_watching(self.handle.clone(), self.element_id)
-        {
-            eprintln!("Failed to start screenshot watcher: {}", e);
+        if let Some(_owner_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
+            if let Err(e) = self.screenshot_watcher.start_watching(
+                self.handle.clone(),
+                self.element_id,
+                self.tracking_owner,
+            ) {
+                eprintln!("Failed to start screenshot watcher: {}", e);
+            }
         }
 
         let mut interval = interval(Duration::from_secs(10));
         let mut system = System::new();
-        let mut accounted_until = tracking_started_at;
+        let mut observed_until = tracking_started_at;
+        let mut pending_play_time = VecDeque::new();
 
         loop {
             interval.tick().await;
             system.refresh_processes();
             let process_alive = system.process(pid).is_some();
 
-            if !self.pause_manager.is_paused() {
-                let now = Instant::now();
-                let duration = now.duration_since(accounted_until).as_secs() as i32;
-
-                if duration > 0 {
-                    self.commit_play_time(duration, Local::now()).await;
-                }
-                accounted_until = now;
-            } else {
-                accounted_until = Instant::now();
-            }
+            let now = Instant::now();
+            let end_time = Local::now();
+            let pending_count_before_observation = pending_play_time.len();
+            enqueue_elapsed_play_time(
+                &mut pending_play_time,
+                &mut observed_until,
+                self.pause_manager.is_paused(),
+                now,
+                end_time,
+            );
 
             // プロセスが終了したか確認
             if !process_alive {
+                if pending_play_time.len() > pending_count_before_observation {
+                    if let Some(final_update) = pending_play_time.back_mut() {
+                        final_update.last_play_at = Some(end_time);
+                    }
+                } else {
+                    pending_play_time.push_back(PendingPlayTime {
+                        operation_id: uuid::Uuid::new_v4().to_string(),
+                        seconds: 0,
+                        end_time,
+                        last_play_at: Some(end_time),
+                    });
+                }
+
+                if let Err(error) = flush_pending_play_time_with_retries(
+                    &mut pending_play_time,
+                    FINAL_FLUSH_ATTEMPTS,
+                    FINAL_FLUSH_RETRY_DELAY,
+                    |play_time| self.commit_play_time(play_time),
+                )
+                .await
+                {
+                    eprintln!(
+                        "Failed to commit final play time after retries; journaling it: {}",
+                        error
+                    );
+                    if let Err(journal_error) = persist_pending_play_time(
+                        get_save_root_abs_dir(&self.handle),
+                        self.element_id,
+                        &pending_play_time,
+                    ) {
+                        eprintln!(
+                            "Failed to persist pending play time recovery journal: {}",
+                            journal_error
+                        );
+                    }
+                }
                 self.cleanup(registered_shortcut).await;
                 break;
+            }
+
+            if let Err(error) = flush_pending_play_time(&mut pending_play_time, |play_time| {
+                self.commit_play_time(play_time)
+            })
+            .await
+            {
+                eprintln!("Failed to commit play time; it will be retried: {}", error);
             }
         }
     }
@@ -432,21 +837,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     /// 監視終了時のクリーンアップ
     async fn cleanup(&self, registered_shortcut: Option<Shortcut>) {
         // スクリーンショットウォッチャーを停止
-        self.screenshot_watcher.stop_watching();
+        self.screenshot_watcher
+            .stop_watching_if_owner(self.tracking_owner);
 
-        // 最終プレイ日時を更新
-        let _ = self
-            .repositories
-            .collection_repository()
-            .update_element_last_play_at_by_id(&Id::new(self.element_id), Local::now())
-            .await;
+        // 現在の追跡所有者だけが共有状態とオーバーレイを片付ける
+        if let Some(_owner_guard) = self
+            .pause_manager
+            .finish_tracking_if_owner(self.tracking_owner)
+        {
+            if let Err(e) = hide_pause_overlay(&self.handle) {
+                eprintln!("Failed to hide pause overlay during cleanup: {}", e);
+            }
 
-        // 追跡状態をfalseに
-        self.pause_manager.set_tracking(false);
-
-        // ポーズショートカットを解除
-        if let Some(shortcut) = registered_shortcut {
-            let _ = self.handle.global_shortcut().unregister(shortcut);
+            // ポーズショートカットを解除
+            if let Some(shortcut) = registered_shortcut {
+                let _ = self.handle.global_shortcut().unregister(shortcut);
+            }
         }
 
         // トレイメニューの「最近プレイしたゲーム」を更新
@@ -457,6 +863,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
     #[test]
     fn test_process_search_config_default() {
@@ -494,6 +901,447 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[0], (NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 5));
         assert_eq!(result[1], (NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), 5));
+    }
+
+    #[tokio::test]
+    async fn failed_commit_immediately_before_pause_is_retried_exactly_once() {
+        let started_at = Instant::now();
+        let active_tick = started_at + Duration::from_secs(10);
+        let paused_tick = active_tick + Duration::from_secs(10);
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        let mut observed_until = started_at;
+        let mut pending = VecDeque::new();
+
+        enqueue_elapsed_play_time(
+            &mut pending,
+            &mut observed_until,
+            false,
+            active_tick,
+            end_time,
+        );
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let committed_seconds = Arc::new(AtomicI32::new(0));
+        let first_attempts = attempts.clone();
+        let first_committed_seconds = committed_seconds.clone();
+        let first_result = flush_pending_play_time(&mut pending, move |play_time| {
+            let attempts = first_attempts.clone();
+            let committed_seconds = first_committed_seconds.clone();
+            async move {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(anyhow::anyhow!("forced database failure"));
+                }
+                committed_seconds.fetch_add(play_time.seconds, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await;
+
+        assert!(first_result.is_err());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(committed_seconds.load(Ordering::SeqCst), 0);
+
+        enqueue_elapsed_play_time(
+            &mut pending,
+            &mut observed_until,
+            true,
+            paused_tick,
+            end_time + chrono::Duration::seconds(10),
+        );
+        assert_eq!(pending.len(), 1, "paused seconds must not be queued");
+
+        let retry_attempts = attempts.clone();
+        let retry_committed_seconds = committed_seconds.clone();
+        flush_pending_play_time(&mut pending, move |play_time| {
+            let attempts = retry_attempts.clone();
+            let committed_seconds = retry_committed_seconds.clone();
+            async move {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                committed_seconds.fetch_add(play_time.seconds, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(pending.is_empty());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(committed_seconds.load(Ordering::SeqCst), 10);
+    }
+
+    #[tokio::test]
+    async fn final_flush_retries_fifo_before_monitor_cleanup() {
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        let mut pending = VecDeque::from([
+            PendingPlayTime {
+                operation_id: "first".to_string(),
+                seconds: 10,
+                end_time,
+                last_play_at: None,
+            },
+            PendingPlayTime {
+                operation_id: "final".to_string(),
+                seconds: 5,
+                end_time: end_time + chrono::Duration::seconds(5),
+                last_play_at: Some(end_time + chrono::Duration::seconds(5)),
+            },
+        ]);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let committed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let callback_attempts = attempts.clone();
+        let callback_committed = committed.clone();
+
+        flush_pending_play_time_with_retries(&mut pending, 3, Duration::ZERO, move |play_time| {
+            let attempts = callback_attempts.clone();
+            let committed = callback_committed.clone();
+            async move {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(anyhow::anyhow!("forced final database failure"));
+                }
+                committed.lock().unwrap().push(play_time.operation_id);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(pending.is_empty());
+        assert_eq!(
+            committed.lock().unwrap().as_slice(),
+            ["first".to_string(), "final".to_string()]
+        );
+    }
+
+    #[test]
+    fn failed_final_flush_is_written_to_an_atomic_recovery_journal() {
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-play-time-journal-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        let pending = VecDeque::from([PendingPlayTime {
+            operation_id: "journal-operation".to_string(),
+            seconds: 10,
+            end_time,
+            last_play_at: Some(end_time),
+        }]);
+
+        persist_pending_play_time(&root, 42, &pending).unwrap();
+
+        let path = play_time_journal_dir(&root).join("journal-operation.json");
+        let entry: PendingPlayTimeJournalEntry =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(entry.element_id, 42);
+        assert_eq!(entry.update.seconds, 10);
+        assert_eq!(entry.update.last_play_at, Some(end_time));
+        assert!(fs::read_dir(play_time_journal_dir(&root))
+            .unwrap()
+            .all(|entry| entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "json")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovery_is_idempotent_after_database_commit_before_journal_removal() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        let update = PendingPlayTime {
+            operation_id: "committed-before-journal-removal".to_string(),
+            seconds: 10,
+            end_time,
+            last_play_at: Some(end_time),
+        };
+        persist_pending_play_time(&root, 42, &VecDeque::from([update.clone()])).unwrap();
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL,
+                exe_path TEXT,
+                lnk_path TEXT,
+                install_at DATETIME,
+                total_play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                first_play_at DATETIME,
+                last_play_at DATETIME
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_daily_play_times (
+                collection_element_id INTEGER NOT NULL,
+                play_date TEXT NOT NULL,
+                play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (collection_element_id, play_date)
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE applied_play_time_updates (
+                operation_id TEXT PRIMARY KEY,
+                applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query("INSERT INTO collection_elements (id, gamename) VALUES (42, 'Game')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+        repositories
+            .collection_repository()
+            .apply_play_time_update(
+                &Id::new(42),
+                PlayTimeUpdate {
+                    operation_id: Some(update.operation_id.clone()),
+                    retain_operation_marker: true,
+                    total_delta_seconds: update.seconds,
+                    first_play_at_if_null: Some(update.end_time),
+                    last_play_at: update.last_play_at,
+                    daily_increments: split_play_time_by_local_date(
+                        update.end_time,
+                        update.seconds,
+                    ),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            1
+        );
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 42")
+                .fetch_one(&*repositories.collection_repository().pool.0)
+                .await
+                .unwrap();
+        let marker_count: (i32,) = query_as("SELECT COUNT(*) FROM applied_play_time_updates")
+            .fetch_one(&*repositories.collection_repository().pool.0)
+            .await
+            .unwrap();
+        assert_eq!(total.0, 10, "recovery must not apply the journal twice");
+        assert_eq!(marker_count.0, 0);
+        assert!(!play_time_journal_dir(&root)
+            .join("committed-before-journal-removal.json")
+            .exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn corrupt_play_time_journal_is_quarantined_and_skipped_after_restart() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-corrupt-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let journal_dir = play_time_journal_dir(&root);
+        fs::create_dir_all(&journal_dir).unwrap();
+        fs::write(journal_dir.join("corrupt.json"), b"{not-json").unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
+        let quarantine_packages = fs::read_dir(journal_dir.join(PLAY_TIME_QUARANTINE_DIR))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(quarantine_packages.len(), 1);
+        let quarantine_package = quarantine_packages[0].path();
+        assert_eq!(
+            fs::read(quarantine_package.join("journal")).unwrap(),
+            b"{not-json"
+        );
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("corrupt play time JSON"));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0,
+            "a restarted recovery pass must not see quarantined bytes as pending"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mismatched_play_time_operation_id_is_quarantined() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-unsafe-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        persist_pending_play_time(
+            &root,
+            42,
+            &VecDeque::from([PendingPlayTime {
+                operation_id: "inside".to_string(),
+                seconds: 10,
+                end_time,
+                last_play_at: Some(end_time),
+            }]),
+        )
+        .unwrap();
+        fs::rename(
+            play_time_journal_dir(&root).join("inside.json"),
+            play_time_journal_dir(&root).join("outside.json"),
+        )
+        .unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        recover_pending_play_time_updates(&root, &repositories)
+            .await
+            .unwrap();
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
+        let quarantine_package =
+            fs::read_dir(play_time_journal_dir(&root).join(PLAY_TIME_QUARANTINE_DIR))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("operation ID does not match its filename"));
+        assert!(!fs::read(quarantine_package.join("journal"))
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unregistered_play_time_target_is_quarantined_with_reason_after_restart() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, sqlite::SqlitePoolOptions};
+
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-unregistered-play-time-recovery-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
+            .earliest()
+            .unwrap();
+        persist_pending_play_time(
+            &root,
+            42,
+            &VecDeque::from([PendingPlayTime {
+                operation_id: "unregistered".to_string(),
+                seconds: 10,
+                end_time,
+                last_play_at: Some(end_time),
+            }]),
+        )
+        .unwrap();
+        let original_bytes =
+            fs::read(play_time_journal_dir(&root).join("unregistered.json")).unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL,
+                exe_path TEXT,
+                lnk_path TEXT,
+                install_at DATETIME
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool))));
+
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        let quarantine_package =
+            fs::read_dir(play_time_journal_dir(&root).join(PLAY_TIME_QUARANTINE_DIR))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+        assert_eq!(
+            fs::read(quarantine_package.join("journal")).unwrap(),
+            original_bytes
+        );
+        assert!(fs::read_to_string(quarantine_package.join("reason.txt"))
+            .unwrap()
+            .contains("target is no longer registered"));
+        assert_eq!(
+            recover_pending_play_time_updates(&root, &repositories)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!has_pending_play_time_updates(&root).await.unwrap());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -10,9 +10,11 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "lint": "eslint --ext .js,.ts,.svelte,.cjs src",
     "lint:fix": "eslint --ext .js,.ts,.svelte,.cjs src --fix",
+    "stability:check": "npm run check && npm run lint && npm run test:run && npm run graph:check && npm run build && cargo check --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "tauri": "tauri",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:stability": "vitest run --sequence.shuffle --pool=forks --maxWorkers=4 --minWorkers=1",
     "build-demo": "vite build -c vite.demo.config.ts",
     "build-demo:refresh": "npx vitest run src/lib/fetch-demo-descriptions.test.ts && vite build -c vite.demo.config.ts",
     "graph:check": "node script/validate-skill-graph.mjs"

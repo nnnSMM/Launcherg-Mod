@@ -43,6 +43,15 @@ const loadCollectionElements = () => {
 
 let collectionElements = loadCollectionElements();
 let pauseState = false;
+let replacementOperationSequence = 0;
+const replacementOperations = new Map<
+  string,
+  {
+    currentId: number;
+    targetId: number;
+    previous: CollectionElement | null;
+  }
+>();
 
 const saveCollectionElements = () => {
   try {
@@ -326,6 +335,9 @@ export const invoke = async <T = unknown>(
 
   if (cmd === "upsert_collection_element") {
     const gameCache = args?.gameCache as AllGameCacheOne | undefined;
+    const created = gameCache
+      ? !collectionElements.some((element) => element.id === gameCache.id)
+      : false;
     if (gameCache) {
       const path = {
         exePath: (args?.exePath as string | null | undefined) ?? null,
@@ -333,7 +345,62 @@ export const invoke = async <T = unknown>(
       };
       await upsertElement(gameCache, path, await getDemoIconUrlForElementPath(path));
     }
-    return undefined as T;
+    return created as T;
+  }
+
+  if (cmd === "prepare_collection_element_replacement") {
+    const gameCache = args?.gameCache as AllGameCacheOne | undefined;
+    if (!gameCache) {
+      throw new Error("Replacement game cache is required");
+    }
+    const targetId = gameCache.id;
+    const previous =
+      collectionElements.find((element) => element.id === targetId) ?? null;
+    const path = {
+      exePath: (args?.exePath as string | null | undefined) ?? null,
+      lnkPath: (args?.lnkPath as string | null | undefined) ?? null,
+    };
+    await upsertElement(gameCache, path, await getDemoIconUrlForElementPath(path));
+    const operationId = `demo-replacement-${++replacementOperationSequence}`;
+    replacementOperations.set(operationId, {
+      currentId: Number(args?.currentId),
+      targetId,
+      previous: previous ? clone(previous) : null,
+    });
+    return operationId as T;
+  }
+
+  if (cmd === "finalize_collection_element_replacement") {
+    const operationId = String(args?.operationId ?? "");
+    const operation = replacementOperations.get(operationId);
+    if (!operation) {
+      return false as T;
+    }
+    if (operation.currentId !== operation.targetId) {
+      collectionElements = collectionElements.filter(
+        (element) => element.id !== operation.currentId,
+      );
+      saveCollectionElements();
+    }
+    replacementOperations.delete(operationId);
+    return true as T;
+  }
+
+  if (cmd === "rollback_collection_element_replacement") {
+    const operationId = String(args?.operationId ?? "");
+    const operation = replacementOperations.get(operationId);
+    if (!operation) {
+      return false as T;
+    }
+    collectionElements = collectionElements.filter(
+      (element) => element.id !== operation.targetId,
+    );
+    if (operation.previous) {
+      collectionElements.push(operation.previous);
+    }
+    saveCollectionElements();
+    replacementOperations.delete(operationId);
+    return true as T;
   }
 
   if (cmd === "delete_collection_element" || cmd === "delete_collection_element_logical") {
@@ -369,19 +436,29 @@ export const invoke = async <T = unknown>(
     const id = Number(args?.id);
     const seconds = Number(args?.seconds ?? 0);
     const playedAt = nowString();
+    const currentSeconds =
+      collectionElements.find((element) => element.id === id)
+        ?.totalPlayTimeSeconds ?? 0;
+    const appliedSeconds =
+      seconds < 0 ? Math.max(seconds, -currentSeconds) : seconds;
     collectionElements = collectionElements.map((element) =>
       element.id === id
         ? {
             ...element,
-            firstPlayAt: seconds > 0 ? element.firstPlayAt ?? playedAt : element.firstPlayAt,
-            lastPlayAt: seconds > 0 ? playedAt : element.lastPlayAt,
-            totalPlayTimeSeconds: Math.max(0, element.totalPlayTimeSeconds + seconds),
+            firstPlayAt:
+              appliedSeconds > 0
+                ? element.firstPlayAt ?? playedAt
+                : element.firstPlayAt,
+            lastPlayAt:
+              appliedSeconds > 0 ? playedAt : element.lastPlayAt,
+            totalPlayTimeSeconds:
+              element.totalPlayTimeSeconds + appliedSeconds,
             updatedAt: playedAt,
           }
         : element,
     );
     saveCollectionElements();
-    return undefined as T;
+    return appliedSeconds as T;
   }
 
   if (cmd === "update_collection_element_path") {
@@ -506,6 +583,21 @@ export const invoke = async <T = unknown>(
     return Math.floor((element?.totalPlayTimeSeconds ?? 0) / 60) as T;
   }
 
+  if (cmd === "get_all_collection_element_daily_play_times") {
+    const rows = await Promise.all(
+      collectionElements.map((element) =>
+        invoke<Array<{
+          collectionElementId: number;
+          playDate: string;
+          playTimeSeconds: number;
+        }>>("get_collection_element_daily_play_times", {
+          collectionElementId: element.id,
+        }),
+      ),
+    );
+    return rows.flat() as T;
+  }
+
   if (cmd === "get_collection_element_daily_play_times") {
     const id = Number(args?.collectionElementId);
     const element = collectionElements.find((v) => v.id === id);
@@ -593,6 +685,11 @@ export const invoke = async <T = unknown>(
 
   if (cmd === "toggle_pause_tracking") {
     pauseState = !pauseState;
+    return pauseState as T;
+  }
+
+  if (cmd === "resume_pause_tracking") {
+    pauseState = false;
     return pauseState as T;
   }
 

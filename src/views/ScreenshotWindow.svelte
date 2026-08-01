@@ -5,6 +5,7 @@
         commandGetAllScreenshots,
         commandGetAllElements,
         commandDeleteScreenshot,
+        commandDeleteScreenshots,
     } from "@/lib/command";
     import { convertFileSrc } from "@tauri-apps/api/core";
     import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -16,6 +17,17 @@
     import emblaCarouselSvelte from "embla-carousel-svelte";
     import type { EmblaCarouselType, EmblaOptionsType } from "embla-carousel";
     import { isInsideTopEdgeArea, isNearTopEdge } from "@/lib/edgeDetection";
+    import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+    import { reportError } from "@/lib/errors";
+    import {
+        applyCurrentRequest,
+        applyCurrentRequestAndComplete,
+        createKeyedSingleFlightLoader,
+        createRequestGeneration,
+        createTrailingSingleFlightLoader,
+        loadSequentialPair,
+        resolveViewerIndexAfterDelete,
+    } from "@/lib/screenshotWindowAsync";
 
     let allScreenshots: Screenshot[] = [];
     let allGames: CollectionElement[] = [];
@@ -59,25 +71,44 @@
     let gridViewportHeight = 0;
     let gridContentWidth = 0;
     let gridScrollRaf = 0;
+    let isComponentAlive = true;
+    const dataRequestGeneration = createRequestGeneration();
+    const argsGeneration = createRequestGeneration();
 
     // Initial args from window creation
     type WindowArgs = {
         game_id: number | null;
         initial_screenshot_id: number | null;
         initial_screenshot: Screenshot | null;
+        ack_event: string | null;
     };
 
+    const requestDataLoad = createTrailingSingleFlightLoader((canContinue) =>
+        loadSequentialPair(
+            commandGetAllScreenshots,
+            commandGetAllElements,
+            () => isComponentAlive && canContinue(),
+        ),
+    );
+
     const fetchData = async (): Promise<Screenshot[]> => {
+        const requestGeneration = dataRequestGeneration.begin();
         try {
-            const [s, g] = await Promise.all([
-                commandGetAllScreenshots(),
-                commandGetAllElements(),
-            ]);
-            allScreenshots = s;
-            allGames = g.sort((a, b) => a.gamename.localeCompare(b.gamename));
+            const [s, g] = await requestDataLoad();
+            if (
+                isComponentAlive
+                && dataRequestGeneration.isCurrent(requestGeneration)
+            ) {
+                allScreenshots = s;
+                allGames = g.sort((a, b) =>
+                    a.gamename.localeCompare(b.gamename),
+                );
+            }
             return s;
         } catch (e) {
-            console.error(e);
+            if (isComponentAlive) {
+                console.error(e);
+            }
             return [];
         }
     };
@@ -151,8 +182,19 @@
 
 
     const emitInitialReady = async () => {
-        if (hasEmittedInitialReady || !currentWindowHandle || isBootstrapping) return;
+        if (
+            !isComponentAlive
+            || hasEmittedInitialReady
+            || !currentWindowHandle
+            || isBootstrapping
+        ) return;
         await tick();
+        if (
+            !isComponentAlive
+            || hasEmittedInitialReady
+            || !currentWindowHandle
+            || isBootstrapping
+        ) return;
         await currentWindowHandle.emit("screenshot-window-ready", { ready: true });
         hasEmittedInitialReady = true;
     };
@@ -209,68 +251,146 @@
         };
     };
 
-    onMount(async () => {
-        // Use getCurrentWindow().listen for window-specific events
-        const currentWindow = getCurrentWindow();
-        currentWindowHandle = currentWindow;
-        readyFallbackTimer = setTimeout(() => {
-            if (viewMode !== "viewer") {
-                void emitInitialReady();
-            }
-        }, 2000);
+    onMount(() => {
+        const setup = async () => {
+            // Use getCurrentWindow().listen for window-specific events
+            const currentWindow = getCurrentWindow();
+            let unlisten: (() => void) | null = null;
+            currentWindowHandle = currentWindow;
+            readyFallbackTimer = setTimeout(() => {
+                if (viewMode !== "viewer") {
+                    void emitInitialReady();
+                }
+            }, 2000);
 
-        const unlisten = await currentWindow.listen<WindowArgs>(
-            "screenshot-window-args",
-            async (event) => {
-                if (event.payload.initial_screenshot) {
-                    handleArgs(event.payload, []);
-                    await tick();
-                    await currentWindow.emit("screenshot-window-args-applied", {
-                        applied: true,
-                    });
+            const cleanup = () => {
+                if (readyFallbackTimer) {
+                    clearTimeout(readyFallbackTimer);
+                    readyFallbackTimer = null;
+                }
+                if (fullscreenUiTimer) {
+                    clearTimeout(fullscreenUiTimer);
+                    fullscreenUiTimer = null;
+                }
+                if (isFullscreenViewer) {
+                    void currentWindow
+                        .setFullscreen(false)
+                        .catch((error) =>
+                            reportError("screenshot.fullscreen.cleanup", error),
+                        );
+                }
+                unlisten?.();
+            };
+
+            try {
+                const initialArgsGeneration = argsGeneration.begin();
+                const applyArgsAndEmit = (
+                    generation: number,
+                    args: WindowArgs,
+                    screenshots: Screenshot[],
+                ) => applyCurrentRequestAndComplete(
+                    () =>
+                        isComponentAlive
+                        && argsGeneration.isCurrent(generation),
+                    () => {
+                        handleArgs(args, screenshots);
+                        isBootstrapping = false;
+                    },
+                    tick,
+                    () => args.ack_event
+                        ? currentWindow.emit(
+                            args.ack_event,
+                            { applied: true },
+                        )
+                        : Promise.resolve(),
+                );
+
+                unlisten = await currentWindow.listen<WindowArgs>(
+                    "screenshot-window-args",
+                    async (event) => {
+                        const eventArgsGeneration = argsGeneration.begin();
+                        let hasAcknowledged = false;
+                        if (event.payload.initial_screenshot) {
+                            hasAcknowledged = await applyArgsAndEmit(
+                                eventArgsGeneration,
+                                event.payload,
+                                [],
+                            );
+                        }
+
+                        const freshData = await fetchData();
+                        if (hasAcknowledged) {
+                            applyCurrentRequest(
+                                () =>
+                                    isComponentAlive
+                                    && argsGeneration.isCurrent(
+                                        eventArgsGeneration,
+                                    ),
+                                () => handleArgs(event.payload, freshData),
+                            );
+                        } else {
+                            await applyArgsAndEmit(
+                                eventArgsGeneration,
+                                event.payload,
+                                freshData,
+                            );
+                        }
+                    },
+                );
+
+                // Check for initial args set by backend script injection
+                const w = window as any;
+                const initialArgs =
+                    (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
+                if (initialArgs) {
+                    w.__INITIAL_SCREENSHOT_ARGS__ = null;
+                    applyCurrentRequest(
+                        () =>
+                            isComponentAlive
+                            && argsGeneration.isCurrent(initialArgsGeneration),
+                        () => {
+                            handleArgs(initialArgs, []);
+                            if (initialArgs.initial_screenshot) {
+                                isBootstrapping = false;
+                            }
+                        },
+                    );
                 }
 
-                const freshData = await fetchData();
-                handleArgs(event.payload, freshData);
-                await tick();
-                await currentWindow.emit("screenshot-window-args-applied", {
-                    applied: true,
-                });
-            },
-        );
+                const freshScreenshots = await fetchData();
+                if (
+                    initialArgs
+                    && isComponentAlive
+                    && argsGeneration.isCurrent(initialArgsGeneration)
+                ) {
+                    handleArgs(initialArgs, freshScreenshots);
+                }
 
-        // Check for initial args set by backend script injection
-        const w = window as any;
-        const initialArgs =
-            (w.__INITIAL_SCREENSHOT_ARGS__ as WindowArgs | null) ?? null;
-        if (initialArgs) {
-            handleArgs(initialArgs, []);
-            w.__INITIAL_SCREENSHOT_ARGS__ = null;
-            if (initialArgs.initial_screenshot) {
+                if (
+                    isComponentAlive
+                    && argsGeneration.isCurrent(initialArgsGeneration)
+                ) {
+                    isBootstrapping = false;
+                }
+                return cleanup;
+            } catch (error) {
                 isBootstrapping = false;
+                cleanup();
+                throw error;
             }
-        }
+        };
 
-        const freshScreenshots = await fetchData();
-        if (initialArgs) {
-            handleArgs(initialArgs, freshScreenshots);
-        }
-
-        isBootstrapping = false;
-
+        const disposeSetup = manageAsyncCleanup(
+            setup(),
+            (error) => reportError("screenshot.window.setup", error),
+        );
         return () => {
-            if (readyFallbackTimer) {
-                clearTimeout(readyFallbackTimer);
-                readyFallbackTimer = null;
-            }
-            if (fullscreenUiTimer) {
-                clearTimeout(fullscreenUiTimer);
-                fullscreenUiTimer = null;
-            }
-            if (isFullscreenViewer) {
-                void currentWindow.setFullscreen(false);
-            }
-            unlisten();
+            isComponentAlive = false;
+            dataRequestGeneration.invalidate();
+            argsGeneration.invalidate();
+            requestDataLoad.dispose();
+            fileSizeRequestId += 1;
+            disposeSetup();
         };
     });
 
@@ -315,6 +435,16 @@
         }
     }
 
+    const requestFileSize = createKeyedSingleFlightLoader(
+        async (filename: string) => {
+            try {
+                return (await stat(filename)).size;
+            } catch {
+                return null;
+            }
+        },
+    );
+
     $: if (currentScreenshot) {
         const cached = fileSizeCache.get(currentScreenshot.id);
         if (cached !== undefined) {
@@ -324,23 +454,17 @@
             const requestId = ++fileSizeRequestId;
             const screenshotId = currentScreenshot.id;
             const filename = currentScreenshot.filename;
-            stat(filename)
-                .then((s) => {
-                    fileSizeCache.set(screenshotId, s.size);
-                    if (
-                        requestId === fileSizeRequestId
-                        && currentScreenshot?.id === screenshotId
-                    ) {
-                        currentFileSize = s.size;
+            requestFileSize(filename)
+                .then((size) => {
+                    if (!isComponentAlive) {
+                        return;
                     }
-                })
-                .catch(() => {
-                    fileSizeCache.set(screenshotId, null);
+                    fileSizeCache.set(screenshotId, size);
                     if (
                         requestId === fileSizeRequestId
                         && currentScreenshot?.id === screenshotId
                     ) {
-                        currentFileSize = null;
+                        currentFileSize = size;
                     }
                 });
         }
@@ -646,9 +770,8 @@
         if (viewMode === "grid" && selectionMode) {
             try {
                 const idsToDelete = [...selectedIds];
-                await Promise.all(
-                    idsToDelete.map((id) => commandDeleteScreenshot(id)),
-                );
+                await commandDeleteScreenshots(idsToDelete);
+                if (!isComponentAlive) return;
                 const deletedIdsSet = new Set(idsToDelete);
                 allScreenshots = allScreenshots.filter(
                     (s) => !deletedIdsSet.has(s.id),
@@ -664,18 +787,30 @@
             }
         } else if (currentScreenshot && viewMode === "viewer") {
             try {
-                await commandDeleteScreenshot(currentScreenshot.id);
-                fileSizeCache.delete(currentScreenshot.id);
+                const screenshotId = currentScreenshot.id;
+                const deletedIndex = viewerScreenshots.findIndex(
+                    (screenshot) => screenshot.id === screenshotId,
+                );
+                await commandDeleteScreenshot(screenshotId);
+                if (!isComponentAlive) return;
+                const visibleScreenshotId = currentScreenshot?.id;
+                fileSizeCache.delete(screenshotId);
                 viewerScreenshots = viewerScreenshots.filter(
-                    (s) => s.id !== currentScreenshot!.id,
+                    (s) => s.id !== screenshotId,
                 );
                 allScreenshots = allScreenshots.filter(
-                    (s) => s.id !== currentScreenshot!.id,
+                    (s) => s.id !== screenshotId,
                 );
                 if (viewerScreenshots.length === 0) {
                     backToGrid();
-                } else if (currentIndex >= viewerScreenshots.length) {
-                    currentIndex = viewerScreenshots.length - 1;
+                } else {
+                    currentIndex = resolveViewerIndexAfterDelete(
+                        viewerScreenshots.map((screenshot) => screenshot.id),
+                        currentIndex,
+                        deletedIndex,
+                        screenshotId,
+                        visibleScreenshotId,
+                    );
                 }
             } catch (e) {
                 console.error("Failed to delete screenshot", e);

@@ -7,7 +7,7 @@ mod interface;
 mod usecase;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use interface::{
@@ -31,9 +31,26 @@ const LEFT_CLICK_TRAY_MENU_DELAY: Duration = Duration::from_millis(280);
 /// If no trailing `Click` arrives after `DoubleClick`, clear suppress so a later single-click still works.
 const SUPPRESS_LEFT_MENU_RESET_AFTER_DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
+fn runtime_log_filter(metadata: &log::Metadata<'_>) -> bool {
+    let target = metadata.target();
+    let is_application_log =
+        target.starts_with("launcherg") || target.eq_ignore_ascii_case("webview");
+    let max_level = if is_application_log {
+        log::Level::Info
+    } else {
+        log::Level::Warn
+    };
+    metadata.level() <= max_level
+}
+
+fn should_destroy_window_on_close(label: &str) -> bool {
+    label == "screenshot_window" || command::is_screenshot_notification_label(label)
+}
+
 /// Left single-click opens the tray menu after a delay; double-click bumps this to cancel it.
 struct TrayLeftClickMenuToken {
     generation: AtomicU64,
+    menu_action: Mutex<()>,
     /// After double-click, Windows may emit a trailing left `Click` (Up) that would open the menu;
     /// consume it here instead of scheduling.
     suppress_next_left_menu_open: AtomicBool,
@@ -43,6 +60,7 @@ impl TrayLeftClickMenuToken {
     fn new() -> Self {
         Self {
             generation: AtomicU64::new(0),
+            menu_action: Mutex::new(()),
             suppress_next_left_menu_open: AtomicBool::new(false),
         }
     }
@@ -72,6 +90,25 @@ impl TrayLeftClickMenuToken {
     fn clear_suppress_next_left_menu_open(&self) {
         self.suppress_next_left_menu_open
             .store(false, Ordering::SeqCst);
+    }
+
+    fn run_scheduled_menu_action(&self, expected_generation: u64, action: impl FnOnce()) {
+        let _action_guard = self
+            .menu_action
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.generation_matches(expected_generation) {
+            action();
+        }
+    }
+
+    fn run_immediate_menu_action(&self, action: impl FnOnce()) {
+        let _action_guard = self
+            .menu_action
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.invalidate_scheduled_menu();
+        action();
     }
 }
 
@@ -116,10 +153,10 @@ fn main() {
         )
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                // For screenshot_window, destroy it
-                // For other windows (main, overlay, tray_menu), just hide them
-                if window.label() == "screenshot_window" {
-                    println!("[main] screenshot_window close requested, destroying");
+                // Ephemeral screenshot windows must release their WebView resources on close.
+                // Persistent windows (main, overlay, tray_menu) keep their existing hide behavior.
+                if should_destroy_window_on_close(window.label()) {
+                    println!("[main] {} close requested, destroying", window.label());
                     let _ = window.destroy();
                 } else {
                     if window.label() == "main" {
@@ -188,14 +225,15 @@ fn main() {
                             TrayIconEvent::DoubleClick { button, .. } => {
                                 if matches!(button, MouseButton::Left) {
                                     let token_state = app.state::<TrayLeftClickMenuToken>();
-                                    token_state.invalidate_scheduled_menu();
-                                    token_state.arm_suppress_next_left_menu_open();
-                                    if let Err(e) = show_main_window(app) {
-                                        eprintln!(
-                                            "Failed to show main window from tray double-click: {}",
-                                            e
-                                        );
-                                    }
+                                    token_state.run_immediate_menu_action(|| {
+                                        token_state.arm_suppress_next_left_menu_open();
+                                        if let Err(e) = show_main_window(app) {
+                                            eprintln!(
+                                                "Failed to show main window from tray double-click: {}",
+                                                e
+                                            );
+                                        }
+                                    });
                                     let app_reset = app.clone();
                                     tauri::async_runtime::spawn(async move {
                                         tokio::time::sleep(
@@ -219,9 +257,17 @@ fn main() {
                                 }
                                 match button {
                                     MouseButton::Right => {
-                                        if let Err(e) = toggle_tray_menu_window(app, position) {
-                                            eprintln!("Failed to toggle tray menu: {}", e);
-                                        }
+                                        app.state::<TrayLeftClickMenuToken>()
+                                            .run_immediate_menu_action(|| {
+                                                if let Err(e) =
+                                                    toggle_tray_menu_window(app, position)
+                                                {
+                                                    eprintln!(
+                                                        "Failed to toggle tray menu: {}",
+                                                        e
+                                                    );
+                                                }
+                                            });
                                     }
                                     MouseButton::Left => {
                                         let token_state = app.state::<TrayLeftClickMenuToken>();
@@ -234,14 +280,17 @@ fn main() {
                                             tokio::time::sleep(LEFT_CLICK_TRAY_MENU_DELAY).await;
                                             let token_state =
                                                 app_clone.state::<TrayLeftClickMenuToken>();
-                                            if !token_state.generation_matches(generation) {
-                                                return;
-                                            }
-                                            if let Err(e) =
-                                                toggle_tray_menu_window(&app_clone, position)
-                                            {
-                                                eprintln!("Failed to toggle tray menu: {}", e);
-                                            }
+                                            token_state.run_scheduled_menu_action(generation, || {
+                                                if let Err(e) = toggle_tray_menu_window(
+                                                    &app_clone,
+                                                    position,
+                                                ) {
+                                                    eprintln!(
+                                                        "Failed to toggle tray menu: {}",
+                                                        e
+                                                    );
+                                                }
+                                            });
                                         });
                                     }
                                     _ => {}
@@ -317,10 +366,11 @@ fn main() {
         )
         .plugin(
             tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .filter(runtime_log_filter)
                 .targets([
                     Target::new(TargetKind::Stdout),
                     Target::new(TargetKind::LogDir { file_name: None }),
-                    Target::new(TargetKind::Webview),
                 ])
                 .build(),
         )
@@ -329,6 +379,11 @@ fn main() {
             command::get_nearest_key_and_distance,
             command::upload_image,
             command::upsert_collection_element,
+            command::prepare_collection_element_replacement,
+            command::finalize_collection_element_replacement,
+            command::rollback_collection_element_replacement,
+            command::renew_collection_element_replacement,
+            command::get_collection_element_replacement_status,
             command::update_collection_element_icon,
             command::get_default_import_dirs,
             command::play_game,
@@ -342,6 +397,7 @@ fn main() {
             command::update_element_play_status, // 追加
             command::adjust_untracked_play_time_seconds,
             command::get_collection_element_daily_play_times,
+            command::get_all_collection_element_daily_play_times,
             command::open_folder,
             command::get_all_game_cache_last_updated,
             command::update_all_game_cache,
@@ -362,6 +418,7 @@ fn main() {
             command::update_pause_shortcut_registration,
             command::update_screenshot_shortcut_registration,
             command::toggle_pause_tracking,
+            command::resume_pause_tracking,
             command::restore_foreground_window,
             command::get_pause_state,
             command::get_tracking_state,
@@ -371,6 +428,7 @@ fn main() {
             command::app_log,
             command::import_screenshot,
             command::delete_screenshot,
+            command::delete_screenshots,
             command::update_screenshots_order,
             command::update_collection_element_path,
             command::delete_collection_element_logical,
@@ -552,5 +610,115 @@ fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
         min
     } else {
         value.clamp(min, max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{runtime_log_filter, should_destroy_window_on_close, TrayLeftClickMenuToken};
+
+    fn metadata(level: log::Level, target: &'static str) -> log::Metadata<'static> {
+        log::Metadata::builder().level(level).target(target).build()
+    }
+
+    #[test]
+    fn runtime_log_filter_keeps_operational_logs() {
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Error,
+            "launcherg::interface::command"
+        )));
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Info,
+            "launcherg::usecase::collection"
+        )));
+    }
+
+    #[test]
+    fn runtime_log_filter_drops_dependency_debug_noise() {
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Info,
+            "sqlx::query"
+        )));
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Debug,
+            "hyper_util::client"
+        )));
+        assert!(!runtime_log_filter(&metadata(
+            log::Level::Trace,
+            "h2::proto::connection"
+        )));
+        assert!(runtime_log_filter(&metadata(
+            log::Level::Warn,
+            "hyper_util::client"
+        )));
+    }
+
+    #[test]
+    fn ephemeral_screenshot_windows_are_destroyed_on_close() {
+        assert!(should_destroy_window_on_close("screenshot_window"));
+        assert!(should_destroy_window_on_close(
+            "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02"
+        ));
+    }
+
+    #[test]
+    fn persistent_windows_keep_their_hide_on_close_behavior() {
+        for label in ["main", "overlay", "tray_menu"] {
+            assert!(!should_destroy_window_on_close(label), "{label}");
+        }
+        assert!(!should_destroy_window_on_close("screenshot_notification"));
+        assert!(!should_destroy_window_on_close(
+            "screenshot_notification-preview"
+        ));
+    }
+
+    #[test]
+    fn invalidating_a_pending_left_click_prevents_its_delayed_action() {
+        let token = TrayLeftClickMenuToken::new();
+        let scheduled_generation = token.begin_left_click_schedule();
+        let mut immediate_ran = false;
+
+        token.run_immediate_menu_action(|| immediate_ran = true);
+
+        assert!(immediate_ran);
+        assert!(!token.generation_matches(scheduled_generation));
+    }
+
+    #[test]
+    fn an_immediate_action_cannot_be_overtaken_by_a_scheduled_action() {
+        use std::sync::{Arc, Barrier, Mutex};
+        use std::thread;
+
+        let token = Arc::new(TrayLeftClickMenuToken::new());
+        let generation = token.begin_left_click_schedule();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let scheduled_started = Arc::new(Barrier::new(2));
+        let release_scheduled = Arc::new(Barrier::new(2));
+
+        let scheduled_token = Arc::clone(&token);
+        let scheduled_order = Arc::clone(&order);
+        let scheduled_started_thread = Arc::clone(&scheduled_started);
+        let release_scheduled_thread = Arc::clone(&release_scheduled);
+        let scheduled = thread::spawn(move || {
+            scheduled_token.run_scheduled_menu_action(generation, || {
+                scheduled_started_thread.wait();
+                release_scheduled_thread.wait();
+                scheduled_order.lock().unwrap().push("scheduled");
+            });
+        });
+
+        scheduled_started.wait();
+        let immediate_token = Arc::clone(&token);
+        let immediate_order = Arc::clone(&order);
+        let immediate = thread::spawn(move || {
+            immediate_token.run_immediate_menu_action(|| {
+                immediate_order.lock().unwrap().push("immediate");
+            });
+        });
+        release_scheduled.wait();
+
+        scheduled.join().unwrap();
+        immediate.join().unwrap();
+        assert_eq!(*order.lock().unwrap(), ["scheduled", "immediate"]);
     }
 }

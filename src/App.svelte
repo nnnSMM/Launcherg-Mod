@@ -9,14 +9,17 @@
   import { location, replace } from "svelte-spa-router";
   import { fade } from "svelte/transition";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
-  import { setupGlobalErrorLogging } from "@/lib/errors";
+  import { reportError, setupGlobalErrorLogging } from "@/lib/errors";
+  import { loadComponentWithDeadline } from "@/lib/componentLoader";
   import { isStandalonePwa } from "@/lib/pwa";
+  import { shouldRunMainAppStartup } from "@/lib/appStartup";
 
   $: isWorkDetail = isWorkDetailRoute($location);
 
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
   import InitializationOverlay from "@/components/UI/InitializationOverlay.svelte";
+  import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import { theme } from "@/store/theme";
 
 
@@ -55,30 +58,54 @@
     isPublicDemoBuild &&
     !isCompanionRoute &&
     ($location === "/" || $location === "/landing");
+  $: shouldRunMainStartup = shouldRunMainAppStartup({
+    windowLabel,
+    isLandingRoute,
+    isCompanionRoute,
+    isScreenshotNotification,
+  });
   $: if (windowLabel === "overlay" && !overlayComponentPromise) {
-    overlayComponentPromise = import("@/views/Overlay.svelte");
+    overlayComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/Overlay.svelte"),
+      "component.overlay",
+    );
   }
   $: if (
     windowLabel === "screenshot_window" &&
     !screenshotWindowComponentPromise
   ) {
-    screenshotWindowComponentPromise = import("@/views/ScreenshotWindow.svelte");
+    screenshotWindowComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/ScreenshotWindow.svelte"),
+      "component.screenshotWindow",
+    );
   }
   $: isScreenshotNotification = windowLabel.startsWith("screenshot_notification");
   $: if (
     isScreenshotNotification &&
     !screenshotNotificationComponentPromise
   ) {
-    screenshotNotificationComponentPromise = import("@/views/ScreenshotNotification.svelte");
+    screenshotNotificationComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/ScreenshotNotification.svelte"),
+      "component.screenshotNotification",
+    );
   }
   $: if (windowLabel === "tray_menu" && !trayMenuComponentPromise) {
-    trayMenuComponentPromise = import("@/views/TrayMenu.svelte");
+    trayMenuComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/TrayMenu.svelte"),
+      "component.trayMenu",
+    );
   }
   $: if (isLandingRoute && !landingComponentPromise) {
-    landingComponentPromise = import("@/views/Landing.svelte");
+    landingComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/Landing.svelte"),
+      "component.landing",
+    );
   }
   $: if (isCompanionRoute && !companionComponentPromise) {
-    companionComponentPromise = import("@/views/MobileCompanion.svelte");
+    companionComponentPromise = loadComponentWithDeadline(
+      () => import("@/views/MobileCompanion.svelte"),
+      "component.companion",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -86,7 +113,10 @@
     !isCompanionRoute &&
     !titleBarComponentPromise
   ) {
-    titleBarComponentPromise = import("@/components/TitleBar.svelte");
+    titleBarComponentPromise = loadComponentWithDeadline(
+      () => import("@/components/TitleBar.svelte"),
+      "component.titleBar",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -94,7 +124,10 @@
     !isCompanionRoute &&
     !layoutComponentPromise
   ) {
-    layoutComponentPromise = import("@/layouts/Layout.svelte");
+    layoutComponentPromise = loadComponentWithDeadline(
+      () => import("@/layouts/Layout.svelte"),
+      "component.layout",
+    );
   }
   $: if (
     windowLabel === "main" &&
@@ -102,23 +135,28 @@
     !isCompanionRoute &&
     !importDropFilesComponentPromise
   ) {
-    importDropFilesComponentPromise = import(
-      "@/components/Home/ImportDropFiles.svelte"
+    importDropFilesComponentPromise = loadComponentWithDeadline(
+      () => import("@/components/Home/ImportDropFiles.svelte"),
+      "component.importDropFiles",
     );
   }
-  $: if (isLandingRoute || isCompanionRoute || isScreenshotNotification) {
+  $: if (!shouldRunMainStartup) {
     setDetailPromise = Promise.resolve();
   } else if (!didStartDetailRegistration) {
     didStartDetailRegistration = true;
-    setDetailPromise = import("@/lib/registerCollectionElementDetails").then(
-      ({ registerCollectionElementDetails }) =>
-        registerCollectionElementDetails(),
-    );
+    setDetailPromise = loadComponentWithDeadline(async () => {
+      const { registerCollectionElementDetailsForStartup } = await import(
+        "@/lib/registerCollectionElementDetails"
+      );
+      await registerCollectionElementDetailsForStartup();
+    }, "startup.collectionElementDetails").catch((error) => {
+      reportError("startup.collectionElementDetails", error);
+    });
   }
   $: if ($location === "/settings/display") {
     replace("/settings/shortcut");
   }
-  $: if (!isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+  $: if (shouldRunMainStartup) {
     syncSelectedToLocation($location);
   }
 
@@ -135,23 +173,30 @@
     }
     didInitializeMainApp = true;
     initialize();
-    void import("@/lib/scrapeAllGame").then(({ initializeAllGameCache }) =>
-      initializeAllGameCache(),
-    );
-    void import("@/store/works").then(({ works }) =>
-      works.ensureRegisteredStories(),
-    );
+    void import("@/lib/scrapeAllGame")
+      .then(({ initializeAllGameCache }) => initializeAllGameCache())
+      .catch((error) => reportError("startup.allGameCache", error));
+    void import("@/store/works")
+      .then(({ works }) => works.ensureRegisteredStories())
+      .catch((error) => reportError("startup.works", error));
   };
 
+  let didInitializeAppUpdate = false;
   const initializeAppUpdate = () => {
-    void import("@/store/update").then(({ appUpdate }) =>
-      appUpdate.initialize(),
-    );
+    if (didInitializeAppUpdate) {
+      return;
+    }
+    didInitializeAppUpdate = true;
+    void import("@/store/update")
+      .then(({ appUpdate }) => appUpdate.initialize())
+      .catch((error) => reportError("startup.update", error));
   };
 
   onMount(() => {
     if (!isCompanionRoute) {
-      void theme.initialize();
+      void theme.initialize().catch((error) => {
+        reportError("startup.theme", error);
+      });
     }
     isMounted = true;
     const cleanupGlobalErrorLogging = setupGlobalErrorLogging();
@@ -165,12 +210,9 @@
       }
     });
 
-    if (!isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+    if (shouldRunMainStartup) {
       initializeMainApp();
-
-      if (windowLabel === "main") {
-        initializeAppUpdate();
-      }
+      initializeAppUpdate();
     }
 
     let cleanupTooltips = () => {};
@@ -180,7 +222,7 @@
         return;
       }
       cleanupTooltips = setupGlobalTooltips();
-    });
+    }).catch((error) => reportError("startup.tooltips", error));
     const cleanupHistory = setupHistoryTracker();
 
     // Prevent the WebView from scrolling after focus moves.
@@ -233,11 +275,9 @@
     };
   });
 
-  $: if (isMounted && !isLandingRoute && !isCompanionRoute && !isScreenshotNotification) {
+  $: if (isMounted && shouldRunMainStartup) {
     initializeMainApp();
-    if (windowLabel === "main") {
-      initializeAppUpdate();
-    }
+    initializeAppUpdate();
   }
   $: if (isMounted && shouldOpenCompanionFromStandaloneStart) {
     replace("/companion");
@@ -247,26 +287,38 @@
 {#if windowLabel === "overlay" && overlayComponentPromise}
   {#await overlayComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.overlay" />
   {/await}
 {:else if windowLabel === "screenshot_window" && screenshotWindowComponentPromise}
   {#await screenshotWindowComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.screenshotWindow" />
   {/await}
 {:else if isScreenshotNotification && screenshotNotificationComponentPromise}
   {#await screenshotNotificationComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.screenshotNotification" />
   {/await}
 {:else if windowLabel === "tray_menu" && trayMenuComponentPromise}
   {#await trayMenuComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.trayMenu" />
   {/await}
 {:else if isLandingRoute && landingComponentPromise}
   {#await landingComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.landing" />
   {/await}
 {:else if isCompanionRoute && companionComponentPromise}
   {#await companionComponentPromise then module}
     <svelte:component this={module.default} />
+  {:catch error}
+    <LoadFailure {error} scope="component.companion" />
   {/await}
 {:else}
   <main
@@ -278,6 +330,8 @@
     {#if titleBarComponentPromise}
       {#await titleBarComponentPromise then module}
         <svelte:component this={module.default} heightClass="h-10" />
+      {:catch error}
+        <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
     {#if $backgroundState.imageUrl}
@@ -308,12 +362,16 @@
                 </div>
               {/key}
             </svelte:component>
+          {:catch error}
+            <LoadFailure {error} scope="component.layout" />
           {/await}
         {/if}
       {/await}
       {#if importDropFilesComponentPromise}
         {#await importDropFilesComponentPromise then module}
           <svelte:component this={module.default} />
+        {:catch error}
+          <LoadFailure {error} scope="component.importDropFiles" />
         {/await}
       {/if}
       <InitializationOverlay />

@@ -1,8 +1,16 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import Hero from "@/components/Work/Hero.svelte";
   import GlassInfo from "@/components/Work/GlassInfo.svelte";
+  import {
+    computeWorkLayoutCanvasPlan,
+    createAnimationFrameScheduler,
+    createLatestImageLoader,
+    ensureCanvasBackingStore,
+    releaseCanvasBackingStores,
+    WORK_LAYOUT_CANVAS_FILTER,
+  } from "@/components/Work/workLayoutCanvas";
   import type { Work, CollectionElement } from "@/lib/types";
 
   export let work: Work;
@@ -32,40 +40,56 @@
       : "/images/dummy_thumbnail.svg";
 
   let loadedImage: HTMLImageElement | null = null;
-  $: if (bgImage) {
-    preloadImage(bgImage);
-  }
-
-  async function preloadImage(src: string) {
-    const img = new Image();
-    img.src = src;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject();
-      });
-      loadedImage = img;
-      renderBgToCanvas();
-    } catch (e) {
-      console.error("Failed to preload layout background image:", e);
-    }
-  }
-
   let canvasEl: HTMLCanvasElement;
   let containerEl: HTMLDivElement;
+  let off0Canvas: HTMLCanvasElement | null = null;
+  let off1Canvas: HTMLCanvasElement | null = null;
+  let off2Canvas: HTMLCanvasElement | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+  let destroyed = false;
+
+  const renderScheduler = createAnimationFrameScheduler(() =>
+    renderBgToCanvas(),
+  );
+  const imageLoader = createLatestImageLoader({
+    createImage: () => new Image(),
+    onLoad: (image) => {
+      loadedImage = image;
+      renderScheduler.request();
+    },
+    onError: (error) => {
+      console.error("Failed to preload layout background image:", error);
+    },
+  });
+
+  $: if (bgImage) {
+    imageLoader.load(bgImage);
+  }
+
+  function clearCanvas(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.filter = "none";
+    ctx.clearRect(0, 0, width, height);
+  }
 
   function renderBgToCanvas() {
-    if (!canvasEl || !containerEl || !loadedImage) return;
+    if (destroyed || !canvasEl || !containerEl || !loadedImage) return;
 
     const w = layoutWidth;
     const h = layoutHeight;
     if (!w || !h) return;
 
-    canvasEl.width = w;
-    canvasEl.height = h;
+    ensureCanvasBackingStore(canvasEl, w, h);
 
     const ctx = canvasEl.getContext("2d");
     if (!ctx) return;
+    clearCanvas(ctx, canvasEl.width, canvasEl.height);
 
     const img = loadedImage;
     const scale = w / img.naturalWidth;
@@ -91,47 +115,73 @@
     if (h > bleedStartY) {
       const tileH = bleedStartY;
       const iw = img.naturalWidth;
+      const plan = computeWorkLayoutCanvasPlan(w, h, tileH);
+      if (!plan) return;
 
-      const off0 = document.createElement("canvas");
-      off0.width = w;
-      off0.height = tileH;
+      off0Canvas ??= document.createElement("canvas");
+      off1Canvas ??= document.createElement("canvas");
+      off2Canvas ??= document.createElement("canvas");
+
+      const off0 = off0Canvas;
+      const off1 = off1Canvas;
+      const off2 = off2Canvas;
+
+      ensureCanvasBackingStore(
+        off0,
+        plan.tileBackingSize[0],
+        plan.tileBackingSize[1],
+      );
       const off0Ctx = off0.getContext("2d");
       if (!off0Ctx) return;
-      off0Ctx.drawImage(img, 0, 0, iw, sourceHeight, 0, 0, w, tileH);
+      clearCanvas(off0Ctx, off0.width, off0.height);
+      off0Ctx.drawImage(
+        img,
+        0, 0, iw, sourceHeight,
+        0, 0, plan.tileWidth, plan.tileHeight
+      );
 
-      const off1 = document.createElement("canvas");
-      off1.width = w * 3;
-      off1.height = tileH * 3;
+      ensureCanvasBackingStore(
+        off1,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
+      );
       const off1Ctx = off1.getContext("2d");
       if (!off1Ctx) return;
+      clearCanvas(off1Ctx, off1.width, off1.height);
 
       for (let row = 0; row < 3; row++) {
         for (let col = 0; col < 3; col++) {
           const flipX = col !== 1;
           const flipY = row !== 1;
           off1Ctx.save();
-          off1Ctx.translate(col * w + (flipX ? w : 0), row * tileH + (flipY ? tileH : 0));
+          off1Ctx.translate(
+            col * plan.tileWidth +
+              (flipX ? plan.tileWidth : 0),
+            row * plan.tileHeight +
+              (flipY ? plan.tileHeight : 0),
+          );
           off1Ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
           off1Ctx.drawImage(off0, 0, 0);
           off1Ctx.restore();
         }
       }
 
-      const off2 = document.createElement("canvas");
-      off2.width = w * 3;
-      off2.height = tileH * 3;
+      ensureCanvasBackingStore(
+        off2,
+        plan.mosaicBackingSize[0],
+        plan.mosaicBackingSize[1],
+      );
       const off2Ctx = off2.getContext("2d");
       if (!off2Ctx) return;
-      off2Ctx.filter = "url(#ink-water)";
+      clearCanvas(off2Ctx, off2.width, off2.height);
+      off2Ctx.filter = WORK_LAYOUT_CANVAS_FILTER;
       off2Ctx.drawImage(off1, 0, 0);
 
       // 反転部分をページ最下部まで「伸ばして」描画
       ctx.drawImage(
         off2,
-        w, 2 * tileH,
-        w, tileH,
-        0, bleedStartY,
-        w, h - bleedStartY
+        ...plan.outputSourceRect,
+        ...plan.outputDestinationRect,
       );
     }
   }
@@ -139,14 +189,31 @@
   $: glassTopY = heroHeight - defaultNegativeMargin - effectiveOffset;
 
   onMount(() => {
-    const observer = new ResizeObserver(() => renderBgToCanvas());
-    if (containerEl) observer.observe(containerEl);
-    renderBgToCanvas();
-    return () => observer.disconnect();
+    resizeObserver = new ResizeObserver(() => renderScheduler.request());
+    if (containerEl) resizeObserver.observe(containerEl);
+    renderScheduler.request();
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    imageLoader.dispose();
+    renderScheduler.dispose();
+    loadedImage = null;
+    releaseCanvasBackingStores([
+      canvasEl,
+      off0Canvas,
+      off1Canvas,
+      off2Canvas,
+    ]);
+    off0Canvas = null;
+    off1Canvas = null;
+    off2Canvas = null;
   });
 
   $: if (canvasEl && (layoutWidth || layoutHeight || heroHeight)) {
-    renderBgToCanvas();
+    renderScheduler.request();
   }
 </script>
 

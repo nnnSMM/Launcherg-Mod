@@ -1,11 +1,14 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local};
 use sqlx::{query, query_as, QueryBuilder, Row};
 
 use super::{models::collection::CollectionElementTable, repository::RepositoryImpl};
 use crate::domain::{
     collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
-    repository::collection::{CollectionRepository, DailyPlayTime, GameScreenshotCache},
+    repository::collection::{
+        CollectionRepository, DailyPlayTime, DeletionOperation, GameScreenshotCache,
+        PlayTimeUpdate, ReplacementOperation, ReplacementOperationStatus, ReplacementPreviousState,
+    },
     Id,
 };
 
@@ -47,6 +50,88 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         .fetch_optional(&*pool)
         .await?;
         Ok(record.and_then(|v| v.try_into().ok()))
+    }
+    async fn get_collection_element_registration(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<Option<NewCollectionElement>> {
+        let pool = self.pool.0.clone();
+        let row: Option<(
+            i32,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<chrono::NaiveDateTime>,
+        )> = query_as(
+            "SELECT id, gamename, exe_path, lnk_path, install_at
+                 FROM collection_elements WHERE id = ?",
+        )
+        .bind(id.value)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(|(id, gamename, exe_path, lnk_path, install_at)| {
+            NewCollectionElement::new(
+                Id::new(id),
+                gamename,
+                exe_path,
+                lnk_path,
+                install_at.map(|value| value.and_utc().with_timezone(&Local)),
+            )
+        }))
+    }
+    async fn get_replacement_previous_state(
+        &self,
+        id: &Id<CollectionElement>,
+    ) -> anyhow::Result<Option<ReplacementPreviousState>> {
+        let pool = self.pool.0.clone();
+        let row: Option<(
+            i32,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<chrono::NaiveDateTime>,
+            Option<i32>,
+            Option<i32>,
+            chrono::NaiveDateTime,
+            i32,
+        )> = query_as(
+            "SELECT c.id, c.gamename, c.exe_path, c.lnk_path, c.install_at,
+                    c.thumbnail_width, c.thumbnail_height, c.updated_at,
+                    EXISTS(
+                        SELECT 1 FROM collection_element_details d
+                        WHERE d.collection_element_id = c.id
+                    )
+             FROM collection_elements c
+             WHERE c.id = ?",
+        )
+        .bind(id.value)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(
+            |(
+                id,
+                gamename,
+                exe_path,
+                lnk_path,
+                install_at,
+                thumbnail_width,
+                thumbnail_height,
+                updated_at,
+                detail_existed,
+            )| ReplacementPreviousState {
+                registration: NewCollectionElement::new(
+                    Id::new(id),
+                    gamename,
+                    exe_path,
+                    lnk_path,
+                    install_at.map(|value| value.and_utc().with_timezone(&Local)),
+                ),
+                thumbnail_width,
+                thumbnail_height,
+                updated_at,
+                detail_existed: detail_existed != 0,
+            },
+        ))
     }
     async fn upsert_collection_element(&self, new: &NewCollectionElement) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
@@ -120,12 +205,32 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
     async fn delete_collection_element(
         &self,
         element_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
     ) -> anyhow::Result<()> {
         let pool = self.pool.0.clone();
-        query("delete from collection_elements where id = ?")
+        let mut transaction = pool.begin().await?;
+        query("DELETE FROM screenshots WHERE game_id = ?")
             .bind(element_id.value)
-            .execute(&*pool)
+            .execute(&mut transaction)
             .await?;
+        query("DELETE FROM collection_elements WHERE id = ?")
+            .bind(element_id.value)
+            .execute(&mut transaction)
+            .await?;
+        if let Some(operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Deletion operation is missing or already committed");
+            }
+        }
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -266,19 +371,6 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .await?;
         Ok(())
     }
-    async fn update_element_first_play_at_if_null_by_id(
-        &self,
-        id: &Id<CollectionElement>,
-        first_play_at: DateTime<Local>,
-    ) -> anyhow::Result<()> {
-        let pool = self.pool.0.clone();
-        query("update collection_elements set first_play_at = ? where id = ? and first_play_at is null")
-            .bind(first_play_at.naive_utc())
-            .bind(id.value)
-            .execute(&*pool)
-            .await?;
-        Ok(())
-    }
     async fn update_element_like_at_by_id(
         &self,
         id: &Id<CollectionElement>,
@@ -306,89 +398,194 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .await?;
         Ok(())
     }
-    async fn add_play_time_seconds(
+    async fn apply_play_time_update(
         &self,
         id: &Id<CollectionElement>,
-        seconds: i32,
-    ) -> anyhow::Result<()> {
+        update: PlayTimeUpdate,
+    ) -> anyhow::Result<i32> {
         let pool = self.pool.0.clone();
-        query(
-            "UPDATE collection_elements SET total_play_time_seconds = total_play_time_seconds + ? WHERE id = ?",
-        )
-        .bind(seconds)
-        .bind(id.value)
-        .execute(&*pool)
-        .await?;
-        Ok(())
-    }
+        let mut transaction = pool.begin().await?;
 
-    async fn add_daily_play_time_seconds(
-        &self,
-        id: &Id<CollectionElement>,
-        play_date: NaiveDate,
-        seconds: i32,
-    ) -> anyhow::Result<()> {
-        let pool = self.pool.0.clone();
-        query(
-            "INSERT INTO collection_element_daily_play_times
-                (collection_element_id, play_date, play_time_seconds)
-            VALUES (?, ?, ?)
-            ON CONFLICT(collection_element_id, play_date) DO UPDATE SET
-                play_time_seconds = play_time_seconds + excluded.play_time_seconds,
-                updated_at = CURRENT_TIMESTAMP",
-        )
-        .bind(id.value)
-        .bind(play_date.format("%Y-%m-%d").to_string())
-        .bind(seconds)
-        .execute(&*pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn subtract_daily_play_time_seconds_from_latest(
-        &self,
-        id: &Id<CollectionElement>,
-        seconds: i32,
-    ) -> anyhow::Result<()> {
-        if seconds <= 0 {
-            return Ok(());
+        if let Some(operation_id) = &update.operation_id {
+            let result =
+                query("INSERT OR IGNORE INTO applied_play_time_updates (operation_id) VALUES (?)")
+                    .bind(operation_id)
+                    .execute(&mut transaction)
+                    .await?;
+            if result.rows_affected() == 0 {
+                transaction.commit().await?;
+                if !update.retain_operation_marker {
+                    query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+                        .bind(operation_id)
+                        .execute(&*pool)
+                        .await?;
+                }
+                return Ok(0);
+            }
         }
 
-        let pool = self.pool.0.clone();
-        let mut remaining_seconds = seconds;
-        let rows: Vec<(String, i32)> = sqlx::query_as(
-            "SELECT play_date, play_time_seconds
-             FROM collection_element_daily_play_times
-             WHERE collection_element_id = ? AND play_time_seconds > 0
-             ORDER BY play_date DESC",
-        )
-        .bind(id.value)
-        .fetch_all(&*pool)
-        .await?;
+        let current_total: Option<(i64,)> =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = ?")
+                .bind(id.value)
+                .fetch_optional(&mut transaction)
+                .await?;
+        let current_total = current_total
+            .ok_or_else(|| anyhow::anyhow!("Collection element {} was not found", id.value))?
+            .0;
+        if !(0..=i32::MAX as i64).contains(&current_total) {
+            anyhow::bail!("Stored play time is outside the supported range");
+        }
 
-        for (play_date, play_time_seconds) in rows {
-            if remaining_seconds <= 0 {
-                break;
+        let requested_delta = i64::from(update.total_delta_seconds);
+        let actual_delta = if requested_delta < 0 {
+            requested_delta.max(-current_total)
+        } else {
+            let next_total = current_total
+                .checked_add(requested_delta)
+                .ok_or_else(|| anyhow::anyhow!("Play time overflow"))?;
+            if next_total > i32::MAX as i64 {
+                anyhow::bail!("Play time would exceed the supported range");
             }
+            requested_delta
+        };
+        let actual_delta = i32::try_from(actual_delta)?;
 
-            let subtract_seconds = remaining_seconds.min(play_time_seconds);
-            query(
-                "UPDATE collection_element_daily_play_times
-                 SET play_time_seconds = play_time_seconds - ?,
-                     updated_at = CURRENT_TIMESTAMP
-                 WHERE collection_element_id = ? AND play_date = ?",
+        if actual_delta > 0 {
+            let daily_total: i64 = update
+                .daily_increments
+                .iter()
+                .map(|(_, seconds)| i64::from(*seconds))
+                .sum();
+            if update
+                .daily_increments
+                .iter()
+                .any(|(_, seconds)| *seconds <= 0)
+                || daily_total != i64::from(actual_delta)
+            {
+                anyhow::bail!("Daily play time increments do not match the total delta");
+            }
+        } else if !update.daily_increments.is_empty() {
+            anyhow::bail!("Non-positive play time updates cannot contain daily increments");
+        }
+
+        if actual_delta != 0 {
+            let result = query(
+                "UPDATE collection_elements
+                 SET total_play_time_seconds = ?
+                 WHERE id = ? AND total_play_time_seconds = ?",
             )
-            .bind(subtract_seconds)
+            .bind(current_total + i64::from(actual_delta))
             .bind(id.value)
-            .bind(play_date)
+            .bind(current_total)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Play time changed concurrently; retry the update");
+            }
+        }
+
+        if let Some(first_play_at) = update.first_play_at_if_null {
+            query(
+                "UPDATE collection_elements
+                 SET first_play_at = ?
+                 WHERE id = ? AND first_play_at IS NULL",
+            )
+            .bind(first_play_at.naive_utc())
+            .bind(id.value)
+            .execute(&mut transaction)
+            .await?;
+        }
+
+        if let Some(last_play_at) = update.last_play_at {
+            query("UPDATE collection_elements SET last_play_at = ? WHERE id = ?")
+                .bind(last_play_at.naive_utc())
+                .bind(id.value)
+                .execute(&mut transaction)
+                .await?;
+        }
+
+        match actual_delta.cmp(&0) {
+            std::cmp::Ordering::Greater => {
+                for (play_date, seconds) in update.daily_increments {
+                    query(
+                        "INSERT INTO collection_element_daily_play_times
+                            (collection_element_id, play_date, play_time_seconds)
+                         VALUES (?, ?, ?)
+                         ON CONFLICT(collection_element_id, play_date) DO UPDATE SET
+                            play_time_seconds = play_time_seconds + excluded.play_time_seconds,
+                            updated_at = CURRENT_TIMESTAMP",
+                    )
+                    .bind(id.value)
+                    .bind(play_date.format("%Y-%m-%d").to_string())
+                    .bind(seconds)
+                    .execute(&mut transaction)
+                    .await?;
+                }
+            }
+            std::cmp::Ordering::Less => {
+                let mut remaining_seconds = -actual_delta;
+                let rows: Vec<(String, i32)> = sqlx::query_as(
+                    "SELECT play_date, play_time_seconds
+                     FROM collection_element_daily_play_times
+                     WHERE collection_element_id = ? AND play_time_seconds > 0
+                     ORDER BY play_date DESC",
+                )
+                .bind(id.value)
+                .fetch_all(&mut transaction)
+                .await?;
+
+                for (play_date, play_time_seconds) in rows {
+                    if remaining_seconds <= 0 {
+                        break;
+                    }
+
+                    let subtract_seconds = remaining_seconds.min(play_time_seconds);
+                    query(
+                        "UPDATE collection_element_daily_play_times
+                         SET play_time_seconds = play_time_seconds - ?,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE collection_element_id = ? AND play_date = ?",
+                    )
+                    .bind(subtract_seconds)
+                    .bind(id.value)
+                    .bind(play_date)
+                    .execute(&mut transaction)
+                    .await?;
+
+                    remaining_seconds -= subtract_seconds;
+                }
+            }
+            std::cmp::Ordering::Equal => {}
+        }
+
+        transaction.commit().await?;
+        if let Some(operation_id) = &update.operation_id {
+            if !update.retain_operation_marker {
+                if let Err(error) =
+                    query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+                        .bind(operation_id)
+                        .execute(&*pool)
+                        .await
+                {
+                    eprintln!(
+                        "Failed to clean applied play time operation {}: {}",
+                        operation_id, error
+                    );
+                }
+            }
+        }
+        Ok(actual_delta)
+    }
+
+    async fn remove_applied_play_time_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM applied_play_time_updates WHERE operation_id = ?")
+            .bind(operation_id)
             .execute(&*pool)
             .await?;
-
-            remaining_seconds -= subtract_seconds;
-        }
-
         Ok(())
     }
+
     async fn get_daily_play_times(
         &self,
         id: &Id<CollectionElement>,
@@ -401,6 +598,29 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
              ORDER BY play_date ASC",
         )
         .bind(id.value)
+        .fetch_all(&*pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| DailyPlayTime {
+                collection_element_id: row.get::<i64, _>("collection_element_id") as i32,
+                play_date: row.get("play_date"),
+                play_time_seconds: row.get::<i64, _>("play_time_seconds") as i32,
+            })
+            .collect())
+    }
+
+    async fn get_all_daily_play_times(&self) -> anyhow::Result<Vec<DailyPlayTime>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT d.collection_element_id, d.play_date, d.play_time_seconds
+             FROM collection_element_daily_play_times AS d
+             INNER JOIN collection_elements AS c
+                ON c.id = d.collection_element_id
+             WHERE d.play_time_seconds > 0
+             ORDER BY d.collection_element_id ASC, d.play_date ASC",
+        )
         .fetch_all(&*pool)
         .await?;
 
@@ -519,5 +739,1537 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .execute(&*pool)
             .await?;
         Ok(())
+    }
+
+    async fn create_deletion_operation(
+        &self,
+        operation_id: &str,
+        entries_json: &str,
+    ) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query(
+            "INSERT INTO deletion_operations (operation_id, entries_json, state)
+             VALUES (?, ?, 'pending')",
+        )
+        .bind(operation_id)
+        .bind(entries_json)
+        .execute(&*pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_deletion_operations(&self) -> anyhow::Result<Vec<DeletionOperation>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT operation_id, entries_json, state
+             FROM deletion_operations
+             ORDER BY
+                CASE state WHEN 'pending' THEN 0 ELSE 1 END,
+                created_at,
+                operation_id
+             LIMIT 64",
+        )
+        .fetch_all(&*pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| DeletionOperation {
+                operation_id: row.get("operation_id"),
+                entries_json: row.get("entries_json"),
+                state: row.get("state"),
+            })
+            .collect())
+    }
+
+    async fn has_pending_deletion_operations(&self) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let pending: (bool,) = query_as(
+            "SELECT EXISTS(
+                SELECT 1 FROM deletion_operations WHERE state = 'pending'
+             )",
+        )
+        .fetch_one(&*pool)
+        .await?;
+        Ok(pending.0)
+    }
+
+    async fn quarantine_deletion_operation(
+        &self,
+        operation: &DeletionOperation,
+        reason: &str,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        query(
+            "INSERT INTO persistence_recovery_quarantine
+                (journal_kind, operation_id, state, payload, reason)
+             VALUES ('deletion', ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .bind(serde_json::to_string(operation)?)
+        .bind(reason)
+        .execute(&mut transaction)
+        .await?;
+        let deleted = query(
+            "DELETE FROM deletion_operations
+             WHERE operation_id = ? AND state = ?",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .execute(&mut transaction)
+        .await?;
+        if deleted.rows_affected() != 1 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn remove_deletion_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM deletion_operations WHERE operation_id = ?")
+            .bind(operation_id)
+            .execute(&*pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn create_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+    ) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query(
+            "INSERT INTO collection_element_replacement_operations
+                (operation_id, current_id, target_id, previous_registration_json,
+                 backup_entries_json, state)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(operation.current_id)
+        .bind(operation.target_id)
+        .bind(&operation.previous_registration_json)
+        .bind(&operation.backup_entries_json)
+        .bind(&operation.state)
+        .execute(&*pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_replacement_operation(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<Option<ReplacementOperation>> {
+        let pool = self.pool.0.clone();
+        let row = query(
+            "SELECT operation_id, current_id, target_id, previous_registration_json,
+                    backup_entries_json, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        Ok(row.map(|row| ReplacementOperation {
+            operation_id: row.get("operation_id"),
+            current_id: row.get("current_id"),
+            target_id: row.get("target_id"),
+            previous_registration_json: row.get("previous_registration_json"),
+            backup_entries_json: row.get("backup_entries_json"),
+            state: row.get("state"),
+        }))
+    }
+
+    async fn get_replacement_operations(&self) -> anyhow::Result<Vec<ReplacementOperation>> {
+        let pool = self.pool.0.clone();
+        let rows = query(
+            "SELECT operation_id, current_id, target_id, previous_registration_json,
+                    backup_entries_json, state
+             FROM collection_element_replacement_operations
+             ORDER BY
+                CASE state WHEN 'pending' THEN 0 ELSE 1 END,
+                created_at,
+                operation_id
+             LIMIT 64",
+        )
+        .fetch_all(&*pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ReplacementOperation {
+                operation_id: row.get("operation_id"),
+                current_id: row.get("current_id"),
+                target_id: row.get("target_id"),
+                previous_registration_json: row.get("previous_registration_json"),
+                backup_entries_json: row.get("backup_entries_json"),
+                state: row.get("state"),
+            })
+            .collect())
+    }
+
+    async fn has_pending_replacement_operations(&self) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let pending: (bool,) = query_as(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM collection_element_replacement_operations
+                WHERE state = 'pending'
+             )",
+        )
+        .fetch_one(&*pool)
+        .await?;
+        Ok(pending.0)
+    }
+
+    async fn quarantine_replacement_operation(
+        &self,
+        operation: &ReplacementOperation,
+        reason: &str,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        query(
+            "INSERT INTO persistence_recovery_quarantine
+                (journal_kind, operation_id, state, payload, reason)
+             VALUES ('replacement', ?, ?, ?, ?)",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .bind(serde_json::to_string(operation)?)
+        .bind(reason)
+        .execute(&mut transaction)
+        .await?;
+        let deleted = query(
+            "DELETE FROM collection_element_replacement_operations
+             WHERE operation_id = ? AND state = ?",
+        )
+        .bind(&operation.operation_id)
+        .bind(&operation.state)
+        .execute(&mut transaction)
+        .await?;
+        if deleted.rows_affected() != 1 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn get_replacement_operation_status(
+        &self,
+        operation_id: &str,
+    ) -> anyhow::Result<ReplacementOperationStatus> {
+        let pool = self.pool.0.clone();
+        let active: Option<(String,)> = query_as(
+            "SELECT state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        if let Some((state,)) = active {
+            return match state.as_str() {
+                "pending" => Ok(ReplacementOperationStatus::Pending),
+                "committed" => Ok(ReplacementOperationStatus::Committed),
+                _ => anyhow::bail!("Unknown replacement operation state {state}"),
+            };
+        }
+        let outcome: Option<(String,)> = query_as(
+            "SELECT status
+             FROM collection_element_replacement_outcomes
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&*pool)
+        .await?;
+        match outcome.map(|(status,)| status).as_deref() {
+            Some("committed") => Ok(ReplacementOperationStatus::Committed),
+            Some("rolled_back") => Ok(ReplacementOperationStatus::RolledBack),
+            Some(status) => anyhow::bail!("Unknown replacement operation outcome {status}"),
+            None => Ok(ReplacementOperationStatus::NotFound),
+        }
+    }
+
+    async fn rollback_replacement_operation(
+        &self,
+        operation_id: &str,
+        target_id: &Id<CollectionElement>,
+        previous: Option<&ReplacementPreviousState>,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        let operation: Option<(i32, String)> = query_as(
+            "SELECT target_id, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&mut transaction)
+        .await?;
+        let Some((stored_target_id, state)) = operation else {
+            return Ok(false);
+        };
+        if stored_target_id != target_id.value {
+            anyhow::bail!("Replacement operation target does not match");
+        }
+        if state == "committed" {
+            transaction.commit().await?;
+            return Ok(false);
+        }
+        if state != "pending" {
+            anyhow::bail!("Unknown replacement operation state {state}");
+        }
+
+        if let Some(previous) = previous {
+            let registration = &previous.registration;
+            query(
+                "INSERT INTO collection_element_updated_at_restore_guards
+                    (collection_element_id)
+                 VALUES (?)
+                 ON CONFLICT(collection_element_id) DO NOTHING",
+            )
+            .bind(target_id.value)
+            .execute(&mut transaction)
+            .await?;
+            query(
+                "INSERT INTO collection_elements
+                    (id, gamename, exe_path, lnk_path, install_at,
+                     thumbnail_width, thumbnail_height, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET
+                    gamename = excluded.gamename,
+                    exe_path = excluded.exe_path,
+                    lnk_path = excluded.lnk_path,
+                    install_at = excluded.install_at,
+                    thumbnail_width = excluded.thumbnail_width,
+                    thumbnail_height = excluded.thumbnail_height,
+                    updated_at = excluded.updated_at",
+            )
+            .bind(registration.id.value)
+            .bind(&registration.gamename)
+            .bind(&registration.exe_path)
+            .bind(&registration.lnk_path)
+            .bind(registration.install_at.map(|value| value.naive_utc()))
+            .bind(previous.thumbnail_width)
+            .bind(previous.thumbnail_height)
+            .bind(previous.updated_at)
+            .execute(&mut transaction)
+            .await?;
+            if !previous.detail_existed {
+                query("DELETE FROM collection_element_details WHERE collection_element_id = ?")
+                    .bind(target_id.value)
+                    .execute(&mut transaction)
+                    .await?;
+            }
+            query(
+                "DELETE FROM collection_element_updated_at_restore_guards
+                 WHERE collection_element_id = ?",
+            )
+            .bind(target_id.value)
+            .execute(&mut transaction)
+            .await?;
+        } else {
+            query("DELETE FROM screenshots WHERE game_id = ?")
+                .bind(target_id.value)
+                .execute(&mut transaction)
+                .await?;
+            query("DELETE FROM collection_elements WHERE id = ?")
+                .bind(target_id.value)
+                .execute(&mut transaction)
+                .await?;
+        }
+        let result = query(
+            "DELETE FROM collection_element_replacement_operations
+             WHERE operation_id = ? AND state = 'pending'",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        if result.rows_affected() != 1 {
+            anyhow::bail!("Replacement rollback operation is missing or no longer pending");
+        }
+        query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES (?, 'rolled_back')
+             ON CONFLICT(operation_id) DO UPDATE SET
+                status = excluded.status,
+                completed_at = CURRENT_TIMESTAMP",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn finalize_replacement_operation(
+        &self,
+        operation_id: &str,
+        current_id: &Id<CollectionElement>,
+        target_id: &Id<CollectionElement>,
+        deletion_operation_id: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let pool = self.pool.0.clone();
+        let mut transaction = pool.begin().await?;
+        let operation: Option<(i32, i32, String)> = query_as(
+            "SELECT current_id, target_id, state
+             FROM collection_element_replacement_operations
+             WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(&mut transaction)
+        .await?;
+        let Some((stored_current_id, stored_target_id, state)) = operation else {
+            return Ok(false);
+        };
+        if stored_current_id != current_id.value || stored_target_id != target_id.value {
+            anyhow::bail!("Replacement operation ids do not match");
+        }
+        if state == "committed" {
+            transaction.commit().await?;
+            return Ok(false);
+        }
+        if state != "pending" {
+            anyhow::bail!("Unknown replacement operation state {state}");
+        }
+
+        if current_id.value != target_id.value {
+            query("DELETE FROM screenshots WHERE game_id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+            let result = query("DELETE FROM collection_elements WHERE id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Replacement source collection element is missing");
+            }
+        }
+        if let Some(deletion_operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(deletion_operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Replacement deletion operation is missing or already committed");
+            }
+        }
+        let result = query(
+            "UPDATE collection_element_replacement_operations
+             SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+             WHERE operation_id = ? AND state = 'pending'",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        if result.rows_affected() != 1 {
+            anyhow::bail!("Replacement operation is missing or already committed");
+        }
+        query(
+            "INSERT INTO collection_element_replacement_outcomes
+                (operation_id, status)
+             VALUES (?, 'committed')
+             ON CONFLICT(operation_id) DO UPDATE SET
+                status = excluded.status,
+                completed_at = CURRENT_TIMESTAMP",
+        )
+        .bind(operation_id)
+        .execute(&mut transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn remove_replacement_operation(&self, operation_id: &str) -> anyhow::Result<()> {
+        let pool = self.pool.0.clone();
+        query("DELETE FROM collection_element_replacement_operations WHERE operation_id = ?")
+            .bind(operation_id)
+            .execute(&*pool)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+    use crate::infrastructure::repositoryimpl::driver::Db;
+    use chrono::{NaiveDate, TimeZone};
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn setup_repository() -> RepositoryImpl<CollectionElement> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY,
+                gamename TEXT NOT NULL DEFAULT '',
+                exe_path TEXT,
+                lnk_path TEXT,
+                install_at DATETIME,
+                total_play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                first_play_at DATETIME,
+                last_play_at DATETIME,
+                thumbnail_width INTEGER,
+                thumbnail_height INTEGER,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_details (
+                collection_element_id INTEGER PRIMARY KEY,
+                gamename_ruby TEXT NOT NULL DEFAULT '',
+                sellday TEXT NOT NULL DEFAULT '',
+                is_nukige INTEGER NOT NULL DEFAULT 0,
+                brandname TEXT NOT NULL DEFAULT '',
+                brandname_ruby TEXT NOT NULL DEFAULT ''
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_daily_play_times (
+                collection_element_id INTEGER NOT NULL,
+                play_date TEXT NOT NULL,
+                play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (collection_element_id, play_date)
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_replacement_operations (
+                operation_id TEXT PRIMARY KEY,
+                current_id INTEGER NOT NULL,
+                target_id INTEGER NOT NULL,
+                previous_registration_json TEXT,
+                backup_entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_replacement_outcomes (
+                operation_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE persistence_recovery_quarantine (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                journal_kind TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                quarantined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE collection_element_updated_at_restore_guards (
+                collection_element_id INTEGER PRIMARY KEY
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TRIGGER update_collection_elements_updated_at
+             AFTER UPDATE ON collection_elements
+             FOR EACH ROW
+             WHEN NOT EXISTS (
+                 SELECT 1
+                 FROM collection_element_updated_at_restore_guards
+                 WHERE collection_element_id = OLD.id
+             )
+             BEGIN
+                 UPDATE collection_elements
+                 SET updated_at = CURRENT_TIMESTAMP
+                 WHERE id = OLD.id;
+             END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE screenshots (
+                id INTEGER PRIMARY KEY,
+                game_id INTEGER NOT NULL,
+                filename TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE applied_play_time_updates (
+                operation_id TEXT PRIMARY KEY,
+                applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query(
+            "CREATE TABLE deletion_operations (
+                operation_id TEXT PRIMARY KEY,
+                entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        RepositoryImpl::new(Db(std::sync::Arc::new(pool)))
+    }
+
+    #[tokio::test]
+    async fn play_time_update_rolls_back_every_field_and_retries_exactly_once() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements
+                (id, total_play_time_seconds, first_play_at, last_play_at)
+             VALUES (1, 100, NULL, '2026-01-01 10:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "CREATE TRIGGER reject_second_play_date
+             BEFORE INSERT ON collection_element_daily_play_times
+             WHEN NEW.play_date = '2026-01-02'
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced daily play time failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let end_time = Local
+            .with_ymd_and_hms(2026, 1, 2, 0, 0, 5)
+            .earliest()
+            .unwrap();
+        let update = PlayTimeUpdate {
+            operation_id: None,
+            retain_operation_marker: false,
+            total_delta_seconds: 10,
+            first_play_at_if_null: Some(end_time),
+            last_play_at: Some(end_time),
+            daily_increments: vec![
+                (NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 5),
+                (NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), 5),
+            ],
+        };
+
+        let result = repository
+            .apply_play_time_update(&Id::new(1), update.clone())
+            .await;
+
+        assert!(result.is_err());
+        let row: (i32, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT total_play_time_seconds, first_play_at, last_play_at
+             FROM collection_elements WHERE id = 1",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(row.0, 100);
+        assert_eq!(row.1, None);
+        assert_eq!(row.2.as_deref(), Some("2026-01-01 10:00:00"));
+        let daily_count: (i32,) =
+            sqlx::query_as("SELECT COUNT(*) FROM collection_element_daily_play_times")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(daily_count.0, 0);
+
+        query("DROP TRIGGER reject_second_play_date")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .apply_play_time_update(&Id::new(1), update)
+            .await
+            .unwrap();
+
+        let row: (i32, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT total_play_time_seconds, first_play_at, last_play_at
+             FROM collection_elements WHERE id = 1",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(row.0, 110);
+        assert!(row.1.is_some());
+        assert!(row.2.is_some());
+        let daily: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT play_date, play_time_seconds
+             FROM collection_element_daily_play_times ORDER BY play_date",
+        )
+        .fetch_all(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(
+            daily,
+            vec![("2026-01-01".to_string(), 5), ("2026-01-02".to_string(), 5)]
+        );
+    }
+
+    #[tokio::test]
+    async fn negative_manual_adjustment_keeps_latest_first_subtraction() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements
+                (id, total_play_time_seconds, first_play_at, last_play_at)
+             VALUES (1, 100, '2026-01-01 10:00:00', '2026-01-02 10:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO collection_element_daily_play_times
+                (collection_element_id, play_date, play_time_seconds)
+             VALUES (1, '2026-01-01', 30), (1, '2026-01-02', 70)",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        repository
+            .apply_play_time_update(
+                &Id::new(1),
+                PlayTimeUpdate {
+                    operation_id: None,
+                    retain_operation_marker: false,
+                    total_delta_seconds: -50,
+                    first_play_at_if_null: None,
+                    last_play_at: None,
+                    daily_increments: Vec::new(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let total: (i32,) =
+            sqlx::query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let daily: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT play_date, play_time_seconds
+             FROM collection_element_daily_play_times ORDER BY play_date",
+        )
+        .fetch_all(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(total.0, 50);
+        assert_eq!(
+            daily,
+            vec![
+                ("2026-01-01".to_string(), 30),
+                ("2026-01-02".to_string(), 20)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_negative_adjustments_are_clamped_inside_the_transaction() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, total_play_time_seconds) VALUES (1, 100)")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query(
+            "INSERT INTO collection_element_daily_play_times
+                (collection_element_id, play_date, play_time_seconds)
+             VALUES (1, '2026-01-01', 100)",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let first_repository = repository.clone();
+        let second_repository = repository.clone();
+        let first_id = Id::new(1);
+        let second_id = Id::new(1);
+        let update = || PlayTimeUpdate {
+            operation_id: None,
+            retain_operation_marker: false,
+            total_delta_seconds: -100,
+            first_play_at_if_null: None,
+            last_play_at: None,
+            daily_increments: Vec::new(),
+        };
+        let (first, second) = tokio::join!(
+            first_repository.apply_play_time_update(&first_id, update()),
+            second_repository.apply_play_time_update(&second_id, update())
+        );
+        let mut applied = vec![first.unwrap(), second.unwrap()];
+        applied.sort();
+
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let daily: (i32,) = query_as(
+            "SELECT play_time_seconds FROM collection_element_daily_play_times
+             WHERE collection_element_id = 1 AND play_date = '2026-01-01'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(applied, vec![-100, 0]);
+        assert_eq!(total.0, 0);
+        assert_eq!(daily.0, 0);
+    }
+
+    #[tokio::test]
+    async fn positive_adjustment_rejects_overflow_without_partial_updates() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements (id, total_play_time_seconds)
+             VALUES (1, ?)",
+        )
+        .bind(i32::MAX - 5)
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .apply_play_time_update(
+                &Id::new(1),
+                PlayTimeUpdate {
+                    operation_id: None,
+                    retain_operation_marker: false,
+                    total_delta_seconds: 10,
+                    first_play_at_if_null: None,
+                    last_play_at: None,
+                    daily_increments: vec![(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 10)],
+                },
+            )
+            .await;
+
+        assert!(result.is_err());
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let daily_count: (i32,) =
+            query_as("SELECT COUNT(*) FROM collection_element_daily_play_times")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(total.0, i32::MAX - 5);
+        assert_eq!(daily_count.0, 0);
+    }
+
+    #[tokio::test]
+    async fn journal_operation_id_makes_recovery_idempotent() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, total_play_time_seconds) VALUES (1, 0)")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        let update = PlayTimeUpdate {
+            operation_id: Some("operation-1".to_string()),
+            retain_operation_marker: true,
+            total_delta_seconds: 10,
+            first_play_at_if_null: None,
+            last_play_at: None,
+            daily_increments: vec![(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 10)],
+        };
+
+        assert_eq!(
+            repository
+                .apply_play_time_update(&Id::new(1), update.clone())
+                .await
+                .unwrap(),
+            10
+        );
+        assert_eq!(
+            repository
+                .apply_play_time_update(&Id::new(1), update)
+                .await
+                .unwrap(),
+            0
+        );
+
+        let total: (i32,) =
+            query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(total.0, 10);
+    }
+
+    #[tokio::test]
+    async fn collection_delete_rolls_back_screenshot_rows_on_late_failure() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id) VALUES (1)")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query("INSERT INTO screenshots (id, game_id, filename) VALUES (10, 1, 'one.png')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_collection_delete
+             BEFORE DELETE ON collection_elements
+             WHEN OLD.id = 1
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced collection delete failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        repository
+            .create_deletion_operation("delete-1", "[]")
+            .await
+            .unwrap();
+        let result = repository
+            .delete_collection_element(&Id::new(1), Some("delete-1"))
+            .await;
+
+        assert!(result.is_err());
+        let collection_count: (i32,) =
+            sqlx::query_as("SELECT COUNT(*) FROM collection_elements WHERE id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        let screenshot_count: (i32,) =
+            sqlx::query_as("SELECT COUNT(*) FROM screenshots WHERE game_id = 1")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(collection_count.0, 1);
+        assert_eq!(screenshot_count.0, 1);
+        let operation_state: (String,) =
+            query_as("SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(operation_state.0, "pending");
+
+        query("DROP TRIGGER reject_collection_delete")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .delete_collection_element(&Id::new(1), Some("delete-1"))
+            .await
+            .unwrap();
+        let operation_state: (String,) =
+            query_as("SELECT state FROM deletion_operations WHERE operation_id = 'delete-1'")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(operation_state.0, "committed");
+        let remaining: (i32, i32) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 1),
+                (SELECT COUNT(*) FROM screenshots WHERE game_id = 1)",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(remaining, (0, 0));
+    }
+
+    #[tokio::test]
+    async fn replacement_rollback_restores_existing_target_metadata_and_registration() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements
+                (id, gamename, exe_path, thumbnail_width, thumbnail_height, updated_at)
+             VALUES (2, 'old target', 'old.exe', 640, 360, '2024-01-02 03:04:05')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        let previous = repository
+            .get_replacement_previous_state(&Id::new(2))
+            .await
+            .unwrap()
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-rollback".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: Some(serde_json::to_string(&previous).unwrap()),
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query(
+            "UPDATE collection_elements
+             SET gamename = 'new target', exe_path = 'new.exe',
+                 thumbnail_width = 1920, thumbnail_height = 1080,
+                 updated_at = '2025-06-07 08:09:10'
+             WHERE id = 2",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO collection_element_details (collection_element_id)
+             VALUES (2)",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        assert!(repository
+            .rollback_replacement_operation("replace-rollback", &Id::new(2), Some(&previous),)
+            .await
+            .unwrap());
+
+        let restored: (
+            String,
+            Option<String>,
+            Option<i32>,
+            Option<i32>,
+            chrono::NaiveDateTime,
+        ) = query_as(
+            "SELECT gamename, exe_path, thumbnail_width, thumbnail_height, updated_at
+             FROM collection_elements WHERE id = 2",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(
+            restored,
+            (
+                "old target".to_string(),
+                Some("old.exe".to_string()),
+                Some(640),
+                Some(360),
+                previous.updated_at,
+            )
+        );
+        let details: (i32,) = query_as(
+            "SELECT COUNT(*) FROM collection_element_details
+             WHERE collection_element_id = 2",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(details.0, 0);
+        let guards: (i32,) =
+            query_as("SELECT COUNT(*) FROM collection_element_updated_at_restore_guards")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(guards.0, 0);
+    }
+
+    #[tokio::test]
+    async fn replacement_rollback_guard_and_restore_roll_back_together_on_late_failure() {
+        let repository = setup_repository().await;
+        query(
+            "INSERT INTO collection_elements (id, gamename, updated_at)
+             VALUES (2, 'old target', '2024-01-02 03:04:05')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        let previous = repository
+            .get_replacement_previous_state(&Id::new(2))
+            .await
+            .unwrap()
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-rollback-failure".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: Some(serde_json::to_string(&previous).unwrap()),
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query("UPDATE collection_elements SET gamename = 'new target' WHERE id = 2")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_replacement_rollback_completion
+             BEFORE DELETE ON collection_element_replacement_operations
+             WHEN OLD.operation_id = 'replace-rollback-failure'
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced rollback completion failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .rollback_replacement_operation(
+                "replace-rollback-failure",
+                &Id::new(2),
+                Some(&previous),
+            )
+            .await;
+        assert!(result.is_err());
+
+        let state: (String, i32, String) = query_as(
+            "SELECT
+                (SELECT gamename FROM collection_elements WHERE id = 2),
+                (SELECT COUNT(*) FROM collection_element_updated_at_restore_guards),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-rollback-failure')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, ("new target".to_string(), 0, "pending".to_string()));
+    }
+
+    #[tokio::test]
+    async fn replacement_finalize_rolls_back_old_delete_and_both_journal_states() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (1, 'old'), (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_deletion_operation("delete-old", "[]")
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-finalize".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_replacement_commit
+             BEFORE UPDATE OF state ON collection_element_replacement_operations
+             WHEN NEW.state = 'committed'
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced replacement commit failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .finalize_replacement_operation(
+                "replace-finalize",
+                &Id::new(1),
+                &Id::new(2),
+                Some("delete-old"),
+            )
+            .await;
+        assert!(result.is_err());
+        let state: (i32, String, String) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 1),
+                (SELECT state FROM deletion_operations WHERE operation_id = 'delete-old'),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-finalize')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, "pending".to_string(), "pending".to_string()));
+    }
+
+    #[tokio::test]
+    async fn replacement_finalize_requires_the_old_row_to_exist() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-missing-old".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        let result = repository
+            .finalize_replacement_operation("replace-missing-old", &Id::new(1), &Id::new(2), None)
+            .await;
+
+        assert!(result.is_err());
+        let state: (i32, String) = query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM collection_elements WHERE id = 2),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-missing-old')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, "pending".to_string()));
+    }
+
+    #[tokio::test]
+    async fn pending_recovery_is_not_starved_by_sixty_four_committed_cleanups() {
+        let repository = setup_repository().await;
+        for index in 0..64 {
+            query(
+                "INSERT INTO deletion_operations
+                    (operation_id, entries_json, state, created_at)
+                 VALUES (?, '[]', 'committed', '2000-01-01 00:00:00')",
+            )
+            .bind(format!("committed-deletion-{index:02}"))
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+            query(
+                "INSERT INTO collection_element_replacement_operations
+                    (operation_id, current_id, target_id, backup_entries_json, state, created_at)
+                 VALUES (?, 1, 2, '[]', 'committed', '2000-01-01 00:00:00')",
+            )
+            .bind(format!("committed-replacement-{index:02}"))
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        }
+        query(
+            "INSERT INTO deletion_operations
+                (operation_id, entries_json, state, created_at)
+             VALUES ('pending-deletion', '[]', 'pending', '2001-01-01 00:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO collection_element_replacement_operations
+                (operation_id, current_id, target_id, backup_entries_json, state, created_at)
+             VALUES ('pending-replacement', 1, 2, '[]', 'pending',
+                     '2001-01-01 00:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        let deletions = repository.get_deletion_operations().await.unwrap();
+        let replacements = repository.get_replacement_operations().await.unwrap();
+
+        assert_eq!(deletions.len(), 64);
+        assert_eq!(deletions[0].operation_id, "pending-deletion");
+        assert_eq!(replacements.len(), 64);
+        assert_eq!(replacements[0].operation_id, "pending-replacement");
+        assert!(repository.has_pending_deletion_operations().await.unwrap());
+        assert!(repository
+            .has_pending_replacement_operations()
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn malformed_deletion_journal_is_atomically_quarantined_with_its_payload() {
+        let repository = setup_repository().await;
+        let operation = DeletionOperation {
+            operation_id: "corrupt-deletion".to_string(),
+            entries_json: "{not-json".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_deletion_operation(&operation.operation_id, &operation.entries_json)
+            .await
+            .unwrap();
+
+        assert!(repository
+            .quarantine_deletion_operation(&operation, "corrupt entries JSON")
+            .await
+            .unwrap());
+        assert!(!repository.has_pending_deletion_operations().await.unwrap());
+        let quarantined: (String, String, String) = query_as(
+            "SELECT journal_kind, payload, reason
+             FROM persistence_recovery_quarantine
+             WHERE operation_id = 'corrupt-deletion'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(quarantined.0, "deletion");
+        assert!(quarantined.1.contains("{not-json"));
+        assert_eq!(quarantined.2, "corrupt entries JSON");
+    }
+
+    #[tokio::test]
+    async fn unsafe_replacement_journal_is_excluded_from_later_recovery_passes() {
+        let repository = setup_repository().await;
+        let operation = ReplacementOperation {
+            operation_id: "unsafe-replacement".to_string(),
+            current_id: 1,
+            target_id: 2,
+            previous_registration_json: None,
+            backup_entries_json: "[{\"original\":\"C:/outside\"}]".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_replacement_operation(&operation)
+            .await
+            .unwrap();
+
+        assert!(repository
+            .quarantine_replacement_operation(&operation, "unsafe replacement backups")
+            .await
+            .unwrap());
+        assert!(!repository
+            .has_pending_replacement_operations()
+            .await
+            .unwrap());
+        assert!(repository
+            .get_replacement_operations()
+            .await
+            .unwrap()
+            .is_empty());
+        let payload: (String,) = query_as(
+            "SELECT payload
+             FROM persistence_recovery_quarantine
+             WHERE operation_id = 'unsafe-replacement'",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert!(payload.0.contains("C:/outside"));
+    }
+
+    #[tokio::test]
+    async fn quarantine_database_failure_keeps_the_pending_journal_for_retry() {
+        let repository = setup_repository().await;
+        let operation = DeletionOperation {
+            operation_id: "retryable-deletion".to_string(),
+            entries_json: "{not-json".to_string(),
+            state: "pending".to_string(),
+        };
+        repository
+            .create_deletion_operation(&operation.operation_id, &operation.entries_json)
+            .await
+            .unwrap();
+        query(
+            "CREATE TRIGGER reject_quarantine
+             BEFORE INSERT ON persistence_recovery_quarantine
+             BEGIN
+                 SELECT RAISE(ABORT, 'temporary quarantine database failure');
+             END",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+
+        assert!(repository
+            .quarantine_deletion_operation(&operation, "corrupt entries JSON")
+            .await
+            .is_err());
+        assert!(repository.has_pending_deletion_operations().await.unwrap());
+        let quarantine_count: (i32,) =
+            query_as("SELECT COUNT(*) FROM persistence_recovery_quarantine")
+                .fetch_one(&*repository.pool.0)
+                .await
+                .unwrap();
+        assert_eq!(quarantine_count.0, 0);
+    }
+
+    #[tokio::test]
+    async fn same_id_replacement_keeps_the_new_row() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'new')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-same-id".to_string(),
+                current_id: 2,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        assert!(repository
+            .finalize_replacement_operation("replace-same-id", &Id::new(2), &Id::new(2), None,)
+            .await
+            .unwrap());
+        let state: (String, String) = query_as(
+            "SELECT
+                (SELECT gamename FROM collection_elements WHERE id = 2),
+                (SELECT state FROM collection_element_replacement_operations
+                 WHERE operation_id = 'replace-same-id')",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
+        assert_eq!(state, ("new".to_string(), "committed".to_string()));
+        repository
+            .remove_replacement_operation("replace-same-id")
+            .await
+            .unwrap();
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("replace-same-id")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::Committed
+        );
+    }
+
+    #[tokio::test]
+    async fn rolled_back_replacement_status_survives_journal_removal() {
+        let repository = setup_repository().await;
+        query("INSERT INTO collection_elements (id, gamename) VALUES (2, 'temporary')")
+            .execute(&*repository.pool.0)
+            .await
+            .unwrap();
+        repository
+            .create_replacement_operation(&ReplacementOperation {
+                operation_id: "replace-status-rollback".to_string(),
+                current_id: 1,
+                target_id: 2,
+                previous_registration_json: None,
+                backup_entries_json: "[]".to_string(),
+                state: "pending".to_string(),
+            })
+            .await
+            .unwrap();
+
+        assert!(repository
+            .rollback_replacement_operation("replace-status-rollback", &Id::new(2), None)
+            .await
+            .unwrap());
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("replace-status-rollback")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::RolledBack
+        );
+        assert_eq!(
+            repository
+                .get_replacement_operation_status("never-existed")
+                .await
+                .unwrap(),
+            ReplacementOperationStatus::NotFound
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::repositoryimpl::driver::Db;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn all_daily_play_times_are_fetched_once_for_registered_elements() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query("CREATE TABLE collection_elements (id INTEGER PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_element_daily_play_times (
+                collection_element_id INTEGER NOT NULL,
+                play_date TEXT NOT NULL,
+                play_time_seconds INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        query("INSERT INTO collection_elements (id) VALUES (1), (2)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        query(
+            "INSERT INTO collection_element_daily_play_times
+                (collection_element_id, play_date, play_time_seconds)
+             VALUES
+                (2, '2026-07-02', 20),
+                (1, '2026-07-03', 30),
+                (1, '2026-07-01', 10),
+                (1, '2026-07-04', 0),
+                (99, '2026-07-05', 50)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let repository = RepositoryImpl::new(Db(Arc::new(pool)));
+        let rows = repository.get_all_daily_play_times().await.unwrap();
+        let values: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.collection_element_id,
+                    row.play_date,
+                    row.play_time_seconds,
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            values,
+            vec![
+                (1, "2026-07-01".to_string(), 10),
+                (1, "2026-07-03".to_string(), 30),
+                (2, "2026-07-02".to_string(), 20),
+            ]
+        );
     }
 }

@@ -5,7 +5,7 @@ aliases:
 title: Launcherg-Mod Skill Graph README
 type: guide
 status: active
-updated: 2026-05-10
+updated: 2026-07-24
 links:
   - launcherg-improvement-moc
 ---
@@ -27,7 +27,7 @@ links:
 
 ## Obsidianで使う
 
-1. Obsidianで `Open folder as vault` を選び、`E:\Launcherg-Mod\docs\skill-graph` を開く。
+1. Obsidianで `Open folder as vault` を選び、作業中worktreeの `docs\skill-graph` を開く。安定化ブランチでは `E:\Launcherg-Mod-worktrees\stability-integration\docs\skill-graph` が入口になる。
 2. 最初に `MOC.md` を開く。表示名では [[launcherg-improvement-moc]] が入口。
 3. 左サイドバーの検索で `type: workflow`、`status: active`、`idea` などを探す。
 4. グラフビューを開き、MOCから各ノートへのつながりを見る。

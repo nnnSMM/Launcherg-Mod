@@ -29,7 +29,7 @@ sqlx = { version = "0.6", features = [
 chrono = { version = "0.4.26", features = ["serde"] }
 derive-new = "0.5.0"
 walkdir = "2"
-reqwest = { version = "0.11", features = ["json"] }
+reqwest = { version = "0.11", features = ["json", "stream"] }
 futures = "0.3"
 image = "0.24.6"
 base64 = "0.21.2"
@@ -58,6 +58,7 @@ tauri-plugin-process = "=2.3.1"
 version = "0.51"
 features = [
     "Win32_System_Com",
+    "Win32_System_Threading",
     "Win32_Foundation",
     "Win32_System_Ole",
     "Win32_UI_Shell",
@@ -92,6 +93,9 @@ features = [
 # this feature is used for production builds or when `devPath` points to the filesystem
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tokio = { version = "1.0", features = ["test-util"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2.5.0"

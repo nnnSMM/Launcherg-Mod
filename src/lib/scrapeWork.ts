@@ -2,6 +2,7 @@ import type { Creator, VoiceActor, Work } from "@/lib/types";
 import { scrapeSql } from "@/lib/scrapeSql";
 import { convertSpecialCharacters } from "@/lib/utils";
 import { fetch } from "@tauri-apps/plugin-http";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 
 const BASE_REQUEST_PATH =
   "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki";
@@ -849,9 +850,11 @@ const fetchHtmlDocument = async (
   options?: Parameters<typeof fetch>[1]
 ) => {
   try {
-    const response = await fetch(url, options);
-    if (!response.ok) return;
-    return parseHtml(await response.text());
+    return await withRequestTimeout(async (signal) => {
+      const response = await fetch(url, { ...options, signal });
+      if (!response.ok) return;
+      return parseHtml(await response.text());
+    });
   } catch (error) {
     console.warn(`[description] failed to fetch HTML: ${url}`, error);
   }
@@ -859,9 +862,11 @@ const fetchHtmlDocument = async (
 
 const fetchJson = async <T>(url: string, options?: Parameters<typeof fetch>[1]) => {
   try {
-    const response = await fetch(url, options);
-    if (!response.ok) return;
-    return (await response.json()) as T;
+    return await withRequestTimeout(async (signal) => {
+      const response = await fetch(url, { ...options, signal });
+      if (!response.ok) return;
+      return (await response.json()) as T;
+    });
   } catch (error) {
     console.warn(`[description] failed to fetch JSON: ${url}`, error);
   }
@@ -1377,14 +1382,18 @@ export const fetchJapaneseDescription = async (context: WorkDescriptionContext) 
 };
 
 export const getWorkByScrape = async (id: number) => {
-  const [response, gamelistExternalIds] = await Promise.all([
-    fetch(`${BASE_REQUEST_PATH}/game.php?game=${id}`, {
-      method: "GET",
+  const [html, gamelistExternalIds] = await Promise.all([
+    withRequestTimeout(async (signal) => {
+      const response = await fetch(`${BASE_REQUEST_PATH}/game.php?game=${id}`, {
+        method: "GET",
+        signal,
+      });
+      return response.text();
     }),
     fetchExternalIdsFromGamelist(id),
   ]);
   const parser = new DOMParser();
-  const doc = parser.parseFromString(await response.text(), "text/html");
+  const doc = parser.parseFromString(html, "text/html");
 
   const gameTitle = doc.getElementById("game_title");
   const softTitle = doc.getElementById("soft-title");

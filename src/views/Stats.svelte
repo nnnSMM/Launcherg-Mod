@@ -4,7 +4,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
-  import { commandGetCollectionElementDailyPlayTimes } from "@/lib/command";
+  import { commandGetAllCollectionElementDailyPlayTimes } from "@/lib/command";
   import {
     buildPlayHeatmap,
     formatLocalDateKey,
@@ -243,14 +243,10 @@
     isDailyStatsLoading = true;
     hasDailyStatsError = false;
     try {
-      const results = await Promise.all(
-        elements.map((element) =>
-          commandGetCollectionElementDailyPlayTimes(element.id),
-        ),
-      );
+      const results = await commandGetAllCollectionElementDailyPlayTimes();
       if (requestId !== dailyStatsRequestId) return;
 
-      dailyPlayTimes = results.flat();
+      dailyPlayTimes = results;
       totalPlayTimes = mergeDailyPlayTimes(dailyPlayTimes);
     } catch (e) {
       if (requestId !== dailyStatsRequestId) return;
@@ -275,7 +271,7 @@
       opacity: 0,
     });
 
-    void sidebarCollectionElements.refetch();
+    void sidebarCollectionElements.load();
   });
 
   onDestroy(() => {

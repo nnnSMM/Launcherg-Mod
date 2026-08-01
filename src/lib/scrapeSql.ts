@@ -1,4 +1,5 @@
 import { convertSpecialCharacters } from "@/lib/utils";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 import { fetch } from "@tauri-apps/plugin-http";
 
 export const parseQueryResultHtml = (
@@ -36,14 +37,18 @@ export const scrapeSql = async (query: string, colNums: number) => {
   try {
     const formData = new FormData();
     formData.append("sql", query);
-    const response = await fetch(
-      "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
-      {
-        method: "POST",
-        body: formData,
-      }
-    );
-    return parseQueryResultHtml(await response.text(), colNums);
+    const html = await withRequestTimeout(async (signal) => {
+      const response = await fetch(
+        "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
+        {
+          method: "POST",
+          body: formData,
+          signal,
+        },
+      );
+      return response.text();
+    });
+    return parseQueryResultHtml(html, colNums);
   } catch (e) {
     console.error(e);
     return [];

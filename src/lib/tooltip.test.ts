@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { migrateTitle, setupGlobalTooltips } from "./tooltip";
 
 describe("tooltip utility", () => {
@@ -53,11 +53,10 @@ describe("tooltip utility", () => {
         child.setAttribute("title", "動的追加のツールチップ");
         container.appendChild(child);
 
-        // MutationObserverが発火するのを少し待つ
-        await new Promise((resolve) => setTimeout(resolve, 50));
-
-        expect(child.getAttribute("title")).toBeNull();
-        expect(child.getAttribute("data-tippy-content")).toBe("動的追加のツールチップ");
+        await vi.waitFor(() => {
+          expect(child.getAttribute("title")).toBeNull();
+          expect(child.getAttribute("data-tippy-content")).toBe("動的追加のツールチップ");
+        });
       } finally {
         cleanup();
         document.body.removeChild(container);
@@ -75,11 +74,10 @@ describe("tooltip utility", () => {
       try {
         child.setAttribute("title", "更新されたツールチップ");
 
-        // MutationObserverが発火するのを少し待つ
-        await new Promise((resolve) => setTimeout(resolve, 50));
-
-        expect(child.getAttribute("title")).toBeNull();
-        expect(child.getAttribute("data-tippy-content")).toBe("更新されたツールチップ");
+        await vi.waitFor(() => {
+          expect(child.getAttribute("title")).toBeNull();
+          expect(child.getAttribute("data-tippy-content")).toBe("更新されたツールチップ");
+        });
       } finally {
         cleanup();
         document.body.removeChild(container);

@@ -1,5 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "@/lib/types";
+
+// The mock-core tests exercise integration and state reset behavior, not catalog
+// completeness. Keep their matching input small; demoGameMatching.test.ts retains
+// the repository's real-catalog contract coverage.
+vi.mock("../../script/all_games.json", () => ({
+  default: [
+    {
+      id: 4529,
+      gamename: "サクラノ詩 -櫻の森の上を舞う-",
+      thumbnailUrl: "",
+    },
+    {
+      id: 11396,
+      gamename: "サクラノ詩 春ノ雪",
+      thumbnailUrl: "",
+    },
+    { id: 20178, gamename: "すみれ", thumbnailUrl: "" },
+    {
+      id: 27123,
+      gamename: "pieces/渡り鳥のソムニウム",
+      thumbnailUrl: "",
+    },
+    {
+      id: 29016,
+      gamename: "Summer Pockets REFLECTION BLUE",
+      thumbnailUrl: "https://example.test/summer-pockets.jpg",
+    },
+  ],
+}));
+
+const originalReadAsDataUrl = Object.getOwnPropertyDescriptor(
+  FileReader.prototype,
+  "readAsDataURL",
+);
 
 describe("demo tauri core", () => {
   beforeEach(() => {
@@ -15,6 +49,20 @@ describe("demo tauri core", () => {
         this.onload?.({} as ProgressEvent<FileReader>);
       },
     });
+  });
+
+  afterEach(() => {
+    if (originalReadAsDataUrl) {
+      Object.defineProperty(
+        FileReader.prototype,
+        "readAsDataURL",
+        originalReadAsDataUrl,
+      );
+    } else {
+      delete (FileReader.prototype as Partial<FileReader>).readAsDataURL;
+    }
+    delete (window as Window & { showDirectoryPicker?: unknown })
+      .showDirectoryPicker;
   });
 
   it("adds a matched game from a folder path through the automatic import command", async () => {
@@ -64,6 +112,17 @@ describe("demo tauri core", () => {
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.every((row) => row.collectionElementId === 27059)).toBe(true);
     expect(rows.reduce((sum, row) => sum + row.playTimeSeconds, 0)).toBe(117360);
+
+    const allRows = await invoke<typeof rows>(
+      "get_all_collection_element_daily_play_times",
+      {},
+    );
+    expect(allRows.length).toBeGreaterThan(rows.length);
+    expect(allRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ collectionElementId: 27059 }),
+      ]),
+    );
   });
 
   it("uses an icon from the selected real folder when the browser exposes file contents", async () => {

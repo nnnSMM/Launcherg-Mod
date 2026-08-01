@@ -7,10 +7,14 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core';
 
 import {
+    MODULES_STATE_MAX_RETRIES,
+    commandGetAllCollectionElementDailyPlayTimes,
     commandGetAllGameCacheLastUpdated,
     commandGetAppSetting,
     commandGetCollectionElementDailyPlayTimes,
+    commandDeleteScreenshots,
     commandPlayGame,
+    commandResumePauseTracking,
 } from './command';
 
 describe('command.ts', () => {
@@ -19,6 +23,7 @@ describe('command.ts', () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.resetAllMocks();
     });
 
@@ -41,6 +46,16 @@ describe('command.ts', () => {
         });
     });
 
+    describe('commandResumePauseTracking', () => {
+        it('uses the idempotent resume command', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+
+            await expect(commandResumePauseTracking()).resolves.toBe(false);
+
+            expect(invoke).toHaveBeenCalledWith('resume_pause_tracking');
+        });
+    });
+
     describe('commandGetAllGameCacheLastUpdated', () => {
         it('invokeの結果を変換して返す', async () => {
             const mockDate = '2024-06-15T12:00:00Z';
@@ -48,9 +63,15 @@ describe('command.ts', () => {
 
             const result = await commandGetAllGameCacheLastUpdated();
 
-            expect(result.id).toBe(123);
-            expect(result.date).toBeInstanceOf(Date);
-            expect(result.date.getTime()).toBe(new Date(mockDate).getTime());
+            expect(result?.id).toBe(123);
+            expect(result?.date).toBeInstanceOf(Date);
+            expect(result?.date.getTime()).toBe(new Date(mockDate).getTime());
+        });
+
+        it('空キャッシュをnullのまま返す', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+
+            await expect(commandGetAllGameCacheLastUpdated()).resolves.toBeNull();
         });
     });
 
@@ -61,6 +82,36 @@ describe('command.ts', () => {
             );
 
             await expect(commandGetAppSetting('test')).rejects.toThrow('Network error');
+            expect(invoke).toHaveBeenCalledTimes(1);
+        });
+
+        it('modules stateの起動時競合だけを再試行する', async () => {
+            vi.useFakeTimers();
+            const stateError =
+                'state not managed for field `modules` on command `get_app_setting`. You must call `.manage()` before using this command';
+            (invoke as ReturnType<typeof vi.fn>)
+                .mockRejectedValueOnce(stateError)
+                .mockResolvedValue('dark');
+
+            const result = commandGetAppSetting('theme');
+            await vi.runAllTimersAsync();
+
+            await expect(result).resolves.toBe('dark');
+            expect(invoke).toHaveBeenCalledTimes(2);
+        });
+
+        it('modules stateが準備されない場合は有限回で元のエラーを返す', async () => {
+            vi.useFakeTimers();
+            const stateError =
+                'state not managed for field `modules` on command `get_app_setting`. You must call `.manage()` before using this command';
+            (invoke as ReturnType<typeof vi.fn>).mockRejectedValue(stateError);
+
+            const result = commandGetAppSetting('theme');
+            const rejection = expect(result).rejects.toBe(stateError);
+            await vi.runAllTimersAsync();
+
+            await rejection;
+            expect(invoke).toHaveBeenCalledTimes(MODULES_STATE_MAX_RETRIES + 1);
         });
     });
 
@@ -83,6 +134,31 @@ describe('command.ts', () => {
                 { collectionElementId: 10 },
             );
         });
+
+        it('全要素の日別プレイ時間を1回のコマンドで取得する', async () => {
+            const rows = [
+                {
+                    collectionElementId: 10,
+                    playDate: '2026-05-30',
+                    playTimeSeconds: 3600,
+                },
+                {
+                    collectionElementId: 11,
+                    playDate: '2026-05-31',
+                    playTimeSeconds: 1800,
+                },
+            ];
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(rows);
+
+            const result = await commandGetAllCollectionElementDailyPlayTimes();
+
+            expect(result).toEqual(rows);
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(invoke).toHaveBeenCalledWith(
+                'get_all_collection_element_daily_play_times',
+                {},
+            );
+        });
     });
 
     describe('commandPlayGame', () => {
@@ -98,6 +174,19 @@ describe('command.ts', () => {
 
             expect(await commandPlayGame(1, false)).toBe(12345);
             expect(await commandPlayGame(999, false)).toBeNull();
+        });
+    });
+
+    describe('commandDeleteScreenshots', () => {
+        it('選択IDを1回のIPCにまとめる', async () => {
+            (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+
+            await commandDeleteScreenshots([3, 4, 5]);
+
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(invoke).toHaveBeenCalledWith('delete_screenshots', {
+                screenshotIds: [3, 4, 5],
+            });
         });
     });
 });

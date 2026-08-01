@@ -1,0 +1,77 @@
+---
+id: stability-verification-ledger
+title: Stability Verification Ledger
+type: log
+status: active
+updated: 2026-08-01
+links:
+  - stability-branch-moc
+  - stability-branch-handbook
+  - stability-risk-map
+  - quality-gates
+  - stability-session-20260718
+  - stability-session-20260728-persistence
+  - stability-session-20260728-async-pressure
+---
+
+# Stability Verification Ledger
+
+検証結果は「成功したコマンド」だけでなく、対象HEAD、未実施の手動確認、既知の基準線との差分を一緒に残します。
+
+## Verified Heads
+
+### 2026-07-18 — `6f8ecc1`
+
+- Branch: `codex/stability-no-behavior-change`
+- Vitest: 47 files / 259 tests passed。
+- Rust: 95 tests passed、`cargo check`、全target Clippy passed。
+- Frontend: Svelte check 0 errors / 0 warnings、ESLint passed、production build passed。
+- Graph: 23 Markdown files passed。
+- Independent review: 未解決P1/P2なし。
+- Exception: repository全体の `cargo fmt --check` は変更前から存在する書式差分で失敗。変更Rustファイル単位のrustfmt checkは成功。
+- Manual gap: Windows実機でのPause overlay、foreground復元、D3D captureは未実施。
+- Details: [[stability-session-20260718]]
+
+### 2026-07-28 — code `660b633`
+
+- Branch: `codex/stability-no-behavior-change`
+- Frontend: 68 files / 434 tests passed。
+- Shuffle: seed `42728` と `927164` は各68 files / 434 tests passed。
+- Rust: 226 tests passed、`cargo check`、全target Clippy passed。
+- Frontend gates: Svelte check 0 errors / 0 warnings、ESLint、production build passed。
+- Graph: 更新後の32 Markdown files passed。
+- Diff: `git diff --check` passed。
+- Migration: fresh V1〜V16、同DB再実行0件、legacy V9履歴からV10〜V16を自動確認。
+- Review: 補助画面、Work、通知、Pause/Trayは独立レビューで未解決P1/P2/P3なし。永続化の先行レビューでP2 4件・P3 4件を検出して全件修正したが、修正後の独立最終再レビューは実行枠制限で未完了。
+- Manual gap: Windows実機の黒画面再発、長時間WebView2/GPU working set、実トレイevent順序、電源断／AV file lock、live IPC切断は未確認。
+- Details: [[stability-session-20260728-async-pressure]]、[[stability-session-20260728-persistence]]、[[stability-black-screen-investigation]]
+
+### 2026-08-01 — thumbnail 404 registration fix
+
+- Branch: `codex/manual-add-toast-navigation`、base `eb686c0`上の検証済み作業ツリー。
+- Reproduction evidence: 対象`.lnk`と解決先EXEは実在。Steam App ID `4800570`をmanifestから検出し、旧Steam CDN画像4候補がすべてHTTP 404であることを確認。アプリログの`thumbnail request returned 404 Not Found`とDB rollback結果も一致。App Details APIの`basic`応答と返却されたハッシュ付き`header_image`はともにHTTP 200、画像Content-Typeは`image/jpeg`だった。
+- Frontend: 70 files / 437 tests passed。Svelte check 0 errors / 0 warnings、ESLint、production build passed。
+- Shuffle: seed `20260801`と`20365530`は各70 files / 437 tests passed。
+- Rust: 233 tests passed、`cargo check`、全target Clippy passed。App Detailsの動的App ID応答と画像欠落、サムネイル404の非致命化、アイコン失敗時の従来失敗境界、寸法保存失敗境界を回帰テストで固定。
+- Graph: 記録更新後も32 Markdown files passed。
+- Package: updater生成を無効化したローカル設定で`tauri build --bundles msi,nsis` passed。v0.3.3のMSI、NSIS、release EXEを生成。通常設定のupdater ZIP生成までは成功したが、ローカルに`TAURI_SIGNING_PRIVATE_KEY`がないため署名は未実施。
+- Diff: `git diff --check` passed。全体`cargo fmt --check`は今回の変更外にある既存整形差分のため未通過だが、変更箇所へ新たな差分は報告されなかった。
+- Manual gap: 修正版アプリで対象`.lnk`とErogameScape ID `40942`を再登録し、フォールバック画像表示とゲーム起動を確認する実機QAは未実施。
+- Links: [[decision-log]], [[known-risks]], [[quality-gates]]
+
+## Full Gate
+
+安定化ラウンドの統合HEADでは、変更範囲にかかわらず次を完了条件にします。
+
+- `npm run test:run`
+- `npm run check`
+- `npm run lint`
+- `npm run build`
+- `npm run graph:check`
+- `cargo test --manifest-path src-tauri/Cargo.toml`
+- `cargo check --manifest-path src-tauri/Cargo.toml`
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
+- `npm run test:stability -- --sequence.seed=<seed>` を異なる2 seed
+- `git diff --check <round-base>..HEAD`
+
+Windows手動QAを実行できない場合は、対象項目を「未確認」として残し、自動テストへ読み替えません。追加ラウンドの結果は日付とHEADを付けてこのノートへ追記します。

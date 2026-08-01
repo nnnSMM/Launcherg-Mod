@@ -10,6 +10,7 @@ import {
 import { writable } from "svelte/store";
 import { commandGetAppSetting, commandSetAppSetting } from "@/lib/command";
 import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 
 const IGNORED_UPDATE_VERSION_KEY = "ignored_update_version";
 const MOCK_UPDATE_STORAGE_KEY = "launcherg-update-mock";
@@ -150,11 +151,17 @@ const createMockUpdate = async (): Promise<AppUpdateInfo> => {
 
 const loadUpdateInfoJson = async (version: string): Promise<UpdateInfoJson | null> => {
   try {
-    const response = await fetch(updateInfoUrl, { method: "GET" });
-    if (!response.ok) {
-      return null;
-    }
-    const data = (await response.json()) as UpdateInfoJson;
+    const data = await withRequestTimeout(async (signal) => {
+      const response = await fetch(updateInfoUrl, {
+        method: "GET",
+        signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      return (await response.json()) as UpdateInfoJson;
+    });
+    if (!data) return null;
     if (data.version && data.version !== version) {
       return null;
     }

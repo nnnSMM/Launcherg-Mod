@@ -5,11 +5,12 @@ aliases:
 title: Launcherg-Mod Improvement MOC
 type: moc
 status: active
-updated: 2026-05-10
+updated: 2026-07-28
 links:
   - source-skill-graphs-note
   - product-context
   - architecture-map
+  - stability-branch-moc
   - improvement-loop
   - external-research
   - idea-pipeline
@@ -42,6 +43,7 @@ Launcherg-Modを継続的に改善するための見取り図です。作業を�
 - [[idea-bank]]: まだ実装しない改善候補の置き場。
 
 - [[usage-update-ledger]]: USAGE.md更新待ちのユーザー向け変更と必要スクリーンショットを管理する。
+- [[stability-branch-moc]]: 挙動を変えずに安定性を継続改善する専用ブランチの入口。
 
 ## Topic Templates
 

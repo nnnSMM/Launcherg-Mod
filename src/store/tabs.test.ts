@@ -7,6 +7,7 @@ import {
     setDemoBuildForTest,
     syncSelectedToLocation,
     routeLoaded,
+    initialize,
 } from "./tabs";
 import { push, replace } from "svelte-spa-router";
 import { get } from "svelte/store";
@@ -23,6 +24,7 @@ describe("tabs", () => {
         selected.set(-1);
         vi.mocked(push).mockClear();
         vi.mocked(replace).mockClear();
+        window.history.replaceState({}, "", "/");
     });
 
     describe("isValidTabType", () => {
@@ -107,6 +109,18 @@ describe("tabs", () => {
 
             syncSelectedToLocation("/");
             expect(get(selected)).toBe(-1);
+        });
+    });
+
+    describe("initialize", () => {
+        it("削除済み discover 画面を復元せずホームに留まる", () => {
+            setDemoBuildForTest(false);
+            localStorage.setItem("last-path", "/discover/legacy");
+
+            initialize();
+
+            expect(localStorage.getItem("last-path")).toBeNull();
+            expect(push).not.toHaveBeenCalled();
         });
     });
 

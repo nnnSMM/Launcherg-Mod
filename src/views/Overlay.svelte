@@ -1,9 +1,9 @@
 <script lang="ts">
-    import { commandTogglePauseTracking } from "@/lib/command";
+    import { commandResumePauseTracking } from "@/lib/command";
     import { onMount } from "svelte";
 
     const resume = async () => {
-        await commandTogglePauseTracking();
+        await commandResumePauseTracking();
     };
 
     onMount(() => {

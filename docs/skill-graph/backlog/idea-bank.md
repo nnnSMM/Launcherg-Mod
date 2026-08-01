@@ -3,7 +3,7 @@ id: idea-bank
 title: Idea Bank
 type: backlog
 status: active
-updated: 2026-06-05
+updated: 2026-07-18
 links:
   - launcherg-improvement-moc
   - idea-pipeline
@@ -15,6 +15,14 @@ links:
 ---
 
 # Idea Bank
+
+### 全ゲーム照合の索引化と性能回帰テスト
+
+- Type: `performance`
+- 狙い: 約3万件の全ゲームデータを使うフォルダ自動照合を、CIの5秒制限内で安定して完了させる。
+- 根拠: 2026-07-18時点で実データ30,758件の逐次照合が、フルVitest実行時に一部テストを断続的にタイムアウトさせる。単独実行では成功するため、機能不良ではなくCPU負荷の影響が大きい。
+- 最初の一歩: 現行の正規化、閾値、tie-break、結果順をcharacterization testで固定し、候補名の索引または事前計算キャッシュを比較する。
+- 注意: 照合結果や優先順位はユーザーの自動インポート結果に直結する。性能改善と同時に判定挙動を変えない。
 
 ### Memo editor の軽量化
 

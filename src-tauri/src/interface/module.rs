@@ -82,10 +82,8 @@ impl Modules {
 
         let process_use_case: ProcessUseCase<Windows> = ProcessUseCase::new(windows.clone());
         let pause_manager = PauseManager::new();
-        let screenshot_watcher = crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
-            repositories.clone(),
-            Arc::new(std::sync::Mutex::new(None)),
-        );
+        let screenshot_watcher =
+            crate::usecase::screenshot_watcher::ScreenshotWatcher::new(repositories.clone());
 
         let collection_use_case = CollectionUseCase::new(
             get_save_root_abs_dir(handle),
@@ -93,6 +91,7 @@ impl Modules {
             Arc::new(pause_manager.clone()),
             Arc::new(screenshot_watcher.clone()),
         );
+        collection_use_case.initialize_persistence_recovery().await;
 
         Ok(Self {
             collection_use_case,

@@ -17,14 +17,14 @@
   import { onMount, tick } from "svelte";
   import { backgroundState } from "@/store/background";
   import { startProcessMap } from "@/store/startProcessMap";
-  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import { listen } from "@tauri-apps/api/event";
   import DemoMatchingTrial from "@/components/Home/DemoMatchingTrial.svelte";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
 
   let scrollable: RecentlyPlayedScroller | null = null;
   let shortcutGameId: number | null = null;
-  let unlistenShortcutGameChanged: UnlistenFn | null = null;
 
   onMount(() => {
     backgroundState.set({
@@ -38,17 +38,21 @@
       shortcutGameId = Number.isFinite(parsed) ? parsed : null;
     };
 
-    void loadShortcutGameId();
-    void sidebarCollectionElements.refetch();
-    void listen("shortcut-game-changed", () => {
-      void loadShortcutGameId();
-    }).then((unlisten) => {
-      unlistenShortcutGameChanged = unlisten;
-    });
+    const reloadShortcutGameId = () =>
+      loadShortcutGameId().catch((error) => {
+        reportError("home.shortcut.load", error);
+      });
 
-    return () => {
-      unlistenShortcutGameChanged?.();
-    };
+    void reloadShortcutGameId();
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("home.collection.load", error);
+    });
+    return manageAsyncCleanup(
+      listen("shortcut-game-changed", () => {
+        void reloadShortcutGameId();
+      }),
+      (error) => reportError("home.shortcut.listen", error),
+    );
   });
 
   $: if ($recentlyPlayed && scrollable) {

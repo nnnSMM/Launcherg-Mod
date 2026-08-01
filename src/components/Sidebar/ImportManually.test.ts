@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
 vi.mock("@/lib/command", () => ({
@@ -7,6 +7,13 @@ vi.mock("@/lib/command", () => ({
 
 import ImportManually from "./ImportManually.svelte";
 import { commandGetGameCandidates } from "@/lib/command";
+
+let component: ImportManually | undefined;
+
+afterEach(() => {
+  component?.$destroy();
+  component = undefined;
+});
 
 describe("ImportManually - デモビルド環境", () => {
   beforeEach(() => {
@@ -23,7 +30,7 @@ describe("ImportManually - デモビルド環境", () => {
 
   it("デモビルドの時はパスとIDの入力フィールドが非活性になり、インポートボタンは活性化してトースト表示されること", async () => {
     const target = document.body;
-    new ImportManually({
+    component = new ImportManually({
       target,
       props: {
         isOpen: true,
@@ -58,7 +65,7 @@ describe("ImportManually - 候補取得", () => {
   });
 
   it("モーダルが閉じている間は既存パスがあっても候補検索を走らせないこと", async () => {
-    new ImportManually({
+    component = new ImportManually({
       target: document.body,
       props: {
         isOpen: false,

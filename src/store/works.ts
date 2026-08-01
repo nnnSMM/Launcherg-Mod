@@ -1,7 +1,7 @@
 import { getWorkByScrape } from "@/lib/scrapeWork";
-import { commandGetAllElements } from "@/lib/command";
 import type { Work } from "@/lib/types";
 import { createLocalStorageCache } from "@/lib/utils";
+import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 
 const WORKS_CACHE_VERSION = 8;
 const WORKS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7;
@@ -28,7 +28,7 @@ const createWorks = () => {
     ensureRegisteredStories: async () => {
       let elements;
       try {
-        elements = await commandGetAllElements();
+        elements = await sidebarCollectionElements.load();
       } catch (error) {
         console.warn("[works] failed to load registered games", error);
         return;

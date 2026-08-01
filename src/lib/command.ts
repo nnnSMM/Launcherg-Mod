@@ -6,7 +6,47 @@ import type {
   PlayStatus,
   Screenshot,
 } from "@/lib/types";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  invoke as tauriInvoke,
+  type InvokeArgs,
+} from "@tauri-apps/api/core";
+
+const MODULES_STATE_RETRY_DELAY_MS = 50;
+export const MODULES_STATE_MAX_RETRIES = 300;
+
+const isModulesStateNotManagedError = (error: unknown) => {
+  const detail =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : "";
+  return (
+    detail.includes("state not managed for field `modules`") &&
+    detail.includes("You must call `.manage()`")
+  );
+};
+
+const waitForModulesState = () =>
+  new Promise((resolve) => setTimeout(resolve, MODULES_STATE_RETRY_DELAY_MS));
+
+const invoke = async <T>(cmd: string, args?: InvokeArgs): Promise<T> => {
+  for (let retryCount = 0; ; retryCount++) {
+    try {
+      return args === undefined
+        ? await tauriInvoke<T>(cmd)
+        : await tauriInvoke<T>(cmd, args);
+    } catch (error) {
+      if (
+        !isModulesStateNotManagedError(error) ||
+        retryCount >= MODULES_STATE_MAX_RETRIES
+      ) {
+        throw error;
+      }
+      await waitForModulesState();
+    }
+  }
+};
 
 export const commandCreateElementsInPc = async (
   exploreDirPaths: string[],
@@ -40,7 +80,62 @@ export const commandUpsertCollectionElement = async (arg: {
   lnkPath: string | null;
   gameCache: AllGameCacheOne;
 }) => {
-  return await invoke<void>("upsert_collection_element", arg);
+  return await invoke<boolean>("upsert_collection_element", arg);
+};
+
+export const commandPrepareCollectionElementReplacement = async (
+  currentId: number,
+  arg: {
+    exePath: string | null;
+    lnkPath: string | null;
+    gameCache: AllGameCacheOne;
+  },
+) => {
+  return await invoke<string>("prepare_collection_element_replacement", {
+    currentId,
+    ...arg,
+  });
+};
+
+export const commandFinalizeCollectionElementReplacement = async (
+  operationId: string,
+) => {
+  return await invoke<boolean>("finalize_collection_element_replacement", {
+    operationId,
+  });
+};
+
+export const commandRollbackCollectionElementReplacement = async (
+  operationId: string,
+) => {
+  return await invoke<boolean>("rollback_collection_element_replacement", {
+    operationId,
+  });
+};
+
+export const commandRenewCollectionElementReplacement = async (
+  operationId: string,
+  targetId: number,
+) => {
+  return await invoke<void>("renew_collection_element_replacement", {
+    operationId,
+    targetId,
+  });
+};
+
+export type CollectionElementReplacementStatus =
+  | "pending"
+  | "committed"
+  | "rolled_back"
+  | "not_found";
+
+export const commandGetCollectionElementReplacementStatus = async (
+  operationId: string,
+) => {
+  return await invoke<CollectionElementReplacementStatus>(
+    "get_collection_element_replacement_status",
+    { operationId },
+  );
 };
 
 export const commandUpdateCollectionElementIcon = async (
@@ -94,10 +189,12 @@ export const commandGetNotRegisterdDetailElementIds = async () => {
 };
 
 export const commandCreateElementDetails = async (
-  details: CollectionElementDetail[]
+  details: CollectionElementDetail[],
+  replacementOperationId?: string,
 ) => {
   return await invoke<void>("create_element_details", {
     details,
+    replacementOperationId,
   });
 };
 
@@ -117,7 +214,7 @@ export const commandAdjustUntrackedPlayTimeSeconds = async (
   id: number,
   seconds: number
 ) => {
-  return await invoke<void>("adjust_untracked_play_time_seconds", { id, seconds });
+  return await invoke<number>("adjust_untracked_play_time_seconds", { id, seconds });
 };
 
 export const commandGetCollectionElementDailyPlayTimes = async (
@@ -129,14 +226,25 @@ export const commandGetCollectionElementDailyPlayTimes = async (
   );
 };
 
+export const commandGetAllCollectionElementDailyPlayTimes = async () => {
+  return await invoke<CollectionElementDailyPlayTime[]>(
+    "get_all_collection_element_daily_play_times",
+    {},
+  );
+};
+
 export const commandOpenFolder = async (path: string) => {
   return await invoke<void>("open_folder", { path });
 };
 
 export const commandGetAllGameCacheLastUpdated = async () => {
-  const [id, dateString] = await invoke<[number, string]>(
+  const lastUpdated = await invoke<[number, string] | null>(
     "get_all_game_cache_last_updated"
   );
+  if (!lastUpdated) {
+    return null;
+  }
+  const [id, dateString] = lastUpdated;
   return { id, date: new Date(dateString) };
 };
 
@@ -235,8 +343,34 @@ export const commandSetAppSetting = async (
   return await invoke<void>("set_app_setting", { key, value });
 };
 
+export const commandUpdateShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_shortcut_registration", { newShortcutKey });
+};
+
+export const commandUpdatePauseShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_pause_shortcut_registration", {
+    newShortcutKey,
+  });
+};
+
+export const commandUpdateScreenshotShortcutRegistration = async (
+  newShortcutKey: string | null,
+) => {
+  return await invoke<void>("update_screenshot_shortcut_registration", {
+    newShortcutKey,
+  });
+};
+
 export const commandTogglePauseTracking = async () => {
   return await invoke<boolean>("toggle_pause_tracking");
+};
+
+export const commandResumePauseTracking = async () => {
+  return await invoke<boolean>("resume_pause_tracking");
 };
 
 export const commandGetPauseState = async () => {
@@ -267,6 +401,10 @@ export const commandImportScreenshot = async (
 
 export const commandDeleteScreenshot = async (screenshotId: number) => {
   return await invoke<void>("delete_screenshot", { screenshotId });
+};
+
+export const commandDeleteScreenshots = async (screenshotIds: number[]) => {
+  return await invoke<void>("delete_screenshots", { screenshotIds });
 };
 
 export const commandUpdateScreenshotsOrder = async (

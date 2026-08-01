@@ -5,8 +5,11 @@
   import ImportManually from "@/components/Sidebar/ImportManually.svelte";
   import { commandUpsertCollectionElement } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
+  import { showGameRegistrationToast } from "@/lib/gameRegistrationToast";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import type { AllGameCacheOne } from "@/lib/types";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+  import { reportError } from "@/lib/errors";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
   const demoRegistrationDisabledMessage =
@@ -38,24 +41,31 @@
   };
 
   onMount(() => {
-    const unlistenFileDrop = listen<string[]>("tauri://file-drop", (event) => {
-      console.log("[tauri://file-drop] received:", event.payload);
-      handleDropFiles(event.payload);
-    });
-    
-    const unlistenDragDrop = listen<any>("tauri://drag-drop", (event) => {
-      console.log("[tauri://drag-drop] received:", event.payload);
-      // Tauri v2 ではペイロードの型が変わっている可能性があるため、配列に変換
-      const files = Array.isArray(event.payload) ? event.payload : 
-                   (event.payload?.paths || event.payload?.files || []);
-      if (files.length > 0) {
-        handleDropFiles(files);
-      }
-    });
+    const disposeFileDrop = manageAsyncCleanup(
+      listen<string[]>("tauri://file-drop", (event) => {
+        console.log("[tauri://file-drop] received:", event.payload);
+        handleDropFiles(event.payload);
+      }),
+      (error) => reportError("import.drop.file.listen", error),
+    );
+
+    const disposeDragDrop = manageAsyncCleanup(
+      listen<any>("tauri://drag-drop", (event) => {
+        console.log("[tauri://drag-drop] received:", event.payload);
+        // Tauri v2 ではペイロードの型が変わっている可能性があるため、配列に変換
+        const files = Array.isArray(event.payload)
+          ? event.payload
+          : event.payload?.paths || event.payload?.files || [];
+        if (files.length > 0) {
+          handleDropFiles(files);
+        }
+      }),
+      (error) => reportError("import.drop.drag.listen", error),
+    );
 
     return () => {
-      unlistenFileDrop.then(fn => fn());
-      unlistenDragDrop.then(fn => fn());
+      disposeFileDrop();
+      disposeDragDrop();
     };
   });
 
@@ -85,7 +95,7 @@
     await commandUpsertCollectionElement(arg);
     await registerCollectionElementDetails();
     await sidebarCollectionElements.refetch();
-    showInfoToast(`${arg.gameCache.gamename}を登録しました。`);
+    showGameRegistrationToast(arg.gameCache);
     isOpenImportFileDrop = false;
     setTimeout(next, 0);
   };

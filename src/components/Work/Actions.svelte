@@ -2,11 +2,9 @@
   import Button from "@/components/UI/Button.svelte";
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
-    commandDeleteCollectionElement,
     commandOpenFolder,
     commandPlayGame,
     commandUpdateElementLike,
-    commandUpsertCollectionElement,
     commandSetAppSetting,
   } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
@@ -25,7 +23,7 @@
   import DeleteElement from "@/components/Work/DeleteElement.svelte";
   import type { AllGameCacheOne } from "@/lib/types";
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
-  import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
+  import { completeCollectionElementReplacement } from "@/lib/completeCollectionElementReplacement";
   import { startProcessMap } from "@/store/startProcessMap";
 
   export let id: number;
@@ -105,17 +103,31 @@
     lnkPath: string | null;
     gameCache: AllGameCacheOne;
   }) => {
-    const isChangedGameId = id !== arg.gameCache.id;
-    if (isChangedGameId) {
-      await commandDeleteCollectionElement(id);
+    const currentTabId = $tabs[$selected]?.id;
+    try {
+      const { refreshError } = await completeCollectionElementReplacement({
+        currentId: id,
+        replacement: arg,
+        currentTabId,
+        refetch: () => sidebarCollectionElements.refetch(),
+        closeTab: deleteTab,
+      });
+      isOpenImportManually = false;
+      if (refreshError) {
+        reportError("game.replace.refresh", refreshError);
+        showErrorToast(
+          getFriendlyErrorMessage(
+            refreshError,
+            "ゲーム差替え後の一覧更新に失敗しました",
+          ),
+        );
+      }
+    } catch (error) {
+      reportError("game.replace", error);
+      showErrorToast(
+        getFriendlyErrorMessage(error, "ゲームの差替えに失敗しました"),
+      );
     }
-    await commandUpsertCollectionElement(arg);
-    await registerCollectionElementDetails();
-    await sidebarCollectionElements.refetch();
-    if (isChangedGameId) {
-      deleteTab($tabs[$selected].id);
-    }
-    isOpenImportManually = false;
   };
 
   let isOpenDelete = false;

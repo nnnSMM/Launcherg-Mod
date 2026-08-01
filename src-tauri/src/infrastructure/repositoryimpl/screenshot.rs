@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{Local, NaiveDateTime};
-use sqlx::{query, Row};
+use sqlx::query;
 use std::sync::Arc;
 
 use super::driver::Db;
@@ -86,76 +86,74 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
     async fn insert(&self, game_id: &Id<CollectionElement>, filename: &str) -> anyhow::Result<()> {
         let pool = self.db.0.clone();
 
-        // Get the max order_index for this game
-        let max_order: Option<i64> = query(
+        // Select and insert in one SQLite statement so concurrent capture paths cannot both
+        // reserve the same order index between separate queries.
+        query(
             r#"
-            SELECT MAX(order_index) as max_order
+            INSERT INTO screenshots (game_id, filename, order_index)
+            SELECT ?, ?, COALESCE(MAX(order_index), -1) + 1
             FROM screenshots
             WHERE game_id = ?
             "#,
         )
         .bind(game_id.value)
-        .fetch_one(&*pool)
-        .await?
-        .get("max_order");
-
-        let new_order = max_order.unwrap_or(-1) + 1;
-
-        query(
-            r#"
-            INSERT INTO screenshots (game_id, filename, order_index)
-            VALUES (?, ?, ?)
-            "#,
-        )
-        .bind(game_id.value)
         .bind(filename)
-        .bind(new_order)
-        .execute(&*pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn delete(&self, id: i32) -> anyhow::Result<()> {
-        let pool = self.db.0.clone();
-        query(
-            r#"
-            DELETE FROM screenshots
-            WHERE id = ?
-            "#,
-        )
-        .bind(id)
-        .execute(&*pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn delete_by_game_id(&self, game_id: &Id<CollectionElement>) -> anyhow::Result<()> {
-        let pool = self.db.0.clone();
-        query(
-            r#"
-            DELETE FROM screenshots
-            WHERE game_id = ?
-            "#,
-        )
         .bind(game_id.value)
         .execute(&*pool)
         .await?;
         Ok(())
     }
 
-    async fn update_order(&self, id: i32, order_index: i32) -> anyhow::Result<()> {
+    async fn delete(&self, id: i32, deletion_operation_id: Option<&str>) -> anyhow::Result<()> {
         let pool = self.db.0.clone();
+        let mut transaction = pool.begin().await?;
         query(
             r#"
-            UPDATE screenshots
-            SET order_index = ?
+            DELETE FROM screenshots
             WHERE id = ?
             "#,
         )
-        .bind(order_index)
         .bind(id)
-        .execute(&*pool)
+        .execute(&mut transaction)
         .await?;
+        if let Some(operation_id) = deletion_operation_id {
+            let result = query(
+                "UPDATE deletion_operations
+                 SET state = 'committed', updated_at = CURRENT_TIMESTAMP
+                 WHERE operation_id = ? AND state = 'pending'",
+            )
+            .bind(operation_id)
+            .execute(&mut transaction)
+            .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Deletion operation is missing or already committed");
+            }
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn update_orders(&self, updates: &[(i32, i32)]) -> anyhow::Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+
+        let pool = self.db.0.clone();
+        let mut transaction = pool.begin().await?;
+        for (id, order_index) in updates {
+            query(
+                r#"
+                UPDATE screenshots
+                SET order_index = ?
+                WHERE id = ?
+                "#,
+            )
+            .bind(order_index)
+            .bind(id)
+            .execute(&mut transaction)
+            .await?;
+        }
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -207,6 +205,17 @@ mod tests {
         .execute(&*pool)
         .await
         .unwrap();
+        sqlx::query(
+            "CREATE TABLE deletion_operations (
+                operation_id TEXT PRIMARY KEY,
+                entries_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );",
+        )
+        .execute(&*pool)
+        .await
+        .unwrap();
 
         Arc::new(Db(pool))
     }
@@ -230,5 +239,106 @@ mod tests {
         let all = repository.get_all().await.unwrap();
 
         assert_eq!(all.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn update_orders_rolls_back_the_whole_reorder_on_failure() {
+        let db = setup_db().await;
+        let repository = ScreenshotRepositoryImpl::new(db);
+        let game_id = Id::new(1);
+        sqlx::query("INSERT INTO collection_elements (id) VALUES (1)")
+            .execute(&*repository.db.0)
+            .await
+            .unwrap();
+        repository.insert(&game_id, "first.png").await.unwrap();
+        repository.insert(&game_id, "second.png").await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER reject_test_order
+             BEFORE UPDATE OF order_index ON screenshots
+             WHEN NEW.order_index = 999
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced reorder failure');
+             END;",
+        )
+        .execute(&*repository.db.0)
+        .await
+        .unwrap();
+        let screenshots = repository.get_by_game_id(&game_id).await.unwrap();
+        let first = screenshots
+            .iter()
+            .find(|screenshot| screenshot.filename == "first.png")
+            .unwrap();
+        let second = screenshots
+            .iter()
+            .find(|screenshot| screenshot.filename == "second.png")
+            .unwrap();
+
+        let result = repository
+            .update_orders(&[(first.id, 10), (second.id, 999)])
+            .await;
+
+        assert!(result.is_err());
+        let screenshots = repository.get_by_game_id(&game_id).await.unwrap();
+        assert_eq!(
+            screenshots
+                .iter()
+                .find(|screenshot| screenshot.filename == "first.png")
+                .unwrap()
+                .order_index,
+            0
+        );
+        assert_eq!(
+            screenshots
+                .iter()
+                .find(|screenshot| screenshot.filename == "second.png")
+                .unwrap()
+                .order_index,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_failure_keeps_the_screenshot_row() {
+        let db = setup_db().await;
+        let repository = ScreenshotRepositoryImpl::new(db);
+        let game_id = Id::new(1);
+        sqlx::query("INSERT INTO collection_elements (id) VALUES (1)")
+            .execute(&*repository.db.0)
+            .await
+            .unwrap();
+        repository.insert(&game_id, "keep.png").await.unwrap();
+        let screenshot = repository.get_by_game_id(&game_id).await.unwrap().remove(0);
+        sqlx::query(
+            "CREATE TRIGGER reject_screenshot_delete
+             BEFORE DELETE ON screenshots
+             WHEN OLD.id = 1
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced screenshot delete failure');
+             END;",
+        )
+        .execute(&*repository.db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO deletion_operations (operation_id, entries_json, state)
+             VALUES ('delete-screenshot-1', '[]', 'pending')",
+        )
+        .execute(&*repository.db.0)
+        .await
+        .unwrap();
+
+        let result = repository
+            .delete(screenshot.id, Some("delete-screenshot-1"))
+            .await;
+
+        assert!(result.is_err());
+        assert!(repository.get_by_id(screenshot.id).await.unwrap().is_some());
+        let state: (String,) = sqlx::query_as(
+            "SELECT state FROM deletion_operations WHERE operation_id = 'delete-screenshot-1'",
+        )
+        .fetch_one(&*repository.db.0)
+        .await
+        .unwrap();
+        assert_eq!(state.0, "pending");
     }
 }

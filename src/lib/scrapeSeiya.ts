@@ -1,12 +1,16 @@
 import type { SeiyaDataPair } from "@/lib/types";
 import { fetch } from "@tauri-apps/plugin-http";
 import Encoding from "encoding-japanese";
+import { withRequestTimeout } from "@/lib/requestTimeout";
 
 export const getSeiyaDataPairs = async () => {
-  const response = await fetch("https://seiya-saiga.com/game/kouryaku.html", {
-    method: "GET",
+  const data = await withRequestTimeout(async (signal) => {
+    const response = await fetch("https://seiya-saiga.com/game/kouryaku.html", {
+      method: "GET",
+      signal,
+    });
+    return response.arrayBuffer();
   });
-  const data = await response.arrayBuffer();
   const uint8array = new Uint8Array(data);
   const parser = new DOMParser();
   const htmlUnicodeArray = Encoding.convert(uint8array, {

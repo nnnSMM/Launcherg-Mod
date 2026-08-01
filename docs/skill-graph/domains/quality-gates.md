@@ -3,11 +3,12 @@ id: quality-gates
 title: Quality Gates
 type: workflow
 status: active
-updated: 2026-05-10
+updated: 2026-07-28
 links:
   - launcherg-improvement-moc
   - architecture-map
   - known-risks
+  - stability-branch-moc
 ---
 
 # Quality Gates
@@ -22,6 +23,16 @@ links:
 - Rust/Tauriを触った時: `cargo check --manifest-path src-tauri/Cargo.toml`
 - リリース影響がある時: `npm run build`
 
+## 安定化ブランチのフルゲート
+
+- 統合HEADの標準ゲート: `npm run stability:check`
+- 順序・worker競合の追加検査: `npm run test:stability`
+- ラウンド差分の空白検査: `git diff --check <round-base>..HEAD`
+- `test:stability` は少なくとも2つのseedで実行し、seedを [[stability-verification-ledger]] に残す。
+- timeout・再試行・画面破棄を触った時は、UIの最新値だけでなく、実IPC/workerの最大同時数、敗者の後段開始、destroy後の状態更新を検査する。
+- migration追加時はfresh DB、同じDBへの再実行、既存migration履歴からの継続をRustテストで固定する。
+- repository全体の `cargo fmt --check` が既知の基準線差分で失敗する間は、失敗を隠さず、変更Rustファイルのrustfmt結果と基準線由来である証拠を分けて残す。
+
 ## 手動確認が必要な領域
 
 - トレイの右クリック、左クリック、ダブルクリック挙動。
@@ -29,6 +40,8 @@ links:
 - スクリーンショット別ウィンドウの初期表示、再利用、閉じる挙動。
 - ゲーム登録時の `.exe`、`.lnk`、ドラッグアンドドロップ、フォルダスキャン。
 - 既存SQLiteデータを持つユーザーのマイグレーション。
+- ゲーム詳細を繰り返し切り替えた時のWebViewメモリと背景描画。
+- SkyWay再接続、スマホWake Lock、sidecar timeout、D3D captureの実機挙動。
 
 ## 完了報告の基準
 

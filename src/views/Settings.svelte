@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "../lib/types";
   import Button from "../components/UI/Button.svelte";
@@ -10,6 +9,14 @@
   import Card from "@/components/UI/Card.svelte";
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+  import {
+    commandGetAllElements,
+    commandGetAppSetting,
+    commandSetAppSetting,
+    commandUpdatePauseShortcutRegistration,
+    commandUpdateScreenshotShortcutRegistration,
+    commandUpdateShortcutRegistration,
+  } from "@/lib/command";
 
   let games: CollectionElement[] = [];
   let gameOptions: Option<number>[] = [];
@@ -19,55 +26,67 @@
   let screenshotShortcutKey: string = "";
   let isLoading = true;
 
-  onMount(async () => {
+  onMount(() => {
     backgroundState.set({
       imageUrl: null,
       opacity: 0,
     });
-    try {
-      games = await invoke("get_all_elements");
-      gameOptions = [
-        { label: "None", value: 0 },
-        ...games.map((g) => ({ label: g.gamename, value: g.id })),
-      ];
+    let disposed = false;
 
-      const savedGameIdStr = await invoke<string>("get_app_setting", {
-        key: "shortcut_game_id",
-      });
-      if (savedGameIdStr) {
-        selectedGameId = parseInt(savedGameIdStr, 10);
-      } else {
-        selectedGameId = 0;
-      }
-      const savedShortcutKey = await invoke<string>("get_app_setting", {
-        key: "shortcut_key",
-      });
-      if (savedShortcutKey) {
-        shortcutKey = savedShortcutKey;
-      }
+    const loadSettings = async () => {
+      try {
+        const loadedGames: CollectionElement[] = await commandGetAllElements();
+        if (disposed) return;
+        games = loadedGames;
+        gameOptions = [
+          { label: "None", value: 0 },
+          ...games.map((g) => ({ label: g.gamename, value: g.id })),
+        ];
 
-      const savedPauseShortcutKey = await invoke<string>("get_app_setting", {
-        key: "pause_shortcut_key",
-      });
-      if (savedPauseShortcutKey) {
-        pauseShortcutKey = savedPauseShortcutKey;
-      }
+        const savedGameIdStr = await commandGetAppSetting("shortcut_game_id");
+        if (disposed) return;
+        selectedGameId = savedGameIdStr
+          ? parseInt(savedGameIdStr, 10)
+          : 0;
 
-      const savedScreenshotShortcutKey = await invoke<string>("get_app_setting", {
-        key: "screenshot_shortcut_key",
-      });
-      if (savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12") {
-        screenshotShortcutKey = savedScreenshotShortcutKey;
-      } else {
-        screenshotShortcutKey = "F1";
-      }
+        const savedShortcutKey = await commandGetAppSetting("shortcut_key");
+        if (disposed) return;
+        if (savedShortcutKey) {
+          shortcutKey = savedShortcutKey;
+        }
 
-    } catch (error) {
-      reportError("settings.load", error);
-      showErrorToast(getFriendlyErrorMessage(error, "設定の読み込みに失敗しました"));
-    } finally {
-      isLoading = false;
-    }
+        const savedPauseShortcutKey =
+          await commandGetAppSetting("pause_shortcut_key");
+        if (disposed) return;
+        if (savedPauseShortcutKey) {
+          pauseShortcutKey = savedPauseShortcutKey;
+        }
+
+        const savedScreenshotShortcutKey = await commandGetAppSetting(
+          "screenshot_shortcut_key",
+        );
+        if (disposed) return;
+        screenshotShortcutKey =
+          savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12"
+            ? savedScreenshotShortcutKey
+            : "F1";
+      } catch (error) {
+        if (disposed) return;
+        reportError("settings.load", error);
+        showErrorToast(
+          getFriendlyErrorMessage(error, "設定の読み込みに失敗しました"),
+        );
+      } finally {
+        if (!disposed) {
+          isLoading = false;
+        }
+      }
+    };
+
+    void loadSettings();
+    return () => {
+      disposed = true;
+    };
   });
 
   function toggleModifier(
@@ -98,10 +117,7 @@
     try {
       const gameIdToSave =
         selectedGameId === 0 ? null : selectedGameId.toString();
-      await invoke("set_app_setting", {
-        key: "shortcut_game_id",
-        value: gameIdToSave,
-      });
+      await commandSetAppSetting("shortcut_game_id", gameIdToSave);
     } catch (error) {
       reportError("settings.shortcutGame.save", error);
       showErrorToast(getFriendlyErrorMessage(error, "ショートカット対象ゲームの保存に失敗しました"));
@@ -112,9 +128,7 @@
     if (isLoading) return;
     try {
       const keyToSave = shortcutKey === "" ? null : shortcutKey;
-      await invoke("update_shortcut_registration", {
-        newShortcutKey: keyToSave,
-      });
+      await commandUpdateShortcutRegistration(keyToSave);
     } catch (error) {
       reportError("settings.shortcutKey.save", error);
       showErrorToast(getFriendlyErrorMessage(error, "ショートカットキーの保存に失敗しました"));
@@ -125,9 +139,7 @@
     if (isLoading) return;
     try {
       const pauseKeyToSave = pauseShortcutKey === "" ? null : pauseShortcutKey;
-      await invoke("update_pause_shortcut_registration", {
-        newShortcutKey: pauseKeyToSave,
-      });
+      await commandUpdatePauseShortcutRegistration(pauseKeyToSave);
     } catch (error) {
       reportError("settings.pauseShortcutKey.save", error);
       showErrorToast(getFriendlyErrorMessage(error, "一時停止ショートカットキーの保存に失敗しました"));
@@ -138,9 +150,7 @@
     if (isLoading) return;
     try {
       const keyToSave = screenshotShortcutKey === "" ? null : screenshotShortcutKey;
-      await invoke("update_screenshot_shortcut_registration", {
-        newShortcutKey: keyToSave,
-      });
+      await commandUpdateScreenshotShortcutRegistration(keyToSave);
     } catch (error) {
       reportError("settings.screenshotShortcutKey.save", error);
       showErrorToast(getFriendlyErrorMessage(error, "スクリーンショット用ショートカットキーの保存に失敗しました"));

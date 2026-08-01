@@ -13,17 +13,26 @@ use crate::{
         file::{
             get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
             get_thumbnail_candidate_urls, get_thumbnail_path, normalize,
+            replace_game_image_atomically,
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
+            ReplacementOperationStatus,
         },
         Id,
     },
     usecase::error::UseCaseError,
     usecase::models::collection::CreateCollectionElementDetail,
 };
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+use tauri::{
+    AppHandle, Emitter, EventId, Listener, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 #[cfg(target_os = "windows")]
@@ -188,9 +197,322 @@ fn ensure_pause_shortcut_change_allowed(
     Ok(())
 }
 
+fn spawn_screenshot_delete_supervisor<Operation>(
+    operation: Operation,
+) -> tokio::sync::oneshot::Receiver<anyhow::Result<()>>
+where
+    Operation: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
+    let _supervisor = tauri::async_runtime::spawn(async move {
+        let result = operation.await;
+        let _ = result_sender.send(result);
+    });
+    result_receiver
+}
+
+fn screenshot_window_args_ack_event() -> String {
+    format!("screenshot-window-args-applied-{}", uuid::Uuid::new_v4())
+}
+
+// The frontend starts one recovery load after 30 seconds. Keep the listener
+// alive long enough for that bounded retry to apply and acknowledge its args.
+const SCREENSHOT_WINDOW_ARGS_ACK_TIMEOUT: Duration = Duration::from_secs(70);
+
+type PendingScreenshotWindowAckCleanup = Box<dyn FnOnce() + Send + 'static>;
+
+struct PendingScreenshotWindowAckInner {
+    request_id: String,
+    completed: std::sync::atomic::AtomicBool,
+    cleanup: Mutex<Option<PendingScreenshotWindowAckCleanup>>,
+}
+
+impl Drop for PendingScreenshotWindowAckInner {
+    fn drop(&mut self) {
+        let cleanup = self
+            .cleanup
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(cleanup) = cleanup {
+            cleanup();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PendingScreenshotWindowAck {
+    inner: Arc<PendingScreenshotWindowAckInner>,
+}
+
+impl PendingScreenshotWindowAck {
+    fn new(request_id: String) -> Self {
+        Self {
+            inner: Arc::new(PendingScreenshotWindowAckInner {
+                request_id,
+                completed: std::sync::atomic::AtomicBool::new(false),
+                cleanup: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn request_id(&self) -> &str {
+        &self.inner.request_id
+    }
+
+    fn install_cleanup(&self, cleanup: impl FnOnce() + Send + 'static) {
+        let mut cleanup = Some(Box::new(cleanup) as PendingScreenshotWindowAckCleanup);
+        let mut registered_cleanup = self
+            .inner
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self
+            .inner
+            .completed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            drop(registered_cleanup);
+            cleanup.take().expect("cleanup is available")();
+        } else {
+            debug_assert!(registered_cleanup.is_none());
+            *registered_cleanup = cleanup.take();
+        }
+    }
+
+    fn complete(&self) -> bool {
+        if self
+            .inner
+            .completed
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return false;
+        }
+
+        let cleanup = self
+            .inner
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(cleanup) = cleanup {
+            cleanup();
+        }
+        true
+    }
+}
+
+#[derive(Default)]
+struct PendingScreenshotWindowAckRegistry {
+    pending: Mutex<Option<PendingScreenshotWindowAck>>,
+}
+
+impl PendingScreenshotWindowAckRegistry {
+    fn replace(&self, pending: PendingScreenshotWindowAck) {
+        let previous = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(pending);
+        if let Some(previous) = previous {
+            previous.complete();
+        }
+    }
+
+    fn complete(&self, request_id: &str) -> bool {
+        let pending = {
+            let mut current = self
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match current.as_ref() {
+                Some(pending) if pending.request_id() == request_id => current.take(),
+                _ => None,
+            }
+        };
+        pending.is_some_and(|pending| pending.complete())
+    }
+
+    fn cancel_current(&self) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        pending.is_some_and(|pending| pending.complete())
+    }
+}
+
+fn screenshot_window_ack_registry() -> Arc<PendingScreenshotWindowAckRegistry> {
+    static REGISTRY: OnceLock<Arc<PendingScreenshotWindowAckRegistry>> = OnceLock::new();
+    Arc::clone(REGISTRY.get_or_init(|| Arc::new(PendingScreenshotWindowAckRegistry::default())))
+}
+
+fn screenshot_window_open_lock() -> &'static Mutex<()> {
+    static OPEN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    OPEN_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+async fn expire_screenshot_window_ack_after(
+    registry: Arc<PendingScreenshotWindowAckRegistry>,
+    request_id: String,
+    timeout: Duration,
+) -> bool {
+    tokio::time::sleep(timeout).await;
+    registry.complete(&request_id)
+}
+
+fn register_screenshot_window_ack(
+    window: &WebviewWindow,
+    request_id: &str,
+    registry: Arc<PendingScreenshotWindowAckRegistry>,
+) {
+    let pending = PendingScreenshotWindowAck::new(request_id.to_owned());
+    let request_id_for_ack = request_id.to_owned();
+    let registry_for_ack = registry.clone();
+    let window_for_ready = window.clone();
+    let listener_id: EventId = window.listen(request_id, move |_| {
+        let _open_guard = screenshot_window_open_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if registry_for_ack.complete(&request_id_for_ack) {
+            let _ = window_for_ready.show();
+            let _ = window_for_ready.set_focus();
+        }
+    });
+
+    let window_for_cleanup = window.clone();
+    pending.install_cleanup(move || window_for_cleanup.unlisten(listener_id));
+    registry.replace(pending);
+
+    let request_id_for_timeout = request_id.to_owned();
+    let _timeout = tauri::async_runtime::spawn(async move {
+        expire_screenshot_window_ack_after(
+            registry,
+            request_id_for_timeout,
+            SCREENSHOT_WINDOW_ARGS_ACK_TIMEOUT,
+        )
+        .await;
+    });
+}
+
+async fn run_collection_registration_steps<Persist, Icon, Thumbnail, ThumbnailSize>(
+    persist: Persist,
+    save_icon: Icon,
+    save_thumbnail: Thumbnail,
+    update_thumbnail_size: ThumbnailSize,
+) -> anyhow::Result<()>
+where
+    Persist: Future<Output = anyhow::Result<()>>,
+    Icon: Future<Output = anyhow::Result<()>>,
+    Thumbnail: Future<Output = anyhow::Result<()>>,
+    ThumbnailSize: Future<Output = anyhow::Result<()>>,
+{
+    persist.await?;
+    save_icon.await?;
+
+    if let Err(error) = save_thumbnail.await {
+        log::warn!(
+            "[upsert_collection_element] thumbnail fetch failed; registration kept: {error:#}"
+        );
+        return Ok(());
+    }
+    update_thumbnail_size.await?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn missing_remote_thumbnail_does_not_fail_collection_registration() {
+        let persisted = Arc::new(AtomicBool::new(false));
+        let icon_saved = Arc::new(AtomicBool::new(false));
+        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
+
+        let result = run_collection_registration_steps(
+            {
+                let persisted = persisted.clone();
+                async move {
+                    persisted.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            {
+                let icon_saved = icon_saved.clone();
+                async move {
+                    icon_saved.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            async { Err(anyhow::anyhow!("thumbnail request returned 404 Not Found")) },
+            {
+                let thumbnail_size_checked = thumbnail_size_checked.clone();
+                async move {
+                    thumbnail_size_checked.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_ok());
+        assert!(persisted.load(Ordering::SeqCst));
+        assert!(icon_saved.load(Ordering::SeqCst));
+        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn icon_failure_still_fails_collection_registration_before_optional_artwork() {
+        let thumbnail_attempted = Arc::new(AtomicBool::new(false));
+        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
+
+        let result = run_collection_registration_steps(
+            async { Ok(()) },
+            async { Err(anyhow::anyhow!("icon write failed")) },
+            {
+                let thumbnail_attempted = thumbnail_attempted.clone();
+                async move {
+                    thumbnail_attempted.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            {
+                let thumbnail_size_checked = thumbnail_size_checked.clone();
+                async move {
+                    thumbnail_size_checked.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!thumbnail_attempted.load(Ordering::SeqCst));
+        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn thumbnail_size_failure_remains_a_registration_failure() {
+        let result = run_collection_registration_steps(
+            async { Ok(()) },
+            async { Ok(()) },
+            async { Ok(()) },
+            async { Err(anyhow::anyhow!("thumbnail size database write failed")) },
+        )
+        .await;
+
+        assert!(result.is_err());
+    }
 
     #[test]
     fn normalize_shortcut_key_trims_and_drops_empty_values() {
@@ -254,6 +576,319 @@ mod tests {
 
         assert!(ensure_pause_shortcut_change_allowed(true, shortcut, shortcut).is_ok());
     }
+
+    #[tokio::test]
+    async fn game_image_metadata_is_updated_only_after_the_file_is_published() {
+        let directory = std::env::temp_dir().join(format!(
+            "launcherg-image-metadata-order-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source_path = directory.join("source.png");
+        let destination = directory.join("thumbnail.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&source_path)
+            .unwrap();
+        let metadata_updated = AtomicBool::new(false);
+
+        publish_game_image_before_metadata(
+            "thumbnail".to_string(),
+            source_path.to_string_lossy().to_string(),
+            Some(destination.to_string_lossy().to_string()),
+            || async {
+                assert!(image::open(&destination).is_ok());
+                metadata_updated.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(metadata_updated.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_game_image_publish_does_not_update_metadata() {
+        let directory = std::env::temp_dir().join(format!(
+            "launcherg-image-metadata-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source_path = directory.join("invalid.png");
+        let destination = directory.join("thumbnail.png");
+        std::fs::write(&source_path, b"invalid image").unwrap();
+        let metadata_updated = AtomicBool::new(false);
+
+        let result = publish_game_image_before_metadata(
+            "thumbnail".to_string(),
+            source_path.to_string_lossy().to_string(),
+            Some(destination.to_string_lossy().to_string()),
+            || async {
+                metadata_updated.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!metadata_updated.load(Ordering::SeqCst));
+        assert!(!destination.exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dropped_screenshot_delete_waiter_does_not_cancel_the_supervisor() {
+        let ids = (0..9).collect::<Vec<_>>();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let receiver = spawn_screenshot_delete_supervisor({
+            let release = release.clone();
+            let active = active.clone();
+            let peak = peak.clone();
+            let completed = completed.clone();
+            async move {
+                crate::usecase::collection::run_screenshot_delete_batch(ids, move |_| {
+                    let release = release.clone();
+                    let active = active.clone();
+                    let peak = peak.clone();
+                    let completed = completed.clone();
+                    async move {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(current, Ordering::SeqCst);
+                        let permit = release.acquire().await.unwrap();
+                        permit.forget();
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    }
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while active.load(Ordering::SeqCst) < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(receiver);
+        release.add_permits(9);
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while completed.load(Ordering::SeqCst) < 9 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(completed.load(Ordering::SeqCst), 9);
+        assert_eq!(peak.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn screenshot_window_args_ack_events_are_request_specific() {
+        let earlier_event = screenshot_window_args_ack_event();
+        let later_event = screenshot_window_args_ack_event();
+
+        assert_ne!(earlier_event, later_event);
+        assert!(earlier_event.starts_with("screenshot-window-args-applied-"));
+        assert!(later_event.starts_with("screenshot-window-args-applied-"));
+    }
+
+    #[test]
+    fn pending_screenshot_ack_cleanup_runs_exactly_once() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        assert!(pending.complete());
+        assert!(!pending.complete());
+        drop(pending);
+
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn completed_screenshot_ack_cleans_up_a_late_listener_registration() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        assert!(pending.complete());
+
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_screenshot_ack_timeout_removes_the_listener() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let registry = Arc::new(PendingScreenshotWindowAckRegistry::default());
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+
+        assert!(
+            expire_screenshot_window_ack_after(registry, "request".to_string(), Duration::ZERO,)
+                .await
+        );
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn newest_screenshot_ack_replaces_every_older_listener() {
+        let registry = PendingScreenshotWindowAckRegistry::default();
+        let show_count = AtomicUsize::new(0);
+        let cleanup_counts = Arc::new([
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        ]);
+
+        for (index, request_id) in ["B", "C", "D"].into_iter().enumerate() {
+            let pending = PendingScreenshotWindowAck::new(request_id.to_string());
+            pending.install_cleanup({
+                let cleanup_counts = cleanup_counts.clone();
+                move || {
+                    cleanup_counts[index].fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            registry.replace(pending);
+        }
+
+        assert_eq!(cleanup_counts[0].load(Ordering::SeqCst), 1);
+        assert_eq!(cleanup_counts[1].load(Ordering::SeqCst), 1);
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 0);
+
+        assert!(!registry.complete("B"));
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 0);
+        if registry.complete("D") {
+            show_count.fetch_add(1, Ordering::SeqCst);
+        }
+        assert_eq!(cleanup_counts[2].load(Ordering::SeqCst), 1);
+        assert_eq!(show_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn failed_screenshot_args_emit_removes_its_listener() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let registry = PendingScreenshotWindowAckRegistry::default();
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+
+        assert!(registry.complete("request"));
+        assert!(!registry.complete("request"));
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn screenshot_ack_and_timeout_have_only_one_winner() {
+        let cleanup_count = Arc::new(AtomicUsize::new(0));
+        let ack_show_count = Arc::new(AtomicUsize::new(0));
+        let registry = Arc::new(PendingScreenshotWindowAckRegistry::default());
+        let pending = PendingScreenshotWindowAck::new("request".to_string());
+        pending.install_cleanup({
+            let cleanup_count = cleanup_count.clone();
+            move || {
+                cleanup_count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        registry.replace(pending);
+        let start = Arc::new(tokio::sync::Barrier::new(2));
+
+        let ack = tokio::spawn({
+            let registry = registry.clone();
+            let start = start.clone();
+            let ack_show_count = ack_show_count.clone();
+            async move {
+                start.wait().await;
+                if registry.complete("request") {
+                    ack_show_count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let timeout = tokio::spawn({
+            let registry = registry.clone();
+            async move {
+                start.wait().await;
+                expire_screenshot_window_ack_after(registry, "request".to_string(), Duration::ZERO)
+                    .await
+            }
+        });
+
+        ack.await.unwrap();
+        let timeout_won = timeout.await.unwrap();
+        assert_eq!(cleanup_count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            ack_show_count.load(Ordering::SeqCst) + usize::from(timeout_won),
+            1
+        );
+    }
+
+    #[test]
+    fn screenshot_notification_labels_are_unique_uuids() {
+        let first = new_screenshot_notification_label();
+        let second = new_screenshot_notification_label();
+
+        assert_ne!(first, second);
+        for label in [first, second] {
+            let uuid = label
+                .strip_prefix(SCREENSHOT_NOTIFICATION_LABEL_PREFIX)
+                .expect("notification label prefix");
+            assert!(uuid::Uuid::parse_str(uuid).is_ok(), "{label}");
+        }
+    }
+
+    #[test]
+    fn screenshot_notification_watchdog_only_matches_its_exact_window() {
+        let expected = "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02";
+
+        assert!(screenshot_notification_watchdog_matches(expected, expected));
+        assert!(!screenshot_notification_watchdog_matches(
+            expected,
+            "screenshot_notification_c35c44a8-a0fe-4ff0-b865-583d673daa63"
+        ));
+        assert!(!screenshot_notification_watchdog_matches(
+            expected,
+            "tray_menu"
+        ));
+        assert!(!screenshot_notification_watchdog_matches(
+            "tray_menu",
+            "tray_menu"
+        ));
+        assert!(!is_screenshot_notification_label(
+            "screenshot_notification_preview"
+        ));
+        assert!(!is_screenshot_notification_label(
+            "screenshot_notification_not-a-uuid"
+        ));
+    }
 }
 
 #[tauri::command]
@@ -263,6 +898,9 @@ pub async fn open_screenshot_window(
     initial_screenshot_id: Option<i32>,
     initial_screenshot: Option<WindowScreenshot>,
 ) -> Result<(), CommandError> {
+    let _open_guard = screenshot_window_open_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     println!(
         "[open_screenshot_window] Called with game_id={:?}, initial_screenshot_id={:?}, has_initial_screenshot={}",
         game_id,
@@ -275,26 +913,36 @@ pub async fn open_screenshot_window(
         game_id: Option<i32>,
         initial_screenshot_id: Option<i32>,
         initial_screenshot: Option<WindowScreenshot>,
+        ack_event: Option<String>,
     }
-    let args = WindowArgs {
-        game_id,
-        initial_screenshot_id,
-        initial_screenshot,
-    };
 
     if let Some(window) = handle.get_webview_window("screenshot_window") {
         println!("[open_screenshot_window] Window exists, applying args before showing");
-        let window_for_ready = window.clone();
-        window.once("screenshot-window-args-applied", move |_| {
-            let _ = window_for_ready.show();
-            let _ = window_for_ready.set_focus();
-        });
+        let ack_event = screenshot_window_args_ack_event();
+        let ack_registry = screenshot_window_ack_registry();
+        let args = WindowArgs {
+            game_id,
+            initial_screenshot_id,
+            initial_screenshot,
+            ack_event: Some(ack_event.clone()),
+        };
+        register_screenshot_window_ack(&window, &ack_event, ack_registry.clone());
         let _ = window.hide();
         let emit_result = window.emit("screenshot-window-args", args.clone());
         println!("[open_screenshot_window] Emit result: {:?}", emit_result);
-        emit_result.map_err(anyhow::Error::from)?;
+        if let Err(error) = emit_result {
+            ack_registry.complete(&ack_event);
+            return Err(anyhow::Error::from(error).into());
+        }
     } else {
+        screenshot_window_ack_registry().cancel_current();
         println!("[open_screenshot_window] Creating new window");
+        let args = WindowArgs {
+            game_id,
+            initial_screenshot_id,
+            initial_screenshot,
+            ack_event: None,
+        };
         let json_args = serde_json::to_string(&args).unwrap_or_default();
         let init_script = format!("window.__INITIAL_SCREENSHOT_ARGS__ = {};", json_args);
 
@@ -519,7 +1167,10 @@ pub async fn update_screenshot_shortcut_registration(
     if new_shortcut == old_shortcut {
         modules
             .collection_use_case()
-            .set_app_setting("screenshot_shortcut_key".to_string(), normalized_shortcut_key)
+            .set_app_setting(
+                "screenshot_shortcut_key".to_string(),
+                normalized_shortcut_key,
+            )
             .await?;
         return Ok(());
     }
@@ -548,7 +1199,10 @@ pub async fn update_screenshot_shortcut_registration(
 
     if let Err(e) = modules
         .collection_use_case()
-        .set_app_setting("screenshot_shortcut_key".to_string(), normalized_shortcut_key)
+        .set_app_setting(
+            "screenshot_shortcut_key".to_string(),
+            normalized_shortcut_key,
+        )
         .await
     {
         if new_shortcut_was_registered {
@@ -646,7 +1300,7 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
-    let new_elements = modules
+    let (new_elements, _game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
             &handle,
@@ -654,6 +1308,11 @@ pub async fn create_elements_in_pc(
             all_game_cache,
             emit_progress,
             process_each_game_file_callback,
+            |game_ids| {
+                modules
+                    .collection_use_case()
+                    .acquire_game_mutations(game_ids)
+            },
         )
         .await?;
 
@@ -661,9 +1320,13 @@ pub async fn create_elements_in_pc(
         .all_game_cache_use_case()
         .get_by_ids(new_elements.iter().map(|v| v.id.value).collect())
         .await?;
+    let new_element_ids = new_elements
+        .iter()
+        .map(|element| element.id.clone())
+        .collect::<Vec<Id<_>>>();
     modules
         .collection_use_case()
-        .concurrency_save_thumbnails_from_candidates(
+        .concurrency_save_thumbnails_from_candidates_unchecked(
             &handle,
             new_elements_game_caches
                 .into_iter()
@@ -683,16 +1346,12 @@ pub async fn create_elements_in_pc(
 
     modules
         .collection_use_case()
-        .upsert_collection_elements(&new_elements)
+        .upsert_collection_elements_unchecked(&new_elements)
         .await?;
 
-    let new_element_ids = new_elements
-        .iter()
-        .map(|v| v.id.clone())
-        .collect::<Vec<Id<_>>>();
     modules
         .collection_use_case()
-        .concurrency_upsert_collection_element_thumbnail_size(&handle, new_element_ids)
+        .concurrency_upsert_collection_element_thumbnail_size_unchecked(&handle, new_element_ids)
         .await?;
 
     modules
@@ -737,6 +1396,10 @@ pub async fn upload_image(
     id: i32,
     base64_image: String,
 ) -> Result<String, CommandError> {
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([id])
+        .await?;
     Ok(modules
         .file_use_case()
         .upload_image(&Arc::new(handle), id, base64_image)
@@ -750,7 +1413,7 @@ pub async fn upsert_collection_element(
     exe_path: Option<String>,
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     if let Some(path) = &exe_path {
         if !std::path::Path::new(path).is_file() {
             return Err(CommandError::Anyhow(anyhow::anyhow!(
@@ -791,21 +1454,161 @@ pub async fn upsert_collection_element(
     );
     let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
     let handle = Arc::new(handle);
-    modules
+    let _game_guards = modules
         .collection_use_case()
-        .upsert_collection_element(&new_element)
+        .acquire_game_mutations([new_element.id.value])
         .await?;
-    modules
+    let previous = modules
         .collection_use_case()
-        .save_element_icon(&handle, &new_element)
+        .get_collection_element_registration(&new_element.id)
         .await?;
-    modules
-        .collection_use_case()
-        .save_element_thumbnail_from_candidates(&handle, &new_element.id, thumbnail_urls)
-        .await?;
+    let created = previous.is_none();
+    let icon_existed = std::path::Path::new(&get_icon_path(&handle, &new_element.id)).exists();
+    let thumbnail_existed =
+        std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
+
+    let upsert_result = run_collection_registration_steps(
+        modules
+            .collection_use_case()
+            .upsert_collection_element_unchecked(&new_element),
+        modules
+            .collection_use_case()
+            .save_element_icon_unchecked(&handle, &new_element),
+        modules
+            .collection_use_case()
+            .save_element_thumbnail_from_candidates_unchecked(
+                &handle,
+                &new_element.id,
+                thumbnail_urls,
+            ),
+        modules
+            .collection_use_case()
+            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id),
+    )
+    .await;
+
+    if let Err(upsert_error) = upsert_result {
+        if let Err(rollback_error) = modules
+            .collection_use_case()
+            .rollback_failed_collection_element_upsert(
+                &handle,
+                &new_element.id,
+                previous.as_ref(),
+                icon_existed,
+                thumbnail_existed,
+            )
+            .await
+        {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "{upsert_error:#}; failed to roll back collection element upsert: {rollback_error:#}"
+            )));
+        }
+        return Err(CommandError::Anyhow(upsert_error));
+    }
+
+    Ok(created)
+}
+
+#[tauri::command]
+pub async fn prepare_collection_element_replacement(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    current_id: i32,
+    exe_path: Option<String>,
+    lnk_path: Option<String>,
+    game_cache: AllGameCacheOne,
+) -> Result<String, CommandError> {
+    if let Some(path) = &exe_path {
+        if !std::path::Path::new(path).is_file() {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "指定されたパスはファイルではありません: {}",
+                path
+            )));
+        }
+    }
+    if let Some(path) = &lnk_path {
+        if !std::path::Path::new(path).is_file() {
+            return Err(CommandError::Anyhow(anyhow::anyhow!(
+                "指定されたパスはファイルではありません: {}",
+                path
+            )));
+        }
+    }
+
+    let install_at = if let Some(path) = exe_path.clone() {
+        get_file_created_at_sync(&path)
+    } else if let Some(path) = lnk_path.clone() {
+        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
+        let metadata = metadatas
+            .get(path.as_str())
+            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
+        get_file_created_at_sync(&metadata.path)
+    } else {
+        None
+    };
+    let thumbnail_url = game_cache.thumbnail_url;
+    let new_element = NewCollectionElement::new(
+        Id::new(game_cache.id),
+        game_cache.gamename,
+        exe_path,
+        lnk_path,
+        install_at,
+    );
+    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
     Ok(modules
         .collection_use_case()
-        .upsert_collection_element_thumbnail_size(&handle, &new_element.id)
+        .prepare_collection_element_replacement(
+            &Arc::new(handle),
+            current_id,
+            &new_element,
+            thumbnail_urls,
+        )
+        .await?)
+}
+
+#[tauri::command]
+pub async fn finalize_collection_element_replacement(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<bool, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .finalize_collection_element_replacement(&Arc::new(handle), &operation_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn rollback_collection_element_replacement(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<bool, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .rollback_collection_element_replacement(&operation_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn renew_collection_element_replacement(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+    target_id: i32,
+) -> Result<(), CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .renew_collection_element_replacement(&operation_id, target_id)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn get_collection_element_replacement_status(
+    modules: State<'_, Arc<Modules>>,
+    operation_id: String,
+) -> Result<ReplacementOperationStatus, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .get_collection_element_replacement_status(&operation_id)
         .await?)
 }
 
@@ -969,10 +1772,14 @@ pub async fn get_not_registered_detail_element_ids(
 pub async fn create_element_details(
     modules: State<'_, Arc<Modules>>,
     details: Vec<CreateCollectionElementDetail>,
+    replacement_operation_id: Option<String>,
 ) -> Result<(), CommandError> {
     Ok(modules
         .collection_use_case()
-        .create_element_details(details.into_iter().map(|v| v.into()).collect())
+        .create_element_details(
+            details.into_iter().map(|v| v.into()).collect(),
+            replacement_operation_id.as_deref(),
+        )
         .await?)
 }
 
@@ -1021,7 +1828,7 @@ pub async fn adjust_untracked_play_time_seconds(
     modules: State<'_, Arc<Modules>>,
     id: i32,
     seconds: i32,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     Ok(modules
         .collection_use_case()
         .adjust_untracked_play_time_seconds(&Arc::new(handle), &Id::new(id), seconds)
@@ -1043,6 +1850,19 @@ pub async fn get_collection_element_daily_play_times(
 }
 
 #[tauri::command]
+pub async fn get_all_collection_element_daily_play_times(
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<CollectionElementDailyPlayTime>, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .get_all_collection_element_daily_play_times()
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+#[tauri::command]
 pub fn open_folder(path: String) -> Result<(), CommandError> {
     let p = std::path::Path::new(&path);
     let path = match p.is_file() {
@@ -1056,7 +1876,7 @@ pub fn open_folder(path: String) -> Result<(), CommandError> {
     let err_msg = anyhow::anyhow!("Failed to open folder at path: {}", path);
     std::process::Command::new("explorer")
         .arg(path)
-        .output()
+        .spawn()
         .map_err(|_| err_msg)?;
 
     Ok(())
@@ -1065,12 +1885,12 @@ pub fn open_folder(path: String) -> Result<(), CommandError> {
 #[tauri::command]
 pub async fn get_all_game_cache_last_updated(
     modules: State<'_, Arc<Modules>>,
-) -> Result<(i32, String), CommandError> {
+) -> Result<Option<(i32, String)>, CommandError> {
     let last_updated = modules
         .all_game_cache_use_case()
         .get_cache_last_updated()
         .await?;
-    Ok((last_updated.0, last_updated.1.to_rfc3339()))
+    Ok(last_updated.map(|(id, updated_at)| (id, updated_at.to_rfc3339())))
 }
 
 #[tauri::command]
@@ -1146,6 +1966,10 @@ pub async fn save_screenshot_by_pid(
     work_id: i32,
     process_id: u32,
 ) -> Result<String, CommandError> {
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([work_id])
+        .await?;
     let upload_path = modules
         .file_use_case()
         .get_new_upload_image_path(&Arc::new(handle.clone()), work_id)?;
@@ -1164,11 +1988,14 @@ pub async fn save_fullscreen_screenshot(
 ) -> Result<String, CommandError> {
     let tracking_session = modules.pause_manager().tracking_session();
     if tracking_session.as_ref().map(|session| session.game_id) != Some(work_id) {
-        return Err(anyhow::anyhow!(
-            "対象ゲームがLauncherg-Modで起動中として記録されていません"
-        )
-        .into());
+        return Err(
+            anyhow::anyhow!("対象ゲームがLauncherg-Modで起動中として記録されていません").into(),
+        );
     }
+    let _game_guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([work_id])
+        .await?;
 
     let handle = Arc::new(handle);
     let upload_path = modules
@@ -1186,7 +2013,7 @@ pub async fn save_fullscreen_screenshot(
     spawn_screenshot_notification(handle.as_ref(), work_id, &filename, &upload_path);
     modules
         .collection_use_case()
-        .register_screenshot_file(&handle, work_id, upload_path.clone())
+        .register_screenshot_file_unchecked(&handle, work_id, upload_path.clone())
         .await?;
     Ok(upload_path)
 }
@@ -1239,32 +2066,52 @@ pub async fn update_game_image(
 ) -> Result<(), CommandError> {
     let id = &Id::new(element_id);
     let handle = Arc::new(handle);
-
-    if image_type == "thumbnail" {
-        let dest_path = get_thumbnail_path(&handle, id);
-        let img = image::open(&new_image_path).map_err(anyhow::Error::from)?;
-        img.save(dest_path).map_err(anyhow::Error::from)?;
-    } else if image_type == "icon" {
-        let dest_path = get_icon_path(&handle, id);
-        let img = image::open(&new_image_path).map_err(anyhow::Error::from)?;
-        let mut icon_dir = ico::IconDir::new(ico::ResourceType::Icon);
-        // RGBA8形式に変換
-        let image = img.to_rgba8();
-        let icon_image =
-            ico::IconImage::from_rgba_data(image.width(), image.height(), image.into_raw());
-        icon_dir.add_entry(ico::IconDirEntry::encode(&icon_image).map_err(anyhow::Error::from)?);
-        let file = std::fs::File::create(dest_path).map_err(anyhow::Error::from)?;
-        icon_dir.write(file).map_err(anyhow::Error::from)?;
-    }
-
-    modules.collection_use_case().touch_element(id).await?;
-
-    modules
+    let _game_guards = modules
         .collection_use_case()
-        .upsert_collection_element_thumbnail_size(&handle, id)
+        .acquire_game_mutations([element_id])
         .await?;
 
+    let destination = match image_type.as_str() {
+        "thumbnail" => Some(get_thumbnail_path(&handle, id)),
+        "icon" => Some(get_icon_path(&handle, id)),
+        _ => None,
+    };
+    publish_game_image_before_metadata(image_type, new_image_path, destination, || async {
+        modules
+            .collection_use_case()
+            .touch_element_unchecked(id)
+            .await?;
+        modules
+            .collection_use_case()
+            .upsert_collection_element_thumbnail_size_unchecked(&handle, id)
+            .await
+    })
+    .await?;
+
     Ok(())
+}
+
+async fn publish_game_image_before_metadata<F, Fut>(
+    image_type: String,
+    new_image_path: String,
+    destination: Option<String>,
+    update_metadata: F,
+) -> anyhow::Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    if let Some(destination) = destination {
+        tokio::task::spawn_blocking(move || {
+            replace_game_image_atomically(
+                &image_type,
+                std::path::Path::new(&new_image_path),
+                std::path::Path::new(&destination),
+            )
+        })
+        .await??;
+    }
+    update_metadata().await
 }
 
 #[tauri::command]
@@ -1273,6 +2120,14 @@ pub async fn toggle_pause_tracking(
     modules: State<'_, Arc<Modules>>,
 ) -> Result<bool, CommandError> {
     super::logic::toggle_pause_and_notify(&handle, &modules).map_err(CommandError::Anyhow)
+}
+
+#[tauri::command]
+pub async fn resume_pause_tracking(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<bool, CommandError> {
+    super::logic::resume_pause_and_notify(&handle, &modules).map_err(CommandError::Anyhow)
 }
 
 #[tauri::command]
@@ -1340,6 +2195,27 @@ pub async fn delete_screenshot(
         .collection_use_case()
         .delete_screenshot(&Arc::new(handle), screenshot_id)
         .await?)
+}
+
+#[tauri::command]
+pub async fn delete_screenshots(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    screenshot_ids: Vec<i32>,
+) -> Result<(), CommandError> {
+    let modules = modules.inner().clone();
+    let handle = Arc::new(handle);
+    let result_receiver = spawn_screenshot_delete_supervisor(async move {
+        modules
+            .collection_use_case()
+            .delete_screenshots(&handle, screenshot_ids)
+            .await
+    });
+
+    result_receiver
+        .await
+        .map_err(|_| anyhow::anyhow!("Screenshot delete supervisor stopped unexpectedly"))??;
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -1458,6 +2334,55 @@ pub fn restore_foreground_window(hwnd: String) -> Result<(), CommandError> {
 const SCREENSHOT_NOTIFICATION_WIDTH: f64 = 360.0;
 const SCREENSHOT_NOTIFICATION_HEIGHT: f64 = 72.0;
 const SCREENSHOT_NOTIFICATION_MARGIN: f64 = 8.0;
+const SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const SCREENSHOT_NOTIFICATION_LABEL_PREFIX: &str = "screenshot_notification_";
+
+pub(crate) fn is_screenshot_notification_label(label: &str) -> bool {
+    label
+        .strip_prefix(SCREENSHOT_NOTIFICATION_LABEL_PREFIX)
+        .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
+}
+
+fn new_screenshot_notification_label() -> String {
+    format!(
+        "{}{}",
+        SCREENSHOT_NOTIFICATION_LABEL_PREFIX,
+        uuid::Uuid::new_v4()
+    )
+}
+
+fn screenshot_notification_watchdog_matches(expected_label: &str, actual_label: &str) -> bool {
+    is_screenshot_notification_label(expected_label) && expected_label == actual_label
+}
+
+fn schedule_screenshot_notification_watchdog(handle: AppHandle, label: String) {
+    let _watchdog = tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT).await;
+
+        let handle_for_cleanup = handle.clone();
+        let label_for_cleanup = label.clone();
+        if let Err(error) = handle.run_on_main_thread(move || {
+            let Some(window) = handle_for_cleanup.get_webview_window(&label_for_cleanup) else {
+                return;
+            };
+            if screenshot_notification_watchdog_matches(&label_for_cleanup, window.label()) {
+                if let Err(error) = window.destroy() {
+                    log::warn!(
+                        "Failed to destroy expired screenshot notification {}: {}",
+                        label_for_cleanup,
+                        error
+                    );
+                }
+            }
+        }) {
+            log::warn!(
+                "Failed to schedule screenshot notification cleanup for {}: {}",
+                label,
+                error
+            );
+        }
+    });
+}
 
 fn screenshot_notification_position(handle: &AppHandle) -> Option<(f64, f64)> {
     if let Ok(Some(monitor)) = handle.primary_monitor() {
@@ -1498,22 +2423,18 @@ pub fn spawn_screenshot_notification(
             .append_pair("restoreHwnd", &restore_hwnd_string)
             .finish();
         let url = format!("index.html?{}", query);
-        let timestamp = chrono::Local::now().timestamp_millis();
-        let label = format!("screenshot_notification_{}", timestamp);
+        let label = new_screenshot_notification_label();
 
-        let mut builder = WebviewWindowBuilder::new(
-            &handle_clone,
-            label,
-            WebviewUrl::App(url.into())
-        )
-        .inner_size(360.0, 72.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focusable(false)
-        .resizable(false)
-        .shadow(false);
+        let mut builder =
+            WebviewWindowBuilder::new(&handle_clone, label.clone(), WebviewUrl::App(url.into()))
+                .inner_size(360.0, 72.0)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focusable(false)
+                .resizable(false)
+                .shadow(false);
 
         if let Some((x, y)) = screenshot_notification_position(&handle_clone) {
             builder = builder.position(x, y);
@@ -1522,6 +2443,7 @@ pub fn spawn_screenshot_notification(
         match builder.visible(true).build() {
             Ok(_) => {
                 log::info!("Successfully created screenshot notification window.");
+                schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
             }
             Err(e) => {
                 log::error!("Failed to create screenshot notification window: {:?}", e);

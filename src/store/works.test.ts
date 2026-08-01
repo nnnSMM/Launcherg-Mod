@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commandGetAllElements } from "@/lib/command";
 import { getWorkByScrape } from "@/lib/scrapeWork";
 import type { CollectionElement, Work } from "@/lib/types";
 
-vi.mock("@/lib/command", () => ({
-  commandGetAllElements: vi.fn(),
+const mocks = vi.hoisted(() => ({
+  loadCollectionElements: vi.fn(),
+}));
+
+vi.mock("@/store/sidebarCollectionElements", () => ({
+  sidebarCollectionElements: {
+    load: mocks.loadCollectionElements,
+  },
 }));
 
 vi.mock("@/lib/scrapeWork", () => ({
@@ -76,7 +81,7 @@ describe("works.ensureRegisteredStories", () => {
         3: { value: work(3), createdAt: Date.now(), version: 8 },
       })
     );
-    vi.mocked(commandGetAllElements).mockResolvedValue([
+    mocks.loadCollectionElements.mockResolvedValue([
       collectionElement(1),
       collectionElement(2),
     ]);
@@ -85,6 +90,7 @@ describe("works.ensureRegisteredStories", () => {
     const works = await loadWorks();
     await works.ensureRegisteredStories();
 
+    expect(mocks.loadCollectionElements).toHaveBeenCalledOnce();
     expect(getWorkByScrape).toHaveBeenCalledTimes(1);
     expect(getWorkByScrape).toHaveBeenCalledWith(2);
     expect(await works.get(2)).toMatchObject({ description: "fetched story" });
