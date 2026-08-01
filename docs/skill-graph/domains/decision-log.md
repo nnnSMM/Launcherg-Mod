@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-07-28
+updated: 2026-08-01
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -12,6 +12,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-08-01: ゲーム登録はリモートサムネイル欠落でロールバックしない
+
+- Context: 実在する`.lnk`から手動登録した作品で、リンク先EXEとSteam manifestは正常に解決できたが、Steam App IDから組み立てる旧CDN候補4件と従来サムネイルURLがすべてHTTP 404になった。登録、アイコン、サムネイルを同じ必須成功境界にしていたため、画像取得失敗だけでゲーム登録全体をロールバックし、フロントも`404 Not Found`をローカルパス不在と誤分類していた。一方、Steam App Details APIは同じApp IDに対して有効なハッシュ付き画像URLを返していた。
+- Decision: 既存画像候補を先に試し、Steam候補が全滅した時だけApp Details APIの`basic`レスポンスから公式画像URLを取得して既存の検証・原子的保存経路へ渡す。API本文は1 MiB、要求は10秒で制限し、既存の画像パイプライン同時実行数に含める。手動登録ではDB保存とアイコン保存を従来どおり必須にし、すべてのリモートサムネイル取得に失敗した場合だけ警告ログへ残して登録を維持する。画像取得に失敗した場合は寸法更新へ進まない。HTTP 404はローカルパス不在ではなくネットワーク失敗として分類する。
+- Rationale: サムネイルはゲームの起動・管理に必要な本体データではなく、配信元に画像がない作品も正当な登録対象である。一方、DBまたはローカルアイコン保存の失敗は部分登録につながるため、既存のロールバック境界を維持する。
+- Consequence: Steamに画像がある作品はハッシュ付きの現行配信URLへフォールバックし、本当に画像がない作品も既存のフォールバック表示で登録できる。既存URLで成功する通常経路ではAPI要求を増やさない。`.lnk`の解決、実アプリでの再登録、起動はWindows実機QAとして確認する。
+- Links: [[architecture-map]], [[known-risks]], [[quality-gates]], [[stability-verification-ledger]]
 
 ## 2026-07-28: DBとファイルをまたぐ永続化はjournalで回収可能にする
 

@@ -334,6 +334,75 @@ pub fn get_steam_thumbnail_candidate_urls(app_id: u32) -> Vec<String> {
     ]
 }
 
+#[derive(Deserialize)]
+struct SteamAppDetailsEntry {
+    #[serde(default)]
+    success: bool,
+    data: Option<SteamAppDetailsData>,
+}
+
+#[derive(Deserialize)]
+struct SteamAppDetailsData {
+    header_image: Option<String>,
+    capsule_image: Option<String>,
+    capsule_imagev5: Option<String>,
+}
+
+fn parse_steam_app_details_thumbnail_urls(body: &[u8], app_id: u32) -> anyhow::Result<Vec<String>> {
+    let payload: HashMap<String, SteamAppDetailsEntry> = serde_json::from_slice(body)?;
+    let entry = payload
+        .get(&app_id.to_string())
+        .context("Steam app details response did not contain the requested app")?;
+    if !entry.success {
+        return Err(anyhow::anyhow!(
+            "Steam app details reported an unsuccessful response"
+        ));
+    }
+    let data = entry
+        .data
+        .as_ref()
+        .context("Steam app details response did not contain app data")?;
+
+    let mut urls = Vec::new();
+    for url in [
+        data.header_image.as_ref(),
+        data.capsule_image.as_ref(),
+        data.capsule_imagev5.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !url.trim().is_empty() && !urls.contains(url) {
+            urls.push(url.clone());
+        }
+    }
+    if urls.is_empty() {
+        return Err(anyhow::anyhow!(
+            "Steam app details response did not contain thumbnail URLs"
+        ));
+    }
+
+    Ok(urls)
+}
+
+fn get_steam_app_id_from_thumbnail_candidates(candidates: &[String]) -> Option<u32> {
+    candidates.iter().find_map(|candidate| {
+        let url = url::Url::parse(candidate).ok()?;
+        if !url.host_str().is_some_and(|host| {
+            let host = host.to_ascii_lowercase();
+            host == "steamstatic.com" || host.ends_with(".steamstatic.com")
+        }) {
+            return None;
+        }
+        let segments = url.path_segments()?.collect::<Vec<_>>();
+        segments.windows(3).find_map(|window| {
+            (window[0].eq_ignore_ascii_case("steam") && window[1].eq_ignore_ascii_case("apps"))
+                .then(|| window[2].parse::<u32>().ok())
+                .flatten()
+        })
+    })
+}
+
 fn get_thumbnail_source_path(element: &super::collection::NewCollectionElement) -> Option<String> {
     if let Some(exe_path) = &element.exe_path {
         return Some(exe_path.clone());
@@ -729,6 +798,50 @@ mod tests {
             .to_lowercase()
             .ends_with("steamapps"));
         assert_eq!(result.1, "Steam Game");
+    }
+
+    #[test]
+    fn test_get_steam_app_id_from_thumbnail_candidates() {
+        let candidates = get_steam_thumbnail_candidate_urls(4_800_570);
+
+        assert_eq!(
+            get_steam_app_id_from_thumbnail_candidates(&candidates),
+            Some(4_800_570)
+        );
+    }
+
+    #[test]
+    fn test_parse_steam_app_details_thumbnail_urls_uses_hashed_store_assets() {
+        let body = br#"{
+            "4800570": {
+                "success": true,
+                "data": {
+                    "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4800570/header-hash/header_japanese.jpg",
+                    "capsule_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4800570/capsule-hash/capsule_japanese.jpg",
+                    "capsule_imagev5": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4800570/capsule-hash/capsule_small_japanese.jpg"
+                }
+            }
+        }"#;
+
+        let urls = parse_steam_app_details_thumbnail_urls(body, 4_800_570).unwrap();
+
+        assert_eq!(urls.len(), 3);
+        assert!(urls[0].contains("store_item_assets"));
+        assert!(urls[0].ends_with("header_japanese.jpg"));
+    }
+
+    #[test]
+    fn test_parse_steam_app_details_thumbnail_urls_rejects_unsuccessful_response() {
+        let body = br#"{"4800570":{"success":false}}"#;
+
+        assert!(parse_steam_app_details_thumbnail_urls(body, 4_800_570).is_err());
+    }
+
+    #[test]
+    fn test_parse_steam_app_details_thumbnail_urls_rejects_missing_images() {
+        let body = br#"{"4800570":{"success":true,"data":{}}}"#;
+
+        assert!(parse_steam_app_details_thumbnail_urls(body, 4_800_570).is_err());
     }
 
     // ========================================
@@ -1720,6 +1833,8 @@ const THUMBNAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const THUMBNAIL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const THUMBNAIL_PIPELINE_CONCURRENCY: usize = 4;
 const THUMBNAIL_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const STEAM_APP_DETAILS_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const STEAM_APP_DETAILS_RESPONSE_MAX_BYTES: usize = 1024 * 1024;
 const THUMBNAIL_MAX_DIMENSION: u32 = 8192;
 const THUMBNAIL_MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const THUMBNAIL_MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
@@ -1804,6 +1919,7 @@ pub fn save_thumbnail_from_candidates(
             .into_iter()
             .filter(|url| !url.trim().is_empty())
             .collect();
+        let steam_app_id = get_steam_app_id_from_thumbnail_candidates(&src_urls);
 
         with_thumbnail_pipeline_slot(async move {
             let existing_thumbnail_path = PathBuf::from(&save_path);
@@ -1818,12 +1934,40 @@ pub fn save_thumbnail_from_candidates(
             let client =
                 thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
             let mut last_error: Option<anyhow::Error> = None;
-            for src_url in src_urls {
-                match save_thumbnail_url(&client, &src_url, &save_path).await {
+            for src_url in &src_urls {
+                match save_thumbnail_url(&client, src_url, &save_path).await {
                     Ok(_) => return Ok(()),
                     Err(e) => {
                         eprintln!("[save_thumbnail_from_candidates] failed {}: {}", src_url, e);
                         last_error = Some(e);
+                    }
+                }
+            }
+
+            if let Some(app_id) = steam_app_id {
+                match fetch_steam_app_details_thumbnail_urls(&client, app_id).await {
+                    Ok(steam_urls) => {
+                        for src_url in steam_urls {
+                            if src_urls.contains(&src_url) {
+                                continue;
+                            }
+                            match save_thumbnail_url(&client, &src_url, &save_path).await {
+                                Ok(_) => return Ok(()),
+                                Err(e) => {
+                                    eprintln!(
+                                        "[save_thumbnail_from_candidates] failed {}: {}",
+                                        src_url, e
+                                    );
+                                    last_error = Some(e);
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "[save_thumbnail_from_candidates] Steam app details fallback failed for {}: {}",
+                            app_id, error
+                        );
                     }
                 }
             }
@@ -1861,6 +2005,32 @@ fn thumbnail_http_client(
         .timeout(request_timeout)
         .connect_timeout(connect_timeout)
         .build()?)
+}
+
+async fn fetch_steam_app_details_thumbnail_urls(
+    client: &reqwest::Client,
+    app_id: u32,
+) -> anyhow::Result<Vec<String>> {
+    let mut response = client
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[
+            ("appids", app_id.to_string()),
+            ("l", "japanese".to_string()),
+            ("cc", "JP".to_string()),
+            ("filters", "basic".to_string()),
+        ])
+        .timeout(STEAM_APP_DETAILS_REQUEST_TIMEOUT)
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(anyhow::anyhow!(
+            "Steam app details request returned {}",
+            response.status()
+        ));
+    }
+    let body =
+        read_bounded_thumbnail_body(&mut response, STEAM_APP_DETAILS_RESPONSE_MAX_BYTES).await?;
+    parse_steam_app_details_thumbnail_urls(&body, app_id)
 }
 
 async fn save_thumbnail_url(

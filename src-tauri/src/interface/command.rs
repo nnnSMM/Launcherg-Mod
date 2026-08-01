@@ -402,10 +402,117 @@ fn register_screenshot_window_ack(
     });
 }
 
+async fn run_collection_registration_steps<Persist, Icon, Thumbnail, ThumbnailSize>(
+    persist: Persist,
+    save_icon: Icon,
+    save_thumbnail: Thumbnail,
+    update_thumbnail_size: ThumbnailSize,
+) -> anyhow::Result<()>
+where
+    Persist: Future<Output = anyhow::Result<()>>,
+    Icon: Future<Output = anyhow::Result<()>>,
+    Thumbnail: Future<Output = anyhow::Result<()>>,
+    ThumbnailSize: Future<Output = anyhow::Result<()>>,
+{
+    persist.await?;
+    save_icon.await?;
+
+    if let Err(error) = save_thumbnail.await {
+        log::warn!(
+            "[upsert_collection_element] thumbnail fetch failed; registration kept: {error:#}"
+        );
+        return Ok(());
+    }
+    update_thumbnail_size.await?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn missing_remote_thumbnail_does_not_fail_collection_registration() {
+        let persisted = Arc::new(AtomicBool::new(false));
+        let icon_saved = Arc::new(AtomicBool::new(false));
+        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
+
+        let result = run_collection_registration_steps(
+            {
+                let persisted = persisted.clone();
+                async move {
+                    persisted.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            {
+                let icon_saved = icon_saved.clone();
+                async move {
+                    icon_saved.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            async { Err(anyhow::anyhow!("thumbnail request returned 404 Not Found")) },
+            {
+                let thumbnail_size_checked = thumbnail_size_checked.clone();
+                async move {
+                    thumbnail_size_checked.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_ok());
+        assert!(persisted.load(Ordering::SeqCst));
+        assert!(icon_saved.load(Ordering::SeqCst));
+        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn icon_failure_still_fails_collection_registration_before_optional_artwork() {
+        let thumbnail_attempted = Arc::new(AtomicBool::new(false));
+        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
+
+        let result = run_collection_registration_steps(
+            async { Ok(()) },
+            async { Err(anyhow::anyhow!("icon write failed")) },
+            {
+                let thumbnail_attempted = thumbnail_attempted.clone();
+                async move {
+                    thumbnail_attempted.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            {
+                let thumbnail_size_checked = thumbnail_size_checked.clone();
+                async move {
+                    thumbnail_size_checked.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!thumbnail_attempted.load(Ordering::SeqCst));
+        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn thumbnail_size_failure_remains_a_registration_failure() {
+        let result = run_collection_registration_steps(
+            async { Ok(()) },
+            async { Ok(()) },
+            async { Ok(()) },
+            async { Err(anyhow::anyhow!("thumbnail size database write failed")) },
+        )
+        .await;
+
+        assert!(result.is_err());
+    }
 
     #[test]
     fn normalize_shortcut_key_trims_and_drops_empty_values() {
@@ -1360,28 +1467,24 @@ pub async fn upsert_collection_element(
     let thumbnail_existed =
         std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
 
-    let upsert_result = async {
+    let upsert_result = run_collection_registration_steps(
         modules
             .collection_use_case()
-            .upsert_collection_element_unchecked(&new_element)
-            .await?;
+            .upsert_collection_element_unchecked(&new_element),
         modules
             .collection_use_case()
-            .save_element_icon_unchecked(&handle, &new_element)
-            .await?;
+            .save_element_icon_unchecked(&handle, &new_element),
         modules
             .collection_use_case()
             .save_element_thumbnail_from_candidates_unchecked(
                 &handle,
                 &new_element.id,
                 thumbnail_urls,
-            )
-            .await?;
+            ),
         modules
             .collection_use_case()
-            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id)
-            .await
-    }
+            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id),
+    )
     .await;
 
     if let Err(upsert_error) = upsert_result {

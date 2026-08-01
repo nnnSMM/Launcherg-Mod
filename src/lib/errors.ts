@@ -72,6 +72,16 @@ export const classifyError = (error: unknown): AppErrorCategory => {
 
   if (
     includesAny(detail, [
+      "404 not found",
+      "thumbnail request returned",
+      "http status",
+    ])
+  ) {
+    return "network";
+  }
+
+  if (
+    includesAny(detail, [
       "executable not found",
       "not found",
       "no such file",
