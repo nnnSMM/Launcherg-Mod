@@ -124,6 +124,21 @@ describe("tabs", () => {
         });
     });
 
+    describe("routeLoaded - 不明なルート", () => {
+        it("ホームへ強制遷移せず、NotFound画面を表示できる状態を保つ", () => {
+            routeLoaded({
+                detail: {
+                    location: "/unknown-page",
+                    querystring: "",
+                },
+            } as any);
+
+            expect(push).not.toHaveBeenCalled();
+            expect(get(selected)).toBe(-1);
+            expect(get(tabs)).toEqual([]);
+        });
+    });
+
     describe("routeLoaded - 統計タブ", () => {
         it("統計ページを固定タブとして作成すること", () => {
             routeLoaded({

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { memoPath } from "@/lib/routeHelper";
     import { link } from "svelte-spa-router";
     import { PlayStatus, type CollectionElement, type Work } from "@/lib/types";
     import { playStatusLabel } from "@/lib/playStatus";
@@ -300,7 +301,7 @@
                         Memo
                     </h2>
                     <a
-                        href={`/memos/${work.id}?gamename=${encodeURIComponent(element.gamename)}`}
+                        href={memoPath(work.id, element.gamename)}
                         use:link
                         class="mt-4 inline-flex items-center gap-2 rounded border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-md px-3 py-1.5 text-[13px] font-medium text-text-primary transition-all hover:-translate-y-0.5 hover:bg-black/10 dark:hover:bg-white/15 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-accent-accent drop-shadow-sm"
                     >

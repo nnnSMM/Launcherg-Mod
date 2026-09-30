@@ -1,11 +1,35 @@
 import { describe, it, expect, vi } from "vitest";
-import { isWorkDetailRoute, getWorkDetailBgImage, shouldCleanupBgImage } from "./routeHelper";
+import {
+  isWorkDetailRoute,
+  getWorkDetailBgImage,
+  memoPath,
+  shouldCleanupBgImage,
+  workPath,
+} from "./routeHelper";
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `tauri-protocol://${path}`,
 }));
 
 describe("routeHelper", () => {
+  describe("workPath and memoPath", () => {
+    it("URLエンコードしたゲーム名で作品ルートを作る", () => {
+      const gamename = "サクラノ詩 & #向日葵";
+
+      expect(workPath(4529, gamename)).toBe(
+        "/works/4529?gamename=%E3%82%B5%E3%82%AF%E3%83%A9%E3%83%8E%E8%A9%A9%20%26%20%23%E5%90%91%E6%97%A5%E8%91%B5",
+      );
+      expect(memoPath(4529, gamename)).toBe(
+        "/memos/4529?gamename=%E3%82%B5%E3%82%AF%E3%83%A9%E3%83%8E%E8%A9%A9%20%26%20%23%E5%90%91%E6%97%A5%E8%91%B5",
+      );
+    });
+
+    it("ゲーム名がない場合は余分なクエリを付けない", () => {
+      expect(workPath(1)).toBe("/works/1");
+      expect(memoPath(1, "")).toBe("/memos/1");
+    });
+  });
+
   describe("isWorkDetailRoute", () => {
     it("should return true for work or memo detail path", () => {
       expect(isWorkDetailRoute("/works/123")).toBe(true);

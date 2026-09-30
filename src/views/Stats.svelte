@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workPath } from "@/lib/routeHelper";
   import { onDestroy, onMount } from "svelte";
   import { push } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -402,7 +403,7 @@
           type="button"
           class="flex max-w-full items-center gap-3 rounded-lg border border-border-primary bg-bg-secondary px-3 py-2 text-left transition-colors hover:bg-bg-tertiary"
           on:click={() =>
-            push(`/works/${latestPlayed.id}?gamename=${latestPlayed.gamename}`)}
+            push(workPath(latestPlayed.id, latestPlayed.gamename))}
         >
           <div class="i-material-symbols-history-rounded h-5 w-5 shrink-0 text-accent-primary" />
           <div class="min-w-0">
@@ -578,7 +579,7 @@
                 <button
                   type="button"
                   class="grid w-full grid-cols-[2rem_3rem_1fr_auto] items-center gap-3 rounded-md border border-transparent bg-bg-primary/60 p-2 text-left transition-colors hover:border-border-primary hover:bg-bg-tertiary"
-                  on:click={() => push(`/works/${game.id}?gamename=${game.gamename}`)}
+                  on:click={() => push(workPath(game.id, game.gamename))}
                 >
                   <div class="text-center text-sm font-bold text-text-tertiary">
                     {index + 1}
@@ -700,7 +701,7 @@
               <button
                 type="button"
                 class="min-w-0 rounded-md border border-border-primary bg-bg-primary/60 px-3 py-2 text-left transition-colors hover:bg-bg-tertiary"
-                on:click={() => push(`/works/${game.id}?gamename=${game.gamename}`)}
+                on:click={() => push(workPath(game.id, game.gamename))}
               >
                 <div class="truncate text-sm font-semibold text-text-primary">
                   {game.gamename}

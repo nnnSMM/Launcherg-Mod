@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workPath } from "@/lib/routeHelper";
   import type { CollectionElement } from "@/lib/types";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { link, location } from "svelte-spa-router";
@@ -97,7 +98,7 @@
     />
   {/if}
   <a
-    href={`/works/${collectionElement.id}?gamename=${collectionElement.gamename}`}
+    href={workPath(collectionElement.id, collectionElement.gamename)}
     class="flex flex-1 w-full items-center gap-3 min-w-0 focus-visible:ring-2 focus-visible:ring-accent-accent rounded"
     aria-current={isActive ? "page" : undefined}
     title={currentTitle || undefined}

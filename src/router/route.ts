@@ -1,3 +1,4 @@
+import NotFound from "@/views/NotFound.svelte";
 import { wrap } from "svelte-spa-router/wrap";
 import type { AsyncSvelteComponent } from "svelte-spa-router";
 import LoadFailure from "@/components/UI/LoadFailure.svelte";
@@ -82,5 +83,5 @@ export const routes = {
     "route.overlay",
     () => import("@/views/Overlay.svelte"),
   ),
-  // TODO: 404
+  "*": NotFound,
 };

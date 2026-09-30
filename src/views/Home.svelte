@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workPath } from "@/lib/routeHelper";
   import { commandGetAppSetting, commandPlayGame } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { push } from "svelte-spa-router";
@@ -197,10 +198,10 @@
           role="button"
           tabindex="0"
           on:click={() =>
-            push(`/works/${heroGame.id}?gamename=${heroGame.gamename}`)}
+            push(workPath(heroGame.id, heroGame.gamename))}
           on:keydown={(e) =>
             e.key === "Enter" &&
-            push(`/works/${heroGame.id}?gamename=${heroGame.gamename}`)}
+            push(workPath(heroGame.id, heroGame.gamename))}
           class="relative w-full h-[400px] rounded-lg overflow-hidden group mb-8 block cursor-pointer"
         >
           <!-- Background Image -->

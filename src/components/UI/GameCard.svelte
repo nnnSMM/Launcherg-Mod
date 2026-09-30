@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workPath } from "@/lib/routeHelper";
   import type { CollectionElement } from "@/lib/types";
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -13,7 +14,7 @@
 
 <div class="w-full h-full relative">
   <a
-    href={`/works/${collectionElement.id}?gamename=${collectionElement.gamename}`}
+    href={workPath(collectionElement.id, collectionElement.gamename)}
     use:link
     class="block w-full h-full relative group overflow-hidden rounded-md shadow-lg transition-all duration-300 hover:shadow-xl hover:-translate-y-1"
   >

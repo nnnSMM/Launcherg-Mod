@@ -175,8 +175,9 @@ const createTabs = () => {
         : undefined;
 
     if (!isValidTabType(tabTypeSegment)) {
-      console.error("Invalid tab type from route:", tabTypeSegment);
-      push(isDemoBuild() ? "/demo" : "/");
+      // Unknown routes are rendered by the router's NotFound page. Do not
+      // redirect here, otherwise the user only sees a blank shell and loses
+      // the original URL that needs attention.
       return;
     }
 
