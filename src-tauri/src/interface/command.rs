@@ -39,6 +39,8 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
 };
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2415,6 +2417,30 @@ pub fn spawn_screenshot_notification(
     let restore_hwnd = 0;
 
     let _ = handle.run_on_main_thread(move || {
+        let mut can_show_notification = true;
+        for (existing_label, window) in handle_clone.webview_windows() {
+            if is_screenshot_notification_label(&existing_label) {
+                if let Err(destroy_error) = window.destroy() {
+                    log::warn!(
+                        "Failed to replace screenshot notification {}: {}",
+                        existing_label,
+                        destroy_error
+                    );
+                    if let Err(hide_error) = window.hide() {
+                        log::error!(
+                            "Failed to hide screenshot notification {}: {}",
+                            existing_label,
+                            hide_error
+                        );
+                        can_show_notification = false;
+                    }
+                }
+            }
+        }
+        if !can_show_notification {
+            return;
+        }
+
         let restore_hwnd_string = restore_hwnd.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("gameId", &game_id.to_string())
@@ -2440,10 +2466,38 @@ pub fn spawn_screenshot_notification(
             builder = builder.position(x, y);
         }
 
-        match builder.visible(true).build() {
-            Ok(_) => {
-                log::info!("Successfully created screenshot notification window.");
-                schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
+        match builder.visible(false).build() {
+            Ok(window) => {
+                #[cfg(target_os = "windows")]
+                match window.hwnd() {
+                    Ok(hwnd) => {
+                        // Tauri and this crate may use different `windows` crate versions.
+                        let hwnd = windows::Win32::Foundation::HWND(hwnd.0 as isize);
+                        if let Err(error) =
+                            unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }
+                        {
+                            log::warn!(
+                                "Failed to exclude screenshot notification from capture: {}",
+                                error
+                            );
+                        }
+                    }
+                    Err(error) => log::warn!(
+                        "Failed to get screenshot notification handle for capture exclusion: {}",
+                        error
+                    ),
+                }
+
+                match window.show() {
+                    Ok(()) => {
+                        log::info!("Successfully created screenshot notification window.");
+                        schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
+                    }
+                    Err(error) => {
+                        log::error!("Failed to show screenshot notification window: {:?}", error);
+                        let _ = window.destroy();
+                    }
+                }
             }
             Err(e) => {
                 log::error!("Failed to create screenshot notification window: {:?}", e);

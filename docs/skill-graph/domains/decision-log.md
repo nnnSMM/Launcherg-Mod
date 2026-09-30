@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-08-08
+updated: 2026-08-30
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -12,6 +12,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-08-30: スクリーンショット通知の動的ウィンドウに終了権限を付与する
+
+- Context: スクリーンショット通知は `screenshot_notification_<UUID>` の動的ラベルで生成されるが、固定ラベル用の capability しか適用されず、フロントエンドの自動クローズが ACL に拒否されていた。クローズ失敗時に通知を再表示するため、1枚のスクリーンショットでも通知が二重表示されたように見えていた。
+- Decision: `screenshot_notification_*` にだけ `core:window:allow-close` を付与する通知専用 capability を追加する。既存の広い capability へ動的ラベルを追加せず、通知以外のウィンドウ権限は拡張しない。
+- Rationale: 通知自身が既存のフェード処理後に終了できれば、同じ画像の保存や通知生成を重複させずに表示の再発を止められる。動的ラベルを glob で対象にでき、必要な操作も close だけなので最小権限で修正できる。
+- Consequence: ビルド後の通知は自動クローズとクリッククローズが実行でき、旧プロセスの通知はアプリ再起動時に破棄される。Windows 実機で1回の撮影後に通知が一度だけ表示され、約4秒後に消えることを確認する。
+- Links: [[architecture-map]], [[quality-gates]], [[known-risks]]
 
 ## 2026-08-08: ホームのゲーム画像から直接起動できるようにする
 
