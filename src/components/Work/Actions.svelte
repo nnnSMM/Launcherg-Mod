@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { createEventDispatcher } from "svelte";
+  import { convertFileSrc } from "@tauri-apps/api/core";
   import Button from "@/components/UI/Button.svelte";
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
@@ -26,13 +28,22 @@
   import { launchGame, startingGameIds } from "@/store/startProcessMap";
 
   export let id: number;
+  export let sticky = false;
 
+  const dispatch = createEventDispatcher<{
+    scrollToTop: void;
+  }>();
 
   $: element = $sidebarCollectionElements.find((e) => e.id === id);
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
   $: isLaunching = $startingGameIds.has(id);
+  $: stickyImageSrc = element?.icon
+    ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
+    : element?.thumbnail
+      ? `${convertFileSrc(element.thumbnail)}?v=${element.updatedAt}`
+      : "/images/dummy_thumbnail.svg";
 
   const isAdminRecord = localStorageWritable<Record<number, boolean>>(
     "play-admin-cache",
@@ -133,58 +144,111 @@
 </script>
 
 {#if element}
-  <div class="w-full min-w-0 flex flex-col gap-2 sm:flex-row sm:items-center">
-    <div class="min-w-0 flex flex-wrap items-center gap-2">
-      {#if isInstalled}
-        <PlayButton
-          text="Play"
-          icon="i-material-symbols-power-rounded"
-          variant="success"
-          wrapperClass="shrink-0"
-          buttonClass="h-9 min-w-24 justify-center px-3"
-          menuClass="h-9 w-9"
-          disabled={isLaunching}
-          on:play={handlePlayClick}
-        />
-      {:else}
-        <Button
-          text="パスを設定"
-          leftIcon="i-material-symbols-folder-open-rounded"
-          variant="warning"
-          appendClass="h-9 justify-center px-3"
-          wrappable
-          on:click={() => (isOpenImportManually = true)}
-        />
+  <div
+    class="w-full min-w-0 flex sm:flex-row sm:items-center"
+    class:items-center={sticky}
+    class:flex-col={!sticky}
+    class:gap-2={!sticky}
+  >
+    <div
+      class="min-w-0 flex items-center"
+      class:w-full={sticky}
+      class:gap-5={sticky}
+      class:flex-wrap={!sticky}
+      class:gap-2={!sticky}
+    >
+      <div
+        class:contents={!sticky}
+        class:min-w-0={sticky}
+        class:shrink-0={sticky}
+      >
+        {#if isInstalled}
+          <PlayButton
+            text="Play"
+            icon="i-material-symbols-power-rounded"
+            variant="success"
+            wrapperClass="shrink-0"
+            buttonClass="!h-9 min-w-24 justify-center px-3"
+            menuClass="h-9 w-9"
+            disabled={isLaunching}
+            on:play={handlePlayClick}
+          />
+        {:else}
+          <Button
+            text="パスを設定"
+            leftIcon="i-material-symbols-folder-open-rounded"
+            variant="warning"
+            appendClass="h-9 justify-center px-3"
+            wrappable
+            on:click={() => (isOpenImportManually = true)}
+          />
+        {/if}
+      </div>
+
+      {#if sticky}
+        <div class="min-w-0 flex flex-1 items-center gap-2">
+          <img
+            src={stickyImageSrc}
+            alt=""
+            class="h-8 w-8 shrink-0 rounded object-cover bg-bg-secondary ring-1 ring-white/10"
+            on:error={(event) => {
+              if (event.currentTarget instanceof HTMLImageElement) {
+                event.currentTarget.src = "/images/dummy_thumbnail.svg";
+              }
+            }}
+          />
+          <span
+            class="min-w-0 truncate text-body2 font-semibold text-text-primary"
+            title={element.gamename}
+          >{element.gamename}</span>
+        </div>
       {/if}
-      <APopover let:close panelClass="right-0">
+
+      <div
+        class:contents={!sticky}
+        class:flex={sticky}
+        class:shrink-0={sticky}
+        class:items-center={sticky}
+        class:gap-2={sticky}
+      >
+        <APopover let:close panelClass="right-0">
+          <ButtonCancel
+            icon="i-material-symbols-settings-rounded"
+            iconClass="h-6 w-6"
+            ariaLabel="その他の操作"
+            slot="button"
+          />
+          <SettingPopover
+            on:close={() => close(null)}
+            on:selectChange={() => (isOpenImportManually = true)}
+            on:selectDelete={() => (isOpenDelete = true)}
+            on:selectOpen={() => {
+              const path = element?.exePath ?? element?.lnkPath;
+              if (path) commandOpenFolder(path);
+            }}
+            on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
+            on:selectShortcut={setAsShortcutGame}
+          />
+        </APopover>
+        {#if sticky}
+          <ButtonCancel
+            icon="i-material-symbols-arrow-upward-rounded"
+            iconClass="h-5 w-5"
+            ariaLabel="ページ上部へ戻る"
+            on:click={() => dispatch("scrollToTop")}
+          />
+        {/if}
         <ButtonCancel
-          icon="i-material-symbols-settings-rounded"
-          iconClass="h-6 w-6"
-          ariaLabel="その他の操作"
-          slot="button"
+          icon={isLike
+            ? "i-material-symbols-favorite-rounded"
+            : "i-material-symbols-favorite-outline-rounded"}
+          colorClass={isLike
+            ? "color-text-primary hover:color-text-primary"
+            : "color-text-tertiary hover:color-text-primary"}
+          ariaLabel={isLike ? "お気に入りを解除" : "お気に入りに追加"}
+          on:click={toggleLike}
         />
-        <SettingPopover
-          on:close={() => close(null)}
-          on:selectChange={() => (isOpenImportManually = true)}
-          on:selectDelete={() => (isOpenDelete = true)}
-          on:selectOpen={() => {
-            const path = element?.exePath ?? element?.lnkPath;
-            if (path) commandOpenFolder(path);
-          }}
-          on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
-          on:selectShortcut={setAsShortcutGame}
-        />
-      </APopover>
-      <ButtonCancel
-        icon={isLike
-          ? "i-material-symbols-favorite-rounded"
-          : "i-material-symbols-favorite-outline-rounded"}
-        colorClass={isLike
-          ? "color-text-primary hover:color-text-primary"
-          : "color-text-tertiary hover:color-text-primary"}
-        ariaLabel={isLike ? "お気に入りを解除" : "お気に入りに追加"}
-        on:click={toggleLike}
-      />
+      </div>
     </div>
   </div>
 

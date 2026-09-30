@@ -13,9 +13,79 @@
     } from "@/lib/command";
     import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
     import { showErrorToast, showInfoToast } from "@/lib/toast";
+    import { shouldStickActionBar } from "@/components/Work/stickyActionBar";
 
     export let work: Work;
     export let element: CollectionElement;
+
+    let stuckWorkId: number | null = null;
+    let detailScrollRoot: HTMLElement | null = null;
+
+    $: isActionBarStuck = stuckWorkId === work.id;
+
+    const scrollDetailToTop = () => {
+        detailScrollRoot?.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const observeActionBarThreshold = (node: HTMLElement, initialWorkId: number) => {
+        let currentWorkId = initialWorkId;
+        let observer: IntersectionObserver | null = null;
+        let observerVersion = 0;
+        let observedScrollRoot: HTMLElement | null = null;
+        let setupFrameId: number | null = null;
+        let isDestroyed = false;
+
+        const createObserver = () => {
+            if (!observedScrollRoot) return;
+
+            const version = ++observerVersion;
+            observer?.disconnect();
+            observer = new IntersectionObserver(
+                ([entry]) => {
+                    if (isDestroyed || version !== observerVersion || !entry) return;
+                    stuckWorkId = shouldStickActionBar(entry) ? currentWorkId : null;
+                },
+                { root: observedScrollRoot },
+            );
+            observer.observe(node);
+        };
+
+        const setupObserver = () => {
+            if (isDestroyed || typeof IntersectionObserver === "undefined") return;
+
+            observedScrollRoot = node.closest<HTMLElement>(".simplebar-content-wrapper");
+            if (!observedScrollRoot) {
+                stuckWorkId = null;
+                setupFrameId = requestAnimationFrame(setupObserver);
+                return;
+            }
+
+            setupFrameId = null;
+            detailScrollRoot = observedScrollRoot;
+            createObserver();
+        };
+
+        queueMicrotask(setupObserver);
+
+        return {
+            update(nextWorkId: number) {
+                if (nextWorkId === currentWorkId) return;
+
+                currentWorkId = nextWorkId;
+                stuckWorkId = null;
+                createObserver();
+            },
+            destroy() {
+                isDestroyed = true;
+                observerVersion += 1;
+                if (setupFrameId !== null) cancelAnimationFrame(setupFrameId);
+                observer?.disconnect();
+                if (detailScrollRoot === observedScrollRoot) {
+                    detailScrollRoot = null;
+                }
+            },
+        };
+    };
 
     type DetailPage = "overview" | "record" | "memo" | "screenshots";
 
@@ -147,7 +217,7 @@
 
         const parsedSeconds = parsePlayTimeAdjustmentSeconds(playTimeAdjustmentInput);
         if (parsedSeconds === null || parsedSeconds <= 0) {
-            showInfoToast("計上する時間を H:MM 形式で入力してください");
+            showInfoToast("増やす時間または減らす時間を H:MM 形式で入力してください");
             return;
         }
 
@@ -159,7 +229,7 @@
                 signedSeconds,
             );
             if (appliedSeconds === 0) {
-                showInfoToast("差し引けるプレイ時間がありません");
+                showInfoToast("プレイ時間はこれ以上減らせません");
                 return;
             }
 
@@ -176,8 +246,8 @@
             };
             showInfoToast(
                 appliedSeconds > 0
-                    ? `${formatPlayTime(appliedSeconds)}をプレイ時間に計上しました`
-                    : `${formatPlayTime(-appliedSeconds)}をプレイ時間から差し引きました`,
+                    ? `プレイ時間を${formatPlayTime(appliedSeconds)}増やしました`
+                    : `プレイ時間を${formatPlayTime(-appliedSeconds)}減らしました`,
             );
             playTimeAdjustmentInput = formatAdjustmentInput(parsedSeconds);
             close();
@@ -211,13 +281,30 @@
     class="relative z-20 bg-bg-primary/28 border-t border-border-primary p-4 sm:p-6 lg:p-8 shadow-2xl"
     style="backdrop-filter: blur(8px);"
 >
+    <div
+        use:observeActionBarThreshold={work.id}
+        class="pointer-events-none h-9 w-full -mb-9"
+        aria-hidden="true"
+    />
     <div class="max-w-[1440px] mx-auto space-y-8">
-        <div class="space-y-8" aria-label="作品操作">
-            <div class="min-w-0 px-1 lg:px-2">
-                <Actions id={work.id} />
+        <div
+            class={`${isActionBarStuck ? "sticky top-1.5" : "relative"} z-50 h-9 min-w-0`}
+            aria-label="作品操作"
+        >
+            <div
+                class={`flex items-center ${isActionBarStuck
+                    ? "absolute -inset-y-1.5 -left-4 -right-4 border-b border-border-primary bg-bg-primary/90 px-5 shadow-lg backdrop-blur-xl sm:-left-6 sm:-right-6 sm:px-7 lg:-left-8 lg:-right-8 lg:px-10"
+                    : "h-full px-1 lg:px-2"}`}
+            >
+                <Actions
+                    id={work.id}
+                    sticky={isActionBarStuck}
+                    on:scrollToTop={scrollDetailToTop}
+                />
             </div>
-            <div class="min-w-0 px-1 lg:px-2">
-                <div class="min-w-0 flex flex-wrap items-center gap-x-6 gap-y-4">
+        </div>
+        <div class="min-w-0 px-1 lg:px-2" aria-label="作品情報">
+            <div class="min-w-0 flex flex-wrap items-center gap-x-6 gap-y-4">
                     <div class="flex min-w-0 items-center gap-3">
                         <Select
                             options={playStatusOptions}
@@ -250,7 +337,7 @@
                             <div
                                 slot="button"
                                 class="group h-8 w-8 shrink-0 cursor-pointer"
-                                aria-label="プレイ時間の詳細と未記録分の計上"
+                                aria-label="プレイ時間の詳細と手動調整"
                                 title="プレイ時間の詳細"
                             >
                                 <div
@@ -306,7 +393,7 @@
                                             class="h-8 rounded bg-bg-button px-2.5 text-caption font-semibold text-text-primary transition-colors hover:bg-bg-button-hover disabled:cursor-not-allowed disabled:opacity-60"
                                             on:click={() => adjustUntrackedPlayTime(1, close)}
                                         >
-                                            計上
+                                            増やす
                                         </button>
                                         <button
                                             type="button"
@@ -314,18 +401,18 @@
                                             class="h-8 rounded bg-bg-button px-2.5 text-caption font-semibold text-text-primary transition-colors hover:bg-bg-button-hover disabled:cursor-not-allowed disabled:opacity-60"
                                             on:click={() => adjustUntrackedPlayTime(-1, close)}
                                         >
-                                            差し引く
+                                            減らす
                                         </button>
                                     </div>
                                     <div class="mt-3 grid grid-cols-2 gap-2">
                                         <div class="flex items-center justify-between gap-3">
-                                            <span class="text-caption font-medium text-text-tertiary">計上後</span>
+                                            <span class="text-caption font-medium text-text-tertiary">増やした後</span>
                                             <span class="text-body3 font-semibold text-text-primary">
                                                 {addedTotalPlayTimeText}
                                             </span>
                                         </div>
                                         <div class="flex items-center justify-between gap-3">
-                                            <span class="text-caption font-medium text-text-tertiary">差引後</span>
+                                            <span class="text-caption font-medium text-text-tertiary">減らした後</span>
                                             <span class="text-body3 font-semibold text-text-primary">
                                                 {subtractedTotalPlayTimeText}
                                             </span>
@@ -350,7 +437,6 @@
                             </div>
                         </div>
                     </div>
-                </div>
             </div>
         </div>
 
