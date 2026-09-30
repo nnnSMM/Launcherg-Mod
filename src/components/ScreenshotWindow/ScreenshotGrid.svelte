@@ -97,7 +97,7 @@
             <div
                 class="i-material-symbols-image-not-supported text-6xl mb-4 opacity-50 mx-auto"
             />
-            <p>No screenshots found</p>
+            <p>スクリーンショットがありません</p>
         </div>
     </div>
 {:else}

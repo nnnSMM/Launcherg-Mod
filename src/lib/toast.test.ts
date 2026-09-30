@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { showInfoToast } from "@/lib/toast";
+import { showErrorToast, showInfoToast } from "@/lib/toast";
 
 describe("showInfoToast", () => {
   beforeEach(() => {
@@ -25,5 +25,22 @@ describe("showInfoToast", () => {
     toast.click();
 
     expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("情報トーストを読み上げ可能なstatusとして表示する", () => {
+    showInfoToast("保存しました");
+
+    const toast = document.querySelector(".toastify") as HTMLElement;
+    expect(toast.getAttribute("role")).toBe("status");
+    expect(toast.getAttribute("aria-live")).toBe("polite");
+    expect(toast.getAttribute("aria-atomic")).toBe("true");
+  });
+
+  it("エラートーストをalertとして表示する", () => {
+    showErrorToast("保存に失敗しました");
+
+    const toast = document.querySelector(".toastify") as HTMLElement;
+    expect(toast.getAttribute("role")).toBe("alert");
+    expect(toast.getAttribute("aria-live")).toBe("assertive");
   });
 });

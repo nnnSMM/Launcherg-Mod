@@ -17,9 +17,9 @@
     on:click={resume}
 >
     <div class="text-center text-white pointer-events-none select-none">
-        <div class="text-6xl font-bold mb-4 drop-shadow-lg">PAUSED</div>
+        <div class="text-6xl font-bold mb-4 drop-shadow-lg">一時停止中</div>
         <div class="text-xl opacity-80 drop-shadow-md">
-            Click anywhere to resume
+            画面をクリックして再開
         </div>
     </div>
 </div>

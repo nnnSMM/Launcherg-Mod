@@ -196,8 +196,8 @@
   on:cancel={() => {
     isOpen = false;
   }}
-  title={isDemoBuild ? demoLabels.title : "Automatically import game"}
-  confirmText="Start import"
+  title={isDemoBuild ? demoLabels.title : "ゲームを自動で追加"}
+  confirmText="自動追加を開始"
   fullmodal
   footerButtonBorderless
   confirmDisabled={!isDemoBuild && (!$paths.length || !$paths.some((v) => v.path) || $autoImportProgress.isRunning)}
@@ -243,7 +243,8 @@
             <button
               on:click={() => removePath(i)}
               type="button"
-              tabindex={-1}
+              aria-label={`フォルダーパス${i + 1}を削除`}
+              title={`フォルダーパス${i + 1}を削除`}
               disabled={isDemoBuild || $autoImportProgress.isRunning}
               class="ml-auto p-2 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
             >
@@ -254,7 +255,7 @@
         <Button
           appendClass="m-auto"
           leftIcon="i-iconoir-plus"
-          text="Add folder path"
+          text="フォルダーパスを追加"
           type="submit"
           disabled={isDemoBuild || $autoImportProgress.isRunning}
           borderless

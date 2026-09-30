@@ -1003,7 +1003,7 @@
     if (!dataStream) return;
     isTogglingPause = true;
     sendMessage({ type: "pause_toggle" });
-    lastActionText = isPaused ? "Pause解除をPCに要求しました" : "PauseをPCに要求しました";
+    lastActionText = isPaused ? "一時停止解除をPCに要求しました" : "一時停止をPCに要求しました";
     setLifecycleTimeout(() => {
       isTogglingPause = false;
     }, 5000);
@@ -1127,7 +1127,7 @@
     <section class="library-view">
       <div class="library-toolbar">
         <div>
-          <div class="eyebrow">Library</div>
+          <div class="eyebrow">ライブラリ</div>
           <h2>ゲーム一覧</h2>
         </div>
         <div class="subtle">{filteredGames.length} / {games.length} 本</div>
@@ -1196,7 +1196,7 @@
         <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
         <span class="now-playing-copy">
           <strong>{selectedGame.title}</strong>
-          <small>{isPaused ? "Pause中" : "コントローラーを開く"}</small>
+          <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
         </span>
         <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
       </button>
@@ -1211,7 +1211,7 @@
           <span class="i-material-symbols:arrow-back-rounded text-[20px]" />
           <span>一覧</span>
         </button>
-        <div class="detail-kicker">Game Detail</div>
+        <div class="detail-kicker">ゲーム詳細</div>
         <div class="detail-title">{selectedGame.title}</div>
         <div class="detail-brand">{selectedGame.brandName || "ブランド未設定"}</div>
 
@@ -1307,7 +1307,7 @@
         <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
         <span class="now-playing-copy">
           <strong>{selectedGame.title}</strong>
-          <small>{isPaused ? "Pause中" : "コントローラーを開く"}</small>
+          <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
         </span>
         <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
       </button>
@@ -1320,16 +1320,17 @@
       <section class="controller-panel">
         <div class="controller-header">
           <div class="controller-header-text">
-            <div class="controller-kicker">Now Playing</div>
+            <div class="controller-kicker">プレイ中</div>
             <div class="controller-game">{selectedGame.title}</div>
             <div class="controller-status">
-              {connectionState === "connected" ? "PC接続中" : "PC未接続"} / {isPaused ? "Pause中" : "記録中"} / {formatPlayTime(selectedGame.totalPlayTimeSeconds)}
+              {connectionState === "connected" ? "PC接続中" : "PC未接続"} / {isPaused ? "一時停止中" : "記録中"} / {formatPlayTime(selectedGame.totalPlayTimeSeconds)}
             </div>
           </div>
           <button
             type="button"
             class="reconnect-small-button"
             title="再接続"
+            aria-label="再接続"
             on:click={() => window.location.reload()}
           >
             <span class="i-material-symbols:refresh-rounded text-[20px]" />
@@ -1349,7 +1350,7 @@
                 ? "i-material-symbols:play-arrow-rounded"
                 : "i-material-symbols:pause-rounded"} text-[30px]`}
             />
-            <span>{isPaused ? "記録再開" : "Pause"}</span>
+            <span>{isPaused ? "記録再開" : "一時停止"}</span>
           </button>
 
           <button

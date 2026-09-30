@@ -32,13 +32,13 @@ export const useImportManually = () => {
   ) => {
     const id = parseErogameScapeId(idInput);
     if (!id) {
-      return showErrorToast("ErogameScape の id として解釈できませんでした");
+      return showErrorToast("エロゲー批評空間の ID として解釈できませんでした");
     }
 
     const gameCache = (await scrapeAllGameCacheOnes([id]))[0];
     if (!gameCache) {
       return showErrorToast(
-        "存在しない id でした。ErogameScape を確認して存在していたらバグなので @ryoha000 に連絡していただけると幸いです。"
+        "存在しない ID でした。エロゲー批評空間を確認して存在していたらバグなので @ryoha000 に連絡していただけると幸いです。"
       );
     }
 

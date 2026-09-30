@@ -109,7 +109,7 @@
   <ImportManually
     bind:isOpen={isOpenImportFileDrop}
     path={importFileDropPaths[importFileDropPathIndex]}
-    cancelText="Skip"
+    cancelText="スキップ"
     on:confirm={(e) => importManually(e.detail)}
     on:cancel={skipImport}
   />

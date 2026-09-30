@@ -190,7 +190,7 @@
       <a href="#/" class="inline-flex min-w-0 items-center gap-2 text-sm font-bold">
         <img
           src={Icon}
-          alt="Launcherg-Mod icon"
+          alt="Launcherg-Mod アイコン"
           class="h-6 w-6 rounded-[4px] object-contain"
         />
         <span>Launcherg-Mod</span>
@@ -208,7 +208,7 @@
           rel="noreferrer"
           class="hidden rounded-md px-3 py-2 text-[#cfc5b8] transition hover:bg-[#24211e] hover:text-[#f6f0e7] sm:inline-flex"
         >
-          Guide
+          使い方
         </a>
         <a
           href={repo}
@@ -268,7 +268,7 @@
       <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div class="max-w-2xl">
           <p class="mb-2 text-xs font-bold uppercase tracking-[0.22em] text-[#3bb7a9]">
-            Features
+            機能
           </p>
           <h2 class="text-2xl font-bold tracking-tight text-[#fffaf2] sm:text-3xl">
             できること
@@ -299,7 +299,7 @@
       <div class="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div class="max-w-2xl">
           <p class="mb-2 text-xs font-bold uppercase tracking-[0.22em] text-[#3bb7a9]">
-            Screens
+            画面
           </p>
           <h2 class="text-2xl font-bold tracking-tight text-[#fffaf2] sm:text-3xl">
             主要画面
@@ -401,7 +401,7 @@
       </div>
 
       <div class="rounded-2xl border border-[#3a332d] bg-[#1a1714] p-5 shadow-xl shadow-black/10 sm:p-6">
-        <h2 class="text-2xl font-bold text-[#fffaf2]">FAQ</h2>
+        <h2 class="text-2xl font-bold text-[#fffaf2]">よくある質問</h2>
         <div class="mt-4 divide-y divide-[#3a332d]">
           {#each faqItems as [question, answer]}
             <details class="group py-3">
@@ -422,8 +422,8 @@
       <span>Launcherg-Mod</span>
       <div class="flex flex-wrap gap-4">
         <a class="hover:text-[#f6f0e7]" href={repo} target="_blank" rel="noreferrer">GitHub</a>
-        <a class="hover:text-[#f6f0e7]" href={usage} target="_blank" rel="noreferrer">Usage</a>
-        <a class="hover:text-[#f6f0e7]" href={downloadZip} target="_blank" rel="noreferrer" download>Download</a>
+        <a class="hover:text-[#f6f0e7]" href={usage} target="_blank" rel="noreferrer">使い方</a>
+        <a class="hover:text-[#f6f0e7]" href={downloadZip} target="_blank" rel="noreferrer" download>ダウンロード</a>
       </div>
     </div>
   </footer>

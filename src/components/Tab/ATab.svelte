@@ -77,14 +77,17 @@
     >
       <button
         draggable="false"
-        class="group-hover:opacity-100 opacity-0 transition-all w-5 h-5 i-iconoir-cancel"
+        class="group-hover:opacity-100 focus-visible:opacity-100 opacity-0 transition-all w-5 h-5 i-iconoir-cancel focus-ring"
         class:color-text-secondary={(selected && !isPlaceholder && !isDragging)}
         class:color-text-tertiary={((!selected || isPlaceholder || isDragging))}
+        aria-label={`タブ「${tab.title}」を閉じる`}
+        title={`タブ「${tab.title}」を閉じる`}
         on:click|stopPropagation={() => {
             if (isDragging || isPlaceholder || isAnyTabDragging) return;
             deleteTab(tab.id);
         }}
         on:mousedown|stopPropagation
+        on:keydown|stopPropagation
         tabindex={isPlaceholder || isDragging || isAnyTabDragging ? -1 : 0}
       />
     </div>

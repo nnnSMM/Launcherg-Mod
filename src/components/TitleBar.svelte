@@ -75,10 +75,6 @@
     `h-8 w-8 flex items-center justify-center rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-transparent border border-transparent text-text-secondary ${
       $theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40"
     } hover:text-text-primary`;
-  $: titlebarToolButtonClass =
-    `h-8 px-2 xl:px-2.5 flex items-center gap-1.5 rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-transparent border border-transparent text-text-secondary ${
-      $theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40"
-    } hover:text-text-primary text-[12px] font-medium whitespace-nowrap`;
   const titlebarDividerClass = "h-5 w-px bg-border-primary/80 mx-1";
   const titlebarTooltipAction = (node: HTMLElement, label: string) => {
     const tp = tippy(node, {
@@ -247,7 +243,6 @@
           aria-label={navLabels.home}
           use:titlebarTooltipAction={navLabels.home}
           class={titlebarIconButtonClass}
-          tabindex="-1"
         >
           <div class="i-material-symbols:home-outline-rounded text-[18px]" />
         </a>
@@ -324,11 +319,10 @@
           type="button"
           aria-label={navLabels.bulkEdit}
           use:titlebarTooltipAction={navLabels.bulkEdit}
-          class={titlebarToolButtonClass}
+          class={titlebarIconButtonClass}
           on:click={openSettingsTab}
         >
           <div class="i-material-symbols:fact-check-outline-rounded text-[18px]" />
-          <span class="hidden 2xl:inline">{navLabels.bulkEdit}</span>
         </button>
         <a
           href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md"
@@ -337,7 +331,6 @@
           aria-label={navLabels.help}
           use:titlebarTooltipAction={navLabels.help}
           class={titlebarIconButtonClass}
-          tabindex="-1"
         >
           <div class="i-material-symbols:help-outline-rounded text-[18px]" />
         </a>
@@ -348,13 +341,13 @@
 
   <!-- window controls -->
   <div class="absolute top-0 right-0 flex {heightClass} items-start border-l {isWorkDetail ? 'border-border-primary/30' : 'border-border-primary'}">
-    <button tabindex="-1" on:click={minimize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button aria-label="最小化" on:click={minimize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class="i-material-symbols:remove text-lg"></div>
     </button>
-    <button tabindex="-1" on:click={toggleMaximize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button aria-label={isMaximized ? "元のサイズに戻す" : "最大化"} on:click={toggleMaximize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class={isMaximized ? "i-material-symbols:filter-none text-[14px]" : "i-material-symbols:check-box-outline-blank text-base"}></div>
     </button>
-    <button tabindex="-1" on:click={closeWindow} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-accent-error outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button aria-label="閉じる" on:click={closeWindow} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-accent-error outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class="i-material-symbols:close text-lg"></div>
     </button>
   </div>

@@ -1,17 +1,39 @@
 import Toastify from "toastify-js";
 
+type ToastRole = "status" | "alert";
+
+const showToast = (options: {
+  text: string;
+  duration: number;
+  role: ToastRole;
+  onClick?: () => void;
+  style: Record<string, string>;
+}) => {
+  const toast = Toastify({
+    text: options.text,
+    duration: options.duration,
+    onClick: options.onClick,
+    gravity: "bottom",
+    position: "right",
+    stopOnFocus: true,
+    ariaLive: options.role === "alert" ? "assertive" : "polite",
+    style: options.style,
+  } as Parameters<typeof Toastify>[0] & { ariaLive: string });
+  toast.showToast();
+  toast.toastElement?.setAttribute("role", options.role);
+  toast.toastElement?.setAttribute("aria-atomic", "true");
+};
+
 export const showInfoToast = (
   text: string,
   duration = 3000,
   onClick?: () => void,
 ) => {
-  Toastify({
+  showToast({
     text,
     duration: duration,
+    role: "status",
     onClick,
-    gravity: "bottom", // `top` or `bottom`
-    position: "right", // `left`, `center` or `right`
-    stopOnFocus: true, // Prevents dismissing of toast on hover
     style: {
       background: "rgb(var(--color-toast-bg))",
       border: "1px solid rgb(var(--color-editor-border))",
@@ -19,21 +41,19 @@ export const showInfoToast = (
       "border-radius": "0.5rem",
       ...(onClick ? { cursor: "pointer" } : {}),
     },
-  }).showToast();
+  });
 };
 
 export const showErrorToast = (text: string) => {
-  Toastify({
+  showToast({
     text,
     duration: 5000,
-    gravity: "bottom", // `top` or `bottom`
-    position: "right", // `left`, `center` or `right`
-    stopOnFocus: true, // Prevents dismissing of toast on hover
+    role: "alert",
     style: {
       background: "#EA4E60",
       border: "1px solid #EA4E60",
       color: "#FFFFFF",
       "border-radius": "0.5rem",
     },
-  }).showToast();
+  });
 };

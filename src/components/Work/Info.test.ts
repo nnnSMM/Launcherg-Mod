@@ -57,7 +57,7 @@ describe("Work Info optional links", () => {
     expect(
       document.querySelector(`a[href="${work!.officialHomePage}"]`),
     ).not.toBeNull();
-    expect(document.body.textContent).toContain("ErogameScape");
+    expect(document.body.textContent).toContain("エロゲー批評空間");
     component.$destroy();
   });
 });

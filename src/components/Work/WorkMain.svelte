@@ -26,15 +26,15 @@
   <div class="text-h1 text-text-primary font-bold">{work.name}</div>
   <Actions id={work.id} />
   <div class="flex items-center">
-    <LinkButton href={work.officialHomePage} text="Official" withIcon />
+    <LinkButton href={work.officialHomePage} text="公式サイト" withIcon />
     <LinkButton
       href="https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game={work.id}"
-      text="ErogameScape"
+      text="エロゲー批評空間"
       withIcon
     />
     {#await seiyaUrlPromise then url}
       <LinkButton href={url} text="誠也の部屋" withIcon />
     {/await}
   </div>
-  <Table title="Summary" rows={summaryValue} />
+  <Table title="概要" rows={summaryValue} />
 </div>

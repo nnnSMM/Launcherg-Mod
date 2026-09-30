@@ -44,8 +44,8 @@
 
     $: gameNameById = new Map(games.map((g) => [g.id, g.gamename]));
     $: selectedGameName = selectedGameId !== null
-        ? (gameNameById.get(selectedGameId) ?? "All Games")
-        : "All Games";
+        ? (gameNameById.get(selectedGameId) ?? "すべてのゲーム")
+        : "すべてのゲーム";
 </script>
 
 <div class="relative z-50" use:clickOutside>
@@ -76,7 +76,7 @@
             >
                 <input
                     type="text"
-                    placeholder="Search games..."
+                    placeholder="ゲームを検索…"
                     bind:value={searchQuery}
                     class="w-full rounded px-3 py-1.5 text-sm focus:outline-none transition-colors border"
                     style="background-color: #2d2d2d; border-color: #404040; color: #e0e0e0;"
@@ -91,7 +91,7 @@
                     on:click={() => select(null)}
                 >
                     <span class="i-material-symbols-apps mr-2" />
-                    All Games
+                    すべてのゲーム
                 </button>
 
                 {#if filteredGames.length === 0}
@@ -99,7 +99,7 @@
                         class="p-4 text-center text-sm"
                         style="color: #808080;"
                     >
-                        No games found
+                        ゲームが見つかりません
                     </div>
                 {/if}
 

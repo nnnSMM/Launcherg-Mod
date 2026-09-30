@@ -20,20 +20,20 @@
   {isOpen}
   on:close={() => (isOpen = false)}
   on:cancel={() => (isOpen = false)}
-  title={`Infomation`}
+  title="その他の情報"
   autofocusCloseButton
   withFooter={false}
 >
   <div class="space-y-4">
-    <OtherInfomationSection label="ErogameScape ID" value={element.id} />
-    <OtherInfomationSection label="Execute file path" value={element.exePath} />
+    <OtherInfomationSection label="エロゲー批評空間 ID" value={element.id} />
+    <OtherInfomationSection label="実行ファイルの場所" value={element.exePath} />
     <OtherInfomationSection
-      label="Shortcut file path"
+      label="ショートカットの場所"
       value={element.lnkPath}
     />
-    <OtherInfomationSection label="Icon file path" value={element.icon} />
+    <OtherInfomationSection label="アイコンの場所" value={element.icon} />
     {#await gameCache then c}
-      <OtherInfomationSection label="Thumbnail URL" value={c?.thumbnailUrl} />
+      <OtherInfomationSection label="サムネイルURL" value={c?.thumbnailUrl} />
     {/await}
   </div>
 </Modal>

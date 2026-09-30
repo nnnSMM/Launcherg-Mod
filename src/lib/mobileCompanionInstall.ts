@@ -51,9 +51,9 @@ export const createMobileCompanionInstallManifest = (
   const iconUrl = new URL("./icon.png", baseUrl);
 
   return {
-    name: "Launcherg Mobile Companion",
+    name: "Launcherg スマホ連携",
     short_name: "Launcherg",
-    description: "Launcherg-Mod companion PWA for mobile play support.",
+    description: "Launcherg-Modのスマホ向け連携PWAです。",
     id: companionIdUrl.toString(),
     start_url: startUrl,
     scope: baseUrl.toString(),

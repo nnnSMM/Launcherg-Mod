@@ -6,7 +6,6 @@
   <button
     data-update-badge
     type="button"
-    tabindex="-1"
     title="更新があります"
     aria-label="更新があります"
     on:click={() => appUpdate.toggleDialog()}

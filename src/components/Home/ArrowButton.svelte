@@ -5,6 +5,9 @@
 
 <div class:rotate-180={back} class:opacity-30={disabled}>
   <button
+    type="button"
+    aria-label={back ? "前のゲーム" : "次のゲーム"}
+    title={back ? "前のゲーム" : "次のゲーム"}
     class="bg-transparent transition-all rounded-full p-2"
     on:click|stopPropagation
     {disabled}

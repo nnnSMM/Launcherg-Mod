@@ -351,7 +351,7 @@ const createSkyWay = () => {
             } catch (e) {
               reportError("skyway.pause.toggle", e);
               const response = await createControlStatusMessage(
-                getFriendlyErrorMessage(e, "Pauseの切り替えに失敗しました"),
+                getFriendlyErrorMessage(e, "一時停止の切り替えに失敗しました"),
               );
               sendMessage(response, connection);
             }

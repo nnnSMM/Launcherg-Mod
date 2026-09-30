@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { workPath } from "@/lib/routeHelper";
   import type { CollectionElement } from "@/lib/types";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { link, location } from "svelte-spa-router";
@@ -8,6 +7,7 @@
   import { commandUpdateGameImage } from "@/lib/command";
   import { createEventDispatcher } from "svelte";
   import { formatLastPlayed } from "@/lib/utils";
+  import { workPath } from "@/lib/routeHelper";
 
   export let collectionElement: CollectionElement;
 
@@ -54,7 +54,7 @@
       onSelect: async () => {
         const selected = await open({
           multiple: false,
-          filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg"] }],
+          filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg"] }],
         });
         if (typeof selected?.path === "string") {
           await commandUpdateGameImage(

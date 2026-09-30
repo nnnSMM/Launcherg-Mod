@@ -13,6 +13,9 @@
     transition:fly={{ x: 10, duration: 150 }}
   >
     <button
+      type="button"
+      aria-label={back ? "前のフィルター" : "次のフィルター"}
+      title={back ? "前のフィルター" : "次のフィルター"}
       class="glass rounded-full p-1.5 hover:bg-bg-button-hover transition-all flex items-center justify-center shadow-sm"
       on:click|stopPropagation
     >

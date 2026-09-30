@@ -93,7 +93,7 @@
             }}
           />
         {:else}
-          <div class="preview-placeholder">IMG</div>
+          <div class="preview-placeholder">画像</div>
         {/if}
       </div>
       <div class="min-w-0 flex-1 text-left">

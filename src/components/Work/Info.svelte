@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { memoPath } from "@/lib/routeHelper";
     import { link } from "svelte-spa-router";
     import { PlayStatus, type CollectionElement, type Work } from "@/lib/types";
     import { playStatusLabel } from "@/lib/playStatus";
@@ -11,6 +10,7 @@
     import { formatLastPlayed, formatPlayTime, handleMarkdownClick } from "@/lib/utils";
     import { memo } from "@/store/memo";
     import { reportError } from "@/lib/errors";
+    import { memoPath } from "@/lib/routeHelper";
 
 
     export let work: Work;
@@ -124,7 +124,7 @@
                                     class="inline-flex items-center gap-1.5 rounded border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-sm px-2.5 py-1 text-caption font-medium text-text-primary transition-all hover:-translate-y-0.5 hover:bg-black/10 dark:hover:bg-white/15 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-accent-accent"
                                 >
                                     <div class="i-material-symbols-open-in-new w-3.5 h-3.5 opacity-80" />
-                                    Official
+                                    公式サイト
                                 </a>
                                 <a
                                     href={`https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=${work.id}`}
@@ -133,7 +133,7 @@
                                     class="inline-flex items-center gap-1.5 rounded border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-sm px-2.5 py-1 text-caption font-medium text-text-primary transition-all hover:-translate-y-0.5 hover:bg-black/10 dark:hover:bg-white/15 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-accent-accent"
                                 >
                                     <div class="i-material-symbols-open-in-new w-3.5 h-3.5 opacity-80" />
-                                    ErogameScape
+                                    エロゲー批評空間
                                 </a>
                                 {#await seiyaUrlPromise then url}
                                   {#if url}
@@ -298,7 +298,7 @@
                 <div class="i-material-symbols-drive-file-rename-outline w-6 h-6 color-ui-tertiary shrink-0 mt-1 drop-shadow-sm" />
                 <div class="min-w-0 flex-1">
                     <h2 id="work-memo-title" class="text-h3 text-text-primary font-bold drop-shadow-sm">
-                        Memo
+                        メモ
                     </h2>
                     <a
                         href={memoPath(work.id, element.gamename)}
