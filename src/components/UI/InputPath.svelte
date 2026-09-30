@@ -10,6 +10,7 @@
   export let withFilter = true;
   export let directory = false;
   export let browseButtonBorderless = false;
+  export let browseButtonLabel = "ファイルを選択";
   export let disabled = false;
 
   const dispatcher = createEventDispatcher<{ update: { value: string } }>();
@@ -30,11 +31,12 @@
         : [],
       directory,
     });
-    if (typeof selected !== "string") {
+    if (selected === null || Array.isArray(selected)) {
       return;
     }
-    path = selected;
-    dispatcher("update", { value: selected });
+    const selectedPath = typeof selected === "string" ? selected : selected.path;
+    path = selectedPath;
+    dispatcher("update", { value: selectedPath });
   };
 </script>
 
@@ -45,6 +47,8 @@
   <Button
     leftIcon="i-material-symbols-folder-outline-rounded"
     borderless={browseButtonBorderless}
+    ariaLabel={browseButtonLabel}
+    tooltip={{ content: browseButtonLabel }}
     {disabled}
     on:click={openDialog}
   />
