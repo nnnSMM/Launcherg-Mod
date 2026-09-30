@@ -63,6 +63,7 @@ export function setupHistoryTracker(): () => void {
   // 元のメソッドを退避
   const origPushState = window.history.pushState;
   const origReplaceState = window.history.replaceState;
+  let lastObservedUrl = window.location.href;
 
   // pushStateのラップ
   window.history.pushState = function (state, title, url) {
@@ -72,6 +73,7 @@ export function setupHistoryTracker(): () => void {
     
     const nextState = { ...(state || {}), idx: currentIdx };
     origPushState.call(window.history, nextState, title, url);
+    lastObservedUrl = window.location.href;
     updateStoresFallback();
   };
 
@@ -80,13 +82,13 @@ export function setupHistoryTracker(): () => void {
     // replaceされたら、インデックスは変わらず、そのエントリに現在のインデックスを上書きする
     const nextState = { ...(state || {}), idx: currentIdx };
     origReplaceState.call(window.history, nextState, title, url);
+    lastObservedUrl = window.location.href;
     updateStoresFallback();
   };
 
-  // popstate / hashchange (ブラウザの進む戻るボタン、または location.hash 代入による hashchange)
-  const handlePopState = (event: PopStateEvent | HashChangeEvent) => {
-    // PopStateEvent の場合は event.state を優先して参照
-    const state = (event as any).state || window.history.state;
+  const handlePopState = (event: PopStateEvent) => {
+    const state = event.state ?? window.history.state;
+    lastObservedUrl = window.location.href;
     
     if (state && typeof state.idx === "number") {
       if (state.idx !== currentIdx) {
@@ -108,14 +110,33 @@ export function setupHistoryTracker(): () => void {
     updateStoresFallback();
   };
 
+  // 履歴移動では popstate の後に同じURLの hashchange も届く。
+  // 直接 location.hash を変更した場合だけ新しい履歴として記録する。
+  const handleHashChange = () => {
+    if (window.location.href === lastObservedUrl) return;
+    lastObservedUrl = window.location.href;
+
+    const state = window.history.state;
+    if (state && typeof state.idx === "number" && state.idx !== currentIdx) {
+      currentIdx = state.idx;
+      updateStoresFallback();
+      return;
+    }
+
+    currentIdx++;
+    maxIdx = currentIdx;
+    origReplaceState.call(window.history, { ...(state || {}), idx: currentIdx }, "");
+    updateStoresFallback();
+  };
+
   window.addEventListener("popstate", handlePopState);
-  window.addEventListener("hashchange", handlePopState as any);
+  window.addEventListener("hashchange", handleHashChange);
 
   // クリーンアップ関数を返す
   return () => {
     window.history.pushState = origPushState;
     window.history.replaceState = origReplaceState;
     window.removeEventListener("popstate", handlePopState);
-    window.removeEventListener("hashchange", handlePopState as any);
+    window.removeEventListener("hashchange", handleHashChange);
   };
 }

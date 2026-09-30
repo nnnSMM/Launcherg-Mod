@@ -60,4 +60,16 @@ describe("historyTrack utility", () => {
     expect(get(canGoBack)).toBe(false);
     expect(get(canGoForward)).toBe(true);
   });
+
+  it("does not count the hashchange following a history traversal as a new entry", () => {
+    cleanup = setupHistoryTracker();
+    window.history.pushState({}, "", "#/works/1");
+    window.history.pushState({}, "", "#/works/2");
+
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { idx: 1 } }));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    expect(get(canGoBack)).toBe(true);
+    expect(get(canGoForward)).toBe(true);
+  });
 });
