@@ -3,7 +3,7 @@ id: idea-bank
 title: Idea Bank
 type: backlog
 status: active
-updated: 2026-07-18
+updated: 2026-09-23
 links:
   - launcherg-improvement-moc
   - idea-pipeline
@@ -15,6 +15,14 @@ links:
 ---
 
 # Idea Bank
+
+### Masonry配置アルゴリズムの共通化
+
+- Type: `maintenance`
+- 狙い: ゲーム一覧とプレイ状態一括編集にあるbeam search配置処理の重複を減らす。
+- 根拠: `src/components/UI/virtualScrollerMasonry.ts` と `src/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry.ts` は配置処理が似ている一方、画像高さ、状態変更の検出、候補の間引き方が異なる。表示範囲の共通処理は `masonryVisibility.ts` に切り出し済み。
+- 最初の一歩: 両画面の列数・配置順・高さを固定するテストを追加し、共通化しても結果と処理時間が変わらない範囲を特定する。
+- 注意: 全ゲーム一覧の配置順と仮想スクロールの負荷に影響するため、見た目だけの比較で統合しない。
 
 ### 全ゲーム照合の索引化と性能回帰テスト
 

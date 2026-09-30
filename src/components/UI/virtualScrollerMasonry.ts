@@ -1,10 +1,10 @@
 import type { CollectionElement } from "@/lib/types";
+import { calculateVisibleMasonryCells } from "./masonryVisibility";
 import { type Readable, derived } from "svelte/store";
 
 const minItemWidth = 16 * 13;
 const itemGap = 16;
 const placeholderHeight = 16 * 8;
-const buffer = 5;
 const beamWidth = 50;
 
 export type Cell = {
@@ -61,34 +61,6 @@ const pruneDiverseBeams = <T extends { layout: Layout; lastColumn?: number }>(
   }
 
   return result;
-};
-
-const findFirstVisibleByBottom = (col: Cell[], scrollTop: number): number => {
-  let low = 0;
-  let high = col.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (col[mid].top + col[mid].height < scrollTop) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
-  }
-  return low;
-};
-
-const findFirstByTop = (col: Cell[], targetTop: number): number => {
-  let low = 0;
-  let high = col.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (col[mid].top < targetTop) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
-  }
-  return low;
 };
 
 // 戻り値を [最長列の高さ, 最大差] のペアに変更
@@ -339,32 +311,13 @@ export const useVirtualScrollerMasonry = (
     [] // derived の初期値（空のレイアウト）
   );
 
-  const calculateVisibleLayouts = (
-    cols: Layout,
-    scrollTop: number,
-    contentsHeight: number
-  ) => {
-    const visible: Cell[] = [];
-    cols.forEach(col => {
-      if (col.length === 0) return;
-      const first = findFirstVisibleByBottom(col, scrollTop);
-      if (first >= col.length) return;
-      const lastByTop = findFirstByTop(col, scrollTop + contentsHeight);
-      const last = lastByTop >= col.length ? col.length - 1 : lastByTop;
-      const start = Math.max(first - buffer, 0);
-      const end = Math.min(last + buffer, col.length - 1);
-      visible.push(...col.slice(start, end + 1));
-    });
-    return visible;
-  };
-
   const visibleLayouts = derived<
     [typeof layouts, typeof contentsScrollY, typeof containerHeight],
     Cell[]
   >(
     [layouts, contentsScrollY, containerHeight],
     ([$layouts, $contentsScrollY, $masonryContainerHeight], set) => {
-      set(calculateVisibleLayouts($layouts, $contentsScrollY, $masonryContainerHeight));
+      set(calculateVisibleMasonryCells($layouts, $contentsScrollY, $masonryContainerHeight));
     }
   );
 
