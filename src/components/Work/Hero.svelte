@@ -2,7 +2,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core";
     import type { CollectionElement } from "@/lib/types";
     import { createEventDispatcher } from "svelte";
-    import { commandPlayGame } from "@/lib/command";
+    import { launchGame } from "@/store/startProcessMap";
 
     import { open } from "@tauri-apps/plugin-dialog";
     import { commandUpdateGameImage } from "@/lib/command";
@@ -69,7 +69,7 @@
         e: CustomEvent<{ isAdmin: boolean | undefined }>,
     ) => {
         try {
-            await commandPlayGame(element.id, !!e.detail.isAdmin);
+            await launchGame(element.id, !!e.detail.isAdmin);
             dispatch("play");
         } catch (error) {
             console.error("Failed to play game:", error);
@@ -144,7 +144,7 @@
         >
             <div class="flex-1"></div>
 
-            <!-- Right Side: Floating Cover Art -->
+            <!-- 右側: 浮遊するカバー画像 -->
             <div
                 class="relative z-50 shrink-0 hidden lg:block pointer-events-auto"
                 style="width: {floatingImageWidth}px; transform: translate({floatingImageOffsetX}px, {floatingImageOffsetY}px);"
@@ -160,7 +160,7 @@
                 >
                     <img
                         src={bgImage}
-                        alt="Cover"
+                        alt="カバー画像"
                         class="w-full h-auto"
                         on:error={handleImageError}
                     />

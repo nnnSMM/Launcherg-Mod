@@ -1,29 +1,36 @@
 <script lang="ts">
-  import { workPath } from "@/lib/routeHelper";
   import type { CollectionElement } from "@/lib/types";
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { link } from "svelte-spa-router";
+  import { workPath } from "@/lib/routeHelper";
+  import { createEventDispatcher } from "svelte";
 
   export let collectionElement: CollectionElement;
+  export let isLaunching = false;
+
+  const dispatch = createEventDispatcher<{
+    play: { id: number };
+  }>();
 
   $: src = `${convertFileSrc(collectionElement.thumbnail)}?v=${
     collectionElement.updatedAt
   }`;
+  $: isInstalled = !!(collectionElement.exePath || collectionElement.lnkPath);
 </script>
 
-<div class="w-full h-full relative">
+<div class="group w-full h-full relative">
   <a
     href={workPath(collectionElement.id, collectionElement.gamename)}
     use:link
-    class="block w-full h-full relative group overflow-hidden rounded-md shadow-lg transition-all duration-300 hover:shadow-xl hover:-translate-y-1"
+    class="block w-full h-full relative overflow-hidden rounded-md shadow-lg transition-all duration-300 group-hover:shadow-xl group-hover:-translate-y-1 group-focus-within:shadow-xl group-focus-within:-translate-y-1"
   >
     <div class="w-full h-full bg-bg-secondary">
       {#if collectionElement.thumbnail}
         <img
           {src}
           alt={collectionElement.gamename}
-          class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+          class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 group-focus-within:scale-110"
           loading="lazy"
           on:error={(e) => {
             const img = e.currentTarget;
@@ -44,18 +51,18 @@
     </div>
 
     <div
-      class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+      class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300"
     />
 
     <div
-      class="absolute bottom-0 left-0 right-0 p-4 translate-y-full group-hover:translate-y-0 transition-transform duration-300 flex flex-col gap-1"
+      class="absolute bottom-0 left-0 right-0 p-4 translate-y-full group-hover:translate-y-0 group-focus-within:translate-y-0 transition-transform duration-300 flex flex-col gap-1"
     >
       <div class="text-white font-bold text-sm line-clamp-2 drop-shadow-md">
         {collectionElement.gamename}
       </div>
 
       <div
-        class="flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 transition-opacity duration-300 delay-100"
+        class="flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 delay-100"
       >
         {#if collectionElement.lastPlayAt}
           <div>最終プレイ: {formatLastPlayed(collectionElement.lastPlayAt)}</div>
@@ -70,10 +77,31 @@
 
     {#if collectionElement.playStatus === 2}
       <div
-        class="absolute top-2 right-2 px-2 py-1 rounded bg-accent-success/90 text-white text-xs font-bold opacity-0 group-hover:opacity-100 transition-opacity"
+        class="absolute top-2 right-2 px-2 py-1 rounded bg-accent-success/90 text-white text-xs font-bold opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
       >
-        CLEAR
+        クリア済み
       </div>
     {/if}
   </a>
+
+  {#if isInstalled}
+    <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+      <button
+        type="button"
+        disabled={isLaunching}
+        aria-label={isLaunching
+          ? `${collectionElement.gamename}を起動中`
+          : `${collectionElement.gamename}を起動`}
+        class="pointer-events-none grid h-12 w-12 place-items-center rounded-full border border-white/30 bg-black/70 color-text-white opacity-0 shadow-xl backdrop-blur-sm transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:scale-110 hover:bg-accent-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-ring disabled:cursor-wait disabled:hover:scale-100"
+        on:click|stopPropagation={() =>
+          dispatch("play", { id: collectionElement.id })}
+      >
+        <div
+          class={isLaunching
+            ? "i-material-symbols-progress-activity h-7 w-7 animate-spin"
+            : "i-material-symbols-play-arrow-rounded h-7 w-7"}
+        />
+      </button>
+    </div>
+  {/if}
 </div>

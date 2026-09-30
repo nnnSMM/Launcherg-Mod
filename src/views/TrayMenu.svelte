@@ -7,10 +7,10 @@
     commandGetAppSetting,
     commandHideTrayMenu,
     commandLaunchShortcutGame,
-    commandPlayGame,
     commandQuitApp,
     commandShowMainWindow,
   } from "@/lib/command";
+  import { launchGame } from "@/store/startProcessMap";
   import Icon from "/icon.png";
   import { reportError } from "@/lib/errors";
   import {
@@ -105,7 +105,7 @@
     isLaunching = true;
     try {
       await commandHideTrayMenu();
-      await commandPlayGame(game.id, false);
+      await launchGame(game.id, false);
     } finally {
       isLaunching = false;
     }

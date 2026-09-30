@@ -15,8 +15,9 @@
     | "normal" = "success";
   export let wrapperClass = "";
   export let buttonClass = "";
-  export let menuClass = "";
+  export let menuClass = "h-8 w-8";
   export let wrappable = false;
+  export let disabled = false;
 
   const dispather = createEventDispatcher<{
     play: { isAdmin: boolean | undefined };
@@ -27,14 +28,15 @@
   <Button
     appendClass={`rounded-r-0 ${buttonClass}`}
     leftIcon={icon}
-    {text}
+    text={disabled ? "起動中…" : text}
     {variant}
     {wrappable}
+    {disabled}
     on:click={() => dispather("play", { isAdmin: undefined })}
   />
   <APopover let:open let:close>
     <ButtonBase
-      appendClass={`h-8 w-8 flex items-center justify-center rounded-l-0 ${menuClass}`}
+      appendClass={`flex items-center justify-center rounded-l-0 ${menuClass}`}
       ariaLabel="起動方法を選択"
       tooltip={{
         content: "このゲームの設定",
@@ -43,6 +45,7 @@
         delay: 1000,
       }}
       {variant}
+      {disabled}
       slot="button"
     >
       <div

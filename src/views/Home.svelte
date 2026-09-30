@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { workPath } from "@/lib/routeHelper";
-  import { commandGetAppSetting, commandPlayGame } from "@/lib/command";
+  import { commandGetAppSetting } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { push } from "svelte-spa-router";
+  import { workPath } from "@/lib/routeHelper";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import VirtualScrollerMasonry from "@/components/UI/VirtualScrollerMasonry.svelte";
@@ -17,7 +17,7 @@
   import ArrowButton from "@/components/Home/ArrowButton.svelte";
   import { onMount, tick } from "svelte";
   import { backgroundState } from "@/store/background";
-  import { startProcessMap } from "@/store/startProcessMap";
+  import { launchGame, startingGameIds } from "@/store/startProcessMap";
   import { listen } from "@tauri-apps/api/event";
   import DemoMatchingTrial from "@/components/Home/DemoMatchingTrial.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
@@ -111,18 +111,15 @@
       _isAdmin = cache;
     }
     try {
-      const processId = await commandPlayGame(id, _isAdmin);
-      startProcessMap.update((v) => {
-        if (processId) {
-          v[id] = processId;
-        }
-        return v;
-      });
+      await launchGame(id, _isAdmin);
     } catch (e) {
       reportError("game.play.home", e);
       showErrorToast(getFriendlyErrorMessage(e, "ゲームの起動に失敗しました"));
     }
   };
+
+  $: shortcutGameIsLaunching =
+    shortcutGameId !== null && $startingGameIds.has(shortcutGameId);
 </script>
 
 <svelte:window bind:innerWidth />
@@ -167,7 +164,7 @@
           />
         </Card>
       {:else if $sidebarCollectionElements.length === 0 && isOpenGettingStarted}
-        <Card title="Getting started">
+        <Card title="はじめに">
           持っているゲームをこのランチャーに登録してみましょう。画面左上にある「ゲーム追加」ボタンから追加できます。また、実行ファイルをこの画面に直接ドラッグ＆ドロップすることでも登録可能です。
         </Card>
       {/if}
@@ -242,7 +239,7 @@
 
           <!-- Content -->
           <div class="relative z-10 h-full flex items-end p-8 gap-8">
-            <!-- Cover Art -->
+            <!-- カバー画像 -->
 
             <div
               class="shrink-0 rounded-md overflow-hidden shadow-2xl transform transition-transform duration-300 group-hover:-translate-y-2"
@@ -252,7 +249,7 @@
                 src={heroGame.thumbnail
                   ? `${convertFileSrc(heroGame.thumbnail)}?v=${heroGame.updatedAt}`
                   : ""}
-                alt="Cover"
+                alt="カバー画像"
                 class="w-full h-auto"
               />
             </div>
@@ -263,7 +260,7 @@
                 <span class="text-text-tertiary text-sm">
                   ショートカット
                   {#if heroGame.lastPlayAt}
-                    / Last played: {formatLastPlayed(heroGame.lastPlayAt)}
+                    / 最終プレイ: {formatLastPlayed(heroGame.lastPlayAt)}
                   {/if}
                 </span>
               </div>
@@ -276,9 +273,10 @@
 
               <div class="flex gap-4">
                 <Button
-                  text="Play Now"
+                  text={shortcutGameIsLaunching ? "起動中…" : "今すぐプレイ"}
                   leftIcon="i-material-symbols-play-arrow-rounded"
                   variant="accent"
+                  disabled={shortcutGameIsLaunching}
                   appendClass="!px-8 !py-3 !text-lg shadow-lg shadow-accent-accent/20"
                   on:click={(e) => {
                     e.stopPropagation();
@@ -321,7 +319,11 @@
                     {formatLastPlayed(element.lastPlayAt)}
                   </div>
                   <div style="height: {heightRem}rem;" class="w-full">
-                    <GameCard collectionElement={element} />
+                    <GameCard
+                      collectionElement={element}
+                      isLaunching={$startingGameIds.has(element.id)}
+                      on:play={(event) => void handlePlay(event.detail.id)}
+                    />
                   </div>
                 </div>
               {/each}
@@ -354,6 +356,7 @@
       {contentsScrollY}
       {contentsWidth}
       {containerHeight}
+      on:play={(event) => void handlePlay(event.detail.id)}
     />
   {/if}
 </VirtualScroller>

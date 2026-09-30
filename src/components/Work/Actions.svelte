@@ -3,7 +3,6 @@
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
     commandOpenFolder,
-    commandPlayGame,
     commandUpdateElementLike,
     commandSetAppSetting,
   } from "@/lib/command";
@@ -24,14 +23,16 @@
   import type { AllGameCacheOne } from "@/lib/types";
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
   import { completeCollectionElementReplacement } from "@/lib/completeCollectionElementReplacement";
-  import { startProcessMap } from "@/store/startProcessMap";
+  import { launchGame, startingGameIds } from "@/store/startProcessMap";
 
   export let id: number;
+
 
   $: element = $sidebarCollectionElements.find((e) => e.id === id);
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
+  $: isLaunching = $startingGameIds.has(id);
 
   const isAdminRecord = localStorageWritable<Record<number, boolean>>(
     "play-admin-cache",
@@ -49,7 +50,10 @@
   };
 
   const play = async (isAdmin: boolean | undefined) => {
-    sidebarCollectionElements.refetch();
+    if (isLaunching) return;
+    void sidebarCollectionElements.refetch().catch((error) => {
+      reportError("game.play.refresh", error);
+    });
     if (isAdmin !== undefined) {
       isAdminRecord.update((v) => {
         v[id] = isAdmin;
@@ -64,13 +68,7 @@
       }
     }
     try {
-      const processId = await commandPlayGame(id, _isAdmin);
-      startProcessMap.update((v) => {
-        if (processId) {
-          v[id] = processId;
-        }
-        return v;
-      });
+      await launchGame(id, _isAdmin);
     } catch (e) {
       reportError("game.play.detail", e);
       if (classifyError(e) === "notFound") {
@@ -145,6 +143,7 @@
           wrapperClass="shrink-0"
           buttonClass="h-9 min-w-24 justify-center px-3"
           menuClass="h-9 w-9"
+          disabled={isLaunching}
           on:play={handlePlayClick}
         />
       {:else}
