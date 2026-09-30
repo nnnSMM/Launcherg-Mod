@@ -7,6 +7,7 @@
   import Input from "../components/UI/Input.svelte";
   import type { Option } from "@/lib/filter";
   import Card from "@/components/UI/Card.svelte";
+  import Skeleton from "@/components/UI/Skeleton.svelte";
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import {
@@ -25,6 +26,139 @@
   let pauseShortcutKey: string = "";
   let screenshotShortcutKey: string = "";
   let isLoading = true;
+
+  const AUTO_SAVE_DEBOUNCE_MS = 350;
+  type SettingKey =
+    | "shortcutGame"
+    | "shortcutKey"
+    | "pauseShortcutKey"
+    | "screenshotShortcutKey";
+  type SaveState = "saved" | "saving" | "error";
+
+  let settingsReady = false;
+  let savedValues: Record<SettingKey, number | string> = {
+    shortcutGame: 0,
+    shortcutKey: "",
+    pauseShortcutKey: "",
+    screenshotShortcutKey: "",
+  };
+  let saveStates: Record<SettingKey, SaveState> = {
+    shortcutGame: "saved",
+    shortcutKey: "saved",
+    pauseShortcutKey: "saved",
+    screenshotShortcutKey: "saved",
+  };
+  const saveTimers: Partial<Record<SettingKey, ReturnType<typeof setTimeout>>> = {};
+  const saveGenerations: Record<SettingKey, number> = {
+    shortcutGame: 0,
+    shortcutKey: 0,
+    pauseShortcutKey: 0,
+    screenshotShortcutKey: 0,
+  };
+
+  const saveStatusLabel = (state: SaveState) =>
+    state === "saving" ? "保存中…" : state === "error" ? "保存に失敗" : "保存済み";
+
+  const setSaveState = (key: SettingKey, state: SaveState) => {
+    saveStates = { ...saveStates, [key]: state };
+  };
+
+  const getCurrentValue = (key: SettingKey): number | string => {
+    switch (key) {
+      case "shortcutGame":
+        return selectedGameId;
+      case "shortcutKey":
+        return shortcutKey;
+      case "pauseShortcutKey":
+        return pauseShortcutKey;
+      case "screenshotShortcutKey":
+        return screenshotShortcutKey;
+    }
+  };
+
+  const setCurrentValue = (key: SettingKey, value: number | string) => {
+    switch (key) {
+      case "shortcutGame":
+        selectedGameId = Number(value);
+        break;
+      case "shortcutKey":
+        shortcutKey = String(value);
+        break;
+      case "pauseShortcutKey":
+        pauseShortcutKey = String(value);
+        break;
+      case "screenshotShortcutKey":
+        screenshotShortcutKey = String(value);
+        break;
+    }
+  };
+
+  const saveSetting = async (key: SettingKey, value: number | string) => {
+    switch (key) {
+      case "shortcutGame":
+        await commandSetAppSetting(
+          "shortcut_game_id",
+          Number(value) === 0 ? null : String(value),
+        );
+        break;
+      case "shortcutKey":
+        await commandUpdateShortcutRegistration(String(value) || null);
+        break;
+      case "pauseShortcutKey":
+        await commandUpdatePauseShortcutRegistration(String(value) || null);
+        break;
+      case "screenshotShortcutKey":
+        await commandUpdateScreenshotShortcutRegistration(String(value) || null);
+        break;
+    }
+  };
+
+  const saveErrorMessage: Record<SettingKey, string> = {
+    shortcutGame: "ショートカット対象ゲームの保存に失敗しました",
+    shortcutKey: "ショートカットキーの保存に失敗しました",
+    pauseShortcutKey: "一時停止ショートカットキーの保存に失敗しました",
+    screenshotShortcutKey: "スクリーンショット用ショートカットキーの保存に失敗しました",
+  };
+
+  const persistSetting = async (
+    key: SettingKey,
+    value: number | string,
+    generation: number,
+  ) => {
+    try {
+      await saveSetting(key, value);
+      if (!settingsReady || saveGenerations[key] !== generation) return;
+      savedValues = { ...savedValues, [key]: value };
+      setSaveState(key, "saved");
+    } catch (error) {
+      if (!settingsReady || saveGenerations[key] !== generation) return;
+      setCurrentValue(key, savedValues[key]);
+      setSaveState(key, "error");
+      reportError(`settings.${key}.save`, error);
+      showErrorToast(getFriendlyErrorMessage(error, saveErrorMessage[key]));
+    }
+  };
+
+  const scheduleSettingSave = (key: SettingKey) => {
+    if (!settingsReady) return;
+
+    const currentValue = getCurrentValue(key);
+    if (currentValue === savedValues[key]) {
+      if (saveTimers[key]) clearTimeout(saveTimers[key]);
+      saveTimers[key] = undefined;
+      saveGenerations[key] += 1;
+      if (saveStates[key] !== "error") setSaveState(key, "saved");
+      return;
+    }
+
+    if (saveTimers[key]) clearTimeout(saveTimers[key]);
+    const generation = ++saveGenerations[key];
+    setSaveState(key, "saving");
+    saveTimers[key] = setTimeout(() => {
+      saveTimers[key] = undefined;
+      void persistSetting(key, currentValue, generation);
+    }, AUTO_SAVE_DEBOUNCE_MS);
+  };
 
   onMount(() => {
     backgroundState.set({
@@ -70,6 +204,13 @@
           savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12"
             ? savedScreenshotShortcutKey
             : "F1";
+        savedValues = {
+          shortcutGame: selectedGameId,
+          shortcutKey,
+          pauseShortcutKey,
+          screenshotShortcutKey,
+        };
+        settingsReady = true;
       } catch (error) {
         if (disposed) return;
         reportError("settings.load", error);
@@ -86,6 +227,12 @@
     void loadSettings();
     return () => {
       disposed = true;
+      settingsReady = false;
+      (Object.keys(saveTimers) as SettingKey[]).forEach((key) => {
+        if (saveTimers[key]) clearTimeout(saveTimers[key]);
+        saveTimers[key] = undefined;
+        saveGenerations[key] += 1;
+      });
     };
   });
 
@@ -112,56 +259,21 @@
     return parts.join("+");
   }
 
-  async function updateShortcutGame() {
-    if (isLoading) return;
-    try {
-      const gameIdToSave =
-        selectedGameId === 0 ? null : selectedGameId.toString();
-      await commandSetAppSetting("shortcut_game_id", gameIdToSave);
-    } catch (error) {
-      reportError("settings.shortcutGame.save", error);
-      showErrorToast(getFriendlyErrorMessage(error, "ショートカット対象ゲームの保存に失敗しました"));
-    }
+  $: if (settingsReady && selectedGameId !== savedValues.shortcutGame) {
+    scheduleSettingSave("shortcutGame");
   }
-
-  async function updateShortcutKey() {
-    if (isLoading) return;
-    try {
-      const keyToSave = shortcutKey === "" ? null : shortcutKey;
-      await commandUpdateShortcutRegistration(keyToSave);
-    } catch (error) {
-      reportError("settings.shortcutKey.save", error);
-      showErrorToast(getFriendlyErrorMessage(error, "ショートカットキーの保存に失敗しました"));
-    }
+  $: if (settingsReady && shortcutKey !== savedValues.shortcutKey) {
+    scheduleSettingSave("shortcutKey");
   }
-
-  async function updatePauseShortcutKey() {
-    if (isLoading) return;
-    try {
-      const pauseKeyToSave = pauseShortcutKey === "" ? null : pauseShortcutKey;
-      await commandUpdatePauseShortcutRegistration(pauseKeyToSave);
-    } catch (error) {
-      reportError("settings.pauseShortcutKey.save", error);
-      showErrorToast(getFriendlyErrorMessage(error, "一時停止ショートカットキーの保存に失敗しました"));
-    }
+  $: if (settingsReady && pauseShortcutKey !== savedValues.pauseShortcutKey) {
+    scheduleSettingSave("pauseShortcutKey");
   }
-
-  async function updateScreenshotShortcutKey() {
-    if (isLoading) return;
-    try {
-      const keyToSave = screenshotShortcutKey === "" ? null : screenshotShortcutKey;
-      await commandUpdateScreenshotShortcutRegistration(keyToSave);
-    } catch (error) {
-      reportError("settings.screenshotShortcutKey.save", error);
-      showErrorToast(getFriendlyErrorMessage(error, "スクリーンショット用ショートカットキーの保存に失敗しました"));
-    }
+  $: if (
+    settingsReady &&
+    screenshotShortcutKey !== savedValues.screenshotShortcutKey
+  ) {
+    scheduleSettingSave("screenshotShortcutKey");
   }
-
-  // Reactive auto-save
-  $: selectedGameId, updateShortcutGame();
-  $: shortcutKey, updateShortcutKey();
-  $: pauseShortcutKey, updatePauseShortcutKey();
-  $: screenshotShortcutKey, updateScreenshotShortcutKey();
 </script>
 
 <div class="p-4 text-text-primary space-y-4 h-full overflow-y-auto">
@@ -171,13 +283,31 @@
   </div>
 
   {#if isLoading}
-    <p>設定を読み込み中...</p>
+    <div class="space-y-6" role="status" aria-label="設定を読み込み中">
+      <span class="sr-only">設定を読み込み中...</span>
+      {#each Array(4) as _}
+        <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+          <div class="mb-4 flex items-center gap-3">
+            <Skeleton width="1.25rem" height="1.25rem" />
+            <Skeleton width="12rem" height="1.25rem" />
+          </div>
+          <Skeleton width="92%" height="0.85rem" />
+          <Skeleton width="68%" height="0.85rem" className="mt-2" />
+          <Skeleton width="100%" height="2rem" className="mt-4" />
+        </div>
+      {/each}
+    </div>
   {:else}
     <div class="space-y-6">
       <Card className="relative z-20">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-sports-esports-outline w-5 h-5" />
           <h2 class="text-lg font-medium">起動するゲーム</h2>
+          <span
+            class="ml-auto text-caption text-text-tertiary"
+            role="status"
+            aria-live="polite"
+          >{saveStatusLabel(saveStates.shortcutGame)}</span>
         </div>
         <p class="text-sm text-text-secondary mb-4">
           ショートカットで起動するゲームを選択してください。「None」を選択すると、ショートカットは無効になります。
@@ -204,7 +334,20 @@
             class="text-accent-accent hover:underline">Tauriのドキュメント</a
           >を参照してください。
         </p>
-        <Input bind:value={shortcutKey} placeholder="例: Ctrl+Shift+L" />
+        <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <Input
+              bind:value={shortcutKey}
+              label="ゲーム起動用ショートカット"
+              placeholder="例: Ctrl+Shift+L"
+            />
+          </div>
+          <span
+            class="shrink-0 self-end pb-2 text-caption text-text-tertiary"
+            role="status"
+            aria-live="polite"
+          >{saveStatusLabel(saveStates.shortcutKey)}</span>
+        </div>
         <div class="flex gap-2 mt-2">
           <Button
             text="Ctrl"
@@ -228,7 +371,7 @@
       <Card className="relative z-0">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-pause-circle-outline w-5 h-5" />
-          <h2 class="text-lg font-medium">Pause用ショートカットキー</h2>
+          <h2 class="text-lg font-medium">一時停止用ショートカットキー</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
           ゲームプレイ時間の計測を一時停止するためのショートカットキーを定義します。ゲームを起動中でも、休憩や離席などで実際にプレイしていない時間がある場合、このショートカットキーで計測を一時停止できます。一時停止すると画面上にオーバーレイが表示され、再開するには画面をクリックするか、再度同じキーを押してください。有効なキーの組み合わせについては、<a
@@ -237,7 +380,20 @@
             class="text-accent-accent hover:underline">Tauriのドキュメント</a
           >を参照してください。
         </p>
-        <Input bind:value={pauseShortcutKey} placeholder="例: Ctrl+Shift+P" />
+        <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <Input
+              bind:value={pauseShortcutKey}
+              label="一時停止用ショートカット"
+              placeholder="例: Ctrl+Shift+P"
+            />
+          </div>
+          <span
+            class="shrink-0 self-end pb-2 text-caption text-text-tertiary"
+            role="status"
+            aria-live="polite"
+          >{saveStatusLabel(saveStates.pauseShortcutKey)}</span>
+        </div>
         <div class="flex gap-2 mt-2">
           <Button
             text="Ctrl"
@@ -272,7 +428,20 @@
             class="text-accent-accent hover:underline">Tauriのドキュメント</a
           >を参照してください。
         </p>
-        <Input bind:value={screenshotShortcutKey} placeholder="例: F1" />
+        <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <Input
+              bind:value={screenshotShortcutKey}
+              label="スクリーンショット用ショートカット"
+              placeholder="例: F1"
+            />
+          </div>
+          <span
+            class="shrink-0 self-end pb-2 text-caption text-text-tertiary"
+            role="status"
+            aria-live="polite"
+          >{saveStatusLabel(saveStates.screenshotShortcutKey)}</span>
+        </div>
         <div class="flex gap-2 mt-2">
           <Button
             text="Ctrl"

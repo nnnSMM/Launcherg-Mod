@@ -61,6 +61,9 @@ describe("Settings lifecycle", () => {
     mocks.invoke.mockReturnValueOnce(games.promise);
     const component = new Settings({ target: document.body });
     expect(mocks.invoke).toHaveBeenCalledWith("get_all_elements", {});
+    expect(
+      document.querySelector('[aria-label="設定を読み込み中"]'),
+    ).not.toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     games.resolve([]);
@@ -92,5 +95,52 @@ describe("Settings lifecycle", () => {
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "get_all_elements", {});
     expect(mocks.reportError).not.toHaveBeenCalled();
     component.$destroy();
+  });
+
+  it("入力を止めてから保存し、保存失敗時は直前の値へ戻す", async () => {
+    vi.useFakeTimers();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "get_all_elements") return [];
+      if (command === "get_app_setting") return null;
+      if (command === "update_shortcut_registration") {
+        throw new Error("shortcut registration failed");
+      }
+      return null;
+    });
+
+    const component = new Settings({ target: document.body });
+    await vi.runAllTimersAsync();
+    await Promise.resolve();
+
+    const input = document.querySelector(
+      'input[placeholder="例: Ctrl+Shift+L"]',
+    ) as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    input.value = "Ctrl+Shift+L";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await Promise.resolve();
+
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "update_shortcut_registration",
+      expect.anything(),
+    );
+    await vi.advanceTimersByTimeAsync(349);
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "update_shortcut_registration",
+      expect.anything(),
+    );
+
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mocks.invoke).toHaveBeenCalledWith("update_shortcut_registration", {
+      newShortcutKey: "Ctrl+Shift+L",
+    });
+    expect(input.value).toBe("");
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(
+      "ショートカットキーの保存に失敗しました",
+    );
   });
 });
