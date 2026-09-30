@@ -290,7 +290,6 @@
     );
   });
 
-
   const retryCollection = () => {
     void sidebarCollectionElements.load().catch((error) => {
       reportError("stats.collection.retry", error);
@@ -411,32 +410,42 @@
   ] satisfies OverviewCard[];
 </script>
 
-<div class="h-full overflow-y-auto text-text-primary">
-  <div class="mx-auto max-w-[1440px] space-y-6 p-4 md:p-6">
-    <header class="flex flex-wrap items-end justify-between gap-4">
+<div class="stats-page h-full overflow-y-auto text-text-primary">
+  <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
+    <header class="flex flex-wrap items-end justify-between gap-5">
       <div class="min-w-0">
-        <div class="mb-1 flex items-center gap-2 text-caption font-medium text-text-tertiary">
+        <div class="mb-2 flex items-center gap-2 text-caption font-semibold tracking-[0.08em] text-accent-primary">
           <div class="i-material-symbols-bar-chart-rounded h-4 w-4 text-accent-primary" />
           <span>ライブラリ統計</span>
         </div>
-        <h1 class="text-h1 font-bold text-text-primary">統計</h1>
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 class="text-h1 font-bold tracking-tight text-text-primary">統計</h1>
+          <p class="text-body2 text-text-tertiary">プレイの積み重ねとライブラリの傾向</p>
+        </div>
       </div>
       {#if latestPlayed}
         <button
           type="button"
-          class="flex max-w-full items-center gap-3 rounded-lg border border-border-primary bg-bg-secondary px-3 py-2 text-left transition-colors hover:bg-bg-tertiary"
+          aria-label={`最終プレイ: ${latestPlayed.gamename}`}
+          class="stats-panel stats-panel--interactive group flex max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
           on:click={() =>
             push(workPath(latestPlayed.id, latestPlayed.gamename))}
         >
-          <div class="i-material-symbols-history-rounded h-5 w-5 shrink-0 text-accent-primary" />
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-primary/12 text-accent-primary transition-transform group-hover:scale-105">
+            <div class="i-material-symbols-history-rounded h-5 w-5" />
+          </div>
           <div class="min-w-0">
+            <div class="text-[11px] font-semibold tracking-[0.06em] text-accent-primary">
+              最近の記録
+            </div>
             <div class="truncate text-sm font-semibold text-text-primary">
               {latestPlayed.gamename}
             </div>
-            <div class="text-[11px] text-text-tertiary">
+            <div class="text-caption text-text-tertiary">
               最終プレイ {formatLastPlayed(latestPlayed.lastPlayAt)}
             </div>
           </div>
+          <div class="i-material-symbols-chevron-right-rounded ml-1 h-4 w-4 shrink-0 text-text-tertiary transition-transform group-hover:translate-x-0.5" />
         </button>
       {/if}
     </header>
@@ -444,7 +453,7 @@
     {#if isInitialLoading}
       <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         {#each Array(6) as _}
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-4">
+          <div class="stats-panel rounded-xl p-4">
             <Skeleton width="36px" height="36px" className="mb-3" />
             <Skeleton width="42%" height="1.5rem" />
             <Skeleton width="70%" height="0.85rem" className="mt-2" />
@@ -466,7 +475,7 @@
         </button>
       </div>
     {:else if totalGames === 0}
-      <div class="rounded-lg border border-border-primary bg-bg-secondary p-8 text-center">
+      <div class="stats-panel rounded-xl p-8 text-center">
         <div class="mx-auto mb-3 h-10 w-10 rounded-lg bg-accent-primary/12 p-2 text-accent-primary">
           <div class="i-material-symbols-bar-chart-rounded h-6 w-6" />
         </div>
@@ -490,20 +499,21 @@
         </div>
       {/if}
       <section
-        class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3"
+        class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="主要指標"
       >
         {#each overviewCards as card (card.label)}
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-4">
+          <div class="stats-panel stats-overview-card group relative flex min-h-[124px] flex-col overflow-hidden rounded-xl p-4">
+            <div class="pointer-events-none absolute inset-x-4 top-0 h-px bg-accent-primary/35 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
             <div class="mb-4 flex items-center justify-between gap-3">
-              <div class="text-caption font-semibold uppercase text-text-tertiary">
+              <div class="text-caption font-semibold tracking-[0.06em] text-text-tertiary">
                 {card.label}
               </div>
-              <div class="flex h-9 w-9 items-center justify-center rounded-lg {card.toneClass}">
+              <div class="flex h-9 w-9 items-center justify-center rounded-lg {card.toneClass} transition-transform duration-300 group-hover:scale-105">
                 <div class="{card.icon} h-5 w-5" />
               </div>
             </div>
-            <div class="truncate text-h2 font-bold text-text-primary" title={card.value}>
+            <div class="mt-auto truncate text-h2 font-bold tracking-tight text-text-primary" title={card.value}>
               {card.value}
             </div>
             <div class="mt-1 truncate text-caption text-text-tertiary" title={card.caption}>
@@ -514,7 +524,7 @@
       </section>
 
       {#if isDailyStatsLoading}
-        <section class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+        <section class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-4 flex items-center gap-3">
             <Skeleton width="32px" height="32px" />
             <div class="flex-1">
@@ -528,22 +538,23 @@
         <PlayHeatmap
           isTotalHeatmap={true}
           {totalPlayTimes}
+          dailyDataUnavailable={hasDailyStatsError}
           baseColor={totalHeatmapColor}
         />
       {/if}
 
       {#if hasDailyStatsError}
-        <div class="rounded-lg border border-accent-warning/30 bg-accent-warning/8 px-4 py-3 text-body2 text-text-secondary">
+        <div class="stats-notice stats-notice--warning rounded-xl px-4 py-3 text-body2 text-text-secondary">
           日別プレイ記録の一部を読み込めませんでした。登録数、プレイ状態、累計時間の統計は表示しています。
         </div>
       {/if}
 
       <section class="grid gap-4 xl:grid-cols-[1fr_1fr]">
-        <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+        <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <h2 class="text-h3 font-bold">プレイ状態</h2>
-              <div class="text-caption text-text-tertiary">
+              <div class="min-w-0">
+                <h2 class="text-h3 font-bold tracking-tight">プレイ状態</h2>
+                <div class="mt-1 text-caption text-text-tertiary">
                 {clearCount}本クリア / {totalGames}本中
               </div>
             </div>
@@ -551,7 +562,7 @@
           </div>
           <div class="space-y-4">
             {#each statusStats as stat (stat.status)}
-              <div>
+              <div class="rounded-lg px-2 py-2 transition-colors hover:bg-bg-primary/45">
                 <div class="mb-1.5 flex items-center gap-2">
                   <div class="flex h-7 w-7 items-center justify-center rounded-md {stat.softClass}">
                     <div class="{stat.icon} h-4 w-4" />
@@ -566,7 +577,7 @@
                     {stat.percent}%
                   </div>
                 </div>
-                <div class="h-2 overflow-hidden rounded-full bg-bg-primary">
+                <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
                   <div
                     class="h-full rounded-full {stat.barClass}"
                     style="width: {stat.percent}%;"
@@ -577,11 +588,11 @@
           </div>
         </div>
 
-        <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+        <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <h2 class="text-h3 font-bold">曜日リズム</h2>
-              <div class="text-caption text-text-tertiary">
+              <div class="min-w-0">
+                <h2 class="text-h3 font-bold tracking-tight">曜日リズム</h2>
+                <div class="mt-1 text-caption text-text-tertiary">
                 一番長い曜日: {activeWeekday?.value ? `${activeWeekday.label}曜` : "記録なし"}
               </div>
             </div>
@@ -589,13 +600,14 @@
           </div>
           <div class="space-y-3">
             {#each weekdayStats as stat (stat.label)}
-              <div class="grid grid-cols-[2rem_1fr_5rem] items-center gap-3">
+              <div class="grid grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
                 <div class="text-sm font-semibold text-text-secondary">
                   {stat.label}
                 </div>
                 <div class="h-2.5 overflow-hidden rounded-full bg-bg-primary">
                   <div
-                    class="h-full rounded-full bg-accent-primary"
+                    class="weekday-bar h-full rounded-full bg-accent-primary"
+                    class:muted={activeWeekday?.label !== stat.label && stat.value > 0}
                     style="width: {stat.percent}%;"
                   />
                 </div>
@@ -609,11 +621,11 @@
       </section>
 
       <section class="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
-        <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+        <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <h2 class="text-h3 font-bold">よく遊んだゲーム</h2>
-              <div class="text-caption text-text-tertiary">
+              <div class="min-w-0">
+                <h2 class="text-h3 font-bold tracking-tight">よく遊んだゲーム</h2>
+                <div class="mt-1 text-caption text-text-tertiary">
                 累計プレイ時間順
               </div>
             </div>
@@ -628,19 +640,19 @@
               {#each topPlayedGames as game, index (game.id)}
                 <button
                   type="button"
-                  class="grid w-full grid-cols-[2rem_3rem_1fr_auto] items-center gap-3 rounded-md border border-transparent bg-bg-primary/60 p-2 text-left transition-colors hover:border-border-primary hover:bg-bg-tertiary"
+                  class="stats-panel--interactive group grid w-full grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-bg-primary/60 p-2.5 text-left transition-colors sm:grid-cols-[2rem_3.25rem_minmax(0,1fr)_auto]"
                   on:click={() => push(workPath(game.id, game.gamename))}
                 >
                   <div class="text-center text-sm font-bold text-text-tertiary">
                     {index + 1}
                   </div>
-                  <div class="h-12 w-12 overflow-hidden rounded-md bg-bg-tertiary">
+                  <div class="h-11 w-11 overflow-hidden rounded-lg bg-bg-tertiary ring-1 ring-white/5 sm:h-12 sm:w-12">
                     <img
                       src={game.thumbnail
                         ? `${convertFileSrc(game.thumbnail)}?v=${game.updatedAt}`
                         : "/images/dummy_thumbnail.svg"}
                       alt={game.gamename}
-                      class="h-full w-full object-cover"
+                      class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       loading="lazy"
                       on:error={(e) => {
                         const image = e.currentTarget;
@@ -659,7 +671,7 @@
                     </div>
                   </div>
                   <div class="text-right">
-                    <div class="text-sm font-semibold text-text-primary">
+                    <div class="whitespace-nowrap text-sm font-semibold text-text-primary">
                       {formatPlayTime(game.totalPlayTimeSeconds)}
                     </div>
                     <div class="text-caption text-text-tertiary">
@@ -673,74 +685,86 @@
         </div>
 
         <div class="space-y-4">
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+          <div class="stats-panel rounded-xl p-5 md:p-6">
             <div class="mb-5 flex items-center justify-between gap-3">
-              <div>
-                <h2 class="text-h3 font-bold">登録した年</h2>
-                <div class="text-caption text-text-tertiary">
+              <div class="min-w-0">
+                <h2 class="text-h3 font-bold tracking-tight">登録した年</h2>
+                <div class="mt-1 text-caption text-text-tertiary">
                   最近の追加ペース
                 </div>
               </div>
               <div class="i-material-symbols-library-add-check-outline-rounded h-6 w-6 text-accent-primary" />
             </div>
-            <div class="space-y-3">
-              {#each registeredYearStats as stat (stat.label)}
-                <div class="grid grid-cols-[5rem_1fr_3.5rem] items-center gap-3">
-                  <div class="truncate text-caption text-text-tertiary">
-                    {stat.label}
+            {#if registeredYearStats.length === 0}
+              <div class="rounded-lg bg-bg-primary/50 px-3 py-2 text-body2 text-text-tertiary">
+                登録日の記録はまだありません。
+              </div>
+            {:else}
+              <div class="space-y-2">
+                {#each registeredYearStats as stat (stat.label)}
+                  <div class="grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
+                    <div class="truncate text-caption text-text-tertiary">
+                      {stat.label}
+                    </div>
+                    <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
+                      <div
+                        class="h-full rounded-full bg-accent-success"
+                        style="width: {stat.percent}%;"
+                      />
+                    </div>
+                    <div class="text-right text-caption text-text-secondary">
+                      {stat.valueText}
+                    </div>
                   </div>
-                  <div class="h-2 overflow-hidden rounded-full bg-bg-primary">
-                    <div
-                      class="h-full rounded-full bg-accent-success"
-                      style="width: {stat.percent}%;"
-                    />
-                  </div>
-                  <div class="text-right text-caption text-text-secondary">
-                    {stat.valueText}
-                  </div>
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
+            {/if}
           </div>
 
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+          <div class="stats-panel rounded-xl p-5 md:p-6">
             <div class="mb-5 flex items-center justify-between gap-3">
-              <div>
-                <h2 class="text-h3 font-bold">発売年代</h2>
-                <div class="text-caption text-text-tertiary">
+              <div class="min-w-0">
+                <h2 class="text-h3 font-bold tracking-tight">発売年代</h2>
+                <div class="mt-1 text-caption text-text-tertiary">
                   ライブラリの世代感
                 </div>
               </div>
               <div class="i-material-symbols-auto-stories-outline-rounded h-6 w-6 text-accent-warning" />
             </div>
-            <div class="space-y-3">
-              {#each releaseDecadeStats as stat (stat.label)}
-                <div class="grid grid-cols-[5rem_1fr_3.5rem] items-center gap-3">
-                  <div class="truncate text-caption text-text-tertiary">
-                    {stat.label}
+            {#if releaseDecadeStats.length === 0}
+              <div class="rounded-lg bg-bg-primary/50 px-3 py-2 text-body2 text-text-tertiary">
+                発売年の記録はまだありません。
+              </div>
+            {:else}
+              <div class="space-y-2">
+                {#each releaseDecadeStats as stat (stat.label)}
+                  <div class="grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
+                    <div class="truncate text-caption text-text-tertiary">
+                      {stat.label}
+                    </div>
+                    <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
+                      <div
+                        class="h-full rounded-full bg-accent-warning"
+                        style="width: {stat.percent}%;"
+                      />
+                    </div>
+                    <div class="text-right text-caption text-text-secondary">
+                      {stat.valueText}
+                    </div>
                   </div>
-                  <div class="h-2 overflow-hidden rounded-full bg-bg-primary">
-                    <div
-                      class="h-full rounded-full bg-accent-warning"
-                      style="width: {stat.percent}%;"
-                    />
-                  </div>
-                  <div class="text-right text-caption text-text-secondary">
-                    {stat.valueText}
-                  </div>
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
+            {/if}
           </div>
         </div>
       </section>
 
       {#if recentlyRegistered.length > 0}
-        <section class="rounded-lg border border-border-primary bg-bg-secondary p-5">
+        <section class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 class="text-h3 font-bold">最近ライブラリに入ったゲーム</h2>
-              <div class="text-caption text-text-tertiary">
+            <div class="min-w-0">
+              <h2 class="text-h3 font-bold tracking-tight">最近ライブラリに入ったゲーム</h2>
+              <div class="mt-1 text-caption text-text-tertiary">
                 登録日の新しい順
               </div>
             </div>
@@ -750,16 +774,19 @@
             {#each recentlyRegistered as game (game.id)}
               <button
                 type="button"
-                class="min-w-0 rounded-md border border-border-primary bg-bg-primary/60 px-3 py-2 text-left transition-colors hover:bg-bg-tertiary"
-                on:click={() => push(workPath(game.id, game.gamename))}
+                class="stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
+                  on:click={() => push(workPath(game.id, game.gamename))}
               >
-                <div class="truncate text-sm font-semibold text-text-primary">
-                  {game.gamename}
+                <div class="min-w-0">
+                  <div class="truncate text-sm font-semibold text-text-primary">
+                    {game.gamename}
+                  </div>
+                  <div class="mt-1 text-caption text-text-tertiary">
+                    {parseDateTime(game.registeredAt)?.toLocaleDateString("ja-JP") ??
+                      "登録日不明"}
+                  </div>
                 </div>
-                <div class="mt-1 text-caption text-text-tertiary">
-                  {parseDateTime(game.registeredAt)?.toLocaleDateString("ja-JP") ??
-                    "登録日不明"}
-                </div>
+                <div class="i-material-symbols-chevron-right-rounded h-4 w-4 shrink-0 text-text-tertiary transition-transform group-hover:translate-x-0.5" />
               </button>
             {/each}
           </div>
@@ -768,3 +795,94 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .stats-page {
+    background:
+      radial-gradient(
+        circle at 12% 0%,
+        rgba(var(--color-accent-primary), 0.08),
+        transparent 28rem
+      ),
+      linear-gradient(
+        180deg,
+        rgba(var(--color-bg-primary), 0.98) 0%,
+        rgb(var(--color-bg-primary)) 55%
+      );
+  }
+
+  .stats-shell {
+    min-height: 100%;
+  }
+
+  .stats-panel {
+    border: 1px solid rgba(var(--color-text-primary), 0.08);
+    background: linear-gradient(
+      145deg,
+      rgba(var(--color-bg-secondary), 0.96),
+      rgba(var(--color-bg-secondary), 0.82)
+    );
+    box-shadow:
+      inset 0 1px 0 rgba(var(--color-text-primary), 0.04),
+      0 12px 30px rgba(0, 0, 0, 0.08);
+  }
+
+  .stats-panel--interactive {
+    border: 1px solid rgba(var(--color-text-primary), 0.08);
+    transition:
+      transform 180ms ease,
+      border-color 180ms ease,
+      background-color 180ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .stats-panel--interactive:hover {
+    border-color: rgba(var(--color-accent-primary), 0.38);
+    box-shadow:
+      inset 0 1px 0 rgba(var(--color-text-primary), 0.05),
+      0 10px 24px rgba(var(--color-accent-primary), 0.1);
+    transform: translateY(-1px);
+  }
+
+  .stats-panel--interactive:active {
+    transform: translateY(0);
+  }
+
+  .stats-notice {
+    border: 1px solid rgba(var(--color-text-primary), 0.08);
+  }
+
+  .stats-notice--error {
+    border-color: rgba(var(--color-accent-error), 0.5);
+    background: rgba(var(--color-accent-error), 0.1);
+  }
+
+  .stats-notice--warning {
+    border-color: rgba(var(--color-accent-warning), 0.3);
+    background: rgba(var(--color-accent-warning), 0.08);
+  }
+
+  .weekday-bar {
+    transition: opacity 180ms ease, width 300ms ease;
+  }
+
+  .weekday-bar.muted {
+    opacity: 0.48;
+  }
+
+  .stats-page button:focus-visible {
+    outline: 2px solid rgb(var(--color-accent-primary)) !important;
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .stats-page *,
+    .stats-page *::before,
+    .stats-page *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
