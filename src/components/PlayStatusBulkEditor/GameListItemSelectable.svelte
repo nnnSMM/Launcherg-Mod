@@ -12,6 +12,7 @@
   export let game: CollectionElement;
   export let isSelected: boolean = false;
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
+  export let disabled = false;
 
   const dispatch = createEventDispatcher<{ toggle: void }>();
 
@@ -145,6 +146,7 @@
          z-index: {isHovered ? 10 : 1};"
   class:shadow-md={isHovered || isSelected}
   on:click={() => dispatch("toggle")}
+  {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
   title={`${game.gamename}\n現在の状態: ${currentStatusInfo.label}`}
@@ -159,7 +161,7 @@
     {:else}
       <img
         src={imageSrcToDisplay}
-        alt="{game.gamename} icon"
+        alt="{game.gamename}のアイコン"
         class="w-full h-full object-contain"
         on:error={handleImageError}
         loading="lazy"

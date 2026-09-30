@@ -11,6 +11,7 @@
   export let selectedIdsStore: Writable<Set<number>>;
   export let onToggleSelection: (id: number) => void;
   export let previewTargetPlayStatus: PlayStatusType;
+  export let disabled = false;
 
   export let setVirtualHeight: (v: number) => void;
   export let contentsWidth: Readable<number>;
@@ -52,6 +53,7 @@
         previewTargetPlayStatus={$selectedIdsStore.has(element.id)
           ? previewTargetPlayStatus
           : undefined}
+        {disabled}
         on:toggle={() => onToggleSelection(element.id)}
         itemHeight={height}
         targetImageWidth={imgDisplayWidth}

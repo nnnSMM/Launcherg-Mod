@@ -15,11 +15,13 @@
   import { showInfoToast, showErrorToast } from "@/lib/toast";
   import Button from "@/components/UI/Button.svelte";
   import IconButton from "@/components/UI/IconButton.svelte";
+  import Skeleton from "@/components/UI/Skeleton.svelte";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import MasonryLayoutForPlayStatus from "@/components/PlayStatusBulkEditor/MasonryLayoutForPlayStatus.svelte";
   import GameListLayout from "@/components/PlayStatusBulkEditor/GameListLayout.svelte";
   import { localStorageWritable } from "@/lib/utils";
   import { backgroundState } from "@/store/background";
+  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
 
   import { query as textQueryStore } from "@/store/query";
   import {
@@ -51,6 +53,13 @@
     targetPlayStatusStore.set(PlayStatus.Interrupted);
   }
   let isLoading = true;
+  let loadError = "";
+  let isDisposed = false;
+  let loadRequestId = 0;
+  let isSaving = false;
+  let saveProgress = 0;
+  let saveTotal = 0;
+  $: isControlDisabled = isLoading || isSaving;
   type ViewMode = "masonry" | "list";
   let viewModeStore = localStorageWritable<ViewMode>(
     "playStatusEditorViewMode",
@@ -59,6 +68,32 @@
 
   let lastClickedGameId: number | null = null;
 
+  const loadGames = async () => {
+    if (isLoading && loadRequestId > 0) return;
+    const requestId = ++loadRequestId;
+    isLoading = true;
+    loadError = "";
+    try {
+      const games = await commandGetAllElements();
+      if (!isDisposed && requestId === loadRequestId) {
+        allGamesFromApi.set(games);
+      }
+    } catch (e) {
+      if (!isDisposed && requestId === loadRequestId) {
+        loadError = getFriendlyErrorMessage(
+          e,
+          "ゲームリストの読み込みに失敗しました",
+        );
+        reportError("bulk.playStatus.load", e);
+        showErrorToast(loadError);
+      }
+    } finally {
+      if (!isDisposed && requestId === loadRequestId) {
+        isLoading = false;
+      }
+    }
+  };
+
   onMount(() => {
     // Clear background image
     backgroundState.set({
@@ -66,29 +101,11 @@
       opacity: 0,
     });
 
-    let disposed = false;
-    isLoading = true;
-    const loadGames = async () => {
-      try {
-        const games = await commandGetAllElements();
-        if (!disposed) {
-          allGamesFromApi.set(games);
-        }
-      } catch (e) {
-        if (!disposed) {
-          showErrorToast("ゲームリストの読み込みに失敗しました。");
-          console.error(e);
-        }
-      } finally {
-        if (!disposed) {
-          isLoading = false;
-        }
-      }
-    };
-
+    isDisposed = false;
     void loadGames();
     return () => {
-      disposed = true;
+      isDisposed = true;
+      loadRequestId += 1;
     };
   });
 
@@ -178,6 +195,7 @@
   );
 
   const toggleGameSelection = (gameId: number) => {
+    if (isSaving) return;
     selectedGameIdsStore.update((currentSet) => {
       const newSet = new Set(currentSet);
       if (newSet.has(gameId)) {
@@ -190,34 +208,42 @@
   };
 
   const handleSelectAll = () => {
+    if (isSaving) return;
     selectedGameIdsStore.update((currentSet) =>
       selectAll($processedDisplayGames, currentSet),
     );
   };
 
   const handleDeselectAll = () => {
+    if (isSaving) return;
     selectedGameIdsStore.update((currentSet) =>
       deselectAll($processedDisplayGames, currentSet),
     );
   };
 
   const handleToggleAll = () => {
+    if (isSaving) return;
     selectedGameIdsStore.update((currentSet) =>
       toggleAll($processedDisplayGames, currentSet),
     );
   };
 
   const handleTargetPlayStatusChange = (newStatus: PlayStatusType) => {
+    if (isSaving) return;
     targetPlayStatusStore.set(newStatus);
   };
 
   const handleBulkUpdate = async () => {
+    if (isSaving) return;
     const currentSelectedIds = $selectedGameIdsStore;
     if (currentSelectedIds.size === 0) {
       showInfoToast("一括設定するゲームを選択してください。");
       return;
     }
-    isLoading = true;
+    const targetPlayStatus = $targetPlayStatusStore;
+    isSaving = true;
+    saveProgress = 0;
+    saveTotal = currentSelectedIds.size;
     let successCount = 0;
 
     const originalPlayStatusMap = new Map<number, PlayStatusType>();
@@ -232,14 +258,15 @@
 
     try {
       for (const gameId of gameIdsToUpdate) {
-        await commandUpdateElementPlayStatus(gameId, $targetPlayStatusStore);
+        await commandUpdateElementPlayStatus(gameId, targetPlayStatus);
         successCount++;
+        saveProgress = successCount;
       }
 
       allGamesFromApi.update((currentGames) =>
         currentGames.map((game) =>
           originalSelectedIdsForRollback.has(game.id)
-            ? { ...game, playStatus: $targetPlayStatusStore }
+            ? { ...game, playStatus: targetPlayStatus }
             : game,
         ),
       );
@@ -260,7 +287,9 @@
       );
       selectedGameIdsStore.set(originalSelectedIdsForRollback);
     } finally {
-      isLoading = false;
+      isSaving = false;
+      saveProgress = 0;
+      saveTotal = 0;
     }
   };
 
@@ -332,6 +361,7 @@
               text={option.label}
               leftIcon={option.icon}
               variant="normal"
+              disabled={isControlDisabled}
               on:click={() => toggleAttribute(filterKey)}
               appendClass={`px-3 py-1 text-sm ${isActive ? "bg-bg-tertiary border-border-button-hover text-text-secondary font-bold" : "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary"}`}
             />
@@ -351,6 +381,7 @@
               text={option.label}
               leftIcon={option.icon}
               variant={"normal"}
+              disabled={isControlDisabled}
               on:click={() => handleTargetPlayStatusChange(option.value)}
               appendClass={`px-3 py-1 text-sm ${$targetPlayStatusStore === option.value ? `${option.activeStyleClasses} ${$theme === "light" ? "text-gray-900" : "text-white"}` : option.inactiveStyleClasses}`}
             />
@@ -362,18 +393,24 @@
       <!-- 選択操作ボタン -->
       <IconButton
         icon="i-material-symbols-done-all-rounded"
+        ariaLabel="表示中のすべてを選択"
+        disabled={isControlDisabled}
         on:click={handleSelectAll}
         tooltip={{ content: "表示中のすべてを選択" }}
         appendClass={`!text-accent-accent hover:!bg-bg-button-hover ${noControlBorderClass}`}
       />
       <IconButton
         icon="i-material-symbols-remove-done-rounded"
+        ariaLabel="表示中の選択をすべて解除"
+        disabled={isControlDisabled}
         on:click={handleDeselectAll}
         tooltip={{ content: "表示中の選択をすべて解除" }}
         appendClass={`!text-accent-error hover:!bg-bg-button-hover ${noControlBorderClass}`}
       />
       <IconButton
         icon="i-material-symbols-flip-to-back-outline-rounded"
+        ariaLabel="表示中の選択状態を反転"
+        disabled={isControlDisabled}
         on:click={handleToggleAll}
         tooltip={{ content: "表示中の選択状態を反転" }}
         appendClass={`!text-accent-warning hover:!bg-bg-button-hover ${noControlBorderClass}`}
@@ -383,21 +420,27 @@
       <!-- 表示モード切替 -->
       <IconButton
         icon="i-material-symbols-view-module-outline-rounded"
+        ariaLabel="タイル表示"
+        disabled={isControlDisabled}
         on:click={() => viewModeStore.set("masonry")}
         tooltip={{ content: "タイル表示" }}
         appendClass={`${$viewModeStore === "masonry" ? "!bg-bg-button-hover" : ""} ${noControlBorderClass}`}
       />
       <IconButton
         icon="i-material-symbols-view-list-outline-rounded"
+        ariaLabel="リスト表示"
+        disabled={isControlDisabled}
         on:click={() => viewModeStore.set("list")}
         tooltip={{ content: "リスト表示" }}
         appendClass={`${$viewModeStore === "list" ? "!bg-bg-button-hover" : ""} ${noControlBorderClass}`}
       />
       <Button
-        text={`選択中 (${$selectedGameIdsStore.size}) を設定`}
+        text={isSaving
+          ? `更新中 (${saveProgress}/${saveTotal})`
+          : `選択中 (${$selectedGameIdsStore.size}) を設定`}
         leftIcon="i-material-symbols-library-add-check-outline-rounded"
         variant="accent"
-        disabled={$selectedGameIdsStore.size === 0 || isLoading}
+        disabled={$selectedGameIdsStore.size === 0 || isControlDisabled}
         on:click={handleBulkUpdate}
         appendClass={`px-3 py-1 text-sm whitespace-nowrap ${noControlBorderClass}`}
       />
@@ -405,14 +448,50 @@
   </div>
 
   {#if isLoading && $allGamesFromApi.length === 0}
-    <div class="flex-1 flex items-center justify-center text-lg text-text-secondary">
-      読み込み中...
+    <div
+      class="flex-1 overflow-hidden p-4"
+      role="status"
+      aria-label="ゲーム一覧を読み込み中"
+    >
+      <span class="sr-only">読み込み中...</span>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
+        {#each Array(12) as _}
+          <div class="rounded-lg border border-border-primary bg-bg-secondary p-2">
+            <Skeleton width="100%" height="13rem" />
+            <Skeleton width="82%" height="1rem" className="mt-3" />
+            <Skeleton width="48%" height="0.75rem" className="mt-2" />
+          </div>
+        {/each}
+      </div>
+    </div>
+  {:else if loadError && $allGamesFromApi.length === 0}
+    <div class="flex flex-1 flex-col items-center justify-center px-6 text-center" role="alert">
+      <div class="i-material-symbols-error-outline-rounded mb-3 h-10 w-10 text-accent-error" />
+      <p class="text-body text-text-primary">{loadError}</p>
+      <Button
+        text="再読み込み"
+        variant="accent"
+        appendClass="mt-4"
+        on:click={() => void loadGames()}
+        disabled={isLoading}
+      />
     </div>
   {:else if $allGamesFromApi.length === 0}
     <div class="flex-1 flex items-center justify-center text-lg text-text-secondary">
       登録されているゲームがありません。
     </div>
   {:else}
+    {#if loadError}
+      <div class="flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body2 text-accent-error" role="alert">
+        <span>{loadError}</span>
+        <Button
+          text="再読み込み"
+          variant="normal"
+          on:click={() => void loadGames()}
+          disabled={isLoading || isSaving}
+        />
+      </div>
+    {/if}
     <div class="flex-1 min-h-0 overflow-hidden">
       {#if $viewModeStore === "masonry"}
         <VirtualScroller
@@ -428,6 +507,7 @@
             selectedIdsStore={selectedGameIdsStore}
             previewTargetPlayStatus={$targetPlayStatusStore}
             onToggleSelection={toggleGameSelection}
+            disabled={isSaving}
             {setVirtualHeight}
             {contentsScrollY}
             {contentsWidth}
@@ -445,6 +525,7 @@
           selectedIdsStore={selectedGameIdsStore}
           previewTargetPlayStatus={$targetPlayStatusStore}
           onToggleSelection={toggleGameSelection}
+          disabled={isSaving}
           itemHeight={72}
         />
       {/if}

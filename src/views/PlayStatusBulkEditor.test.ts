@@ -31,6 +31,7 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 import PlayStatusBulkEditor from "./PlayStatusBulkEditor.svelte";
+import bulkEditorSource from "./PlayStatusBulkEditor.svelte?raw";
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -58,6 +59,9 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     mocks.getAllElements.mockReturnValueOnce(games.promise);
     const component = new PlayStatusBulkEditor({ target: document.body });
     expect(document.body.textContent).toContain("読み込み中");
+    expect(
+      document.querySelector('[aria-label="ゲーム一覧を読み込み中"]'),
+    ).not.toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     games.resolve([{ id: 1, gamename: "stale game" }]);
@@ -68,5 +72,13 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(document.body.textContent).not.toContain("stale game");
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
     component.$destroy();
+  });
+
+  it("更新開始時の目標状態を保存し、更新中の操作を無効にする", () => {
+    expect(bulkEditorSource).toContain(
+      "const targetPlayStatus = $targetPlayStatusStore",
+    );
+    expect(bulkEditorSource).toContain("disabled={isControlDisabled}");
+    expect(bulkEditorSource).toContain("disabled={isSaving}");
   });
 });

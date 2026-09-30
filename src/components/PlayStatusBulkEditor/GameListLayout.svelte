@@ -11,6 +11,7 @@
   export let selectedIdsStore: Writable<Set<number>>;
   export let onToggleSelection: (id: number) => void;
   export let previewTargetPlayStatus: PlayStatusType;
+  export let disabled = false;
 
   export let itemHeight: number = 72;
 
@@ -108,6 +109,7 @@
             previewTargetPlayStatus={$selectedIdsStore.has(game.id)
               ? previewTargetPlayStatus
               : undefined}
+            {disabled}
             on:toggle={() => onToggleSelection(game.id)}
           />
         </div>

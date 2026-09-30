@@ -12,6 +12,7 @@
   export let game: CollectionElement;
   export let isSelected: boolean = false;
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
+  export let disabled = false;
 
   export let itemHeight: number;
   export let targetImageWidth: number;
@@ -146,6 +147,7 @@
     {visibleTileRingStyle}
   "
   on:click={() => dispatch("toggle")}
+  {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
 >
