@@ -2,6 +2,7 @@
   import { useVirtualScroller } from "@/components/UI/virtualScroller";
 
   export let className = "";
+  export let scrollToTopOnMount = false;
   const {
     container,
     header,
@@ -15,7 +16,10 @@
   } = useVirtualScroller();
 </script>
 
-<div use:container class="w-full h-full overflow-y-auto {className}">
+<div
+  use:container={{ scrollToTop: scrollToTopOnMount }}
+  class="w-full h-full overflow-y-auto {className}"
+>
   <div use:header>
     <slot name="header" />
   </div>

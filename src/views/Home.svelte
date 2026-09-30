@@ -129,11 +129,11 @@
 
 <VirtualScroller
   className="p-8"
+  scrollToTopOnMount
   let:containerHeight
   let:contentsWidth
   let:contentsScrollY
   let:setVirtualHeight
-  let:contentsScrollTo
 >
   <div class="space-y-8 mb-2" slot="header">
     {#if isDemoBuild}
@@ -354,7 +354,6 @@
       {contentsScrollY}
       {contentsWidth}
       {containerHeight}
-      {contentsScrollTo}
     />
   {/if}
 </VirtualScroller>
