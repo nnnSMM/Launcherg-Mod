@@ -5,13 +5,14 @@ aliases:
 title: Launcherg-Mod Improvement MOC
 type: moc
 status: active
-updated: 2026-07-28
+updated: 2026-09-30
 links:
   - source-skill-graphs-note
   - product-context
   - architecture-map
   - stability-branch-moc
   - improvement-loop
+  - review-and-commit
   - external-research
   - idea-pipeline
   - quality-gates
@@ -29,7 +30,8 @@ Launcherg-Modを継続的に改善するための見取り図です。作業を�
 - [[source-skill-graphs-note]]: この基盤を作るきっかけになったSkill Graph記事の公開部分から抽出した設計原則。
 - [[product-context]]: アプリが解決する問題、ユーザー価値、主要ワークフロー。
 - [[architecture-map]]: Svelte/Tauri/Rust/SQLite/Windows統合の現在地。
-- [[improvement-loop]]: 要望、実装、検証、学習更新までの作業ループ。
+- [[improvement-loop]]: 要望、実装、検証、学習更新、レビュー、コミットまでの作業ループ。
+- [[review-and-commit]]: 変更後の独立レビュー、修正、検証、目的別コミットまでの完了手順。
 - [[external-research]]: 新機能相談やアイデア出しで外部情報を使う時の調査ルール。
 
 ## Domain

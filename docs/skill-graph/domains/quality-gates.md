@@ -3,12 +3,13 @@ id: quality-gates
 title: Quality Gates
 type: workflow
 status: active
-updated: 2026-07-28
+updated: 2026-09-30
 links:
   - launcherg-improvement-moc
   - architecture-map
   - known-risks
   - stability-branch-moc
+  - review-and-commit
 ---
 
 # Quality Gates
@@ -45,4 +46,6 @@ links:
 
 ## 完了報告の基準
 
-実行した検証、実行しなかった検証、残リスクを分けて報告します。特にWindows実機確認が必要な変更では、コマンドが通っても完了証拠は限定的だと明示します。
+変更作業は [[review-and-commit]] に従い、独立レビュー、指摘修正、検証、目的別のローカルコミットまでを既定の完了条件にします。ユーザーが未コミットやレビューのみを指定した場合は、その指示を優先します。
+
+コミットID、レビュー方式と結果、実行した検証、実行しなかった検証、残リスク、残る差分を報告します。特にWindows実機確認が必要な変更では、コマンドが通っても完了証拠は限定的だと明示します。

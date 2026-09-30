@@ -3,15 +3,24 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-08-30
+updated: 2026-09-30
 links:
   - launcherg-improvement-moc
   - template-decision-record
   - source-skill-graphs-note
   - stability-black-screen-investigation
+  - review-and-commit
 ---
 
 # Decision Log
+
+## 2026-09-30: 変更作業はレビューとローカルコミットまで完了させる
+
+- Context: 複数セッションの未コミット変更が蓄積し、後から最終仕様を照合して分割する作業が必要になった。通常の作業ループにはレビューとコミットが完了条件として定められていなかった。
+- Decision: `AGENTS.md` に独立レビュー、指摘修正、検証、目的別のローカルコミットを既定の完了条件として定め、[[review-and-commit]] を標準ループに接続する。レビュアーは読み取り専用とし、利用できない場合の自己レビューは明示する。ローカルで除外されていた `AGENTS.md` もGit管理に含め、次のチェックアウトで同じルールを使えるようにする。
+- Rationale: 最終要求と差分を確認してから履歴に残すことで、変更の帰属と検証結果を追いやすくする。他セッションの差分は分離し、レビュー後に内容が変わった場合は再レビューする。
+- Consequence: 通常のローカルコミットは追加確認を待たずに行う。ユーザーの未コミット指定を優先し、必須検証の失敗や未解決の不具合を成功扱いにしない。push・公開・リリースはユーザーの指示がある場合だけ行う。これはエージェントの作業規約であり、Gitフックによる強制ではない。
+- Links: [[improvement-loop]], [[review-and-commit]], [[quality-gates]]
 
 ## 2026-08-30: スクリーンショット通知の動的ウィンドウに終了権限を付与する
 
