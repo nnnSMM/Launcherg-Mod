@@ -19,6 +19,8 @@
     const isDemoBuild = import.meta.env.BASE_URL === "./";
 
     let screenshots: Screenshot[] = [];
+    let isLoading = false;
+    let loadError = "";
     let isDestroyed = false;
     let loadRequestId = 0;
     let isLoadCycleActive = false;
@@ -88,6 +90,7 @@
                 && requestedGameId === gameId
             ) {
                 screenshots = nextScreenshots;
+                loadError = "";
             }
         } catch (e) {
             if (
@@ -95,6 +98,10 @@
                 && requestId === loadRequestId
                 && requestedGameId === gameId
             ) {
+                loadError = getFriendlyErrorMessage(
+                    e,
+                    "スクリーンショットの読み込みに失敗しました",
+                );
                 reportError("screenshots.load", e);
             }
         }
@@ -109,6 +116,8 @@
             gameId: requestedGameId,
             requestId: ++loadRequestId,
         };
+        loadError = "";
+        isLoading = true;
         if (isLoadCycleActive) {
             return loadCycle;
         }
@@ -125,6 +134,9 @@
                 }
             } finally {
                 isLoadCycleActive = false;
+                if (!isDestroyed) {
+                    isLoading = false;
+                }
             }
         };
 
@@ -166,7 +178,7 @@
                 multiple: true,
                 filters: [
                     {
-                        name: "Images",
+                        name: "画像",
                         extensions: ["png", "jpg", "jpeg", "webp"],
                     },
                 ],
@@ -331,13 +343,53 @@
         </div>
     </div>
 
-    {#if screenshots.length === 0}
+    {#if loadError && screenshots.length === 0}
+        <div
+            class="m-4 flex flex-col items-center rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-10 text-center lg:m-5"
+            role="alert"
+        >
+            <div class="i-material-symbols-error-outline-rounded mb-3 h-8 w-8 text-accent-error" />
+            <p class="text-body3 text-accent-error">{loadError}</p>
+            <button
+                type="button"
+                class="mt-4 rounded border border-accent-error/50 px-3 py-1.5 text-body3 text-accent-error hover:bg-accent-error/10 disabled:cursor-not-allowed disabled:opacity-50"
+                on:click={() => void loadScreenshots()}
+                disabled={isLoading}
+            >
+                {isLoading ? "読み込み中…" : "再読み込み"}
+            </button>
+        </div>
+    {:else if isLoading && screenshots.length === 0}
+        <div
+            class="m-4 flex items-center justify-center rounded-lg border border-dashed border-border-primary bg-bg-secondary/20 px-4 py-12 text-body3 text-text-secondary lg:m-5"
+            role="status"
+        >
+            スクリーンショットを読み込み中…
+        </div>
+    {:else}
+        {#if loadError}
+            <div
+                class="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body3 text-accent-error lg:mx-5"
+                role="alert"
+            >
+                <span>{loadError}</span>
+                <button
+                    type="button"
+                    class="shrink-0 rounded border border-accent-error/50 px-3 py-1 hover:bg-accent-error/10 disabled:opacity-50"
+                    on:click={() => void loadScreenshots()}
+                    disabled={isLoading}
+                >
+                    再読み込み
+                </button>
+            </div>
+        {/if}
+        {#if screenshots.length === 0}
         <div
             class="m-4 rounded-lg border border-dashed border-border-primary bg-bg-secondary/20 px-4 py-12 text-center text-body3 text-text-secondary lg:m-5"
         >
             まだスクリーンショットはありません。
         </div>
-    {:else}
+        {:else}
         <div
             bind:clientWidth={gridWidth}
             class="grid gap-1.5 p-3 lg:p-4"
@@ -387,6 +439,7 @@
                     {pageStart + 1}-{pageEnd} 件目を表示中です。
                 </span>
             </div>
+        {/if}
         {/if}
     {/if}
 </div>

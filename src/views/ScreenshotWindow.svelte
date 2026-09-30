@@ -18,7 +18,8 @@
     import type { EmblaCarouselType, EmblaOptionsType } from "embla-carousel";
     import { isInsideTopEdgeArea, isNearTopEdge } from "@/lib/edgeDetection";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
-    import { reportError } from "@/lib/errors";
+    import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+    import { showErrorToast } from "@/lib/toast";
     import {
         applyCurrentRequest,
         applyCurrentRequestAndComplete,
@@ -64,6 +65,8 @@
     let lastReadyScreenshotId: number | null = null;
     let readyFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     let isBootstrapping = true;
+    let isDataLoading = true;
+    let dataLoadError = "";
     let fileSizeRequestId = 0;
     const fileSizeCache = new Map<number, number | null>();
     let gridScrollContainer: HTMLDivElement | null = null;
@@ -93,6 +96,10 @@
 
     const fetchData = async (): Promise<Screenshot[]> => {
         const requestGeneration = dataRequestGeneration.begin();
+        if (isComponentAlive) {
+            isDataLoading = true;
+            dataLoadError = "";
+        }
         try {
             const [s, g] = await requestDataLoad();
             if (
@@ -103,14 +110,31 @@
                 allGames = g.sort((a, b) =>
                     a.gamename.localeCompare(b.gamename),
                 );
+                dataLoadError = "";
             }
             return s;
         } catch (e) {
             if (isComponentAlive) {
-                console.error(e);
+                dataLoadError = getFriendlyErrorMessage(
+                    e,
+                    "スクリーンショットの読み込みに失敗しました",
+                );
+                reportError("screenshot.data.load", e);
             }
             return [];
+        } finally {
+            if (
+                isComponentAlive
+                && dataRequestGeneration.isCurrent(requestGeneration)
+            ) {
+                isDataLoading = false;
+            }
         }
+    };
+
+    const retryDataLoad = async () => {
+        if (isDataLoading) return;
+        await fetchData();
     };
 
     const groupScreenshotsByGameId = (screenshots: Screenshot[]) => {
@@ -757,19 +781,29 @@
 
     // Delete functionality
     const confirmDelete = () => {
+        if (isDeleting) return;
+        deleteError = "";
         showDeleteConfirm = true;
     };
 
     const cancelDelete = () => {
+        if (isDeleting) return;
         showDeleteConfirm = false;
+        deleteError = "";
     };
 
-    const handleDelete = async () => {
-        showDeleteConfirm = false;
+    let isDeleting = false;
+    let deleteError = "";
 
-        if (viewMode === "grid" && selectionMode) {
-            try {
+    const handleDelete = async () => {
+        if (isDeleting) return;
+        isDeleting = true;
+        deleteError = "";
+
+        try {
+            if (viewMode === "grid" && selectionMode) {
                 const idsToDelete = [...selectedIds];
+                if (idsToDelete.length === 0) return;
                 await commandDeleteScreenshots(idsToDelete);
                 if (!isComponentAlive) return;
                 const deletedIdsSet = new Set(idsToDelete);
@@ -782,12 +816,9 @@
                 selectedIds.clear();
                 selectedIds = selectedIds;
                 selectionMode = false;
-            } catch (e) {
-                console.error("Failed to batch delete screenshots", e);
-            }
-        } else if (currentScreenshot && viewMode === "viewer") {
-            try {
-                const screenshotId = currentScreenshot.id;
+            } else if (currentScreenshot && viewMode === "viewer") {
+                const screenshotToDelete = currentScreenshot;
+                const screenshotId = screenshotToDelete.id;
                 const deletedIndex = viewerScreenshots.findIndex(
                     (screenshot) => screenshot.id === screenshotId,
                 );
@@ -812,9 +843,17 @@
                         visibleScreenshotId,
                     );
                 }
-            } catch (e) {
-                console.error("Failed to delete screenshot", e);
             }
+            showDeleteConfirm = false;
+        } catch (e) {
+            reportError("screenshot.delete", e);
+            deleteError = getFriendlyErrorMessage(
+                e,
+                "スクリーンショットの削除に失敗しました",
+            );
+            showErrorToast(deleteError);
+        } finally {
+            isDeleting = false;
         }
     };
 
@@ -1071,16 +1110,59 @@
                 class="h-full w-full overflow-y-auto p-4 custom-scrollbar"
                 use:observeGridContainer
             >
-                <ScreenshotGrid
-                    screenshots={filteredScreenshots}
-                    {selectionMode}
-                    {selectedIds}
-                    scrollTop={gridScrollTop}
-                    viewportHeight={gridViewportHeight}
-                    contentWidth={gridContentWidth}
-                    on:clickScreenshot={(e) => enterViewer(e.detail)}
-                    on:toggleSelection={(e) => handleToggleSelection(e.detail)}
-                />
+                {#if dataLoadError && allScreenshots.length === 0}
+                    <div
+                        class="flex h-full items-center justify-center px-6"
+                        role="alert"
+                    >
+                        <div class="max-w-md rounded-lg border border-accent-error/50 bg-accent-error/10 p-6 text-center">
+                            <div class="i-material-symbols-error-outline-rounded mx-auto mb-3 h-10 w-10 text-accent-error" />
+                            <p class="text-body text-text-primary">{dataLoadError}</p>
+                            <button
+                                type="button"
+                                class="mt-4 rounded bg-accent-accent px-4 py-2 text-body2 font-medium text-white hover:bg-accent-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
+                                on:click={() => void retryDataLoad()}
+                                disabled={isDataLoading}
+                            >
+                                {isDataLoading ? "読み込み中…" : "再読み込み"}
+                            </button>
+                        </div>
+                    </div>
+                {:else if isDataLoading && allScreenshots.length === 0}
+                    <div
+                        class="flex h-full items-center justify-center text-text-secondary"
+                        role="status"
+                    >
+                        スクリーンショットを読み込み中…
+                    </div>
+                {:else}
+                    {#if dataLoadError}
+                        <div
+                            class="mb-4 flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body2 text-accent-error"
+                            role="alert"
+                        >
+                            <span>{dataLoadError}</span>
+                            <button
+                                type="button"
+                                class="shrink-0 rounded border border-accent-error/50 px-3 py-1 text-body3 hover:bg-accent-error/10 disabled:opacity-50"
+                                on:click={() => void retryDataLoad()}
+                                disabled={isDataLoading}
+                            >
+                                再読み込み
+                            </button>
+                        </div>
+                    {/if}
+                    <ScreenshotGrid
+                        screenshots={filteredScreenshots}
+                        {selectionMode}
+                        {selectedIds}
+                        scrollTop={gridScrollTop}
+                        viewportHeight={gridViewportHeight}
+                        contentWidth={gridContentWidth}
+                        on:clickScreenshot={(e) => enterViewer(e.detail)}
+                        on:toggleSelection={(e) => handleToggleSelection(e.detail)}
+                    />
+                {/if}
             </div>
         </div>
     {/if}
@@ -1112,16 +1194,23 @@
                     <button
                         class="px-4 py-2 rounded bg-bg-tertiary text-text-primary hover:bg-bg-button transition-colors"
                         on:click={cancelDelete}
+                        disabled={isDeleting}
                     >
                         キャンセル
                     </button>
                     <button
                         class="px-4 py-2 rounded bg-red-500 text-white hover:bg-red-600 transition-colors font-medium"
                         on:click={handleDelete}
+                        disabled={isDeleting}
                     >
-                        削除
+                        {isDeleting ? "削除中…" : "削除"}
                     </button>
                 </div>
+                {#if deleteError}
+                    <div class="mt-3 rounded border border-accent-error/50 bg-accent-error/10 p-3 text-body2 text-accent-error" role="alert">
+                        {deleteError}
+                    </div>
+                {/if}
             </div>
         </div>
     {/if}

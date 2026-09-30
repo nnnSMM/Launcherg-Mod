@@ -8,31 +8,66 @@
   import type { CollectionElement } from "@/lib/types";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { deleteTab, tabs, selected } from "@/store/tabs";
+  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+  import { showErrorToast } from "@/lib/toast";
 
   export let isOpen: boolean;
   export let element: CollectionElement;
 
+  let isDeleting = false;
+  let deleteError = "";
+
   const physicalDelete = async () => {
-    await commandDeleteCollectionElement(element.id);
-    await sidebarCollectionElements.refetch();
-    deleteTab($tabs[$selected].id);
-    isOpen = false;
+    if (isDeleting) return;
+    isDeleting = true;
+    deleteError = "";
+    try {
+      await commandDeleteCollectionElement(element.id);
+      try {
+        await sidebarCollectionElements.refetch();
+      } catch (error) {
+        reportError("game.delete.refresh", error);
+        showErrorToast("ゲームは削除されましたが、一覧の更新に失敗しました。再読み込みしてください。");
+      }
+      deleteTab($tabs[$selected].id);
+      isOpen = false;
+    } catch (error) {
+      reportError("game.delete.physical", error);
+      deleteError = getFriendlyErrorMessage(error, "ゲームの完全削除に失敗しました");
+      showErrorToast(deleteError);
+    } finally {
+      isDeleting = false;
+    }
   };
 
   const logicalDelete = async () => {
-    await commandDeleteCollectionElementLogical(element.id);
-    await sidebarCollectionElements.refetch();
-    // Do not close tab, just refresh? Or maybe close tab if it's confusing.
-    // If we keep tab, we should see "Set Path" button.
-    // Let's keep the tab open so user sees the change.
-    // But we need to make sure the UI updates.
-    // sidebarCollectionElements.refetch() updates the store, which updates `element` in Actions.svelte.
-    isOpen = false;
+    if (isDeleting) return;
+    isDeleting = true;
+    deleteError = "";
+    try {
+      await commandDeleteCollectionElementLogical(element.id);
+      try {
+        await sidebarCollectionElements.refetch();
+      } catch (error) {
+        reportError("game.delete.logical.refresh", error);
+        showErrorToast("設定は解除されましたが、一覧の更新に失敗しました。再読み込みしてください。");
+      }
+      // Do not close tab, just refresh? Or maybe close tab if it's confusing.
+      // If we keep the tab, the refreshed element shows the path-setting state.
+      isOpen = false;
+    } catch (error) {
+      reportError("game.delete.logical", error);
+      deleteError = getFriendlyErrorMessage(error, "ゲームを未インストール状態に戻せませんでした");
+      showErrorToast(deleteError);
+    } finally {
+      isDeleting = false;
+    }
   };
 
   let isConfirmingPhysicalDelete = false;
 
   const handlePhysicalDeleteClick = () => {
+    if (isDeleting) return;
     isConfirmingPhysicalDelete = true;
   };
 </script>
@@ -40,14 +75,18 @@
 <Modal
   {isOpen}
   on:close={() => {
+    if (isDeleting) return;
     isOpen = false;
     isConfirmingPhysicalDelete = false;
+    deleteError = "";
   }}
   on:cancel={() => {
+    if (isDeleting) return;
     isOpen = false;
     isConfirmingPhysicalDelete = false;
+    deleteError = "";
   }}
-  title={isConfirmingPhysicalDelete ? "本当に削除しますか？" : "Delete game"}
+  title={isConfirmingPhysicalDelete ? "本当に削除しますか？" : "ゲームを削除"}
   withContentPadding={false}
   autofocusCloseButton
   headerClass="border-b-border-warning border-b-opacity-40 "
@@ -86,10 +125,16 @@
     </div>
   </div>
   <div class="p-4 max-w-full flex flex-col gap-3" slot="footer">
+    {#if deleteError}
+      <div class="rounded border border-accent-error/50 bg-accent-error/10 p-3 text-body2 text-accent-error" role="alert">
+        {deleteError}
+      </div>
+    {/if}
     {#if isConfirmingPhysicalDelete}
       <Button
-        text="はい、完全に削除します"
+        text={isDeleting ? "削除中…" : "はい、完全に削除します"}
         variant="error"
+        disabled={isDeleting}
         wrappable
         borderless
         appendClass="w-full justify-center"
@@ -98,6 +143,7 @@
       <Button
         text="キャンセル"
         variant="normal"
+        disabled={isDeleting}
         wrappable
         borderless
         appendClass="w-full justify-center"
@@ -105,8 +151,9 @@
       />
     {:else}
       <Button
-        text="未インストール状態にする"
+        text={isDeleting ? "処理中…" : "未インストール状態にする"}
         variant="warning"
+        disabled={isDeleting}
         wrappable
         borderless
         appendClass="w-full justify-center"
@@ -115,6 +162,7 @@
       <Button
         text="完全削除"
         variant="error"
+        disabled={isDeleting}
         wrappable
         borderless
         appendClass="w-full justify-center"
