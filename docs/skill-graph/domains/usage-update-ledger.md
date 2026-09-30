@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-07-29
+updated: 2026-08-04
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -22,6 +22,26 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### 累計時間と日別ヒートマップの独立管理
+
+- status: pending
+- target sections: ゲームのプレイと記録 / 統計
+- summary: 個別ゲームの累計時間を正として、ヒートマップの日別記録とは独立管理する。累計は既存の詳細・統計表示、日別記録は各ゲームと全体のヒートマップで確認でき、表示中の追跡更新も自動反映する。
+- details:
+  - 手動の計上・減算は累計時間だけを変更し、日別記録やプレイ日時を変更しない。
+  - このアプリが追跡したプレイだけを、累計と該当日の日別記録へ同時に加算する。
+  - 日別合計から累計を上書きしたり、累計との差を日別セルへ推定配置したりしない。
+  - 日別記録の保存期間に上限は設けず、当年または記録が存在する任意の過去年をGitHub風の年メニューから選択できる。
+  - 元のヒートマップの情報量を維持し、記録日、最新記録、最長連続に加えて期間メニューだけを表示する。
+  - 年メニューは「2026年」のような西暦表記にする。未記録日、未来日、暦年外の余白セルは同じ暗色で表示し、パネル背景もGitHubのダーク表示に近い黒へ揃える。
+  - セルとセル間隔、パネル余白を縮小し、セルの角丸も控えめにする。外枠も内容幅へ追従させて中央に配置し、GitHubに近い密度で表示する。
+- screenshot needed:
+  - 作品詳細のヒートマップで元の3指標と期間メニューが見える状態。
+  - 統計画面の全体ヒートマップで元の3指標と期間メニューが見える状態。
+- suggested image names:
+  - `images/game_heatmap_total.png`
+  - `images/stats_heatmap_total.png`
 
 ### 登録完了トーストからゲーム詳細へ移動
 

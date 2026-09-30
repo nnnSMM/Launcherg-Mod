@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { workPath } from "@/lib/routeHelper";
   import { onDestroy, onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { push } from "svelte-spa-router";
+  import { workPath } from "@/lib/routeHelper";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
@@ -22,6 +23,8 @@
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import { backgroundState } from "@/store/background";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+  import { reportError } from "@/lib/errors";
 
   type OverviewCard = {
     label: string;
@@ -272,10 +275,23 @@
       opacity: 0,
     });
 
-    void sidebarCollectionElements.load();
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("stats.collection.load", error);
+    });
+
+    return manageAsyncCleanup(
+      listen<number>("collection-element-updated", () => {
+        void sidebarCollectionElements.refetch().catch((error) => {
+          reportError("stats.collection.refetch", error);
+        });
+      }),
+      (error) => reportError("stats.collection.listen", error),
+    );
   });
 
+
   onDestroy(() => {
+    dailyStatsRequestId += 1;
     unsubscribeCollection();
   });
 

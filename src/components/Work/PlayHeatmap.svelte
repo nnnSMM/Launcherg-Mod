@@ -6,10 +6,11 @@
         CollectionElementDailyPlayTime,
     } from "@/lib/types";
     import {
-        buildPlayHeatmap,
+        buildPlayHeatmapForYear,
         calculateDominantColorFromImageData,
         fallbackHeatmapColor,
         heatmapColorForLevel,
+        getPlayHeatmapYears,
         parseLocalDateKey,
         type PlayHeatmapDay,
         type RgbColor,
@@ -22,19 +23,23 @@
     export let element: CollectionElement | null = null;
     export let isTotalHeatmap = false;
     export let totalPlayTimes: CollectionElementDailyPlayTime[] = [];
+    export let dailyDataUnavailable = false;
     export let baseColor: RgbColor = fallbackHeatmapColor;
 
     let dailyPlayTimes: CollectionElementDailyPlayTime[] = [];
     let isLoading = true;
     let hasLoadError = false;
     let loadedElementId: number | null = null;
+    let loadedPlayTimeVersion = "";
     let playTimeRequestId = 0;
     let loadedThumbnailSrc = "";
     let colorRequestId = 0;
+    let selectedYear = new Date().getFullYear();
 
     $: if (isTotalHeatmap) {
         isLoading = false;
         hasLoadError = false;
+        loadedPlayTimeVersion = "";
     }
 
     $: thumbnailSrc =
@@ -42,10 +47,20 @@
             ? convertFileSrc(element.thumbnail)
             : "";
 
+    $: playTimeVersion =
+        !isTotalHeatmap && element?.id
+            ? `${element.id}:${element.totalPlayTimeSeconds}:${element.updatedAt}`
+            : "";
+
     $: if (!isTotalHeatmap && element?.id && element.id !== loadedElementId) {
         loadedElementId = element.id;
+        selectedYear = new Date().getFullYear();
         baseColor = fallbackHeatmapColor;
         loadedThumbnailSrc = "";
+    }
+
+    $: if (playTimeVersion && playTimeVersion !== loadedPlayTimeVersion && element?.id) {
+        loadedPlayTimeVersion = playTimeVersion;
         void loadDailyPlayTimes(element.id);
     }
 
@@ -54,7 +69,10 @@
         void loadThumbnailColor(thumbnailSrc);
     }
 
-    $: heatmap = buildPlayHeatmap(isTotalHeatmap ? totalPlayTimes : dailyPlayTimes);
+    $: heatmapSource = isTotalHeatmap ? totalPlayTimes : dailyPlayTimes;
+    $: availableYears = getPlayHeatmapYears(heatmapSource);
+    $: heatmap = buildPlayHeatmapForYear(heatmapSource, selectedYear);
+    $: isDailyDataUnavailable = hasLoadError || dailyDataUnavailable;
     $: baseColorText = `${baseColor.r}, ${baseColor.g}, ${baseColor.b}`;
     $: latestActiveDay =
         [...heatmap.days].reverse().find((day) => day.seconds > 0) ?? null;
@@ -136,6 +154,9 @@
     };
 
     const getHeatmapDayLabel = (day: PlayHeatmapDay) => {
+        if (day.isOutsideRange) {
+            return `${formatHeatmapDate(day.date)}: 選択期間外`;
+        }
         if (day.isFuture) {
             return `${formatHeatmapDate(day.date)}: 未到来`;
         }
@@ -175,8 +196,19 @@
                 >
                     {isTotalHeatmap ? "全体のアクティビティ" : "プレイヒートマップ"}
                 </h3>
-                <div class="text-caption text-text-tertiary mt-0.5">
-                    {isTotalHeatmap ? "すべてのゲームの合計記録" : "過去1年間の記録"}
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                    <span class="text-caption text-text-tertiary">
+                        {isTotalHeatmap ? "すべてのゲーム" : "このゲーム"}の日別記録
+                    </span>
+                    <select
+                        aria-label="表示期間"
+                        class="rounded-md border border-black/10 bg-bg-secondary px-2 py-1 text-caption font-semibold text-text-secondary outline-none transition-colors hover:bg-bg-tertiary focus:border-accent-primary dark:border-white/10"
+                        bind:value={selectedYear}
+                    >
+                        {#each availableYears as year (year)}
+                            <option value={year}>{year}年</option>
+                        {/each}
+                    </select>
                 </div>
             </div>
         </div>
@@ -211,7 +243,7 @@
     <div class="heatmap-container">
         <!-- グリッドエリア（min-height でローディング前後の高さ変化を抑止） -->
         <div class="overflow-x-auto custom-scrollbar pb-2 heatmap-scroll-area">
-            <div class="heatmap-shell">
+            <div class="heatmap-shell" style="--heatmap-weeks: {heatmap.weekCount};">
                 <div
                     class="heatmap-months"
                     style="grid-template-columns: repeat({heatmap.weekCount}, var(--heatmap-cell));"
@@ -246,6 +278,7 @@
                                 class="heatmap-cell"
                                 class:today={day.isToday}
                                 class:future={day.isFuture}
+                                class:outside={day.isOutsideRange}
                                 class:active={day.seconds > 0 && !day.isFuture}
                                 role="gridcell"
                                 title={getHeatmapDayLabel(day)}
@@ -259,12 +292,12 @@
         </div>
 
         <!-- フッター行 -->
-        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="heatmap-footer mt-4 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-1.5 text-caption text-text-tertiary">
                 {#if isLoading}
                     <div class="i-material-symbols-progress-activity w-3.5 h-3.5 animate-spin opacity-60" />
                     <span>読み込み中…</span>
-                {:else if hasLoadError}
+                {:else if isDailyDataUnavailable}
                     <div class="i-material-symbols-error-outline-rounded w-3.5 h-3.5 opacity-60" />
                     <span>読み込み失敗</span>
                 {:else}
@@ -362,35 +395,35 @@
 
     /* ヒートマップコンテナ */
     .heatmap-container {
+        width: fit-content;
+        max-width: 100%;
+        margin-inline: auto;
+        box-sizing: border-box;
         border-radius: 14px;
-        border: 1px solid rgba(var(--heatmap-rgb), 0.18);
-        background: linear-gradient(
-            145deg,
-            rgba(var(--heatmap-rgb), 0.06) 0%,
-            rgba(0, 0, 0, 0.04) 60%,
-            rgba(var(--heatmap-rgb), 0.03) 100%
-        );
-        padding: 1.25rem 1.25rem 1rem;
+        border: 1px solid #30363d;
+        background: #0d1117;
+        padding: 1rem;
         backdrop-filter: blur(12px);
         box-shadow:
-            0 1px 0 rgba(255, 255, 255, 0.06) inset,
-            0 4px 20px rgba(0, 0, 0, 0.1);
+            0 1px 0 rgba(255, 255, 255, 0.03) inset,
+            0 4px 20px rgba(0, 0, 0, 0.28);
         transition: border-color 0.3s ease, box-shadow 0.3s ease;
     }
 
     .heatmap-container:hover {
-        border-color: rgba(var(--heatmap-rgb), 0.28);
+        border-color: #3d444d;
         box-shadow:
-            0 1px 0 rgba(255, 255, 255, 0.07) inset,
-            0 6px 24px rgba(0, 0, 0, 0.14),
-            0 0 0 1px rgba(var(--heatmap-rgb), 0.06);
+            0 1px 0 rgba(255, 255, 255, 0.04) inset,
+            0 6px 24px rgba(0, 0, 0, 0.34);
     }
 
     /* ヒートマップシェル */
     .heatmap-shell {
-        --heatmap-cell: 14px;
-        --heatmap-gap: 4px;
-        min-width: calc((var(--heatmap-cell) + var(--heatmap-gap)) * 53 + 2rem);
+        --heatmap-cell: 11px;
+        --heatmap-gap: 3px;
+        min-width: calc(
+            (var(--heatmap-cell) + var(--heatmap-gap)) * var(--heatmap-weeks) + 2rem
+        );
     }
 
     .heatmap-months {
@@ -409,7 +442,7 @@
         font-weight: 600;
         line-height: 1rem;
         letter-spacing: 0.03em;
-        color: rgb(var(--color-text-tertiary));
+        color: #8b949e;
         opacity: 0.8;
     }
 
@@ -424,7 +457,7 @@
         display: grid;
         grid-template-rows: repeat(7, var(--heatmap-cell));
         gap: var(--heatmap-gap);
-        color: rgb(var(--color-text-tertiary));
+        color: #8b949e;
         font-size: 0.63rem;
         font-weight: 500;
         line-height: var(--heatmap-cell);
@@ -442,7 +475,7 @@
     /* セル共通 */
     .heatmap-cell,
     .legend-cell {
-        border-radius: 3px;
+        border-radius: 2px;
     }
 
     .heatmap-cell {
@@ -467,7 +500,7 @@
     }
 
     /* 非アクティブセルのホバー */
-    .heatmap-cell:not(.active):not(.future):hover {
+    .heatmap-cell:not(.active):not(.future):not(.outside):hover {
         transform: scale(1.2);
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
         z-index: 10;
@@ -477,13 +510,20 @@
     .heatmap-cell.today {
         outline: 2px solid rgba(var(--heatmap-rgb), 0.9);
         outline-offset: 1px;
-        border-radius: 3px;
+        border-radius: 2px;
     }
 
     /* 未来のセル */
     .heatmap-cell.future {
-        opacity: 0.2;
         cursor: default;
+    }
+
+    .heatmap-cell.outside {
+        cursor: default;
+    }
+
+    .heatmap-footer {
+        color: #8b949e;
     }
 
     /* 凡例 */
@@ -495,7 +535,7 @@
 
     .legend-text {
         font-size: 0.67rem;
-        color: rgb(var(--color-text-tertiary));
+        color: #8b949e;
         opacity: 0.7;
         font-weight: 500;
         user-select: none;
@@ -509,8 +549,8 @@
 
     .legend-cell {
         display: inline-block;
-        width: 11px;
-        height: 11px;
+        width: 9px;
+        height: 9px;
         transition: transform 0.15s ease;
     }
 

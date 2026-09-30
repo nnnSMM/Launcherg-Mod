@@ -17,6 +17,7 @@ export type PlayHeatmapDay = {
   weekday: number;
   isToday: boolean;
   isFuture: boolean;
+  isOutsideRange: boolean;
 };
 
 export type PlayHeatmapMonth = {
@@ -82,6 +83,65 @@ export const buildPlayHeatmap = (
   const normalizedToday = startOfLocalDay(today);
   const currentWeekStart = addDays(normalizedToday, -normalizedToday.getDay());
   const firstDate = addDays(currentWeekStart, -(weekCount - 1) * DAYS_IN_WEEK);
+  const lastDate = addDays(firstDate, weekCount * DAYS_IN_WEEK - 1);
+
+  return buildPlayHeatmapInRange(
+    source,
+    normalizedToday,
+    firstDate,
+    lastDate,
+    firstDate,
+    weekCount,
+  );
+};
+
+export const buildPlayHeatmapForYear = (
+  source: PlayHeatmapSource[],
+  year: number,
+  today = new Date(),
+): PlayHeatmap => {
+  const normalizedToday = startOfLocalDay(today);
+  const rangeStart = new Date(year, 0, 1);
+  const rangeEnd = new Date(year, 11, 31);
+  const firstDate = addDays(rangeStart, -rangeStart.getDay());
+  const lastDate = addDays(rangeEnd, DAYS_IN_WEEK - 1 - rangeEnd.getDay());
+  const dayCount =
+    Math.round((lastDate.getTime() - firstDate.getTime()) / 86_400_000) + 1;
+  const weekCount = Math.ceil(dayCount / DAYS_IN_WEEK);
+
+  return buildPlayHeatmapInRange(
+    source,
+    normalizedToday,
+    rangeStart,
+    rangeEnd,
+    firstDate,
+    weekCount,
+  );
+};
+
+export const getPlayHeatmapYears = (
+  source: PlayHeatmapSource[],
+  today = new Date(),
+) => {
+  const currentYear = today.getFullYear();
+  const years = new Set<number>([currentYear]);
+  for (const row of source) {
+    const date = parseLocalDateKey(row.playDate);
+    if (date && date.getFullYear() <= currentYear) {
+      years.add(date.getFullYear());
+    }
+  }
+  return [...years].sort((a, b) => b - a);
+};
+
+const buildPlayHeatmapInRange = (
+  source: PlayHeatmapSource[],
+  normalizedToday: Date,
+  rangeStart: Date,
+  rangeEnd: Date,
+  firstDate: Date,
+  weekCount: number,
+): PlayHeatmap => {
   const secondsByDate = new Map<string, number>();
 
   for (const row of source) {
@@ -97,14 +157,17 @@ export const buildPlayHeatmap = (
     const date = addDays(firstDate, index);
     const key = formatLocalDateKey(date);
     const isFuture = date.getTime() > normalizedToday.getTime();
+    const isOutsideRange =
+      date.getTime() < rangeStart.getTime() || date.getTime() > rangeEnd.getTime();
     return {
       date: key,
-      seconds: isFuture ? 0 : secondsByDate.get(key) ?? 0,
+      seconds: isFuture || isOutsideRange ? 0 : secondsByDate.get(key) ?? 0,
       level: 0,
       weekIndex: Math.floor(index / DAYS_IN_WEEK),
       weekday: date.getDay(),
       isToday: key === formatLocalDateKey(normalizedToday),
       isFuture,
+      isOutsideRange,
     };
   });
 
@@ -133,16 +196,23 @@ export const buildPlayHeatmap = (
   }
 
   const months: PlayHeatmapMonth[] = [];
-  let previousMonth = -1;
-  for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
-    const weekStart = addDays(firstDate, weekIndex * DAYS_IN_WEEK);
-    const month = weekStart.getMonth();
-    if (month !== previousMonth) {
-      months.push({
-        label: `${month + 1}月`,
-        weekIndex,
-      });
-      previousMonth = month;
+  let previousMonthKey = "";
+  for (const day of rawDays) {
+    if (day.isOutsideRange) continue;
+    const date = parseLocalDateKey(day.date);
+    if (!date) continue;
+    const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
+    if (monthKey !== previousMonthKey) {
+      const month = {
+        label: `${date.getMonth() + 1}月`,
+        weekIndex: day.weekIndex,
+      };
+      if (months.at(-1)?.weekIndex === day.weekIndex) {
+        months[months.length - 1] = month;
+      } else {
+        months.push(month);
+      }
+      previousMonthKey = monthKey;
     }
   }
 
@@ -266,7 +336,7 @@ export const calculateDominantColorFromImageData = (
 
 export const heatmapColorForLevel = (baseColor: RgbColor, level: number) => {
   if (level <= 0) {
-    return "rgba(148, 163, 184, 0.16)";
+    return "#161b22";
   }
 
   const alphaByLevel = [0, 0.26, 0.42, 0.58, 0.76, 0.95];

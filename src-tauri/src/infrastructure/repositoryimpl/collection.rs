@@ -450,7 +450,8 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         };
         let actual_delta = i32::try_from(actual_delta)?;
 
-        if actual_delta > 0 {
+        // 日別増分が空の更新は、外部プレイ時間を含む累計だけの補正として扱う。
+        if actual_delta > 0 && !update.daily_increments.is_empty() {
             let daily_total: i64 = update
                 .daily_increments
                 .iter()
@@ -504,58 +505,22 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
                 .await?;
         }
 
-        match actual_delta.cmp(&0) {
-            std::cmp::Ordering::Greater => {
-                for (play_date, seconds) in update.daily_increments {
-                    query(
-                        "INSERT INTO collection_element_daily_play_times
+        if actual_delta > 0 {
+            for (play_date, seconds) in update.daily_increments {
+                query(
+                    "INSERT INTO collection_element_daily_play_times
                             (collection_element_id, play_date, play_time_seconds)
                          VALUES (?, ?, ?)
                          ON CONFLICT(collection_element_id, play_date) DO UPDATE SET
                             play_time_seconds = play_time_seconds + excluded.play_time_seconds,
                             updated_at = CURRENT_TIMESTAMP",
-                    )
-                    .bind(id.value)
-                    .bind(play_date.format("%Y-%m-%d").to_string())
-                    .bind(seconds)
-                    .execute(&mut transaction)
-                    .await?;
-                }
-            }
-            std::cmp::Ordering::Less => {
-                let mut remaining_seconds = -actual_delta;
-                let rows: Vec<(String, i32)> = sqlx::query_as(
-                    "SELECT play_date, play_time_seconds
-                     FROM collection_element_daily_play_times
-                     WHERE collection_element_id = ? AND play_time_seconds > 0
-                     ORDER BY play_date DESC",
                 )
                 .bind(id.value)
-                .fetch_all(&mut transaction)
+                .bind(play_date.format("%Y-%m-%d").to_string())
+                .bind(seconds)
+                .execute(&mut transaction)
                 .await?;
-
-                for (play_date, play_time_seconds) in rows {
-                    if remaining_seconds <= 0 {
-                        break;
-                    }
-
-                    let subtract_seconds = remaining_seconds.min(play_time_seconds);
-                    query(
-                        "UPDATE collection_element_daily_play_times
-                         SET play_time_seconds = play_time_seconds - ?,
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE collection_element_id = ? AND play_date = ?",
-                    )
-                    .bind(subtract_seconds)
-                    .bind(id.value)
-                    .bind(play_date)
-                    .execute(&mut transaction)
-                    .await?;
-
-                    remaining_seconds -= subtract_seconds;
-                }
             }
-            std::cmp::Ordering::Equal => {}
         }
 
         transaction.commit().await?;
@@ -1447,7 +1412,7 @@ mod persistence_tests {
     }
 
     #[tokio::test]
-    async fn negative_manual_adjustment_keeps_latest_first_subtraction() {
+    async fn total_only_adjustments_do_not_change_daily_play_times() {
         let repository = setup_repository().await;
         query(
             "INSERT INTO collection_elements
@@ -1466,13 +1431,13 @@ mod persistence_tests {
         .await
         .unwrap();
 
-        repository
+        let positive_applied = repository
             .apply_play_time_update(
                 &Id::new(1),
                 PlayTimeUpdate {
                     operation_id: None,
                     retain_operation_marker: false,
-                    total_delta_seconds: -50,
+                    total_delta_seconds: 50,
                     first_play_at_if_null: None,
                     last_play_at: None,
                     daily_increments: Vec::new(),
@@ -1480,12 +1445,31 @@ mod persistence_tests {
             )
             .await
             .unwrap();
+        assert_eq!(positive_applied, 50);
 
-        let total: (i32,) =
-            sqlx::query_as("SELECT total_play_time_seconds FROM collection_elements WHERE id = 1")
-                .fetch_one(&*repository.pool.0)
-                .await
-                .unwrap();
+        let negative_applied = repository
+            .apply_play_time_update(
+                &Id::new(1),
+                PlayTimeUpdate {
+                    operation_id: None,
+                    retain_operation_marker: false,
+                    total_delta_seconds: -80,
+                    first_play_at_if_null: None,
+                    last_play_at: None,
+                    daily_increments: Vec::new(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(negative_applied, -80);
+
+        let element: (i32, String, String) = sqlx::query_as(
+            "SELECT total_play_time_seconds, first_play_at, last_play_at
+             FROM collection_elements WHERE id = 1",
+        )
+        .fetch_one(&*repository.pool.0)
+        .await
+        .unwrap();
         let daily: Vec<(String, i32)> = sqlx::query_as(
             "SELECT play_date, play_time_seconds
              FROM collection_element_daily_play_times ORDER BY play_date",
@@ -1493,12 +1477,14 @@ mod persistence_tests {
         .fetch_all(&*repository.pool.0)
         .await
         .unwrap();
-        assert_eq!(total.0, 50);
+        assert_eq!(element.0, 70);
+        assert_eq!(element.1, "2026-01-01 10:00:00");
+        assert_eq!(element.2, "2026-01-02 10:00:00");
         assert_eq!(
             daily,
             vec![
                 ("2026-01-01".to_string(), 30),
-                ("2026-01-02".to_string(), 20)
+                ("2026-01-02".to_string(), 70)
             ]
         );
     }
@@ -1552,7 +1538,7 @@ mod persistence_tests {
         .unwrap();
         assert_eq!(applied, vec![-100, 0]);
         assert_eq!(total.0, 0);
-        assert_eq!(daily.0, 0);
+        assert_eq!(daily.0, 100);
     }
 
     #[tokio::test]

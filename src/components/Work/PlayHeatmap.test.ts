@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getDailyPlayTimes: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (path: string) => path,
+}));
+
+vi.mock("@/lib/command", () => ({
+  commandGetCollectionElementDailyPlayTimes: mocks.getDailyPlayTimes,
+}));
+
+import PlayHeatmap from "./PlayHeatmap.svelte";
+import { formatLocalDateKey } from "@/lib/playHeatmap";
+
+const element = (totalPlayTimeSeconds: number, updatedAt: string) =>
+  ({
+    id: 1,
+    gamename: "Game 1",
+    thumbnail: "",
+    totalPlayTimeSeconds,
+    updatedAt,
+  }) as any;
+
+describe("PlayHeatmap daily play time refresh", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.replaceChildren();
+  });
+
+  it("reloads daily rows when the same game's recorded time changes", async () => {
+    const today = formatLocalDateKey(new Date());
+    mocks.getDailyPlayTimes
+      .mockResolvedValueOnce([
+        { collectionElementId: 1, playDate: today, playTimeSeconds: 600 },
+      ])
+      .mockResolvedValueOnce([
+        { collectionElementId: 1, playDate: today, playTimeSeconds: 900 },
+      ]);
+    const component = new PlayHeatmap({
+      target: document.body,
+      props: { element: element(600, "2026-08-01T00:00:00Z") },
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.getDailyPlayTimes).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[title*="10分"]')).not.toBeNull();
+    });
+
+    component.$set({
+      element: element(900, "2026-08-01T00:00:10Z"),
+    });
+
+    await vi.waitFor(() => {
+      expect(mocks.getDailyPlayTimes).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[title*="15分"]')).not.toBeNull();
+    });
+    component.$destroy();
+  });
+
+  it("keeps daily cells independent from the cumulative value", async () => {
+    const today = formatLocalDateKey(new Date());
+    mocks.getDailyPlayTimes.mockResolvedValue([
+      { collectionElementId: 1, playDate: today, playTimeSeconds: 600 },
+    ]);
+    const component = new PlayHeatmap({
+      target: document.body,
+      props: { element: element(900, "2026-08-01T00:00:00Z") },
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[title*="10分"]')).not.toBeNull();
+      expect(document.querySelector('[title*="15分"]')).toBeNull();
+      expect(document.body.textContent).not.toContain("累計時間");
+    });
+    component.$destroy();
+  });
+
+  it("uses the same empty appearance for unplayed and future days", async () => {
+    mocks.getDailyPlayTimes.mockResolvedValue([]);
+    const component = new PlayHeatmap({
+      target: document.body,
+      props: { element: element(0, "2026-08-04T00:00:00Z") },
+    });
+
+    await vi.waitFor(() => {
+      const unplayedCell = document.querySelector<HTMLElement>(
+        '[title$="記録なし"]',
+      );
+      const futureCell = document.querySelector<HTMLElement>('[title$="未到来"]');
+
+      expect(unplayedCell).not.toBeNull();
+      expect(futureCell).not.toBeNull();
+      expect(futureCell?.style.backgroundColor).toBe(
+        unplayedCell?.style.backgroundColor,
+      );
+      expect(getComputedStyle(futureCell!).opacity).toBe(
+        getComputedStyle(unplayedCell!).opacity,
+      );
+    });
+    component.$destroy();
+  });
+
+  it("allows every recorded year to be selected", async () => {
+    const today = formatLocalDateKey(new Date());
+    mocks.getDailyPlayTimes.mockResolvedValue([
+      { collectionElementId: 1, playDate: "2000-01-01", playTimeSeconds: 120 },
+      { collectionElementId: 1, playDate: today, playTimeSeconds: 600 },
+    ]);
+    const component = new PlayHeatmap({
+      target: document.body,
+      props: { element: element(720, "2026-08-01T00:00:00Z") },
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[title*="10分"]')).not.toBeNull();
+      expect(document.querySelector('option[value="recent"]')).toBeNull();
+      expect(
+        document.querySelector<HTMLSelectElement>('select[aria-label="表示期間"]')
+          ?.value,
+      ).toBe(`${new Date().getFullYear()}`);
+      expect(document.querySelector('option[value="2000"]')).not.toBeNull();
+    });
+
+    const periodSelect = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="表示期間"]',
+    )!;
+    periodSelect.value = "2000";
+    periodSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(periodSelect.value).toBe("2000");
+      expect(document.querySelector('[title*="2分"]')).not.toBeNull();
+    });
+    component.$destroy();
+  });
+});

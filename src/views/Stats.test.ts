@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   let elements: unknown[] = [];
@@ -7,6 +7,11 @@ const mocks = vi.hoisted(() => {
     getAllDailyPlayTimes: vi.fn(),
     getDailyPlayTimes: vi.fn(),
     loadElements: vi.fn(),
+    refetchElements: vi.fn(),
+    listen: vi.fn(),
+    listener: null as null | ((event: { payload: number }) => void),
+    reportError: vi.fn(),
+    mountCleanups: [] as Array<() => void>,
     setBackground: vi.fn(),
     elementsStore: {
       subscribe(run: (value: unknown[]) => void) {
@@ -30,6 +35,26 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
 }));
 
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {
+    ...actual,
+    onMount: (callback: () => void | (() => void)) => {
+      const cleanup = callback();
+      if (typeof cleanup === "function") {
+        mocks.mountCleanups.push(cleanup);
+      }
+    },
+    onDestroy: (callback: () => void) => {
+      mocks.mountCleanups.push(callback);
+    },
+  };
+});
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: mocks.listen,
+}));
+
 vi.mock("svelte-spa-router", () => ({
   push: vi.fn(),
 }));
@@ -43,6 +68,10 @@ vi.mock("@/store/background", () => ({
   backgroundState: { set: mocks.setBackground },
 }));
 
+vi.mock("@/lib/errors", () => ({
+  reportError: mocks.reportError,
+}));
+
 vi.mock("@/store/sidebarCollectionElements", () => ({
   sidebarCollectionElements: {
     subscribe: mocks.elementsStore.subscribe,
@@ -52,7 +81,14 @@ vi.mock("@/store/sidebarCollectionElements", () => ({
         return () => {};
       },
     },
+    error: {
+      subscribe(run: (value: string | null) => void) {
+        run(null);
+        return () => {};
+      },
+    },
     load: mocks.loadElements,
+    refetch: mocks.refetchElements,
   },
 }));
 
@@ -66,7 +102,22 @@ const element = (id: number) =>
   }) as any;
 
 describe("Stats daily play time loading", () => {
+  beforeEach(() => {
+    mocks.loadElements.mockResolvedValue([]);
+    mocks.refetchElements.mockResolvedValue([]);
+    mocks.listener = null;
+    mocks.mountCleanups.length = 0;
+    mocks.listen.mockImplementation(async (_event, listener) => {
+      mocks.listener = listener;
+      return vi.fn();
+    });
+  });
+
   afterEach(() => {
+    mocks.mountCleanups
+      .splice(0)
+      .reverse()
+      .forEach((cleanup) => cleanup());
     document.body.innerHTML = "";
     mocks.elementsStore.reset();
     vi.clearAllMocks();
@@ -95,6 +146,59 @@ describe("Stats daily play time loading", () => {
       expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
     });
 
+    component.$destroy();
+  });
+
+  it("refreshes collection and daily rows while the stats screen is open", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue([]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([element(1)]);
+
+    await vi.waitFor(() => {
+      expect(mocks.listener).not.toBeNull();
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledOnce();
+    });
+
+    mocks.refetchElements.mockImplementationOnce(async () => {
+      mocks.elementsStore.emit([element(2)]);
+      return [element(2)];
+    });
+    mocks.listener?.({ payload: 1 });
+
+    await vi.waitFor(() => {
+      expect(mocks.refetchElements).toHaveBeenCalledOnce();
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
+    });
+    component.$destroy();
+  });
+
+  it("keeps the aggregate heatmap focused on daily records", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue([
+      {
+        collectionElementId: 1,
+        playDate: "2026-08-01",
+        playTimeSeconds: 300,
+      },
+      {
+        collectionElementId: 2,
+        playDate: "2026-08-01",
+        playTimeSeconds: 600,
+      },
+    ]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([
+      { ...element(1), totalPlayTimeSeconds: 600 },
+      { ...element(2), totalPlayTimeSeconds: 900 },
+    ]);
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("総プレイ");
+      expect(document.body.textContent).toContain("25分");
+      expect(document.querySelector('[title*="15分"]')).not.toBeNull();
+      expect(document.body.textContent).not.toContain("累計時間");
+    });
     component.$destroy();
   });
 });

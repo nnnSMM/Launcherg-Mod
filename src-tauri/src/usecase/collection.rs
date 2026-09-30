@@ -23,8 +23,7 @@ use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
 use super::game_tracker::{
-    hide_pause_overlay, is_path_related_error, launch_game, split_play_time_by_local_date,
-    GameProcessMonitor, ProcessSearchConfig,
+    hide_pause_overlay, is_path_related_error, launch_game, GameProcessMonitor, ProcessSearchConfig,
 };
 use super::pause_manager::PauseManager;
 use crate::{
@@ -2720,12 +2719,6 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?
             .ok_or(UseCaseError::CollectionElementIsNotFound)?;
 
-        let now = Local::now();
-        let daily_increments = if seconds > 0 {
-            split_play_time_by_local_date(now, seconds)
-        } else {
-            Vec::new()
-        };
         let applied_seconds = self
             .repositories
             .collection_repository()
@@ -2735,9 +2728,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     operation_id: None,
                     retain_operation_marker: false,
                     total_delta_seconds: seconds,
-                    first_play_at_if_null: (seconds > 0).then_some(now),
-                    last_play_at: (seconds > 0).then_some(now),
-                    daily_increments,
+                    first_play_at_if_null: None,
+                    last_play_at: None,
+                    daily_increments: Vec::new(),
                 },
             )
             .await?;
