@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import appSource from "./App.svelte?raw";
 
 // @ts-expect-error Vitest runtime global used by the Vite build.
 globalThis.__PUBLIC_DEMO_BUILD__ = false;
@@ -148,6 +149,17 @@ describe("App window initialization", () => {
     expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
 
     app.$destroy();
+  });
+
+  it("keeps one route viewport without location-keyed fades", () => {
+    const routeViewportMarkup = appSource.match(
+      /<div class="route-viewport[\s\S]*?<\/div>/,
+    )?.[0];
+
+    expect(routeViewportMarkup).toContain("<Router");
+    expect(routeViewportMarkup).not.toContain("in:fade");
+    expect(routeViewportMarkup).not.toContain("out:fade");
+    expect(appSource).not.toContain("{#key $location}");
   });
 
   it("keeps the main shell available when detail registration fails", async () => {

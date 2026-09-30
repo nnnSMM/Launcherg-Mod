@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import { fly } from "svelte/transition";
 
   export let isRelativeRoot = true;
   export let panelClass = "";
@@ -11,6 +10,7 @@
   let buttonAnchor: HTMLDivElement | null = null;
   let panelElement: HTMLDivElement | null = null;
   let panelStyle = "";
+  let positioned = false;
   let pointerDownStartedInside = false;
 
   const portal = (node: HTMLElement) => {
@@ -24,11 +24,12 @@
 
   const close = (_?: unknown) => {
     open = false;
+    positioned = false;
   };
 
   const updatePanelPosition = async () => {
     await tick();
-    if (!buttonAnchor) return;
+    if (!open || !buttonAnchor) return;
 
     const rect = buttonAnchor.getBoundingClientRect();
     const gap = 8;
@@ -60,10 +61,12 @@
     left = Math.max(margin, left);
 
     panelStyle = `top: ${top}px; left: ${left}px; right: auto; bottom: auto;`;
+    positioned = true;
   };
 
   const toggle = async () => {
     open = !open;
+    positioned = false;
     if (open) {
       await updatePanelPosition();
     }
@@ -135,7 +138,8 @@
     <div
       bind:this={panelElement}
       use:portal
-      transition:fly={{ y: -40, duration: 150 }}
+      class:invisible={!positioned}
+      aria-hidden={!positioned}
       class="glass-menu-surface fixed z-10000 w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-md {panelClass}"
       style={panelStyle}
       on:click|stopPropagation

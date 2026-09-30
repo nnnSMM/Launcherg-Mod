@@ -1,9 +1,12 @@
-import NotFound from "@/views/NotFound.svelte";
 import { wrap } from "svelte-spa-router/wrap";
 import type { AsyncSvelteComponent } from "svelte-spa-router";
+import type { SvelteComponent } from "svelte";
 import LoadFailure from "@/components/UI/LoadFailure.svelte";
+import RouteLoading from "@/components/UI/RouteLoading.svelte";
+import WorkLoading from "@/components/Work/WorkLoading.svelte";
 import { loadComponentWithDeadline } from "@/lib/componentLoader";
 import { reportError } from "@/lib/errors";
+import NotFound from "@/views/NotFound.svelte";
 
 type FailureProps = {
   error?: unknown;
@@ -15,6 +18,7 @@ type FailureProps = {
 export const recoverableRoute = (
   scope: string,
   loader: AsyncSvelteComponent,
+  loadingComponent: typeof SvelteComponent = RouteLoading,
 ) => {
   // wrap() copies an empty props object, so retain this object until wrap has
   // captured it. The marker is removed before Router can pass props onward.
@@ -41,6 +45,7 @@ export const recoverableRoute = (
         return { default: LoadFailure };
       }
     },
+    loadingComponent,
     props: failureProps,
   });
   delete failureProps.retainForWrap;
@@ -62,6 +67,7 @@ export const routes = {
   "/works/:id": recoverableRoute(
     "route.work",
     () => import("@/views/Work.svelte"),
+    WorkLoading,
   ),
   "/memos/:id": recoverableRoute(
     "route.memo",

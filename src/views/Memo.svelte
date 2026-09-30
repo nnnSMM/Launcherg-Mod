@@ -36,10 +36,11 @@
 
   $: currentElement = $sidebarCollectionElements.find((e) => e.id === id);
 
-  $: bgImage =
-    currentElement?.thumbnail && currentElement.thumbnail.trim() !== ""
+  $: bgImage = currentElement
+    ? currentElement.thumbnail && currentElement.thumbnail.trim() !== ""
       ? `${convertFileSrc(currentElement.thumbnail)}?v=${currentElement.updatedAt}`
-      : "/images/dummy_thumbnail.svg";
+      : "/images/dummy_thumbnail.svg"
+    : null;
 
   $: if (bgImage) {
     backgroundState.set({
@@ -68,13 +69,41 @@
     // Background is now handled by reactive registration
   });
 
+  const localizeEditorToolbar = (editor: EasyMDE) => {
+    const toolbarElements = (
+      editor as EasyMDE & { toolbarElements?: Record<string, HTMLElement> }
+    ).toolbarElements;
+    if (!toolbarElements) return;
+
+    const labels: Record<string, string> = {
+      bold: "太字",
+      italic: "斜体",
+      heading: "見出し",
+      quote: "引用",
+      "unordered-list": "箇条書き",
+      "ordered-list": "番号付きリスト",
+      link: "リンクを挿入",
+      image: "画像を挿入",
+      screenshot: "スクリーンショットを挿入",
+      preview: "プレビュー切替",
+      "side-by-side": "左右表示",
+    };
+
+    Object.entries(labels).forEach(([name, label]) => {
+      const button = toolbarElements[name];
+      if (!button) return;
+      button.title = label;
+      button.setAttribute("aria-label", label);
+    });
+  };
+
   const mde = (node: HTMLElement) => {
     const easyMDE = new EasyMDE({
       element: node,
       spellChecker: false,
       sideBySideFullscreen: false,
       previewImagesInEditor: true,
-      autofocus: true,
+      autofocus: false,
       autosave: {
         enabled: true,
         delay: 1000,
@@ -97,7 +126,7 @@
               multiple: false,
               filters: [
                 {
-                  name: "Image",
+                  name: "画像",
                   extensions: ["png", "jpeg", "jpg", "*"],
                 },
               ],
@@ -108,7 +137,7 @@
             insertImage(selected.path);
           },
           className: "fa fa-picture-o",
-          title: "Insert image",
+          title: "画像を挿入",
         },
         {
           name: "screenshot",
@@ -126,7 +155,7 @@
             }
           },
           className: "fa fa-desktop",
-          title: "Insert screenshot",
+          title: "スクリーンショットを挿入",
         },
         "|",
         "preview",
@@ -134,6 +163,7 @@
       ],
       imagesPreviewHandler: (imagePath) => convertFileSrc(imagePath),
     });
+    localizeEditorToolbar(easyMDE);
     const onPaste = async () => {
       try {
         const image = await readImage();
@@ -223,6 +253,8 @@
 <!-- svelte-ignore a11y-click-events-have-key-events -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="w-full h-full min-w-0 bg-transparent flex flex-col" bind:clientHeight={height} on:click={handleMarkdownClick}>
-  <textarea id="mde" use:mde />
+  {#key id}
+    <textarea id="mde" use:mde />
+  {/key}
 </div>
 

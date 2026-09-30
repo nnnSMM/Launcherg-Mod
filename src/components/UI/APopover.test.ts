@@ -34,6 +34,28 @@ describe("APopover", () => {
     const container = popoverContent?.closest(".fixed") as HTMLDivElement | null;
     expect(container).not.toBeNull();
     expect(container?.className).toContain("glass-menu-surface");
+    expect(container?.classList.contains("invisible")).toBe(false);
+  });
+
+  it("keeps the panel hidden until its fixed position is calculated", async () => {
+    component = new APopoverTestHelper({ target: document.body });
+    await tick();
+
+    const triggerBtn = document.querySelector(
+      "#trigger-btn",
+    ) as HTMLButtonElement;
+    triggerBtn.click();
+    await tick();
+
+    const panel = document
+      .querySelector("#popover-content")
+      ?.closest(".fixed") as HTMLDivElement | null;
+    expect(panel?.classList.contains("invisible")).toBe(true);
+
+    await tick();
+    expect(panel?.classList.contains("invisible")).toBe(false);
+    expect(panel?.style.top).not.toBe("");
+    expect(panel?.style.left).not.toBe("");
   });
 
   it("keeps the popover open when a pointer drag starts inside and ends outside", async () => {
@@ -62,5 +84,4 @@ describe("APopover", () => {
 
     expect(target.querySelector("#popover-content")).not.toBeNull();
   });
-
 });

@@ -8,12 +8,14 @@
   import { listen } from "@tauri-apps/api/event";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+  import WorkLoading from "@/components/Work/WorkLoading.svelte";
 
   export let params: { id: string };
 
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
   let errorMsg: string | null = null;
+  let isRouteLoading = true;
   let loadRequestId = 0;
   let elementRefreshRequestId = 0;
   let isDestroyed = false;
@@ -337,6 +339,7 @@
 
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
+    isRouteLoading = true;
     elementRefreshRequestId += 1;
     retireInitialElementLoad();
     retireElementRefreshCycle();
@@ -372,12 +375,14 @@
         error,
         "ゲーム情報の読み込みに失敗しました",
       );
+    } finally {
+      if (!isDestroyed && requestId === loadRequestId) {
+        isRouteLoading = false;
+      }
     }
   };
 
   $: if (params.id) {
-    currentWork = null;
-    currentElement = null;
     void loadData(+params.id);
   }
 
@@ -422,12 +427,30 @@
   });
 </script>
 
-{#if errorMsg}
-  <div class="p-4 text-text-error">
-    Error loading game data: {errorMsg}
-  </div>
-{:else if currentWork && currentElement}
-  <div class="w-full h-full">
-    <Work work={currentWork} element={currentElement} />
-  </div>
-{/if}
+<div class="relative h-full w-full">
+  {#if errorMsg}
+    <div class="p-4 text-text-error">
+      ゲームデータの読み込みに失敗しました: {errorMsg}
+    </div>
+  {:else if currentWork && currentElement}
+    <div
+      class="h-full w-full"
+      class:pointer-events-none={isRouteLoading}
+      aria-busy={isRouteLoading}
+    >
+      <Work work={currentWork} element={currentElement} />
+    </div>
+  {:else}
+    <WorkLoading />
+  {/if}
+
+  {#if isRouteLoading && currentWork && currentElement}
+    <div
+      class="absolute inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-accent-primary/20"
+      role="status"
+      aria-label="次のゲームを読み込み中"
+    >
+      <div class="h-full w-full animate-pulse bg-accent-primary" />
+    </div>
+  {/if}
+</div>

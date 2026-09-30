@@ -8,6 +8,7 @@
     createAnimationFrameScheduler,
     createLatestImageLoader,
     ensureCanvasBackingStore,
+    hasStableWorkLayoutMeasurements,
     releaseCanvasBackingStores,
     WORK_LAYOUT_CANVAS_FILTER,
   } from "@/components/Work/workLayoutCanvas";
@@ -32,6 +33,11 @@
 
   // 下限（画像の下端）を守りつつ、40px 下に下げるための有効オフセット
   $: effectiveOffset = Math.max(0, offset - 40);
+  $: layoutReady = hasStableWorkLayoutMeasurements(
+    innerHeight,
+    heroHeight,
+    actualRenderedH,
+  );
 
   // 背景描画ロジックの移行
   $: bgImage =
@@ -47,6 +53,7 @@
   let off2Canvas: HTMLCanvasElement | null = null;
   let resizeObserver: ResizeObserver | null = null;
   let destroyed = false;
+  const fallbackImage = "/images/dummy_thumbnail.svg";
 
   const renderScheduler = createAnimationFrameScheduler(() =>
     renderBgToCanvas(),
@@ -57,12 +64,19 @@
       loadedImage = image;
       renderScheduler.request();
     },
-    onError: (error) => {
+    onError: (error, src) => {
       console.error("Failed to preload layout background image:", error);
+      if (src !== fallbackImage) {
+        imageLoader.load(fallbackImage);
+        return;
+      }
+      actualRenderedH = Math.max(1, Math.round(layoutWidth * 9 / 16));
     },
   });
 
   $: if (bgImage) {
+    actualRenderedH = 0;
+    loadedImage = null;
     imageLoader.load(bgImage);
   }
 
@@ -255,17 +269,22 @@
     </div>
   </div>
 
-  <Hero 
-    {element} 
-    offset={effectiveOffset}
-    glassBoundaryY={glassTopY}
-    bind:heroHeight
-  />
-
-  <div 
-    class="relative w-full max-w-[1600px] mx-auto transition-transform duration-300 ease-out z-10"
-    style="margin-top: -{effectiveOffset + defaultNegativeMargin}px;"
+  <div
+    class:invisible={!layoutReady}
+    aria-busy={!layoutReady}
   >
-    <GlassInfo {work} {element} />
+    <Hero
+      {element}
+      offset={effectiveOffset}
+      glassBoundaryY={glassTopY}
+      bind:heroHeight
+    />
+
+    <div
+      class="relative w-full max-w-[1600px] mx-auto z-10"
+      style="margin-top: -{effectiveOffset + defaultNegativeMargin}px;"
+    >
+      <GlassInfo {work} {element} />
+    </div>
   </div>
 </div>

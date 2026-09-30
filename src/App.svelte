@@ -352,15 +352,9 @@
         {#if layoutComponentPromise}
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default}>
-              {#key $location}
-                <div
-                  class="absolute inset-0"
-                  in:fade={{ duration: 200, delay: 200 }}
-                  out:fade={{ duration: 200 }}
-                >
-                  <Router {routes} on:routeLoaded={routeLoaded} />
-                </div>
-              {/key}
+              <div class="route-viewport absolute inset-0">
+                <Router {routes} on:routeLoaded={routeLoaded} />
+              </div>
             </svelte:component>
           {:catch error}
             <LoadFailure {error} scope="component.layout" />

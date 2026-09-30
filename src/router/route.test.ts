@@ -11,7 +11,7 @@ vi.mock("@/lib/errors", () => ({
 }));
 
 type TestRoute = {
-  component: () => Promise<{ default: unknown }>;
+  component: (() => Promise<{ default: unknown }>) & { loading?: unknown };
   props: Record<string, unknown>;
 };
 
@@ -44,6 +44,26 @@ describe("recoverable routes", () => {
     });
     expect(homeRoute.props).toEqual({});
     expect(mocks.reportError).not.toHaveBeenCalled();
+  });
+
+  it("shows a stable loading surface while a route chunk is loading", async () => {
+    const [{ routes }, { default: RouteLoading }] = await Promise.all([
+      import("./route"),
+      import("@/components/UI/RouteLoading.svelte"),
+    ]);
+    const homeRoute = routes["/"] as unknown as TestRoute;
+
+    expect(homeRoute.component.loading).toBe(RouteLoading);
+  });
+
+  it("uses a detail-shaped loading surface for individual game pages", async () => {
+    const [{ routes }, { default: WorkLoading }] = await Promise.all([
+      import("./route"),
+      import("@/components/Work/WorkLoading.svelte"),
+    ]);
+    const workRoute = routes["/works/:id"] as unknown as TestRoute;
+
+    expect(workRoute.component.loading).toBe(WorkLoading);
   });
 
   it("turns a route import rejection into a reported LoadFailure component", async () => {

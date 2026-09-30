@@ -7,8 +7,9 @@
 
 {#if isInitializing}
   <div
-    transition:fade={{ duration: 300 }}
-    class="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-bg-backdrop/80 backdrop-blur-md select-none"
+    in:fade={{ duration: 300 }}
+    out:fade={{ duration: 0 }}
+    class="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-bg-backdrop/80 backdrop-blur-md select-none pointer-events-auto"
   >
     <div class="relative flex flex-col items-center max-w-md px-8 text-center">
       <!-- Loading Spinner -->
@@ -36,10 +37,3 @@
     </div>
   </div>
 {/if}
-
-<style lang="scss">
-  /* 背景のクリックを完全に無効化するための追加設定 */
-  div {
-    pointer-events: all;
-  }
-</style>

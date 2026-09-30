@@ -4,10 +4,22 @@ import {
   createAnimationFrameScheduler,
   createLatestImageLoader,
   ensureCanvasBackingStore,
+  hasStableWorkLayoutMeasurements,
   releaseCanvasBackingStores,
   WORK_LAYOUT_CANVAS_FILTER,
   type AnimationFrameDriver,
 } from "./workLayoutCanvas";
+
+describe("hasStableWorkLayoutMeasurements", () => {
+  it("keeps the foreground hidden until every positioning measurement is ready", () => {
+    expect(hasStableWorkLayoutMeasurements(900, 0, 500)).toBe(false);
+    expect(hasStableWorkLayoutMeasurements(900, 540, 0)).toBe(false);
+    expect(
+      hasStableWorkLayoutMeasurements(900, 540, Number.NaN),
+    ).toBe(false);
+    expect(hasStableWorkLayoutMeasurements(900, 540, 720)).toBe(true);
+  });
+});
 
 describe("computeWorkLayoutCanvasPlan", () => {
   it.each([

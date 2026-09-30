@@ -865,7 +865,7 @@ describe("Work view loading", () => {
     oldRefresh.resolve({ id: 1, marker: "stale-refresh" });
     await oldRefresh.promise;
     await Promise.resolve();
-    expect(getCurrentElement(component)).toBeNull();
+    expect(getCurrentElement(component)?.id).toBe(1);
 
     newInitial.resolve({ id: 2, marker: "new-initial" });
     await vi.waitFor(() => {
@@ -908,7 +908,7 @@ describe("Work view loading", () => {
     await vi.waitFor(() => {
       expect(mocks.getElement).toHaveBeenCalledTimes(4);
     });
-    expect(getCurrentElement(component)).toBeNull();
+    expect(getCurrentElement(component)?.id).toBe(1);
 
     newTrailing.resolve({ id: 2, marker: "new-latest" });
     await vi.waitFor(() => {
