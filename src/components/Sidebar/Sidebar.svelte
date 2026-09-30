@@ -58,6 +58,8 @@
   );
 
   const shown = sidebarCollectionElements.shown;
+  const loading = sidebarCollectionElements.loading;
+  const error = sidebarCollectionElements.error;
 
   $: shown.set(search($filtered, $currentAttributes, $currentSortOrder));
   $: totalCount = $sidebarCollectionElements.length;
@@ -116,7 +118,14 @@
         <div class="mt-1 min-h-0 min-w-0 w-full">
           <CollectionElements
             collectionElement={$shown}
+            loading={$loading}
+            error={$error}
             on:update={() => sidebarCollectionElements.refetch()}
+            on:retry={() => {
+              void sidebarCollectionElements.load().catch((error) => {
+                reportError("sidebar.collection.retry", error);
+              });
+            }}
           />
         </div>
       </div>

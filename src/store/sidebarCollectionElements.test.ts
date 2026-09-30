@@ -218,6 +218,7 @@ describe("sidebarCollectionElements.refetch", () => {
       subscriberError,
     );
     expect(get(sidebarCollectionElements.loading)).toBe(false);
+    expect(get(sidebarCollectionElements.error)).toContain("ゲーム一覧");
     unsubscribe();
   });
 

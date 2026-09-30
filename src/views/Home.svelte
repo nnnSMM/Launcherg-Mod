@@ -70,6 +70,7 @@
   let isOpenGettingStarted = true;
 
   const loading = sidebarCollectionElements.loading;
+  const collectionError = sidebarCollectionElements.error;
   const shown = sidebarCollectionElements.shown;
   const flattenShown = derived(shown, ($shown) =>
     $shown.flatMap((v) => v.elements),
@@ -78,6 +79,12 @@
     shortcutGameId === null
       ? null
       : $sidebarCollectionElements.find((v) => v.id === shortcutGameId) ?? null;
+
+  const retryCollection = () => {
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("home.collection.retry", error);
+    });
+  };
 
   const recentlyPlayed = derived(flattenShown, ($flattenShown) =>
     $flattenShown
@@ -149,6 +156,16 @@
             <Skeleton width="50%" height="1rem" />
           </div>
         </div>
+      {:else if $collectionError}
+        <Card title="ゲーム一覧を読み込めませんでした">
+          <p>{$collectionError}</p>
+          <Button
+            text="再読み込み"
+            variant="accent"
+            appendClass="mt-3"
+            on:click={retryCollection}
+          />
+        </Card>
       {:else if $sidebarCollectionElements.length === 0 && isOpenGettingStarted}
         <Card title="Getting started">
           持っているゲームをこのランチャーに登録してみましょう。画面左上にある「ゲーム追加」ボタンから追加できます。また、実行ファイルをこの画面に直接ドラッグ＆ドロップすることでも登録可能です。

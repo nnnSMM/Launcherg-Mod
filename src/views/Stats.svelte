@@ -100,6 +100,7 @@
   let hasDailyStatsError = false;
   let dailyStatsRequestId = 0;
   const loading = sidebarCollectionElements.loading;
+  const collectionError = sidebarCollectionElements.error;
 
   const parseDateTime = (value: string | null | undefined) => {
     if (!value) return null;
@@ -290,6 +291,12 @@
   });
 
 
+  const retryCollection = () => {
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("stats.collection.retry", error);
+    });
+  };
+
   onDestroy(() => {
     dailyStatsRequestId += 1;
     unsubscribeCollection();
@@ -444,6 +451,20 @@
           </div>
         {/each}
       </div>
+    {:else if $collectionError && totalGames === 0}
+      <div class="stats-notice stats-notice--error rounded-xl p-8 text-center" role="alert">
+        <div class="i-material-symbols-error-outline-rounded mx-auto mb-3 h-10 w-10 text-accent-error" />
+        <div class="text-h3 font-bold">統計データを読み込めませんでした</div>
+        <div class="mt-2 text-body2 text-accent-error">{$collectionError}</div>
+        <button
+          type="button"
+          class="mt-4 rounded bg-accent-accent px-4 py-2 text-body2 font-medium text-white hover:bg-accent-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
+          on:click={retryCollection}
+          disabled={$loading}
+        >
+          {$loading ? "読み込み中…" : "再読み込み"}
+        </button>
+      </div>
     {:else if totalGames === 0}
       <div class="rounded-lg border border-border-primary bg-bg-secondary p-8 text-center">
         <div class="mx-auto mb-3 h-10 w-10 rounded-lg bg-accent-primary/12 p-2 text-accent-primary">
@@ -455,6 +476,19 @@
         </div>
       </div>
     {:else}
+      {#if $collectionError}
+        <div class="stats-notice stats-notice--error mb-4 flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-body2 text-accent-error" role="alert">
+          <span>{$collectionError}</span>
+          <button
+            type="button"
+            class="shrink-0 rounded border border-accent-error/50 px-3 py-1 text-body3 hover:bg-accent-error/10 disabled:opacity-50"
+            on:click={retryCollection}
+            disabled={$loading}
+          >
+            再読み込み
+          </button>
+        </div>
+      {/if}
       <section
         class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3"
         aria-label="主要指標"

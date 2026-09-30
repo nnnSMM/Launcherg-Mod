@@ -3,9 +3,12 @@
   import type { CollectionElementsWithLabel } from "@/lib/types";
   import SimpleBar from "simplebar";
   import ADisclosure from "@/components/UI/ADisclosure.svelte";
+  import Skeleton from "@/components/UI/Skeleton.svelte";
   import { createEventDispatcher } from "svelte";
 
   export let collectionElement: CollectionElementsWithLabel[];
+  export let loading = false;
+  export let error: string | null = null;
   const dispatcher = createEventDispatcher();
 
   const simplebar = (node: HTMLElement) => {
@@ -24,7 +27,32 @@
 </script>
 
 <div use:simplebar class="h-full overflow-y-auto">
-  {#if collectionElement.length}
+  {#if error}
+    <div class="mx-3 mt-3 rounded-lg border border-accent-error/50 bg-accent-error/10 p-3" role="alert">
+      <p class="text-body3 text-accent-error">{error}</p>
+      <button
+        type="button"
+        class="mt-2 rounded border border-accent-error/50 px-3 py-1 text-body3 text-accent-error hover:bg-accent-error/10 disabled:cursor-not-allowed disabled:opacity-50"
+        on:click={() => dispatcher("retry")}
+        disabled={loading}
+      >
+        {loading ? "読み込み中…" : "再読み込み"}
+      </button>
+    </div>
+  {/if}
+  {#if loading && collectionElement.length === 0}
+    <div class="space-y-3 px-3 py-4" role="status" aria-label="ゲーム一覧を読み込み中">
+      {#each Array(8) as _}
+        <div class="flex items-center gap-3">
+          <Skeleton width="1.25rem" height="1.25rem" />
+          <div class="min-w-0 flex-1">
+            <Skeleton width="76%" height="0.75rem" />
+            <Skeleton width="42%" height="0.6rem" className="mt-1.5" />
+          </div>
+        </div>
+      {/each}
+    </div>
+  {:else if collectionElement.length}
     <div class="w-full pt-2 pb-3">
       {#each collectionElement as { label, elements } (label)}
         <ADisclosure {label} defaultOpen={collectionElement.length === 1}>
@@ -36,6 +64,13 @@
           {/each}
         </ADisclosure>
       {/each}
+    </div>
+  {:else if error}
+    <div class="flex h-full min-h-48 flex-col items-center justify-center px-6 text-center">
+      <div class="i-material-symbols-error-outline-rounded mb-3 h-10 w-10 text-accent-error" />
+      <div class="text-sm font-medium text-text-secondary">
+        ゲーム一覧を表示できません
+      </div>
     </div>
   {:else}
     <div class="flex h-full min-h-48 flex-col items-center justify-center px-6 text-center">

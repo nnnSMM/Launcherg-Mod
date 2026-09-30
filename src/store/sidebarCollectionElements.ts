@@ -5,6 +5,7 @@ import type {
   PlayStatus, // 追加
 } from "@/lib/types";
 import { createWritable } from "@/lib/utils";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 
 export const COLLECTION_ELEMENTS_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -41,6 +42,7 @@ function createSidebarCollectionElements() {
   >([]);
 
   const [loadingStore] = createWritable<boolean>(true); // Initial loading state
+  const [errorStore] = createWritable<string | null>(null);
   type DeferredRefresh = {
     promise: Promise<CollectionElement[]>;
     resolve: (elements: CollectionElement[]) => void;
@@ -67,6 +69,7 @@ function createSidebarCollectionElements() {
 
   const startRequest = () => {
     loadingStore.set(true);
+    errorStore.set(null);
 
     const managedRequest = (async () => {
       try {
@@ -82,6 +85,14 @@ function createSidebarCollectionElements() {
           set(freshElements);
         }
         return freshElements;
+      } catch (error) {
+        errorStore.set(
+          getFriendlyErrorMessage(
+            error,
+            "ゲーム一覧の読み込みに失敗しました",
+          ),
+        );
+        throw error;
       } finally {
         const queuedRefresh = trailingRefresh;
         trailingRefresh = null;
@@ -154,6 +165,7 @@ function createSidebarCollectionElements() {
     updatePlayStatus,
     shown,
     loading: loadingStore, // Expose loading store
+    error: errorStore,
   };
 }
 
