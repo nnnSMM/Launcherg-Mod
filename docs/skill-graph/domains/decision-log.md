@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-09-30
+updated: 2026-10-03
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -13,6 +13,15 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-03: 全体レビューで確認したデータ保護と非同期操作の不具合を修正する
+
+- Context: メモのSVG属性、リモート画像要求、同名画像の取り込み、差替え復旧の中断、作品切替中の操作、プロセス候補選択とモバイル保存表示に不具合を確認した。
+- Decision: メモ表示はHTML要素・属性の許可リストを使う。リモートメモ画像はPC側の管理ルートとゲーム別ディレクトリをcanonical検証する専用IPCで読み、拒否時に汎用読込へ戻さない。画像取り込みはUUID名で上書きせず公開する。差替えの画像バックアップはDB復旧完了まで保持し、削除のCOMMIT境界では永続ジャーナルが復旧を所有する。
+- Decision: 非同期UI操作は開始時の対象IDと目標値を固定し、作品と登録情報を同じIDの組として公開する。追跡は関連性のある候補・作成時刻を検証した子プロセスだけを採用し、Pause切替時刻で活動区間を積算する。モバイルの閲覧対象は追跡対象から分離し、同期成功はPC保存確認の応答を受けて表示する。
+- Rationale: 表示・本文・PIDだけを権限や操作対象の根拠にせず、保存境界と処理開始時の対象を基準にする。DB処理中のキャンセルではCOMMIT成否を推測せず、永続状態を照合して復旧する。
+- Consequence: 4MBを超えるメモ画像と管理外画像はスマホ送信を拒否する。旧クライアントのメモ送信は受け付けるが、保存確認を返すのはrequestId付き要求だけ。実Windowsプロセス、SkyWay通信、強制終了による復旧は自動テストとは別に実機確認が必要。
+- Links: [[architecture-map]], [[quality-gates]], [[review-and-commit]], [[known-risks]]
 
 ## 2026-09-30: 変更作業はレビューとローカルコミットまで完了させる
 
