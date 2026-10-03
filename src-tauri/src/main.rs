@@ -408,6 +408,8 @@ fn main() {
             command::save_screenshot_by_pid,
             command::save_fullscreen_screenshot,
             command::send_right_click,
+            command::read_memo_image,
+            command::send_right_click_for_tracking_game,
             command::update_game_image,
             command::get_app_setting,
             command::set_app_setting,

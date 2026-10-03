@@ -435,6 +435,80 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    #[test]
+    fn managed_memo_images_reject_external_other_game_and_oversized_files() {
+        let root = std::env::temp_dir().join(format!("launcherg-memo-image-{}", uuid::Uuid::new_v4()));
+        let save_root = root.join("save");
+        let game_dir = save_root.join("game-memos").join("42");
+        let other_dir = save_root.join("game-memos").join("43");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let image = game_dir.join("image.png");
+        let external = root.join("private.png");
+        let other_game = other_dir.join("image.png");
+        for path in [&image, &external, &other_game] {
+            std::fs::write(path, b"managed image bytes").unwrap();
+        }
+        assert_eq!(read_managed_memo_image(&save_root, 42, &image).unwrap(), b"managed image bytes");
+        assert!(read_managed_memo_image(&save_root, 42, &external).is_err());
+        assert!(read_managed_memo_image(&save_root, 42, &other_game).is_err());
+        assert!(read_managed_memo_image(&save_root, 42, &game_dir.join("../43/image.png")).is_err());
+        assert!(read_managed_memo_image(&save_root, 0, &image).is_err());
+        let oversized = game_dir.join("large.png");
+        std::fs::File::create(&oversized).unwrap().set_len(MAX_REMOTE_MEMO_IMAGE_BYTES + 1).unwrap();
+        assert!(read_managed_memo_image(&save_root, 42, &oversized).is_err());
+        let text = game_dir.join("memo.txt");
+        std::fs::write(&text, b"private text").unwrap();
+        assert!(read_managed_memo_image(&save_root, 42, &text).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tracking_game_input_rejects_wrong_game_process_and_foreground_before_input() {
+        use crate::usecase::pause_manager::PauseManager;
+        let manager = PauseManager::new();
+        let (owner, guard) = manager.begin_tracking(42);
+        drop(guard);
+        assert!(manager.set_tracking_session_if_owner(owner, 42, 100));
+        let sent = AtomicUsize::new(0);
+        for (game_id, expected_process_id, foreground_id) in [
+            (43, None, 100),
+            (42, Some(99), 100),
+            (42, None, 101),
+        ] {
+            assert!(send_tracking_game_input(
+                &manager,
+                game_id,
+                expected_process_id,
+                || Ok(foreground_id),
+                || {
+                    sent.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            ).is_err());
+        }
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
+        assert_eq!(send_tracking_game_input(
+            &manager,
+            42,
+            Some(100),
+            || Ok(100),
+            || {
+                sent.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        ).unwrap(), 100);
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+        drop(manager.finish_tracking_if_owner(owner));
+        assert!(send_tracking_game_input(
+            &manager,
+            42,
+            Some(100),
+            || Ok(100),
+            || panic!("input must not be sent after tracking ends"),
+        ).is_err());
+    }
+
     #[tokio::test]
     async fn missing_remote_thumbnail_does_not_fail_collection_registration() {
         let persisted = Arc::new(AtomicBool::new(false));
@@ -1982,6 +2056,57 @@ pub async fn save_screenshot_by_pid(
     Ok(upload_path)
 }
 
+// The current chunk wire format has an 8-bit index; keep memo images below 256 chunks.
+const MAX_REMOTE_MEMO_IMAGE_BYTES: u64 = 4_000_000;
+
+fn read_managed_memo_image(
+    save_root: &std::path::Path,
+    game_id: i32,
+    path: &std::path::Path,
+) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    if game_id <= 0 {
+        anyhow::bail!("メモ画像のゲームIDが不正です");
+    }
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+    if !["png", "jpg", "jpeg", "gif", "webp"].iter().any(|allowed| extension.eq_ignore_ascii_case(allowed)) {
+        anyhow::bail!("対応していないメモ画像の形式です");
+    }
+    let root = save_root.canonicalize()?;
+    let game_dir = root.join("game-memos").join(game_id.to_string()).canonicalize()?;
+    let image_path = path.canonicalize()?;
+    // Validate resolved paths: a junction/symlink must not turn the game directory or image
+    // into an authorization for files outside this game's PC-managed storage.
+    if !game_dir.starts_with(&root) || !image_path.starts_with(&game_dir) {
+        anyhow::bail!("管理対象外のメモ画像はスマホへ送信できません");
+    }
+    let file = std::fs::File::open(image_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_REMOTE_MEMO_IMAGE_BYTES {
+        anyhow::bail!("メモ画像が送信可能なサイズを超えています");
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REMOTE_MEMO_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_REMOTE_MEMO_IMAGE_BYTES {
+        anyhow::bail!("メモ画像が送信可能なサイズを超えています");
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn read_memo_image(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    path: String,
+) -> Result<Vec<u8>, CommandError> {
+    let _game_guards = modules.collection_use_case().acquire_game_mutations([game_id]).await?;
+    let root = crate::infrastructure::util::get_save_root_abs_dir(&handle);
+    Ok(tokio::task::spawn_blocking(move || {
+        read_managed_memo_image(std::path::Path::new(&root), game_id, std::path::Path::new(&path))
+    }).await.map_err(|error| anyhow::anyhow!("メモ画像の読み取りに失敗しました: {error}"))??)
+}
+
 #[tauri::command]
 pub async fn save_fullscreen_screenshot(
     handle: AppHandle,
@@ -2039,6 +2164,10 @@ fn mouse_input(flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_F
 
 #[tauri::command]
 pub async fn send_right_click() -> Result<(), CommandError> {
+    send_right_click_input().map_err(CommandError::Anyhow)
+}
+
+fn send_right_click_input() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let inputs = [
@@ -2047,15 +2176,73 @@ pub async fn send_right_click() -> Result<(), CommandError> {
         ];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent != inputs.len() as u32 {
-            return Err(anyhow::anyhow!("右クリック入力の送信に失敗しました").into());
+            return Err(anyhow::anyhow!("右クリック入力の送信に失敗しました"));
         }
         Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        Err(anyhow::anyhow!("右クリック入力はWindowsでのみ利用できます").into())
+        Err(anyhow::anyhow!("右クリック入力はWindowsでのみ利用できます"))
     }
+}
+
+fn send_tracking_game_input<F, I>(
+    pause_manager: &crate::usecase::pause_manager::PauseManager,
+    game_id: i32,
+    expected_process_id: Option<u32>,
+    foreground_process_id: F,
+    send_input: I,
+) -> anyhow::Result<u32>
+where
+    F: FnOnce() -> anyhow::Result<u32>,
+    I: FnOnce() -> anyhow::Result<()>,
+{
+    // Keep the tracking owner stable through validation and synchronous input delivery.
+    let (session, _owner_guard) = pause_manager
+        .tracking_game_guard(game_id, expected_process_id)
+        .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションが終了または変更されました"))?;
+    if foreground_process_id()? != session.process_id {
+        anyhow::bail!("対象ゲームが前面にないため、右クリック入力を送信しませんでした");
+    }
+    send_input()?;
+    Ok(session.process_id)
+}
+
+#[tauri::command]
+pub async fn send_right_click_for_tracking_game(
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    expected_process_id: Option<u32>,
+) -> Result<u32, CommandError> {
+    send_tracking_game_input(
+        modules.pause_manager(),
+        game_id,
+        expected_process_id,
+        || {
+            #[cfg(target_os = "windows")]
+            {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetForegroundWindow, GetWindowThreadProcessId,
+                };
+                let hwnd = unsafe { GetForegroundWindow() };
+                let mut process_id = 0;
+                if hwnd.0 == 0
+                    || unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) } == 0
+                    || process_id == 0
+                {
+                    anyhow::bail!("前面ウィンドウのプロセスを確認できませんでした");
+                }
+                Ok(process_id)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                anyhow::bail!("右クリック入力はWindowsでのみ利用できます");
+            }
+        },
+        send_right_click_input,
+    )
+    .map_err(CommandError::Anyhow)
 }
 
 #[tauri::command]

@@ -9,12 +9,12 @@ use std::{
     future::Future,
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
-use sysinfo::{ProcessExt, System, SystemExt};
+use sysinfo::{PidExt, ProcessExt, System, SystemExt};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::time::{interval, Duration, Instant};
 
@@ -29,7 +29,7 @@ use crate::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-use super::pause_manager::{PauseManager, TrackingOwner};
+use super::pause_manager::{PauseManager, PauseTransition, TrackingOwner};
 use super::screenshot_watcher::ScreenshotWatcher;
 use crate::infrastructure::util::get_save_root_abs_dir;
 
@@ -53,15 +53,33 @@ struct PendingPlayTimeJournalEntry {
     update: PendingPlayTime,
 }
 
+struct ActivityClock {
+    observed_until: Instant,
+    paused: bool,
+    fractional_seconds: Duration,
+}
+
+impl ActivityClock {
+    fn new(started_at: Instant) -> Self {
+        Self {
+            observed_until: started_at,
+            paused: false,
+            fractional_seconds: Duration::ZERO,
+        }
+    }
+}
+
 fn enqueue_elapsed_play_time(
     pending: &mut VecDeque<PendingPlayTime>,
-    observed_until: &mut Instant,
-    paused: bool,
+    clock: &mut ActivityClock,
     now: Instant,
     end_time: DateTime<Local>,
 ) {
-    if !paused {
-        let seconds = now.duration_since(*observed_until).as_secs() as i32;
+    if !clock.paused {
+        let elapsed =
+            now.saturating_duration_since(clock.observed_until) + clock.fractional_seconds;
+        let seconds = elapsed.as_secs().min(i32::MAX as u64) as i32;
+        clock.fractional_seconds = elapsed - Duration::from_secs(seconds as u64);
         if seconds > 0 {
             pending.push_back(PendingPlayTime {
                 operation_id: uuid::Uuid::new_v4().to_string(),
@@ -71,7 +89,23 @@ fn enqueue_elapsed_play_time(
             });
         }
     }
-    *observed_until = now;
+    clock.observed_until = now;
+}
+
+fn enqueue_activity_intervals(
+    pending: &mut VecDeque<PendingPlayTime>,
+    clock: &mut ActivityClock,
+    transitions: &[PauseTransition],
+    now: Instant,
+    end_time: DateTime<Local>,
+) {
+    for transition in transitions {
+        if transition.at >= clock.observed_until {
+            enqueue_elapsed_play_time(pending, clock, transition.at, transition.wall_time);
+        }
+        clock.paused = transition.is_paused;
+    }
+    enqueue_elapsed_play_time(pending, clock, now, end_time);
 }
 
 async fn flush_pending_play_time_with_retries<F, Fut>(
@@ -160,8 +194,10 @@ fn validate_play_time_journal_entry(
     if entry.element_id <= 0 {
         anyhow::bail!("play time journal target ID must be positive");
     }
-    if entry.update.seconds <= 0 {
-        anyhow::bail!("play time journal duration must be positive");
+    if entry.update.seconds < 0
+        || (entry.update.seconds == 0 && entry.update.last_play_at.is_none())
+    {
+        anyhow::bail!("play time journal requires a nonnegative duration and a meaningful update");
     }
     Ok(())
 }
@@ -417,8 +453,230 @@ pub(crate) fn split_play_time_by_local_date(
 }
 
 /// ゲームプロセスの起動結果
+#[derive(Clone, Debug)]
+struct ProcessIdentity {
+    pid: sysinfo::Pid,
+    parent: Option<sysinfo::Pid>,
+    created_at: u64,
+    exe: PathBuf,
+}
+
+pub struct LaunchedProcess {
+    identity: ProcessIdentity,
+    child: std::process::Child,
+}
+
+#[cfg(windows)]
+fn process_times(handle: windows::Win32::Foundation::HANDLE) -> Option<(u64, u64)> {
+    use windows::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    unsafe {
+        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user).ok()?;
+    }
+    Some((
+        (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime),
+        (u64::from(exit.dwHighDateTime) << 32) | u64::from(exit.dwLowDateTime),
+    ))
+}
+
+fn launched_process_identity(child: std::process::Child, path: &Path) -> Option<LaunchedProcess> {
+    #[cfg(windows)]
+    let created_at = {
+        use std::os::windows::io::AsRawHandle;
+        process_times(windows::Win32::Foundation::HANDLE(
+            child.as_raw_handle() as isize
+        ))?
+        .0
+    };
+    #[cfg(not(windows))]
+    let created_at = {
+        let mut system = System::new();
+        system.refresh_processes();
+        system
+            .process(sysinfo::Pid::from(child.id() as usize))?
+            .start_time()
+    };
+    Some(LaunchedProcess {
+        identity: ProcessIdentity {
+            pid: sysinfo::Pid::from(child.id() as usize),
+            parent: None,
+            created_at,
+            exe: fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        },
+        child,
+    })
+}
+
+fn process_snapshot(system: &System) -> Vec<ProcessIdentity> {
+    system
+        .processes()
+        .values()
+        .filter_map(|process| {
+            #[cfg(windows)]
+            let created_at = {
+                use windows::Win32::{
+                    Foundation::CloseHandle,
+                    System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+                };
+                let handle = unsafe {
+                    OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION,
+                        false,
+                        process.pid().as_u32(),
+                    )
+                    .ok()?
+                };
+                let created_at = process_times(handle).map(|times| times.0);
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
+                created_at?
+            };
+            #[cfg(not(windows))]
+            let created_at = process.start_time();
+            Some(ProcessIdentity {
+                pid: process.pid(),
+                parent: process.parent(),
+                created_at,
+                exe: process.exe().to_path_buf(),
+            })
+        })
+        .collect()
+}
+
+struct TrackedProcess {
+    identity: ProcessIdentity,
+    depth: usize,
+    disappeared_at: Option<u64>,
+}
+
+struct ProcessTree {
+    launched_child: Option<std::process::Child>,
+    members: Vec<TrackedProcess>,
+    selected: Option<sysinfo::Pid>,
+    selected_depth: usize,
+}
+
+impl ProcessTree {
+    fn new(identity: ProcessIdentity) -> Self {
+        Self {
+            launched_child: None,
+            selected: None,
+            selected_depth: 0,
+            members: vec![TrackedProcess {
+                identity,
+                depth: 0,
+                disappeared_at: None,
+            }],
+        }
+    }
+
+    fn refresh(&mut self, snapshot: &[ProcessIdentity], config: &ProcessSearchConfig) {
+        #[cfg(windows)]
+        let now = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            / 100) as u64
+            + 116_444_736_000_000_000;
+        #[cfg(not(windows))]
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        // Original launch handle gives an exact bound even when PID reuse was unobserved.
+        #[cfg(windows)]
+        if let Some(child) = self.launched_child.as_ref() {
+            use std::os::windows::io::AsRawHandle;
+            if let Some((_, exit)) = process_times(windows::Win32::Foundation::HANDLE(
+                child.as_raw_handle() as isize,
+            )) {
+                if exit != 0 {
+                    self.members[0].disappeared_at = Some(exit);
+                }
+            }
+        }
+        for member in &mut self.members {
+            if !snapshot
+                .iter()
+                .any(|p| p.pid == member.identity.pid && p.created_at == member.identity.created_at)
+            {
+                member.disappeared_at.get_or_insert(now);
+            }
+        }
+        loop {
+            let mut added = false;
+            for process in snapshot {
+                if self.members.iter().any(|p| {
+                    p.identity.pid == process.pid && p.identity.created_at == process.created_at
+                }) {
+                    continue;
+                }
+                let parent = self.members.iter().find(|parent| {
+                    process.parent == Some(parent.identity.pid)
+                        && process.created_at >= parent.identity.created_at
+                        && parent
+                            .disappeared_at
+                            .is_none_or(|at| process.created_at <= at)
+                        && !snapshot.iter().any(|p| {
+                            p.pid == parent.identity.pid
+                                && p.created_at != parent.identity.created_at
+                        })
+                });
+                if let Some(parent) = parent {
+                    let depth = parent.depth + 1;
+                    self.members.push(TrackedProcess {
+                        identity: process.clone(),
+                        depth,
+                        disappeared_at: None,
+                    });
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        let selected = self
+            .members
+            .iter()
+            .filter(|member| {
+                member.depth >= self.selected_depth
+                    && snapshot.iter().any(|process| {
+                        process.pid == member.identity.pid
+                            && process.created_at == member.identity.created_at
+                            && !process.exe.as_os_str().is_empty()
+                            && !config.system_folders.iter().any(|folder| {
+                                process
+                                    .exe
+                                    .to_string_lossy()
+                                    .to_lowercase()
+                                    .starts_with(&folder.to_lowercase())
+                            })
+                    })
+            })
+            // Keep the validated target while alive. A child may only be a transient
+            // helper; descendants are a handoff target after the current process exits.
+            .min_by_key(|member| {
+                (
+                    self.selected != Some(member.identity.pid),
+                    member.depth,
+                    member.identity.created_at,
+                    member.identity.pid.as_u32(),
+                )
+            });
+        self.selected = selected.map(|member| member.identity.pid);
+        if let Some(selected) = selected {
+            self.selected_depth = selected.depth;
+        }
+    }
+}
+
 pub struct LaunchResult {
-    pub spawned_pid: Option<u32>,
+    pub spawned_pid: Option<LaunchedProcess>,
     pub path_str: String,
 }
 
@@ -463,13 +721,14 @@ pub fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> 
     let path = std::path::Path::new(&path_str);
     let is_lnk = path_str.to_lowercase().ends_with(".lnk");
 
-    let mut spawned_pid: Option<u32> = None;
+    let mut spawned_pid = None;
 
     let spawn_result = if is_lnk {
         // .lnkファイルの場合、cmd /c startを使用
         std::process::Command::new("cmd")
             .args(["/c", "start", "", &path_str])
             .spawn()
+            .map(|_| ())
     } else {
         // .exeファイルの場合、直接起動
         if let Some(parent_dir) = path.parent() {
@@ -478,8 +737,10 @@ pub fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> 
                 .spawn()
             {
                 Ok(child) => {
-                    spawned_pid = Some(child.id());
-                    Ok(child)
+                    // Read creation time through the child handle, even if the launcher exits
+                    // immediately. Never identify a newly reused PID as this launch.
+                    spawned_pid = launched_process_identity(child, path);
+                    Ok(())
                 }
                 Err(e) => Err(e),
             }
@@ -546,7 +807,10 @@ pub fn score_process_candidate(
     }
 
     // 次点: プロセス名にゲーム名が含まれている
-    if name_lower.contains(&game_name_lower) || game_name_lower.contains(&name_lower) {
+    if !name_lower.is_empty()
+        && !game_name_lower.trim().is_empty()
+        && (name_lower.contains(&game_name_lower) || game_name_lower.contains(&name_lower))
+    {
         score += 50;
     }
 
@@ -554,14 +818,9 @@ pub fn score_process_candidate(
     if config
         .game_folders
         .iter()
-        .any(|folder| path_lower.contains(folder))
+        .any(|folder| path_lower.contains(&folder.to_lowercase()))
     {
         score += 10;
-    }
-
-    // それ以外でも候補には入れる(スコア1)
-    if score == 0 {
-        score = 1;
     }
 
     score
@@ -573,7 +832,7 @@ pub fn select_best_process(
     game_name: &str,
     process_names: &[(sysinfo::Pid, String)],
 ) -> Option<sysinfo::Pid> {
-    if candidates.is_empty() {
+    if candidates.is_empty() || candidates.iter().all(|(_, score)| *score <= 0) {
         return None;
     }
 
@@ -607,6 +866,7 @@ pub struct GameProcessMonitor<R: RepositoriesExt + Send + Sync + 'static> {
     screenshot_watcher: Arc<ScreenshotWatcher<R>>,
     element_id: i32,
     tracking_owner: TrackingOwner,
+    process_tree: Mutex<Option<ProcessTree>>,
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
@@ -625,6 +885,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             screenshot_watcher,
             element_id,
             tracking_owner,
+            process_tree: Mutex::new(None),
         }
     }
 
@@ -656,15 +917,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     pub async fn find_game_process(
         &self,
         path_str: &str,
-        spawned_pid: Option<u32>,
+        spawned_pid: Option<LaunchedProcess>,
         game_name: &str,
         config: &ProcessSearchConfig,
     ) -> Option<sysinfo::Pid> {
-        // 直接起動したプロセスのPIDがある場合はそれを使う
-        if let Some(pid) = spawned_pid {
-            return Some(sysinfo::Pid::from(pid as usize));
-        }
-
         let search_start_time = Instant::now();
 
         // LNKの解決
@@ -675,38 +931,58 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         } else {
             path_str.to_string()
         };
-        let final_exe_path = std::path::Path::new(&final_exe_path_str);
+        let final_exe_path = fs::canonicalize(&final_exe_path_str)
+            .unwrap_or_else(|_| PathBuf::from(&final_exe_path_str));
+        let mut tree = spawned_pid.map(|launched| {
+            let mut tree = ProcessTree::new(launched.identity);
+            tree.launched_child = Some(launched.child);
+            tree
+        });
 
         loop {
+            self.pause_manager.current_owner_guard(self.tracking_owner)?;
             if search_start_time.elapsed() > config.search_timeout {
                 println!("[WARN] Game process search timed out. Play time may not be recorded.");
                 return None;
             }
 
-            tokio::time::sleep(config.search_interval).await;
-
             let mut system = System::new();
             system.refresh_processes();
 
-            let processes: Vec<_> = system.processes().values().collect();
-            if processes.is_empty() {
-                continue;
-            }
-
-            let mut candidates: Vec<(sysinfo::Pid, i32)> = Vec::new();
-            let mut process_names: Vec<(sysinfo::Pid, String)> = Vec::new();
-
-            for process in &processes {
-                let score = score_process_candidate(process, final_exe_path, game_name, config);
-                if score > 0 {
-                    candidates.push((process.pid(), score));
-                    process_names.push((process.pid(), process.name().to_string()));
+            let snapshot = process_snapshot(&system);
+            if let Some(tree) = tree.as_mut() {
+                tree.refresh(&snapshot, config);
+            } else {
+                let candidates: Vec<_> = system
+                    .processes()
+                    .values()
+                    .map(|process| {
+                        (
+                            process.pid(),
+                            score_process_candidate(process, &final_exe_path, game_name, config),
+                        )
+                    })
+                    .filter(|(_, score)| *score > 0)
+                    .collect();
+                let names: Vec<_> = system
+                    .processes()
+                    .values()
+                    .map(|process| (process.pid(), process.name().to_string()))
+                    .collect();
+                if let Some(pid) = select_best_process(&candidates, game_name, &names) {
+                    if let Some(identity) = snapshot.iter().find(|process| process.pid == pid) {
+                        let mut discovered_tree = ProcessTree::new(identity.clone());
+                        discovered_tree.refresh(&snapshot, config);
+                        tree = Some(discovered_tree);
+                    }
                 }
             }
 
-            if let Some(pid) = select_best_process(&candidates, game_name, &process_names) {
+            if let Some(pid) = tree.as_ref().and_then(|tree| tree.selected) {
+                *self.process_tree.lock().unwrap() = tree;
                 return Some(pid);
             }
+            tokio::time::sleep(config.search_interval).await;
         }
     }
 
@@ -761,23 +1037,60 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             }
         }
 
-        let mut interval = interval(Duration::from_secs(10));
+        // Sample descendants more often than the DB flush, including before a short-lived
+        // launcher exits. The validated tree is retained across process refreshes.
+        let mut interval = interval(Duration::from_secs(1));
         let mut system = System::new();
-        let mut observed_until = tracking_started_at;
+        let mut tree = self.process_tree.lock().unwrap().take();
+        let mut clock = ActivityClock::new(tracking_started_at);
+        let mut last_flush = tracking_started_at;
         let mut pending_play_time = VecDeque::new();
 
         loop {
             interval.tick().await;
             system.refresh_processes();
-            let process_alive = system.process(pid).is_some();
+            let process_alive = if let Some(tree) = tree.as_mut() {
+                tree.refresh(&process_snapshot(&system), &ProcessSearchConfig::default());
+                if let Some(next_pid) = tree.selected {
+                    self.pause_manager.set_tracking_session_if_owner(
+                        self.tracking_owner,
+                        self.element_id,
+                        next_pid.as_u32(),
+                    );
+                }
+                tree.selected.is_some()
+            } else {
+                false // No validated identity: never fall back to PID-only monitoring.
+            };
 
-            let now = Instant::now();
-            let end_time = Local::now();
+            let Some((transitions, now, end_time)) = self
+                .pause_manager
+                .take_pause_transitions(self.tracking_owner)
+            else {
+                // A superseded monitor may flush only its own previously observed intervals.
+                let _ = flush_pending_play_time_with_retries(
+                    &mut pending_play_time,
+                    FINAL_FLUSH_ATTEMPTS,
+                    FINAL_FLUSH_RETRY_DELAY,
+                    |play_time| self.commit_play_time(play_time),
+                )
+                .await
+                .map_err(|error| {
+                    eprintln!("Failed to flush superseded tracking: {error}");
+                    let _ = persist_pending_play_time(
+                        get_save_root_abs_dir(&self.handle),
+                        self.element_id,
+                        &pending_play_time,
+                    );
+                });
+                self.cleanup(registered_shortcut).await;
+                break;
+            };
             let pending_count_before_observation = pending_play_time.len();
-            enqueue_elapsed_play_time(
+            enqueue_activity_intervals(
                 &mut pending_play_time,
-                &mut observed_until,
-                self.pause_manager.is_paused(),
+                &mut clock,
+                &transitions,
                 now,
                 end_time,
             );
@@ -824,6 +1137,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 break;
             }
 
+            if now.duration_since(last_flush) < Duration::from_secs(10) {
+                continue;
+            }
+            last_flush = now;
             if let Err(error) = flush_pending_play_time(&mut pending_play_time, |play_time| {
                 self.commit_play_time(play_time)
             })
@@ -864,6 +1181,161 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+
+    fn identity(pid: usize, parent: Option<usize>, created_at: u64) -> ProcessIdentity {
+        ProcessIdentity {
+            pid: sysinfo::Pid::from(pid),
+            parent: parent.map(sysinfo::Pid::from),
+            created_at,
+            exe: PathBuf::from(format!("C:/games/{pid}.exe")),
+        }
+    }
+
+    #[test]
+    fn unrelated_process_and_empty_game_name_are_not_candidates() {
+        let system = System::new_all();
+        let process = system
+            .process(sysinfo::Pid::from(std::process::id() as usize))
+            .unwrap();
+        let config = ProcessSearchConfig {
+            system_folders: vec![],
+            game_folders: vec![],
+            ..ProcessSearchConfig::default()
+        };
+        let other_path = Path::new("Z:/nonexistent-unrelated-game.exe");
+        assert_eq!(
+            score_process_candidate(process, other_path, "__unrelated_game_73289__", &config),
+            0
+        );
+        assert_eq!(score_process_candidate(process, other_path, "", &config), 0);
+        assert_eq!(
+            select_best_process(&[(process.pid(), 0)], "game", &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn process_tree_hands_off_to_child_after_launcher_exits() {
+        let root = identity(1, None, 100);
+        let child = identity(2, Some(1), 110);
+        let grandchild = identity(3, Some(2), 120);
+        let mut tree = ProcessTree::new(root.clone());
+        tree.refresh(&[root, child.clone()], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(sysinfo::Pid::from(1)));
+        tree.refresh(
+            &[grandchild.clone(), child.clone()],
+            &ProcessSearchConfig::default(),
+        );
+        assert_eq!(tree.selected, Some(child.pid));
+        tree.refresh(&[grandchild.clone()], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(grandchild.pid));
+        tree.refresh(&[child], &ProcessSearchConfig::default());
+        assert_eq!(
+            tree.selected, None,
+            "do not resume counting the launcher after the game exits"
+        );
+    }
+
+    #[test]
+    fn process_tree_keeps_live_game_when_temporary_helper_starts_and_exits() {
+        let game = identity(1, None, 100);
+        let helper = identity(2, Some(1), 110);
+        let mut tree = ProcessTree::new(game.clone());
+        tree.refresh(&[game.clone()], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(game.pid));
+        tree.refresh(&[game.clone(), helper], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(game.pid));
+        tree.refresh(&[game.clone()], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(game.pid));
+    }
+
+    #[test]
+    fn process_tree_discovers_child_when_root_already_exited() {
+        let root = identity(1, None, 100);
+        let child = identity(2, Some(1), 110);
+        let mut tree = ProcessTree::new(root);
+        tree.refresh(&[child.clone()], &ProcessSearchConfig::default());
+        assert_eq!(tree.selected, Some(child.pid));
+    }
+
+    #[test]
+    fn process_tree_rejects_reused_pid_and_its_children() {
+        let mut tree = ProcessTree::new(identity(1, None, 100));
+        tree.refresh(
+            &[identity(1, None, 200), identity(2, Some(1), 210)],
+            &ProcessSearchConfig::default(),
+        );
+        assert_eq!(tree.selected, None);
+        let mut tree = ProcessTree::new(identity(1, None, 100));
+        tree.refresh(
+            &[identity(1, None, 100), identity(2, Some(1), 90)],
+            &ProcessSearchConfig::default(),
+        );
+        assert_eq!(tree.selected, Some(sysinfo::Pid::from(1)));
+    }
+
+    #[test]
+    fn pause_timeline_counts_only_active_intervals_and_keeps_fractions() {
+        let start = Instant::now();
+        let wall = Local::now();
+        let mut clock = ActivityClock::new(start);
+        let mut pending = VecDeque::new();
+        enqueue_activity_intervals(
+            &mut pending,
+            &mut clock,
+            &[
+                PauseTransition {
+                    at: start + Duration::from_millis(1500),
+                    wall_time: wall,
+                    is_paused: true,
+                },
+                PauseTransition {
+                    at: start + Duration::from_millis(8500),
+                    wall_time: wall,
+                    is_paused: false,
+                },
+            ],
+            start + Duration::from_secs(10),
+            wall,
+        );
+        assert_eq!(pending.iter().map(|p| p.seconds).sum::<i32>(), 3);
+        assert_eq!(clock.fractional_seconds, Duration::ZERO);
+        enqueue_activity_intervals(
+            &mut pending,
+            &mut clock,
+            &[],
+            start + Duration::from_millis(10400),
+            wall,
+        );
+        enqueue_activity_intervals(
+            &mut pending,
+            &mut clock,
+            &[],
+            start + Duration::from_secs(11),
+            wall,
+        );
+        assert_eq!(pending.iter().map(|p| p.seconds).sum::<i32>(), 4);
+    }
+
+    #[test]
+    fn journal_accepts_zero_seconds_only_for_last_play_at() {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let path = PathBuf::from(format!("{operation_id}.json"));
+        let mut entry = PendingPlayTimeJournalEntry {
+            element_id: 1,
+            update: PendingPlayTime {
+                operation_id,
+                seconds: 0,
+                end_time: Local::now(),
+                last_play_at: Some(Local::now()),
+            },
+        };
+        assert!(validate_play_time_journal_entry(&path, &entry).is_ok());
+        entry.update.last_play_at = None;
+        assert!(validate_play_time_journal_entry(&path, &entry).is_err());
+        entry.update.seconds = -1;
+        assert!(validate_play_time_journal_entry(&path, &entry).is_err());
+    }
 
     #[test]
     fn test_process_search_config_default() {
@@ -912,16 +1384,10 @@ mod tests {
             .with_ymd_and_hms(2026, 1, 2, 12, 0, 10)
             .earliest()
             .unwrap();
-        let mut observed_until = started_at;
+        let mut clock = ActivityClock::new(started_at);
         let mut pending = VecDeque::new();
 
-        enqueue_elapsed_play_time(
-            &mut pending,
-            &mut observed_until,
-            false,
-            active_tick,
-            end_time,
-        );
+        enqueue_elapsed_play_time(&mut pending, &mut clock, active_tick, end_time);
 
         let attempts = Arc::new(AtomicUsize::new(0));
         let committed_seconds = Arc::new(AtomicI32::new(0));
@@ -944,10 +1410,10 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(committed_seconds.load(Ordering::SeqCst), 0);
 
+        clock.paused = true;
         enqueue_elapsed_play_time(
             &mut pending,
-            &mut observed_until,
-            true,
+            &mut clock,
             paused_tick,
             end_time + chrono::Duration::seconds(10),
         );
