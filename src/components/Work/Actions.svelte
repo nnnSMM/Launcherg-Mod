@@ -101,9 +101,21 @@
     }
   };
 
+  const likeUpdatesInFlight = new Set<number>();
   const toggleLike = async () => {
-    await commandUpdateElementLike(id, !isLike);
-    sidebarCollectionElements.updateLike(id, !isLike);
+    const workId = id;
+    if (likeUpdatesInFlight.has(workId)) return;
+    const targetLike = !$sidebarCollectionElements.find((e) => e.id === workId)?.likeAt;
+    likeUpdatesInFlight.add(workId);
+    try {
+      await commandUpdateElementLike(workId, targetLike);
+      sidebarCollectionElements.updateLike(workId, targetLike);
+    } catch (error) {
+      reportError("game.like.update", error);
+      showErrorToast(getFriendlyErrorMessage(error, "お気に入りの更新に失敗しました"));
+    } finally {
+      likeUpdatesInFlight.delete(workId);
+    }
   };
 
   let isOpenImportManually = false;

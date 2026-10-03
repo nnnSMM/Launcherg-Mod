@@ -14,6 +14,7 @@
 
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
+  let pendingWork: WorkType | null = null;
   let errorMsg: string | null = null;
   let isRouteLoading = true;
   let loadRequestId = 0;
@@ -60,7 +61,7 @@
   ) =>
     !isDestroyed &&
     requestId === elementRefreshRequestId &&
-    currentWork?.id === workId &&
+    (pendingWork ?? currentWork)?.id === workId &&
     +params.id === workId;
 
   const applyElementRefreshError = (
@@ -164,6 +165,11 @@
         cycle.inFlight -= 1;
         finishElementRequest();
         if (isCurrentElementRefresh(refresh.workId, refresh.requestId)) {
+          if (pendingWork?.id === refresh.workId) {
+            currentWork = pendingWork;
+            pendingWork = null;
+            isRouteLoading = false;
+          }
           currentElement = element;
           errorMsg = null;
         }
@@ -340,6 +346,7 @@
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
     isRouteLoading = true;
+    pendingWork = null;
     elementRefreshRequestId += 1;
     retireInitialElementLoad();
     retireElementRefreshCycle();
@@ -353,16 +360,17 @@
       try {
         const e = await requestInitialElement(w.id);
         if (isDestroyed || requestId !== loadRequestId) return;
-        currentWork = w;
         if (refreshRequestId === elementRefreshRequestId) {
+          currentWork = w;
           currentElement = e;
         } else {
+          pendingWork = w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
         }
       } catch (error) {
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId !== elementRefreshRequestId) {
-          currentWork = w;
+          pendingWork = w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
           return;
         }
@@ -376,7 +384,7 @@
         "ゲーム情報の読み込みに失敗しました",
       );
     } finally {
-      if (!isDestroyed && requestId === loadRequestId) {
+      if (!isDestroyed && requestId === loadRequestId && pendingWork === null) {
         isRouteLoading = false;
       }
     }
@@ -401,12 +409,13 @@
         if (event.payload === +params.id) {
           const refreshRequestId = ++elementRefreshRequestId;
           // UIの再構築を防ぐため、プロパティの静かな更新のみ行う
-          if (currentWork?.id === event.payload) {
-            const workId = currentWork.id;
+          const refreshWork = pendingWork ?? currentWork;
+          if (refreshWork?.id === event.payload) {
+            const workId = refreshWork.id;
             queueElementRefresh(
               workId,
               refreshRequestId,
-              currentElement === null,
+              pendingWork !== null || currentElement === null,
             );
           }
         }
@@ -437,6 +446,7 @@
       class="h-full w-full"
       class:pointer-events-none={isRouteLoading}
       aria-busy={isRouteLoading}
+      inert={isRouteLoading}
     >
       <Work work={currentWork} element={currentElement} />
     </div>

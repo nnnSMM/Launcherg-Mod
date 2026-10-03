@@ -28,9 +28,14 @@
   let skyWayImportPromise: Promise<typeof import("@/store/skyway")> | null =
     null;
 
-  const syncSkyWayMemo = async (workId: number, text: string) => {
+  const syncSkyWayMemo = async (
+    workId: number,
+    text: string,
+    isActive: () => boolean,
+  ) => {
     skyWayImportPromise ??= import("@/store/skyway");
     const { skyWay } = await skyWayImportPromise;
+    if (!isActive()) return;
     await skyWay.syncMemo(workId, text);
   };
 
@@ -98,6 +103,10 @@
   };
 
   const mde = (node: HTMLElement) => {
+    const editorId = id;
+    let isDestroyed = false;
+    const isActive = () =>
+      !isDestroyed && id === editorId && +params.id === editorId;
     const easyMDE = new EasyMDE({
       element: node,
       spellChecker: false,
@@ -107,7 +116,7 @@
       autosave: {
         enabled: true,
         delay: 1000,
-        uniqueId: `memo-${id}`,
+        uniqueId: `memo-${editorId}`,
       },
       toolbar: [
         "bold",
@@ -122,6 +131,7 @@
         {
           name: "image",
           action: async () => {
+            if (!isActive()) return;
             const selected = await open({
               multiple: false,
               filters: [
@@ -131,7 +141,7 @@
                 },
               ],
             });
-            if (selected === null || Array.isArray(selected)) {
+            if (!isActive() || selected === null || Array.isArray(selected)) {
               return;
             }
             insertImage(selected.path);
@@ -142,14 +152,17 @@
         {
           name: "screenshot",
           action: async () => {
-            const startProcessId = $startProcessMap[id];
+            if (!isActive()) return;
+            const startProcessId = $startProcessMap[editorId];
             try {
               const screenshotPath = await commandSaveScreenshotByPid(
-                id,
+                editorId,
                 startProcessId,
               );
+              if (!isActive()) return;
               insertImage(screenshotPath);
             } catch (e) {
+              if (!isActive()) return;
               reportError("memo.screenshot.capture", e);
               showErrorToast(getFriendlyErrorMessage(e, "スクリーンショットの取得に失敗しました"));
             }
@@ -166,9 +179,13 @@
     localizeEditorToolbar(easyMDE);
     const onPaste = async () => {
       try {
+        if (!isActive()) return;
         const image = await readImage();
+        if (!isActive()) return;
         const rgba = await image.rgba();
+        if (!isActive()) return;
         const size = await image.size();
+        if (!isActive()) return;
 
         const canvas = document.createElement("canvas");
         canvas.width = size.width;
@@ -185,11 +202,13 @@
         ctx.putImageData(imageData, 0, 0);
         const base64Image = canvas.toDataURL("image/png").split(",")[1];
 
-        const imagePath = await commandUploadImage(id, base64Image);
+        const imagePath = await commandUploadImage(editorId, base64Image);
+        if (!isActive()) return;
         insertImage(imagePath);
       } catch {}
     };
     const insertImage = (imagePath: string) => {
+      if (!isActive()) return;
       const cursor = easyMDE.codemirror.getCursor();
       const prev = easyMDE.value();
       const lines = prev.split("\n");
@@ -209,33 +228,36 @@
     ele?.addEventListener("paste", onPaste);
 
     const syncTimer = setInterval(() => {
+      if (!isActive()) return;
       const current = easyMDE.value();
-      if ($memo.find((v) => v.workId === id)?.value !== current) {
+      if ($memo.find((v) => v.workId === editorId)?.value !== current) {
         memo.update((memos) =>
           memos.reduce(
             (acc, cur) => {
-              if (cur.workId !== id) acc.push(cur);
+              if (cur.workId !== editorId) acc.push(cur);
               return acc;
             },
             [
-              { workId: id, value: current, lastModified: "local" },
+              { workId: editorId, value: current, lastModified: "local" },
             ] as typeof $memo,
           ),
         );
-        void syncSkyWayMemo(id, current).catch((error) => {
+        void syncSkyWayMemo(editorId, current, isActive).catch((error) => {
           console.error("Failed to sync memo with SkyWay", error);
         });
       }
     }, 1000);
 
     const unsubscribe = memo.subscribe((memos) => {
-      const memo = memos.find((v) => v.workId === id);
+      if (!isActive()) return;
+      const memo = memos.find((v) => v.workId === editorId);
       if (memo?.lastModified === "remote" && easyMDE.value() !== memo.value) {
         easyMDE.value(memo.value);
       }
     });
     return {
       destroy: () => {
+        isDestroyed = true;
         ele?.removeEventListener("paste", onPaste);
         unsubscribe();
         clearInterval(syncTimer);

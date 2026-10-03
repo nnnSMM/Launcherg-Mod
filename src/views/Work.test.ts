@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   reportError: vi.fn(),
   listener: null as null | ((event: { payload: number }) => void),
   mountCleanups: [] as Array<() => void>,
+  workMounts: 0,
 }));
 
 vi.mock("svelte", async () => {
@@ -63,6 +64,7 @@ vi.mock("@/components/Work/Work.svelte", async () => {
     default: class MockWork extends SvelteComponent {
       constructor(options: any) {
         super();
+        mocks.workMounts++;
         init(this, options, instance, null, safe_not_equal, {
           work: 0,
           element: 1,
@@ -106,6 +108,7 @@ describe("Work view loading", () => {
     document.body.innerHTML = "";
     vi.resetAllMocks();
     mocks.listener = null;
+    mocks.workMounts = 0;
     mocks.mountCleanups.length = 0;
     mocks.getWork.mockImplementation(async (id: number) => ({ id }));
     mocks.getElement.mockImplementation(async (id: number) => ({
@@ -922,6 +925,49 @@ describe("Work view loading", () => {
 
     component.$destroy();
   });
+
+  it.each(["resolve", "reject"] as const)(
+    "A→B途中のBイベントで初期取得が%sしても同IDペアを維持し最新取得まで操作を止める",
+    async (completion) => {
+      const component = new WorkView({
+        target: document.body,
+        props: { params: { id: "1" } },
+      });
+      await vi.waitFor(() => expect(getCurrentElement(component)?.id).toBe(1));
+      const initial = createDeferred<{ id: number; marker: string }>();
+      const stale = createDeferred<{ id: number; marker: string }>();
+      const latest = createDeferred<{ id: number; marker: string }>();
+      mocks.getElement.mockReturnValueOnce(initial.promise)
+        .mockReturnValueOnce(stale.promise).mockReturnValueOnce(latest.promise);
+      component.$set({ params: { id: "2" } });
+      await vi.waitFor(() => expect(mocks.getElement).toHaveBeenCalledWith(2));
+      mocks.listener?.({ payload: 2 });
+      if (completion === "resolve") initial.resolve({ id: 2, marker: "initial-B" });
+      else initial.reject(new Error("stale initial-B"));
+      await vi.waitFor(() => expect(mocks.getElement).toHaveBeenCalledTimes(3));
+      await tick();
+      const state = () => (component as any).$capture_state();
+      expect(state().currentWork.id).toBe(1);
+      expect(state().currentElement.id).toBe(1);
+      expect(state().isRouteLoading).toBe(true);
+      const loadingPanel = document.querySelector('[aria-busy="true"]') as HTMLElement;
+      expect(loadingPanel).not.toBeNull();
+      expect(loadingPanel.inert).toBe(true);
+      mocks.listener?.({ payload: 2 });
+      stale.resolve({ id: 2, marker: "stale-B" });
+      await vi.waitFor(() => expect(mocks.getElement).toHaveBeenCalledTimes(4));
+      expect(state().isRouteLoading).toBe(true);
+      expect(state().currentWork.id).toBe(state().currentElement.id);
+      latest.resolve({ id: 2, marker: "latest-B" });
+      await vi.waitFor(() => expect(getCurrentElement(component)?.marker).toBe("latest-B"));
+      await tick();
+      expect(state().currentWork.id).toBe(2);
+      expect(state().isRouteLoading).toBe(false);
+      expect(mocks.workMounts).toBe(1);
+      expect(mocks.reportError).not.toHaveBeenCalled();
+      component.$destroy();
+    },
+  );
 
   it("破棄後は実行中の更新結果と末尾要求を処理しない", async () => {
     const component = new WorkView({

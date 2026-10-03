@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   getAllElements: vi.fn(),
   updatePlayStatus: vi.fn(),
   showErrorToast: vi.fn(),
+  sidebarRefetch: vi.fn().mockResolvedValue(undefined),
   mountCleanups: [] as Array<() => void>,
 }));
 
@@ -29,6 +30,9 @@ vi.mock("@/lib/toast", () => ({
   showErrorToast: mocks.showErrorToast,
   showInfoToast: vi.fn(),
 }));
+vi.mock("@/store/sidebarCollectionElements", () => ({
+  sidebarCollectionElements: { refetch: mocks.sidebarRefetch },
+}));
 
 import PlayStatusBulkEditor from "./PlayStatusBulkEditor.svelte";
 import bulkEditorSource from "./PlayStatusBulkEditor.svelte?raw";
@@ -43,12 +47,18 @@ const deferred = <T>() => {
 
 describe("PlayStatusBulkEditor lifecycle", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
     document.body.innerHTML = "";
     localStorage.clear();
     mocks.mountCleanups.length = 0;
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     vi.clearAllMocks();
     document.body.innerHTML = "";
@@ -80,5 +90,35 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     );
     expect(bulkEditorSource).toContain("disabled={isControlDisabled}");
     expect(bulkEditorSource).toContain("disabled={isSaving}");
+  });
+
+  it("途中失敗では更新済み状態を保持し未完了の選択だけを残す", async () => {
+    const games = [
+      { id: 1, gamename: "A", playStatus: "unplayed" },
+      { id: 2, gamename: "B", playStatus: "unplayed" },
+    ];
+    mocks.getAllElements.mockResolvedValueOnce(games)
+      .mockResolvedValueOnce([{ ...games[0], playStatus: "played" }, games[1]]);
+    mocks.updatePlayStatus.mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("DB busy"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    const state = () => (component as any).$capture_state();
+    await vi.waitFor(() => expect(state().isLoading).toBe(false));
+    state().selectedGameIdsStore.set(new Set([1, 2]));
+    state().targetPlayStatusStore.set("played");
+    await Promise.resolve();
+    await state().handleBulkUpdate();
+    let rows: any[] = [];
+    const unsubscribe = state().allGamesFromApi.subscribe((value: any[]) => { rows = value; });
+    expect(rows.map((game) => game.playStatus)).toEqual(["played", "unplayed"]);
+    let selected = new Set<number>();
+    const unsubscribeSelection = state().selectedGameIdsStore.subscribe((value: Set<number>) => { selected = value; });
+    expect([...selected]).toEqual([2]);
+    expect(mocks.updatePlayStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.sidebarRefetch).toHaveBeenCalled();
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(expect.stringContaining("1件は更新済み"));
+    unsubscribe();
+    unsubscribeSelection();
+    component.$destroy();
   });
 });

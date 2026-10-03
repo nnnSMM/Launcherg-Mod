@@ -43,6 +43,7 @@
     let currentFileSize: number | null = null;
     let isZoomed = false;
     let showDeleteConfirm = false;
+    let deleteTarget: { mode: "grid" | "viewer"; ids: number[] } | null = null;
     let isFullscreenViewer = false;
     let showFullscreenCursor = false;
     let showFullscreenChrome = false;
@@ -159,6 +160,7 @@
     );
 
     const handleArgs = (args: WindowArgs, screenshots: Screenshot[]) => {
+        if (showDeleteConfirm || isDeleting) return;
         // Always set the game filter if provided
         if (args.game_id !== undefined && args.game_id !== null) {
             selectedGameId = args.game_id;
@@ -455,7 +457,7 @@
             if (currentIndex < 0) currentIndex = 0;
             currentScreenshot = viewerScreenshots[currentIndex];
         } else if (viewMode === "viewer") {
-            backToGrid();
+            resetViewerToGrid();
         }
     }
 
@@ -497,6 +499,7 @@
     }
 
     const enterViewer = (targetScreenshot: Screenshot) => {
+        if (showDeleteConfirm || isDeleting) return;
         viewerScreenshots = filteredScreenshots;
         const idx = viewerScreenshots.findIndex(
             (s) => s.id === targetScreenshot.id,
@@ -506,6 +509,11 @@
     };
 
     const backToGrid = () => {
+        if (showDeleteConfirm || isDeleting) return;
+        resetViewerToGrid();
+    };
+
+    const resetViewerToGrid = () => {
         if (isFullscreenViewer) {
             void setFullscreenViewer(false);
         }
@@ -626,6 +634,7 @@
     };
 
     const toggleFullscreenViewer = () => {
+        if (showDeleteConfirm || isDeleting) return;
         void setFullscreenViewer(!isFullscreenViewer);
     };
 
@@ -638,6 +647,7 @@
     };
 
     const handleGameSelect = (id: number | null) => {
+        if (showDeleteConfirm || isDeleting) return;
         selectedGameId = id;
         viewMode = "grid";
         if (gridScrollContainer) {
@@ -668,10 +678,12 @@
 
     // Viewer navigation
     const next = () => {
+        if (showDeleteConfirm || isDeleting) return;
         currentIndex = (currentIndex + 1) % viewerScreenshots.length;
     };
 
     const prev = () => {
+        if (showDeleteConfirm || isDeleting) return;
         currentIndex =
             (currentIndex - 1 + viewerScreenshots.length) %
             viewerScreenshots.length;
@@ -707,6 +719,7 @@
     };
 
     const selectViewerIndex = async (index: number) => {
+        if (showDeleteConfirm || isDeleting) return;
         currentIndex = index;
         if (isFullscreenViewer) {
             revealFullscreenFilmstrip();
@@ -745,6 +758,12 @@
     };
 
     const handleKeydown = (e: KeyboardEvent) => {
+        if (e.defaultPrevented) return;
+        if (showDeleteConfirm || isDeleting) {
+            e.preventDefault();
+            if (e.key === "Escape") cancelDelete();
+            return;
+        }
         if (viewMode !== "viewer") return;
         if (e.key === "Escape") {
             if (isFullscreenViewer) {
@@ -763,6 +782,7 @@
     let selectedIds: Set<number> = new Set();
 
     const toggleSelectionMode = () => {
+        if (showDeleteConfirm || isDeleting) return;
         selectionMode = !selectionMode;
         if (!selectionMode) {
             selectedIds.clear();
@@ -771,6 +791,7 @@
     };
 
     const handleToggleSelection = (id: number) => {
+        if (showDeleteConfirm || isDeleting) return;
         if (selectedIds.has(id)) {
             selectedIds.delete(id);
         } else {
@@ -781,7 +802,14 @@
 
     // Delete functionality
     const confirmDelete = () => {
-        if (isDeleting) return;
+        if (showDeleteConfirm || isDeleting) return;
+        const ids = viewMode === "grid" && selectionMode
+            ? [...selectedIds]
+            : currentScreenshot && viewMode === "viewer"
+                ? [currentScreenshot.id]
+                : [];
+        if (ids.length === 0) return;
+        deleteTarget = { mode: viewMode, ids };
         deleteError = "";
         showDeleteConfirm = true;
     };
@@ -789,6 +817,7 @@
     const cancelDelete = () => {
         if (isDeleting) return;
         showDeleteConfirm = false;
+        deleteTarget = null;
         deleteError = "";
     };
 
@@ -796,13 +825,14 @@
     let deleteError = "";
 
     const handleDelete = async () => {
-        if (isDeleting) return;
+        if (isDeleting || !deleteTarget) return;
+        const target = deleteTarget;
         isDeleting = true;
         deleteError = "";
 
         try {
-            if (viewMode === "grid" && selectionMode) {
-                const idsToDelete = [...selectedIds];
+            if (target.mode === "grid") {
+                const idsToDelete = target.ids;
                 if (idsToDelete.length === 0) return;
                 await commandDeleteScreenshots(idsToDelete);
                 if (!isComponentAlive) return;
@@ -816,9 +846,8 @@
                 selectedIds.clear();
                 selectedIds = selectedIds;
                 selectionMode = false;
-            } else if (currentScreenshot && viewMode === "viewer") {
-                const screenshotToDelete = currentScreenshot;
-                const screenshotId = screenshotToDelete.id;
+            } else {
+                const screenshotId = target.ids[0];
                 const deletedIndex = viewerScreenshots.findIndex(
                     (screenshot) => screenshot.id === screenshotId,
                 );
@@ -833,7 +862,7 @@
                     (s) => s.id !== screenshotId,
                 );
                 if (viewerScreenshots.length === 0) {
-                    backToGrid();
+                    resetViewerToGrid();
                 } else {
                     currentIndex = resolveViewerIndexAfterDelete(
                         viewerScreenshots.map((screenshot) => screenshot.id),
@@ -845,6 +874,7 @@
                 }
             }
             showDeleteConfirm = false;
+            deleteTarget = null;
         } catch (e) {
             reportError("screenshot.delete", e);
             deleteError = getFriendlyErrorMessage(
@@ -927,6 +957,12 @@
             tabindex="0"
             on:keydown={(e) => {
                 if (e.key !== "Escape") return;
+                if (showDeleteConfirm || isDeleting) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelDelete();
+                    return;
+                }
                 if (isFullscreenViewer) {
                     void setFullscreenViewer(false);
                 } else {
@@ -1172,7 +1208,12 @@
         <div
             class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
             on:click|self={cancelDelete}
-            on:keydown={(e) => e.key === "Escape" && cancelDelete()}
+            on:keydown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                e.stopPropagation();
+                cancelDelete();
+            }}
             role="dialog"
             aria-modal="true"
             tabindex="-1"
@@ -1184,8 +1225,8 @@
                     削除の確認
                 </h3>
                 <p class="text-text-secondary mb-6">
-                    {#if selectionMode}
-                        選択した {selectedIds.size} 件のスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
+                    {#if deleteTarget?.mode === "grid"}
+                        選択した {deleteTarget.ids.length} 件のスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
                     {:else}
                         このスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
                     {/if}
