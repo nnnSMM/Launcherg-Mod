@@ -61,7 +61,7 @@ impl AllGameCacheRepository for RepositoryImpl<AllGameCache> {
             let mut separated = builder.separated(" AND ");
             for token in tokens {
                 separated.push("gamename LIKE ");
-                separated.push_bind(format!("%{}%", token));
+                separated.push_bind_unseparated(format!("%{}%", token));
             }
         }
 
@@ -202,6 +202,28 @@ mod tests {
         let (id, updated_at) = repository.get_last_updated().await.unwrap().unwrap();
         assert_eq!(id, 42);
         assert!(updated_at.timestamp() > 0);
+    }
+
+    #[tokio::test]
+    async fn search_handles_single_multiple_and_empty_terms() {
+        let repository = setup_repository().await;
+        repository
+            .replace(vec![
+                NewAllGameCacheOne::new(1, "Blue Sky".to_string(), "one.jpg".to_string()),
+                NewAllGameCacheOne::new(2, "Blue".to_string(), "two.jpg".to_string()),
+                NewAllGameCacheOne::new(3, "Sky".to_string(), "three.jpg".to_string()),
+            ])
+            .await
+            .unwrap();
+
+        let ids = |rows: Vec<AllGameCacheOneWithThumbnailUrl>| {
+            rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(repository.search("Blue".to_string(), 10, 0).await.unwrap()), vec![2, 1]);
+        assert_eq!(ids(repository.search(" Blue  Sky ".to_string(), 10, 0).await.unwrap()), vec![1]);
+        assert_eq!(ids(repository.search("  ".to_string(), 10, 0).await.unwrap()), vec![3, 2, 1]);
+        assert_eq!(ids(repository.search("".to_string(), 1, 1).await.unwrap()), vec![2]);
+        assert!(repository.search("' OR 1=1 --".to_string(), 10, 0).await.unwrap().is_empty());
     }
 
     #[tokio::test]
