@@ -43,27 +43,50 @@ const isSafeUrl = (value: string, safeProtocols: Set<string>) => {
   }
 };
 
+// HTML のみを許可し、SVG/MathML と未知の要素・属性は既定で拒否する。
+const SAFE_TAGS = new Set([
+  "a", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+  "ul", "ol", "li", "blockquote", "pre", "code", "strong", "em", "del",
+  "table", "thead", "tbody", "tr", "th", "td", "img", "div", "span",
+  "b", "i", "s", "sup", "sub",
+]);
+const SAFE_ATTRIBUTES: Record<string, Set<string>> = {
+  a: new Set(["href"]),
+  img: new Set(["src", "alt", "width", "height"]),
+  ol: new Set(["start"]),
+  li: new Set(["value"]),
+  th: new Set(["align"]),
+  td: new Set(["align"]),
+};
+const SAFE_COMMON_ATTRIBUTES = new Set(["id", "class", "title"]);
+
 const sanitizeHtml = (html: string): string => {
   if (typeof DOMParser === "undefined") {
-    return html;
+    // DOM の検証ができない環境でも未検証HTMLを返さない。
+    return escapeHtmlAttribute(html);
   }
 
   const doc = new DOMParser().parseFromString(html, "text/html");
-  doc
-    .querySelectorAll("script, style, iframe, object, embed, link, meta, base, form")
-    .forEach((element) => element.remove());
-
   doc.body.querySelectorAll("*").forEach((element) => {
+    const tag = element.localName;
+    if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !SAFE_TAGS.has(tag)) {
+      element.remove();
+      return;
+    }
     for (const attr of Array.from(element.attributes)) {
       const attrName = attr.name.toLowerCase();
-      if (attrName.startsWith("on") || attrName === "srcset" || attrName === "style") {
+      if (attr.namespaceURI !== null ||
+          (!SAFE_COMMON_ATTRIBUTES.has(attrName) && !SAFE_ATTRIBUTES[tag]?.has(attrName))) {
         element.removeAttribute(attr.name);
         continue;
       }
       if (attrName === "href" && !isSafeUrl(attr.value, SAFE_LINK_PROTOCOLS)) {
         element.removeAttribute(attr.name);
       }
-      if (attrName === "src" && !isSafeUrl(attr.value, SAFE_RESOURCE_PROTOCOLS)) {
+      if (attrName === "src" &&
+          (!isSafeUrl(attr.value, SAFE_RESOURCE_PROTOCOLS) ||
+           (/^data:/i.test(attr.value.trim()) &&
+            !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(attr.value.trim())))) {
         element.removeAttribute(attr.name);
       }
     }

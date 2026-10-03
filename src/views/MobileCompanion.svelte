@@ -12,6 +12,7 @@
     LibraryRequestMessage,
     LibraryResponseMessage,
     MemoMessage,
+    MemoAckMessage,
     ControlStatusMessage,
     ControlStatusRequestMessage,
     ImageMetadataMessage,
@@ -57,6 +58,7 @@
   type PcMessage =
     | PingMessage
     | MemoMessage
+    | MemoAckMessage
     | ImageMetadataMessage
     | LibraryResponseMessage
     | ScreenshotResultMessage
@@ -120,6 +122,24 @@
   let statusText = "接続待ち";
   let connectionErrorText = "";
   let dataStream: LocalDataStream | undefined;
+  type Connection = {
+    cleanup: ReturnType<typeof createCleanupRegistry>;
+    publisherId: string | null;
+    publicationId: string | null;
+    lastControlResponseAt: number;
+  };
+  let currentConnection: Connection | null = null;
+  const RESPONSE_TIMEOUT_MS = 15000;
+  const MEMO_ACK_TIMEOUT_MS = 12000;
+  const memoDrafts = new Map<number, { text: string; dirty: boolean }>();
+  let pendingMemo: {
+    connection: Connection;
+    requestId: string;
+    gameId: number;
+    text: string;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  let isSyncingMemo = false;
   let isDestroyed = false;
   let games: RemoteGameSummary[] = [];
   let selectedGameId: number | null = null;
@@ -175,13 +195,14 @@
   const requestWakeLock = async () => {
     if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
     if (isDestroyed || wakeLock || wakeLockRequest) return;
+    const connection = currentConnection;
     let request: Promise<any> | null = null;
     let didReleasePendingSentinel = false;
     try {
       request = (navigator as any).wakeLock.request("screen");
       wakeLockRequest = request;
       const nextWakeLock = await request;
-      if (isDestroyed || !canControl) {
+      if (isDestroyed || !canControl || currentConnection !== connection) {
         await nextWakeLock.release().catch(() => {});
         didReleasePendingSentinel = true;
         return;
@@ -339,9 +360,9 @@
   $: showNowPlayingBar =
     activeView !== "controller" &&
     activeView !== "detail" &&
-    selectedGame !== null &&
+    activeGame !== null &&
     connectionState === "connected" &&
-    selectedGameId === activeGameId;
+    isTracking;
   $: memoPreview = memoText.trim();
   $: libraryEmptyText =
     connectionState === "missing"
@@ -429,6 +450,13 @@
         return true;
       case "memo":
         return typeof value.gameId === "number" && typeof value.text === "string";
+      case "memo_ack":
+        return (
+          typeof value.gameId === "number" &&
+          typeof value.requestId === "string" &&
+          typeof value.ok === "boolean" &&
+          (value.error === undefined || typeof value.error === "string")
+        );
       case "init_response":
         return (
           typeof value.gameId === "number" &&
@@ -580,12 +608,46 @@
     return path ? imageUrlsByPath[path] : undefined;
   };
 
+  const isCurrentConnection = (connection: Connection) =>
+    !isDestroyed && currentConnection === connection;
+
+  const finishPendingMemo = () => {
+    if (pendingMemo) clearTimeout(pendingMemo.timer);
+    pendingMemo = null;
+    isSyncingMemo = false;
+  };
+
+  const disconnect = (connection: Connection, text = "PC接続が切れました") => {
+    if (!isCurrentConnection(connection)) return;
+    currentConnection = null;
+    dataStream = undefined;
+    connectionState = "offline";
+    statusText = text;
+    isTracking = false;
+    isPaused = false;
+    activeGameId = null;
+    activeProcessId = null;
+    isTogglingPause = false;
+    isSendingScreenshot = false;
+    if (pendingMemo) lastActionText = "メモの同期を確認できませんでした（PC未接続）";
+    finishPendingMemo();
+    lifecycleTimers.forEach((timer) => clearTimeout(timer));
+    lifecycleTimers.clear();
+    connection.cleanup.dispose();
+    pendingImages.clear();
+    void releaseWakeLock();
+  };
+
   const sendMessage = (message: MobileOutgoingMessage) => {
-    if (!dataStream) return;
+    const connection = currentConnection;
+    if (!connection || connectionState !== "connected" || !dataStream) return false;
     try {
       dataStream.write(JSON.stringify(message));
+      return true;
     } catch (error) {
       console.warn("[MobileCompanion] sendMessage failed", error);
+      disconnect(connection);
+      return false;
     }
   };
 
@@ -633,36 +695,50 @@
     sendMessage({ type: "control_status_request" });
   };
 
+  const loadGameMemo = (gameId: number) => {
+    selectedGameId = gameId;
+    memoText = memoDrafts.get(gameId)?.text ?? "";
+    sendMessage({ type: "init", gameId });
+  };
+
+  const editMemo = (event: Event) => {
+    memoText = (event.target as HTMLTextAreaElement).value;
+    if (selectedGameId !== null) {
+      memoDrafts.set(selectedGameId, { text: memoText, dirty: true });
+    }
+  };
+
+  const receiveMemo = (gameId: number, text: string) => {
+    if (memoDrafts.get(gameId)?.dirty) return;
+    memoDrafts.set(gameId, { text, dirty: false });
+    if (gameId === selectedGameId) memoText = text;
+  };
+
   const adoptActiveGame = (nextActiveGameId: number | null) => {
-    const prevActiveGameId = activeGameId;
     activeGameId = nextActiveGameId;
-    if (nextActiveGameId === null) {
-      return;
-    }
-
+    // 手動で開いた詳細はpollingの追随対象にしない。
+    if (activeView !== "controller" || nextActiveGameId === null || !isTracking) return;
     const target = games.find((game) => game.id === nextActiveGameId);
-    if (!target) {
-      return;
-    }
-
-    const shouldLoadMemo = selectedGameId !== target.id;
-    selectedGameId = target.id;
-    didSelectGameManually = false;
-    if (prevActiveGameId !== nextActiveGameId) {
-      activeView = "controller";
-    }
-
-    if (shouldLoadMemo) {
-      memoText = "";
-      sendMessage({ type: "init", gameId: target.id });
+    if (target && selectedGameId !== target.id) {
+      didSelectGameManually = false;
+      loadGameMemo(target.id);
     }
   };
 
   const startControlStatusPolling = () => {
     requestControlStatus();
     if (controlStatusTimer) return;
-    controlStatusTimer = setInterval(requestControlStatus, 5000);
-    registerCleanup(() => {
+    const connection = currentConnection;
+    if (!connection) return;
+    controlStatusTimer = setInterval(() => {
+      if (!isCurrentConnection(connection)) return;
+      if (Date.now() - connection.lastControlResponseAt >= RESPONSE_TIMEOUT_MS) {
+        disconnect(connection, "PCからの応答がありません");
+        return;
+      }
+      requestControlStatus();
+    }, 5000);
+    currentConnection?.cleanup.add(() => {
       if (controlStatusTimer) {
         clearInterval(controlStatusTimer);
         controlStatusTimer = undefined;
@@ -676,7 +752,7 @@
     thumbnailRetryTimer = setInterval(() => {
       requestVisibleThumbnails(true);
     }, THUMBNAIL_RETRY_DELAY_MS);
-    registerCleanup(() => {
+    currentConnection?.cleanup.add(() => {
       if (thumbnailRetryTimer) {
         clearInterval(thumbnailRetryTimer);
         thumbnailRetryTimer = undefined;
@@ -688,8 +764,8 @@
     if (didReceiveLibrary || libraryRequestAttempts >= 5) return;
     libraryRequestAttempts += 1;
     sendMessage({ type: "library_request" });
-    if (hasInitialGameId) {
-      sendMessage({ type: "init", gameId: initialGameId });
+    if (selectedGameId !== null) {
+      sendMessage({ type: "init", gameId: selectedGameId });
     }
   };
 
@@ -706,7 +782,7 @@
       }
       requestLibrary();
     }, 1200);
-    registerCleanup(() => {
+    currentConnection?.cleanup.add(() => {
       if (libraryRetryTimer) {
         clearInterval(libraryRetryTimer);
         libraryRetryTimer = undefined;
@@ -715,11 +791,9 @@
   };
 
   const selectGame = (game: RemoteGameSummary, nextView: ViewMode = "detail") => {
-    selectedGameId = game.id;
-    didSelectGameManually = true;
-    memoText = "";
+    didSelectGameManually = nextView === "detail";
     activeView = nextView;
-    sendMessage({ type: "init", gameId: game.id });
+    loadGameMemo(game.id);
     requestControlStatus();
   };
 
@@ -727,12 +801,9 @@
     const target = activeGame ?? selectedGame ?? playingGames[0] ?? games[0];
     if (!target) return;
 
-    if (selectedGameId !== target.id) {
-      selectGame(target, "controller");
-      return;
-    }
-
     activeView = "controller";
+    didSelectGameManually = false;
+    if (selectedGameId !== target.id) loadGameMemo(target.id);
     requestControlStatus();
   };
 
@@ -808,13 +879,31 @@
       if (selectedGameId === null) {
         selectedGameId = message.gameId;
       }
-      if (message.gameId === selectedGameId) {
-        memoText = message.initialMemo.text;
+      if (message.initialMemo.gameId === message.gameId) {
+        receiveMemo(message.gameId, message.initialMemo.text);
       }
       return;
     }
 
+    if (message.type === "memo_ack") {
+      const pending = pendingMemo;
+      if (!pending || pending.connection !== currentConnection ||
+          pending.requestId !== message.requestId || pending.gameId !== message.gameId) return;
+      if (message.ok) {
+        const draft = memoDrafts.get(pending.gameId);
+        if (draft?.text === pending.text) draft.dirty = false;
+        lastActionText = draft?.dirty
+          ? "送信したメモを同期しました（その後の編集は未同期です）"
+          : "メモを同期しました";
+      } else {
+        lastActionText = message.error || "メモの同期に失敗しました";
+      }
+      finishPendingMemo();
+      return;
+    }
+
     if (message.type === "control_status") {
+      if (currentConnection) currentConnection.lastControlResponseAt = Date.now();
       isPaused = message.isPaused;
       isTogglingPause = false;
       isTracking = message.isTracking ?? false;
@@ -840,8 +929,8 @@
       return;
     }
 
-    if (message.type === "memo" && message.gameId === selectedGameId) {
-      memoText = message.text;
+    if (message.type === "memo") {
+      receiveMemo(message.gameId, message.text);
     }
   };
 
@@ -889,90 +978,123 @@
       return;
     }
 
+    if (currentConnection) disconnect(currentConnection);
+    const connection: Connection = {
+      cleanup: createCleanupRegistry((error) => {
+        console.warn("Mobile companion connection cleanup failed", error);
+      }),
+      publisherId: null,
+      publicationId: null,
+      lastControlResponseAt: Date.now(),
+    };
+    currentConnection = connection;
+    didReceiveLibrary = false;
+    libraryRequestAttempts = 0;
+    thumbnailRequestsByPath = new Map();
+    connectionErrorText = "";
     connectionState = "connecting";
     statusText = "PCに接続中";
 
-    assertCanUseSkyWay();
-    const { SkyWayContext, SkyWayRoom, SkyWayStreamFactory } = await import(
-      "@skyway-sdk/room"
-    );
-    if (isDestroyed) return;
-    const authToken = await getSkyWayAuthToken();
-    if (isDestroyed) return;
-    const context = await SkyWayContext.Create(authToken);
-    registerCleanup(() => context.dispose());
-    if (isDestroyed) return;
-    const room = await SkyWayRoom.FindOrCreate(context, {
-      type: "p2p",
-      name: roomId,
-    });
-    if (isDestroyed) return;
-    const me = await room.join();
-    if (isDestroyed) return;
+    try {
+      assertCanUseSkyWay();
+      const { SkyWayContext, SkyWayRoom, SkyWayStreamFactory } = await import(
+        "@skyway-sdk/room"
+      );
+      if (!isCurrentConnection(connection)) return;
+      const authToken = await getSkyWayAuthToken();
+      if (!isCurrentConnection(connection)) return;
+      const context = await SkyWayContext.Create(authToken);
+      connection.cleanup.add(() => context.dispose());
+      if (!isCurrentConnection(connection)) return;
+      const room = await SkyWayRoom.FindOrCreate(context, {
+        type: "p2p",
+        name: roomId,
+      });
+      connection.cleanup.add(() => { void room.dispose().catch(() => {}); });
+      if (!isCurrentConnection(connection)) return;
+      const me = await room.join();
+      connection.cleanup.add(() => { void me.leave().catch(() => {}); });
+      if (!isCurrentConnection(connection)) return;
+      connection.cleanup.add(me.onFatalError.add(() => disconnect(connection)).removeListener);
 
-    const nextDataStream = await SkyWayStreamFactory.createDataStream();
-    if (isDestroyed) return;
-    dataStream = nextDataStream;
-    await me.publish(dataStream);
-    if (isDestroyed) {
-      dataStream = undefined;
-      return;
+      const nextDataStream = await SkyWayStreamFactory.createDataStream();
+      if (!isCurrentConnection(connection)) return;
+      dataStream = nextDataStream;
+      await me.publish(nextDataStream);
+      if (!isCurrentConnection(connection)) return;
+
+      const subscribePcStream = async (
+        publication: RoomPublication<LocalStream>,
+      ) => {
+        if (!isCurrentConnection(connection)) return;
+        if (publication.publisher.id === me.id) return;
+        if (publication.contentType !== "data") return;
+        if (connection.publicationId !== null) return;
+        connection.publisherId = publication.publisher.id;
+        connection.publicationId = publication.id;
+
+        const { stream } = await me.subscribe(publication.id);
+        if (!isCurrentConnection(connection)) return;
+        if (stream.contentType !== "data") return;
+
+        const { removeListener } = stream.onData.add((data) => {
+          if (!isCurrentConnection(connection)) return;
+          if (typeof data !== "string") {
+            handleImageChunk(data);
+            return;
+          }
+          const message = parsePcMessage(data);
+          if (!message) return;
+          handlePcMessage(message);
+        });
+        connection.cleanup.add(removeListener);
+
+        if (!isCurrentConnection(connection)) return;
+        connectionState = "connected";
+        connection.lastControlResponseAt = Date.now();
+        statusText = "ライブラリ同期中";
+        startLibrarySync();
+        startControlStatusPolling();
+        startThumbnailRetry();
+      };
+
+      const subscribePcStreamSafely = (
+        publication: RoomPublication<LocalStream>,
+      ) => {
+        void subscribePcStream(publication).catch((error) => {
+          if (isCurrentConnection(connection)) {
+            console.warn("Mobile companion stream subscription failed", error);
+            disconnect(connection);
+          }
+        });
+      };
+
+      const { removeListener: removeStreamPublishedListener } =
+        room.onStreamPublished.add((event) => {
+          subscribePcStreamSafely(event.publication);
+        });
+      connection.cleanup.add(removeStreamPublishedListener);
+      connection.cleanup.add(room.onMemberLeft.add(({ member }) => {
+        if (member.id === connection.publisherId || member.id === me.id) disconnect(connection);
+      }).removeListener);
+      connection.cleanup.add(room.onStreamUnpublished.add(({ publication }) => {
+        if (publication.id === connection.publicationId) disconnect(connection);
+      }).removeListener);
+      connection.cleanup.add(room.onClosed.add(() => disconnect(connection)).removeListener);
+      room.publications.forEach(subscribePcStreamSafely);
+
+      const pingTimer = setInterval(() => {
+        sendMessage({ type: "ping" });
+      }, 10000);
+      connection.cleanup.add(() => clearInterval(pingTimer));
+    } catch (error) {
+      if (!isCurrentConnection(connection)) return;
+      disconnect(connection);
+      console.error("Mobile companion connection failed", error);
+      connectionErrorText = getConnectionFailureText(error);
+      connectionState = games.length > 0 ? "offline" : "error";
+      statusText = games.length > 0 ? "PC未接続" : "接続に失敗しました";
     }
-
-    const subscribePcStream = async (
-      publication: RoomPublication<LocalStream>,
-    ) => {
-      if (isDestroyed) return;
-      if (publication.publisher.id === me.id) return;
-      if (publication.contentType !== "data") return;
-
-      const { stream } = await me.subscribe(publication.id);
-      if (isDestroyed) return;
-      if (stream.contentType !== "data") return;
-
-      const { removeListener } = stream.onData.add((data) => {
-        if (isDestroyed) return;
-        if (typeof data !== "string") {
-          handleImageChunk(data);
-          return;
-        }
-        const message = parsePcMessage(data);
-        if (!message) return;
-        handlePcMessage(message);
-      });
-      registerCleanup(removeListener);
-
-      if (isDestroyed) return;
-      connectionState = "connected";
-      statusText = "ライブラリ同期中";
-      startLibrarySync();
-      startControlStatusPolling();
-      startThumbnailRetry();
-    };
-
-    const subscribePcStreamSafely = (
-      publication: RoomPublication<LocalStream>,
-    ) => {
-      void subscribePcStream(publication).catch((error) => {
-        if (!isDestroyed) {
-          console.warn("Mobile companion stream subscription failed", error);
-        }
-      });
-    };
-
-    room.publications.forEach((publication) => {
-      subscribePcStreamSafely(publication);
-    });
-    const { removeListener: removeStreamPublishedListener } =
-      room.onStreamPublished.add((event) => {
-        subscribePcStreamSafely(event.publication);
-      });
-    registerCleanup(removeStreamPublishedListener);
-
-    const pingTimer = setInterval(() => {
-      sendMessage({ type: "ping" });
-    }, 10000);
-    registerCleanup(() => clearInterval(pingTimer));
   };
 
   const refreshLibrary = () => {
@@ -1010,9 +1132,21 @@
   };
 
   const syncMemo = () => {
-    if (selectedGameId === null) return;
-    sendMessage({ type: "memo", gameId: selectedGameId, text: memoText });
-    lastActionText = "メモを同期しました";
+    const connection = currentConnection;
+    if (!connection || connectionState !== "connected" || selectedGameId === null || pendingMemo) return;
+    const gameId = selectedGameId;
+    const text = memoText;
+    const requestId = crypto.randomUUID();
+    memoDrafts.set(gameId, { text, dirty: true });
+    const timer = setTimeout(() => {
+      if (pendingMemo?.requestId !== requestId || !isCurrentConnection(connection)) return;
+      finishPendingMemo();
+      lastActionText = "メモの同期を確認できませんでした（下書きは保持しています）";
+    }, MEMO_ACK_TIMEOUT_MS);
+    pendingMemo = { connection, requestId, gameId, text, timer };
+    isSyncingMemo = true;
+    lastActionText = "メモを同期中です";
+    if (!sendMessage({ type: "memo", gameId, text, requestId })) finishPendingMemo();
   };
 
   const handleViewportReset = () => {
@@ -1075,6 +1209,7 @@
   });
 
   onDestroy(() => {
+    if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;
     const htmlEl = document.documentElement;
@@ -1123,6 +1258,9 @@
       {statusText}
     </div>
   </header>
+  {#if lastActionText}
+    <div class="toast-line" role="status">{lastActionText}</div>
+  {/if}
   <section class="content library-content" class:hidden={activeView !== 'library'}>
     <section class="library-view">
       <div class="library-toolbar">
@@ -1191,11 +1329,11 @@
         {/if}
       </div>
     </section>
-    {#if showNowPlayingBar && selectedGame}
+    {#if showNowPlayingBar && activeGame}
       <button type="button" class="now-playing-bar" on:click={openController}>
         <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
         <span class="now-playing-copy">
-          <strong>{selectedGame.title}</strong>
+          <strong>{activeGame.title}</strong>
           <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
         </span>
         <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
@@ -1245,12 +1383,13 @@
           </div>
           <div class="detail-memo-editor">
             <textarea
-              bind:value={memoText}
+              value={memoText}
+              on:input={editMemo}
               placeholder="メモを入力"
             />
             <button
               type="button"
-              disabled={connectionState !== "connected" || selectedGameId === null}
+              disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
               メモを同期
@@ -1302,11 +1441,11 @@
         </button>
       </section>
     </section>
-    {#if showNowPlayingBar && selectedGame}
+    {#if showNowPlayingBar && activeGame}
       <button type="button" class="now-playing-bar" on:click={openController}>
         <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
         <span class="now-playing-copy">
-          <strong>{selectedGame.title}</strong>
+          <strong>{activeGame.title}</strong>
           <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
         </span>
         <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
@@ -1381,13 +1520,14 @@
           </div>
           <div class="detail-memo-editor" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
             <textarea
-              bind:value={memoText}
+              value={memoText}
+              on:input={editMemo}
               placeholder="メモを入力"
               style="flex: 1; resize: none; min-height: 60px;"
             />
             <button
               type="button"
-              disabled={connectionState !== "connected" || selectedGameId === null}
+              disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
               メモを同期
@@ -1423,10 +1563,7 @@
     <button
       type="button"
       class:active={activeView === "controller"}
-      on:click={() => {
-        activeView = "controller";
-        requestControlStatus();
-      }}
+      on:click={openController}
     >
       <span class="i-material-symbols:sports-esports-outline-rounded text-[22px]" />
       <span>操作</span>

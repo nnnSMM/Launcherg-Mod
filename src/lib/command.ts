@@ -324,6 +324,16 @@ export const commandSendRightClick = async () => {
   return await invoke<void>("send_right_click");
 };
 
+export const commandSendRightClickForTrackingGame = async (
+  gameId: number,
+  expectedProcessId?: number,
+) => {
+  return await invoke<number>("send_right_click_for_tracking_game", {
+    gameId,
+    expectedProcessId,
+  });
+};
+
 export const commandUpdateGameImage = async (
   elementId: number,
   imageType: "icon" | "thumbnail",
@@ -367,6 +377,10 @@ export const commandUpdateScreenshotShortcutRegistration = async (
 
 export const commandTogglePauseTracking = async () => {
   return await invoke<boolean>("toggle_pause_tracking");
+};
+
+export const commandReadMemoImage = async (gameId: number, path: string) => {
+  return await invoke<number[]>("read_memo_image", { gameId, path });
 };
 
 export const commandResumePauseTracking = async () => {

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   createMobileCompanionUrl: vi.fn(() => "https://companion.test/"),
   getRoomId: vi.fn(() => "room-id"),
   createChunks: vi.fn(),
+  readMemoImage: vi.fn(),
   sidebarRefetch: vi.fn(),
   sidebarValue: vi.fn(() => []),
 }));
@@ -32,6 +33,8 @@ vi.mock("../store/memo", () => ({
 vi.mock("@/lib/command", () => ({
   commandSaveFullscreenScreenshot: vi.fn(),
   commandSendRightClick: vi.fn(),
+  commandSendRightClickForTrackingGame: vi.fn(),
+  commandReadMemoImage: mocks.readMemoImage,
   commandTogglePauseTracking: vi.fn(),
   commandGetTrackingState: vi.fn(),
 }));
@@ -463,7 +466,7 @@ describe("skyWay connection ownership", () => {
     await skyWay.connect();
     const currentSync = skyWay.syncMemo(2, "![new](new.png)");
     await vi.waitFor(() =>
-      expect(mocks.createChunks).toHaveBeenCalledWith("new.png"),
+      expect(mocks.createChunks).toHaveBeenCalledWith("new.png", expect.any(Function)),
     );
     await currentSync;
 
@@ -503,6 +506,32 @@ describe("skyWay connection ownership", () => {
     skyWay.cleanup();
   });
 
+  it("memo images use native authorization and rejected paths are never transmitted", async () => {
+    const fixture = createConnectionFixture();
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const actual = await vi.importActual<typeof import("@/lib/chunk")>("@/lib/chunk");
+    mocks.createChunks.mockImplementation(actual.useChunk().createChunks);
+    mocks.readMemoImage.mockResolvedValue([1, 2, 3]);
+    const { skyWay } = await import("./skyway");
+    await skyWay.connect();
+    await skyWay.syncMemo(1, "![private](C:/private/image.png)");
+    expect(mocks.readMemoImage).not.toHaveBeenCalled();
+    const path = "C:/save/game-memos/1/image.png";
+    await skyWay.syncMemo(1, `![managed](${path})`);
+    expect(mocks.readMemoImage).toHaveBeenCalledWith(1, path);
+    expect(fixture.localDataStream.write.mock.calls.some(([value]) =>
+      typeof value === "string" && value.includes('"image_metadata"') && value.includes(path),
+    )).toBe(true);
+    mocks.readMemoImage.mockRejectedValueOnce(new Error("outside resolved root"));
+    await skyWay.syncMemo(1, "![junction](C:/save/game-memos/1/link.png)");
+    expect(fixture.localDataStream.write.mock.calls.some(([value]) =>
+      typeof value === "string" && value.includes('"image_metadata"') && value.includes("link.png"),
+    )).toBe(false);
+    skyWay.cleanup();
+  });
+
   it("does not carry sent-image suppression into a replacement connection", async () => {
     const first = createConnectionFixture();
     const second = createConnectionFixture();
@@ -525,8 +554,8 @@ describe("skyWay connection ownership", () => {
     await skyWay.syncMemo(2, "![shared](shared.png)");
 
     expect(mocks.createChunks).toHaveBeenCalledTimes(2);
-    expect(mocks.createChunks).toHaveBeenNthCalledWith(1, "shared.png");
-    expect(mocks.createChunks).toHaveBeenNthCalledWith(2, "shared.png");
+    expect(mocks.createChunks).toHaveBeenNthCalledWith(1, "shared.png", expect.any(Function));
+    expect(mocks.createChunks).toHaveBeenNthCalledWith(2, "shared.png", expect.any(Function));
     skyWay.cleanup();
   });
 });

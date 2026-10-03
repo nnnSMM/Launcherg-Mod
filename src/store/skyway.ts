@@ -12,7 +12,7 @@ import { memo } from "../store/memo";
 import { fetch } from "@tauri-apps/plugin-http";
 import {
   commandSaveFullscreenScreenshot,
-  commandSendRightClick,
+  commandSendRightClickForTrackingGame,
   commandTogglePauseTracking,
   commandGetTrackingState,
 } from "@/lib/command";
@@ -39,6 +39,7 @@ import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import type { CollectionElement } from "@/lib/types";
 import { withRequestTimeout } from "@/lib/requestTimeout";
 import { createCleanupRegistry } from "@/lib/asyncCleanup";
+import { readManagedMemoImage } from "@/lib/memoImageSecurity";
 
 const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
@@ -59,7 +60,7 @@ const createSkyWay = () => {
   const sendImagesAsChunks = async (
     imagePaths: string[],
     owner: Connection,
-    options: { skipSent?: boolean; rememberSent?: boolean } = {},
+    options: { skipSent?: boolean; rememberSent?: boolean; memoGameId?: number } = {},
   ) => {
     const { skipSent = true, rememberSent = true } = options;
     const uniqueImagePaths = Array.from(
@@ -73,7 +74,9 @@ const createSkyWay = () => {
       if (!isActiveConnection(owner)) return;
       try {
         const [{ chunkId, mimeType, totalChunkLength }, chunks] =
-          await createChunks(path);
+          await (options.memoGameId === undefined
+            ? createChunks(path)
+            : createChunks(path, () => readManagedMemoImage(options.memoGameId!, path)));
         if (!isActiveConnection(owner)) return;
         const message: ImageMetadataMessage = {
           type: "image_metadata",
@@ -97,7 +100,7 @@ const createSkyWay = () => {
   const queueImagesAsChunks = (
     imagePaths: string[],
     owner: Connection,
-    options?: { skipSent?: boolean; rememberSent?: boolean },
+    options?: { skipSent?: boolean; rememberSent?: boolean; memoGameId?: number },
   ) => {
     owner.imageSendQueue = owner.imageSendQueue
       .catch((error) => {
@@ -145,7 +148,7 @@ const createSkyWay = () => {
     owner: Connection,
   ) => {
     const { value, imagePaths } = getMemo(workId);
-    await queueImagesAsChunks(imagePaths, owner);
+    await queueImagesAsChunks(imagePaths, owner, { memoGameId: workId });
 
     const message: InitResponseMessage = {
       type: "init_response",
@@ -307,9 +310,27 @@ const createSkyWay = () => {
         switch (message.type) {
           case "ping":
             return;
-          case "memo":
-            setRemoteMemo(message.gameId, message.text);
+          case "memo": {
+            try {
+              setRemoteMemo(message.gameId, message.text);
+              if (message.requestId !== undefined) {
+                sendMessage({
+                  type: "memo_ack", gameId: message.gameId,
+                  requestId: message.requestId, ok: true,
+                }, connection);
+              }
+            } catch (error) {
+              reportError("skyway.memo.save", error);
+              if (message.requestId !== undefined) {
+                sendMessage({
+                  type: "memo_ack", gameId: message.gameId,
+                  requestId: message.requestId, ok: false,
+                  error: getFriendlyErrorMessage(error, "メモの保存に失敗しました"),
+                }, connection);
+              }
+            }
             return;
+          }
           case "init": {
             const response = await createInitResponseMessage(
               message.gameId,
@@ -357,16 +378,19 @@ const createSkyWay = () => {
             }
             break;
           case "take_screenshot": {
-            let didHideText = false;
+            let hiddenTextProcessId: number | undefined;
             try {
               if (message.hideText) {
-                await commandSendRightClick();
-                didHideText = true;
+                ensureConnectionIsActive(connection);
+                hiddenTextProcessId = await commandSendRightClickForTrackingGame(message.gameId);
+                ensureConnectionIsActive(connection);
                 await wait(400);
               }
+              ensureConnectionIsActive(connection);
               const imagePath = await commandSaveFullscreenScreenshot(
                 message.gameId,
               );
+              ensureConnectionIsActive(connection);
               sendMessage(
                 {
                   type: "screenshot_result",
@@ -393,10 +417,11 @@ const createSkyWay = () => {
                 connection,
               );
             } finally {
-              if (didHideText) {
+              if (hiddenTextProcessId !== undefined && isActiveConnection(connection)) {
                 await wait(120);
                 try {
-                  await commandSendRightClick();
+                  ensureConnectionIsActive(connection);
+                  await commandSendRightClickForTrackingGame(message.gameId, hiddenTextProcessId);
                 } catch (e) {
                   reportError("skyway.screenshot.restore_text", e);
                 }
@@ -543,7 +568,7 @@ const createSkyWay = () => {
     const notSharedImages = imagePaths.filter(
       (path) => !connection.sentImagePathSet.has(path)
     );
-    await queueImagesAsChunks(notSharedImages, connection);
+    await queueImagesAsChunks(notSharedImages, connection, { memoGameId: workId });
 
     const message: MemoMessage = {
       type: "memo",

@@ -1,0 +1,247 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+
+const mocks = vi.hoisted(() => ({
+  createContext: vi.fn(),
+  findRoom: vi.fn(),
+  createStream: vi.fn(),
+}));
+
+vi.mock("svelte", async () => ({
+  ...await vi.importActual<typeof import("svelte")>("svelte"),
+  onMount: (callback: () => void) => callback(),
+}));
+vi.mock("@skyway-sdk/room", () => ({
+  SkyWayContext: { Create: mocks.createContext },
+  SkyWayRoom: { FindOrCreate: mocks.findRoom },
+  SkyWayStreamFactory: { createDataStream: mocks.createStream },
+}));
+vi.mock("@/lib/imageCache", () => ({
+  getAllCachedImages: vi.fn().mockResolvedValue([]),
+  saveImageToCache: vi.fn(),
+}));
+vi.mock("@/lib/mobileCompanionInstall", () => ({
+  configureMobileCompanionInstallManifest: vi.fn(),
+}));
+
+import MobileCompanion from "./MobileCompanion.svelte";
+
+const event = () => {
+  const listeners = new Set<(value: any) => void>();
+  return {
+    add: (listener: (value: any) => void) => {
+      listeners.add(listener);
+      return { removeListener: () => listeners.delete(listener) };
+    },
+    emit: (value: any) => [...listeners].forEach((listener) => listener(value)),
+    listeners,
+  };
+};
+const game = (id: number) => ({
+  id, title: `Game ${id}`, brandName: "Brand", playStatus: 1,
+  totalPlayTimeSeconds: 20, lastPlayAt: null, installed: true, liked: false,
+});
+
+describe("MobileCompanion connection and drafts", () => {
+  let component: MobileCompanion;
+  let destroyed: boolean;
+  let onData: ReturnType<typeof event>;
+  let room: any;
+  let me: any;
+  let write: ReturnType<typeof vi.fn>;
+  let disposeContext: ReturnType<typeof vi.fn>;
+  let restoreScroll: () => void;
+  const flush = async () => {
+    await vi.dynamicImportSettled();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await tick();
+  };
+  const receive = async (message: unknown) => {
+    onData.emit(JSON.stringify(message));
+    await tick();
+  };
+  const track = (id: number) => receive({
+    type: "control_status", isPaused: false, isTracking: true,
+    activeGameId: id, activeProcessId: 123,
+  });
+  const select = async (id: number) => {
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".game-card")];
+    buttons.find((button) => button.textContent?.includes(`Game ${id}`))!.click();
+    await tick();
+  };
+  const edit = async (text: string) => {
+    const textarea = document.querySelector<HTMLTextAreaElement>(".detail-panel textarea")!;
+    textarea.value = text;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+  };
+  const save = async () => {
+    document.querySelector<HTMLButtonElement>(".detail-panel .detail-memo-editor button")!.click();
+    await tick();
+    return write.mock.calls.map(([data]) => JSON.parse(data)).filter((data) => data.type === "memo").at(-1);
+  };
+  const draftText = () => document.querySelector<HTMLTextAreaElement>(".detail-panel textarea")!.value;
+
+  beforeEach(() => {
+    destroyed = false;
+    vi.useFakeTimers();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/?roomId=test-room&authToken=test-token");
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    restoreScroll = () => scrollSpy.mockRestore();
+    onData = event();
+    write = vi.fn();
+    disposeContext = vi.fn();
+    const publication = { id: "pc-publication", publisher: { id: "pc" }, contentType: "data" };
+    me = {
+      id: "mobile", publish: vi.fn().mockResolvedValue({ id: "mobile-publication" }),
+      subscribe: vi.fn().mockResolvedValue({ stream: { contentType: "data", onData } }),
+      leave: vi.fn().mockResolvedValue(undefined), onFatalError: event(),
+    };
+    room = {
+      publications: [publication], join: vi.fn().mockResolvedValue(me),
+      dispose: vi.fn().mockResolvedValue(undefined), onStreamPublished: event(),
+      onStreamUnpublished: event(), onMemberLeft: event(), onClosed: event(),
+    };
+    mocks.createContext.mockResolvedValue({ dispose: disposeContext });
+    mocks.findRoom.mockResolvedValue(room);
+    mocks.createStream.mockResolvedValue({ write });
+  });
+  afterEach(() => {
+    if (!destroyed) component?.$destroy();
+    restoreScroll();
+    vi.useRealTimers();
+    window.history.replaceState(null, "", "/");
+  });
+  const mount = async () => {
+    component = new MobileCompanion({ target: document.body });
+    await flush();
+    await receive({ type: "library_response", games: [game(1), game(2)] });
+  };
+
+  it("手動で開いたゲームと未同期メモを追跡対象の切替から守る", async () => {
+    await mount();
+    expect(write.mock.calls.some(([data]) => JSON.parse(data).type === "library_request")).toBe(true);
+    await select(1);
+    await edit("local draft");
+    await track(2);
+    expect(document.querySelector(".detail-title")?.textContent).toBe("Game 1");
+    await receive({ type: "init_response", gameId: 1, initialMemo: { type: "memo", gameId: 1, text: "server old" } });
+    expect(draftText()).toBe("local draft");
+    await select(2);
+    await edit("second draft");
+    await select(1);
+    expect(draftText()).toBe("local draft");
+    document.querySelectorAll<HTMLButtonElement>(".bottom-nav button")[1].click();
+    await tick();
+    expect(document.querySelector(".controller-game")?.textContent).toBe("Game 2");
+    expect(document.querySelector<HTMLTextAreaElement>(".controller-panel textarea")?.value).toBe("second draft");
+  });
+
+  it("一致した保存ackだけで同期済みとし、送信後の編集を保持する", async () => {
+    await mount();
+    await select(1);
+    await edit("sent text");
+    const request = await save();
+    expect(document.body.textContent).toContain("メモを同期中です");
+    expect(document.body.textContent).not.toContain("メモを同期しました");
+    await receive({ type: "memo_ack", gameId: 1, requestId: "other", ok: true });
+    expect(document.body.textContent).toContain("メモを同期中です");
+    await edit("new draft");
+    await receive({ type: "memo_ack", gameId: 1, requestId: request.requestId, ok: true });
+    expect(document.body.textContent).toContain("その後の編集は未同期です");
+    await receive({ type: "memo", gameId: 1, text: "sent text" });
+    expect(draftText()).toBe("new draft");
+    const secondRequest = await save();
+    await receive({ type: "memo_ack", gameId: 1, requestId: secondRequest.requestId, ok: true });
+    expect(document.body.textContent).toContain("メモを同期しました");
+    await receive({ type: "memo", gameId: 1, text: "PC new text" });
+    expect(draftText()).toBe("PC new text");
+  });
+
+  it("保存ack期限超過で下書きを保持し、遅いackを無視する", async () => {
+    await mount();
+    await select(1);
+    await edit("unsaved");
+    const request = await save();
+    await vi.advanceTimersByTimeAsync(12000);
+    await receive({ type: "memo_ack", gameId: 1, requestId: request.requestId, ok: true });
+    expect(document.body.textContent).toContain("下書きは保持しています");
+    expect(draftText()).toBe("unsaved");
+    await receive({ type: "memo", gameId: 1, text: "stale" });
+    expect(draftText()).toBe("unsaved");
+  });
+
+  it("保存失敗ackでは同期成功を表示せず下書きを保持する", async () => {
+    await mount();
+    await select(1);
+    await edit("retry draft");
+    const request = await save();
+    await receive({ type: "memo_ack", gameId: 1, requestId: request.requestId, ok: false, error: "保存失敗" });
+    expect(document.body.textContent).toContain("保存失敗");
+    expect(document.body.textContent).not.toContain("メモを同期しました");
+    await receive({ type: "memo", gameId: 1, text: "server old" });
+    expect(draftText()).toBe("retry draft");
+    expect(document.querySelector<HTMLButtonElement>(".detail-panel .detail-memo-editor button")?.disabled).toBe(false);
+  });
+
+  it("追跡状態の応答が続く間は接続を維持し、別端末の退出を無視する", async () => {
+    await mount();
+    room.onMemberLeft.emit({ member: { id: "another-mobile" } });
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(10000);
+      await track(1);
+    }
+    expect(document.querySelector(".status-pill")?.classList.contains("connected")).toBe(true);
+    expect(disposeContext).not.toHaveBeenCalled();
+  });
+
+  it("購読setup中のPC退出後に届く古いstreamを採用しない", async () => {
+    let resolve!: (result: { stream: unknown }) => void;
+    me.subscribe.mockReturnValue(new Promise((next) => { resolve = next; }));
+    component = new MobileCompanion({ target: document.body });
+    await flush();
+    expect(me.subscribe).toHaveBeenCalledTimes(1);
+    room.onMemberLeft.emit({ member: { id: "pc" } });
+    resolve({ stream: { contentType: "data", onData } });
+    await flush();
+    expect(onData.listeners.size).toBe(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(document.querySelector(".status-pill")?.classList.contains("offline")).toBe(true);
+  });
+
+  it.each(["member", "publication", "response"])("PC切断(%s)でcleanupし、draftと操作不能状態を保持する", async (reason) => {
+    await mount();
+    await select(1);
+    await edit("retained");
+    await save();
+    if (reason === "member") room.onMemberLeft.emit({ member: { id: "pc" } });
+    if (reason === "publication") room.onStreamUnpublished.emit({ publication: { id: "pc-publication" } });
+    if (reason === "response") await vi.advanceTimersByTimeAsync(15000);
+    await flush();
+    expect(document.querySelector(".status-pill")?.classList.contains("offline")).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>(".detail-panel .detail-memo-editor button")?.disabled).toBe(true);
+    expect(draftText()).toBe("retained");
+    expect(onData.listeners.size).toBe(0);
+    expect(disposeContext).toHaveBeenCalledTimes(1);
+    expect(room.dispose).toHaveBeenCalledTimes(1);
+    expect(me.leave).toHaveBeenCalledTimes(1);
+    const count = write.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(write.mock.calls.length).toBe(count);
+  });
+
+  it("画面破棄後に届く接続setup結果を解放し、room接続を続行しない", async () => {
+    let resolve!: (context: { dispose: typeof disposeContext }) => void;
+    mocks.createContext.mockReturnValue(new Promise((next) => { resolve = next; }));
+    component = new MobileCompanion({ target: document.body });
+    await flush();
+    component.$destroy();
+    destroyed = true;
+    resolve({ dispose: disposeContext });
+    await flush();
+    expect(disposeContext).toHaveBeenCalledTimes(1);
+    expect(mocks.findRoom).not.toHaveBeenCalled();
+  });
+});

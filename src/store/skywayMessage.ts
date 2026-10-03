@@ -5,6 +5,14 @@ export type MemoMessage = {
   type: "memo";
   text: string;
   gameId: number;
+  requestId?: string;
+};
+export type MemoAckMessage = {
+  type: "memo_ack";
+  gameId: number;
+  requestId: string;
+  ok: boolean;
+  error?: string;
 };
 export type InitMessage = { type: "init"; gameId: number };
 export type InitResponseMessage = {
@@ -74,6 +82,7 @@ export type ImageMetadataMessage = {
 export type LocalMessage =
   | PingMessage
   | MemoMessage
+  | MemoAckMessage
   | InitResponseMessage
   | LibraryResponseMessage
   | ScreenshotResultMessage
@@ -92,8 +101,8 @@ export type RemoteMessage =
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object";
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
+const isGameId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 export const isRemoteMessage = (value: unknown): value is RemoteMessage => {
   if (!isObject(value) || typeof value.type !== "string") {
@@ -104,9 +113,13 @@ export const isRemoteMessage = (value: unknown): value is RemoteMessage => {
     case "ping":
       return true;
     case "memo":
-      return typeof value.text === "string" && isFiniteNumber(value.gameId);
+      return (
+        typeof value.text === "string" && isGameId(value.gameId) &&
+        (value.requestId === undefined ||
+         (typeof value.requestId === "string" && value.requestId.trim().length > 0 && value.requestId.length <= 128))
+      );
     case "init":
-      return isFiniteNumber(value.gameId);
+      return isGameId(value.gameId);
     case "library_request":
       return true;
     case "thumbnail_request":
@@ -121,8 +134,8 @@ export const isRemoteMessage = (value: unknown): value is RemoteMessage => {
       return true;
     case "take_screenshot":
       return (
-        isFiniteNumber(value.gameId) &&
-        Number.isInteger(value.cursorLine) &&
+        isGameId(value.gameId) &&
+        Number.isSafeInteger(value.cursorLine) && (value.cursorLine as number) >= 0 &&
         (value.hideText === undefined || typeof value.hideText === "boolean")
       );
     default:

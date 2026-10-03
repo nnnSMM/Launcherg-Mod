@@ -15,6 +15,7 @@ import {
     commandDeleteScreenshots,
     commandPlayGame,
     commandResumePauseTracking,
+    commandSendRightClickForTrackingGame,
 } from './command';
 
 describe('command.ts', () => {
@@ -53,6 +54,20 @@ describe('command.ts', () => {
             await expect(commandResumePauseTracking()).resolves.toBe(false);
 
             expect(invoke).toHaveBeenCalledWith('resume_pause_tracking');
+        });
+    });
+
+    describe('commandSendRightClickForTrackingGame', () => {
+        it('binds input and restoration to the requested game and original process', async () => {
+            vi.mocked(invoke).mockResolvedValue(100);
+            await expect(commandSendRightClickForTrackingGame(42)).resolves.toBe(100);
+            expect(invoke).toHaveBeenLastCalledWith('send_right_click_for_tracking_game', {
+                gameId: 42, expectedProcessId: undefined,
+            });
+            await commandSendRightClickForTrackingGame(42, 100);
+            expect(invoke).toHaveBeenLastCalledWith('send_right_click_for_tracking_game', {
+                gameId: 42, expectedProcessId: 100,
+            });
         });
     });
 
