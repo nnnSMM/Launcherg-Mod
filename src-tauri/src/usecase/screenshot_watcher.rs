@@ -5,7 +5,7 @@ use std::time::Duration;
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter};
 
-use crate::domain::file::ensure_screenshot_thumbnail;
+use crate::domain::file::{import_screenshot_copy, ImportedScreenshot};
 use crate::domain::repository::collection::CollectionRepository;
 use crate::domain::repository::repositories::RepositoriesExt;
 use crate::domain::repository::screenshot::ScreenshotRepository;
@@ -198,16 +198,20 @@ async fn copy_screenshot<R: RepositoriesExt>(
     let save_root_dir = get_save_root_abs_dir(handle);
     let game_id_value = game_id.value;
     let src_path = src_path.to_path_buf();
-    let filename = tokio::task::spawn_blocking(move || {
+    let imported = tokio::task::spawn_blocking(move || {
         copy_screenshot_file(&save_root_dir, game_id_value, &src_path)
     })
     .await??;
 
     // Insert into DB after the file copy and thumbnail are complete.
-    repositories
+    if let Err(error) = repositories
         .screenshot_repository()
-        .insert(game_id, &filename)
-        .await?;
+        .insert(game_id, &imported.filename)
+        .await
+    {
+        imported.remove_created_files();
+        return Err(error);
+    }
 
     Ok(())
 }
@@ -216,32 +220,8 @@ fn copy_screenshot_file(
     save_root_dir: &str,
     game_id: i32,
     src_path: &Path,
-) -> anyhow::Result<String> {
-    let filename = src_path
-        .file_name()
-        .ok_or(anyhow::anyhow!("No filename"))?
-        .to_string_lossy()
-        .to_string();
-
-    let dest_dir = Path::new(save_root_dir)
-        .join("game-memos")
-        .join(game_id.to_string());
-
-    if !dest_dir.exists() {
-        std::fs::create_dir_all(&dest_dir)?;
-    }
-
-    let dest_path = dest_dir.join(&filename);
-    std::fs::copy(src_path, &dest_path)?;
-
-    if let Err(e) = ensure_screenshot_thumbnail(save_root_dir, game_id, &filename) {
-        eprintln!(
-            "ScreenshotWatcher: Failed to generate thumbnail for {}: {}",
-            filename, e
-        );
-    }
-
-    Ok(filename)
+) -> anyhow::Result<ImportedScreenshot> {
+    import_screenshot_copy(save_root_dir, game_id, src_path)
 }
 
 #[cfg(test)]
@@ -266,6 +246,32 @@ mod tests {
     }
 
     #[test]
+    fn repeated_imports_preserve_bytes_and_cleanup_only_the_failed_import() {
+        let root = std::env::temp_dir().join(format!("launcherg-import-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("same.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).save(&source).unwrap();
+        let first_bytes = std::fs::read(&source).unwrap();
+        let first = copy_screenshot_file(root.to_str().unwrap(), 42, &source).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255])).save(&source).unwrap();
+        let second_bytes = std::fs::read(&source).unwrap();
+        let second = copy_screenshot_file(root.to_str().unwrap(), 42, &source).unwrap();
+        assert_ne!(first.filename, second.filename);
+        let dir = root.join("game-memos/42");
+        assert_eq!(std::fs::read(dir.join(&first.filename)).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(dir.join(&second.filename)).unwrap(), second_bytes);
+        // This is the cleanup used after a reported DB insertion failure.
+        second.remove_created_files();
+        assert!(!dir.join(&second.filename).exists());
+        assert!(!dir.join("thumbnails").join(format!("{}.thumb.jpg", second.filename)).exists());
+        assert_eq!(std::fs::read(dir.join(&first.filename)).unwrap(), first_bytes);
+        std::fs::write(&source, b"not an image").unwrap();
+        assert!(copy_screenshot_file(root.to_str().unwrap(), 42, &source).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2); // first + thumbnails
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn screenshot_file_copy_creates_the_destination_and_thumbnail() {
         let root = std::env::temp_dir().join(format!(
             "launcherg-screenshot-copy-{}",
@@ -275,19 +281,19 @@ mod tests {
         let source = root.join("source.png");
         image::RgbaImage::new(2, 2).save(&source).unwrap();
 
-        let filename = copy_screenshot_file(root.to_str().unwrap(), 42, source.as_path()).unwrap();
-
-        assert_eq!(filename, "source.png");
+        let imported = copy_screenshot_file(root.to_str().unwrap(), 42, source.as_path()).unwrap();
+        let filename = imported.filename;
+        assert_ne!(filename, "source.png");
         assert!(root
             .join("game-memos")
             .join("42")
-            .join("source.png")
+            .join(&filename)
             .exists());
         assert!(root
             .join("game-memos")
             .join("42")
             .join("thumbnails")
-            .join("source.png.thumb.jpg")
+            .join(format!("{filename}.thumb.jpg"))
             .exists());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -31,7 +31,7 @@ use crate::{
     domain::{
         collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
         file::{
-            ensure_screenshot_thumbnail, get_icon_path, get_lnk_metadatas,
+            ensure_screenshot_thumbnail, import_screenshot_copy, get_icon_path, get_lnk_metadatas,
             get_screenshot_thumbnail_path, get_thumbnail_path, save_icon_to_png,
             save_thumbnail_from_candidates,
         },
@@ -47,6 +47,7 @@ use crate::{
 
 const REPLACEMENT_BACKUP_PREFIX: &str = ".launcherg-replacement";
 const DELETION_BACKUP_PREFIX: &str = ".launcherg-trash";
+const ROLLBACK_CLEANUP_PREFIX: &str = "rollback-cleanup-";
 const RECOVERY_BATCH_LIMIT: usize = 64;
 const RECOVERY_STARTUP_DELAYS: [Duration; 3] = [
     Duration::ZERO,
@@ -633,7 +634,9 @@ fn rollback_replacement_files(entries: &[ReplacementBackupEntry]) -> anyhow::Res
     let mut failures = Vec::new();
     for entry in entries.iter().rev() {
         if entry.backup.exists() {
-            if let Err(error) = atomic_move_replace(&entry.backup, &entry.original) {
+            // Keep the backup until the database rollback commits. A retry must be able to
+            // restore every image again after a partial file restore or a failed DB transaction.
+            if let Err(error) = copy_replacement_backup_atomically(entry) {
                 failures.push(format!(
                     "{} -> {}: {}",
                     entry.backup.display(),
@@ -660,6 +663,30 @@ fn rollback_replacement_files(entries: &[ReplacementBackupEntry]) -> anyhow::Res
             failures.join("; ")
         )
     }
+}
+
+fn copy_replacement_backup_atomically(entry: &ReplacementBackupEntry) -> anyhow::Result<()> {
+    let staging = entry.backup.with_file_name(format!(
+        "{}.copy-{}.tmp",
+        entry.backup.file_name().unwrap().to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    let result = (|| -> anyhow::Result<()> {
+        let mut source = fs::File::open(&entry.backup)?;
+        let length = source.metadata()?.len();
+        let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&staging)?;
+        let copied = io::copy(&mut source, &mut output)?;
+        output.sync_all()?;
+        if copied != length || output.metadata()?.len() != length {
+            anyhow::bail!("Replacement restore copy length does not match its backup");
+        }
+        drop(output);
+        atomic_move_replace(&staging, &entry.original)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&staging);
+    }
+    result
 }
 
 fn discard_replacement_backups(entries: &[ReplacementBackupEntry]) -> anyhow::Result<()> {
@@ -1292,7 +1319,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<Vec<ReplacementBackupEntry>> {
         let entries: Vec<ReplacementBackupEntry> =
             serde_json::from_str(&operation.backup_entries_json)?;
-        validate_replacement_backup_entries(&operation.operation_id, &entries)?;
+        let backup_operation_id = if operation.state == "rollback_cleanup" {
+            operation.operation_id.strip_prefix(ROLLBACK_CLEANUP_PREFIX)
+                .ok_or_else(|| anyhow::anyhow!("Invalid rollback cleanup journal ID"))?
+        } else {
+            &operation.operation_id
+        };
+        validate_replacement_backup_entries(backup_operation_id, &entries)?;
         validate_replacement_backup_targets(Path::new(&self.save_root_dir), operation, &entries)?;
         Ok(entries)
     }
@@ -1311,6 +1344,37 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .collection_repository()
             .remove_replacement_operation(&operation.operation_id)
             .await
+    }
+
+    // The rollback repository atomically restores the DB and removes its pending journal.
+    // Keep a separate cleanup owner before that await so cancellation after COMMIT cannot
+    // orphan backups. Cleanup is allowed only after the durable rolled_back outcome exists.
+    async fn register_rollback_cleanup(&self, operation: &ReplacementOperation) -> anyhow::Result<()> {
+        let cleanup_id = format!("{ROLLBACK_CLEANUP_PREFIX}{}", operation.operation_id);
+        if self.repositories.collection_repository()
+            .get_replacement_operation(&cleanup_id).await?.is_none() {
+            let mut cleanup = operation.clone();
+            cleanup.operation_id = cleanup_id;
+            cleanup.state = "rollback_cleanup".to_string();
+            self.repositories.collection_repository().create_replacement_operation(&cleanup).await?;
+        }
+        Ok(())
+    }
+
+    async fn finish_rollback_backup_cleanup(&self, operation: &ReplacementOperation) -> anyhow::Result<bool> {
+        let source_id = operation.operation_id.strip_prefix(ROLLBACK_CLEANUP_PREFIX)
+            .ok_or_else(|| anyhow::anyhow!("Invalid rollback cleanup journal ID"))?;
+        if self.repositories.collection_repository()
+            .get_replacement_operation(source_id).await?.is_some() {
+            return Ok(false);
+        }
+        if self.repositories.collection_repository().get_replacement_operation_status(source_id).await?
+            != ReplacementOperationStatus::RolledBack
+        {
+            anyhow::bail!("Rollback cleanup has no completed database rollback");
+        }
+        self.finish_replacement_backup_cleanup(operation).await?;
+        Ok(true)
     }
 
     pub async fn prepare_collection_element_replacement(
@@ -1512,6 +1576,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
         };
+        if let Err(error) = self.register_rollback_cleanup(&operation).await {
+            self.mark_recovery_required();
+            return Err(error);
+        }
         let file_rollback = tokio::task::spawn_blocking(move || {
             cleanup_replacement_copy_staging(&entries)?;
             rollback_replacement_files(&entries)
@@ -1550,6 +1618,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
         };
+        let mut cleanup = operation.clone();
+        cleanup.operation_id = format!("{ROLLBACK_CLEANUP_PREFIX}{operation_id}");
+        cleanup.state = "rollback_cleanup".to_string();
+        if let Err(error) = self.finish_rollback_backup_cleanup(&cleanup).await {
+            eprintln!("Rolled back replacement backup cleanup will retry: {error:#}");
+            self.wake_recovery_worker();
+        }
         self.release_replacement(operation_id).await;
         Ok(rolled_back)
     }
@@ -1700,6 +1775,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 .collection_repository()
                 .create_deletion_operation(operation_id, &staged.entries_json()?)
                 .await?;
+            // Recovery waits for mutation isolation. Queue it now so cancellation at any
+            // later DB await cannot leave staged files inaccessible until restart.
+            self.wake_recovery_worker();
         }
         Ok(())
     }
@@ -1924,7 +2002,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 retry_needed = true;
                 continue;
             }
-            if !matches!(operation.state.as_str(), "pending" | "committed") {
+            if !matches!(operation.state.as_str(), "pending" | "committed" | "rollback_cleanup") {
                 self.quarantine_replacement_operation(
                     &operation,
                     format!("unknown replacement state {}", operation.state),
@@ -1977,10 +2055,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     self.finish_committed_replacement_recovery(&operation.operation_id)
                         .await
                 }
+                "rollback_cleanup" => {
+                    match self.finish_rollback_backup_cleanup(&operation).await {
+                        Ok(true) => Ok(()),
+                        Ok(false) => { retry_needed = true; Ok(()) }
+                        Err(error) => Err(error),
+                    }
+                }
                 _ => unreachable!("replacement state was validated above"),
             };
             if let Err(error) = result {
-                if operation.state == "committed" {
+                if operation.state != "pending" {
                     retry_needed = true;
                     eprintln!(
                         "Committed replacement cleanup {} will retry: {}",
@@ -2167,7 +2252,6 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             let registered_shortcut = monitor.register_pause_shortcut().await;
 
             // ランチャーがゲーム本体を起動するまで1秒待つ
-            tokio::time::sleep(Duration::from_secs(1)).await;
 
             // ゲームプロセスを検索
             let config = ProcessSearchConfig::default();
@@ -2565,6 +2649,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             };
         }
 
+        // The durable journal, not Drop, owns recovery across the DB commit await.
+        staged_files.mark_committed();
         if let Err(database_error) = self
             .repositories
             .collection_repository()
@@ -2963,35 +3049,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         game_id: i32,
         file_path: String,
     ) -> anyhow::Result<()> {
-        let path = std::path::Path::new(&file_path);
-        if !path.exists() {
-            return Err(anyhow::anyhow!("File not found"));
+        let save_root_dir = self.save_root_dir.clone();
+        let imported = tokio::task::spawn_blocking(move || {
+            import_screenshot_copy(&save_root_dir, game_id, Path::new(&file_path))
+        }).await??;
+        if let Err(error) = self.repositories.screenshot_repository()
+            .insert(&Id::new(game_id), &imported.filename).await
+        {
+            imported.remove_created_files();
+            return Err(error);
         }
-
-        let filename = path
-            .file_name()
-            .ok_or(anyhow::anyhow!("Invalid filename"))?
-            .to_string_lossy()
-            .to_string();
-
-        let dest_dir = std::path::Path::new(&self.save_root_dir)
-            .join("game-memos")
-            .join(game_id.to_string());
-
-        if !dest_dir.exists() {
-            std::fs::create_dir_all(&dest_dir)?;
-        }
-
-        let dest_path = dest_dir.join(&filename);
-        std::fs::copy(path, &dest_path)?;
-
-        self.register_screenshot_file_unchecked(
-            handle,
-            game_id,
-            dest_path.to_string_lossy().to_string(),
-        )
-        .await?;
-
+        let _ = handle.emit("collection-element-updated", game_id);
         Ok(())
     }
 
@@ -3102,6 +3170,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             };
         }
 
+        // COMMIT can finish before this future is polled again. Never resurrect originals
+        // in Drop; recovery reads the pending/committed state from the durable journal.
+        staged_files.mark_committed();
         if let Err(database_error) = self
             .repositories
             .screenshot_repository()
@@ -3688,6 +3759,29 @@ mod staged_removal_tests {
 
         assert!(result.is_err());
         assert_eq!(fs::read(original).unwrap(), b"old game");
+    }
+
+    #[test]
+    fn deletion_cancel_at_commit_boundary_defers_to_journal_for_both_outcomes() {
+        let root = TempDir::new("deletion-cancel-commit");
+        for committed in [false, true] {
+            let original = root.0.join(format!("{committed}.png"));
+            fs::write(&original, b"image").unwrap();
+            let mut staged = StagedRemovals::prepare([original.clone()]).unwrap();
+            staged.stage_all().unwrap();
+            let entries = staged.entries.clone();
+            staged.mark_committed(); // ownership passes to durable journal before DB await
+            drop(staged); // cancelled await must not restore a possibly committed deletion
+            assert!(!original.exists());
+            if committed {
+                discard_staged_entries(&entries).unwrap();
+                assert!(!original.exists());
+            } else {
+                restore_staged_entries(&entries).unwrap();
+                assert_eq!(fs::read(&original).unwrap(), b"image");
+            }
+            assert!(entries.iter().all(|entry| !entry.staged.exists()));
+        }
     }
 
     #[test]
@@ -4380,6 +4474,10 @@ mod staged_removal_tests {
 
         assert_eq!(fs::read(existing).unwrap(), b"old icon");
         assert!(!created.exists());
+        assert!(entries.iter().filter(|entry| entry.existed).all(|entry| entry.backup.exists()));
+        validate_pending_replacement_backups_recoverable(&entries).unwrap();
+        rollback_replacement_files(&entries).unwrap();
+        discard_replacement_backups(&entries).unwrap();
         assert!(entries.iter().all(|entry| !entry.backup.exists()));
     }
 

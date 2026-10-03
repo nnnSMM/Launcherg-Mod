@@ -1864,6 +1864,69 @@ pub fn get_screenshot_thumbnail_path(
     dir.join(format!("{safe_name}.thumb.jpg"))
 }
 
+/// Files owned by one import. No Drop cleanup after publication: an aborted DB await may
+/// already have committed. Only a reported insertion failure may remove these UUID outputs.
+pub(crate) struct ImportedScreenshot {
+    pub filename: String,
+    file_path: PathBuf,
+    thumbnail_path: PathBuf,
+}
+
+impl ImportedScreenshot {
+    pub(crate) fn remove_created_files(&self) {
+        remove_icon_staging_file(&self.thumbnail_path);
+        remove_icon_staging_file(&self.file_path);
+    }
+}
+
+pub(crate) fn import_screenshot_copy(
+    save_root_dir: &str,
+    game_id: i32,
+    source: &Path,
+) -> anyhow::Result<ImportedScreenshot> {
+    let provisional_path = get_screenshot_file_path(
+        save_root_dir, game_id, &format!("{}.png", uuid::Uuid::new_v4()),
+    );
+    fs::create_dir_all(provisional_path.parent().unwrap())?;
+    let mut staging = StagedImageFile::new_for(&provisional_path, "screenshot", "tmp")?;
+    let mut input = fs::File::open(source)?;
+    let length = input.metadata()?.len();
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(staging.path())?;
+    let copied = std::io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    if copied != length || output.metadata()?.len() != length {
+        anyhow::bail!("Screenshot copy length does not match its source");
+    }
+    drop(output);
+    let reader = image::io::Reader::open(staging.path())?.with_guessed_format()?;
+    let format = reader.format().ok_or_else(|| anyhow::anyhow!("Unknown screenshot format"))?;
+    let decoded = reader.decode()?;
+    if decoded.width() == 0 || decoded.height() == 0 {
+        anyhow::bail!("Screenshot has zero dimensions");
+    }
+    let filename = format!("{}.{}", uuid::Uuid::new_v4(), format.extensions_str()[0]);
+    let file_path = get_screenshot_file_path(save_root_dir, game_id, &filename);
+    let thumbnail_path = get_screenshot_thumbnail_path(save_root_dir, game_id, &filename);
+    fs::create_dir_all(thumbnail_path.parent().unwrap())?;
+    let mut thumbnail_staging = StagedImageFile::new_for(&thumbnail_path, "screenshot", "jpg")?;
+    let rgb = decoded.thumbnail(SCREENSHOT_THUMBNAIL_MAX_WIDTH, decoded.height()).to_rgb8();
+    let mut thumbnail_output = fs::OpenOptions::new().write(true).create_new(true)
+        .open(thumbnail_staging.path())?;
+    JpegEncoder::new_with_quality(&mut thumbnail_output, SCREENSHOT_THUMBNAIL_QUALITY)
+        .encode(&rgb, rgb.width(), rgb.height(), ColorType::Rgb8)?;
+    thumbnail_output.sync_all()?;
+    drop(thumbnail_output);
+    // A UUID collision is an error, never permission to replace another import.
+    atomic_move_no_clobber(staging.path(), &file_path)?;
+    staging.disarm();
+    if let Err(error) = atomic_move_no_clobber(thumbnail_staging.path(), &thumbnail_path) {
+        remove_icon_staging_file(&file_path);
+        return Err(error);
+    }
+    thumbnail_staging.disarm();
+    Ok(ImportedScreenshot { filename, file_path, thumbnail_path })
+}
+
 pub fn ensure_screenshot_thumbnail(
     save_root_dir: &str,
     game_id: i32,
