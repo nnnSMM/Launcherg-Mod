@@ -940,7 +940,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         });
 
         loop {
-            self.pause_manager.current_owner_guard(self.tracking_owner)?;
+            self.pause_manager
+                .current_owner_guard(self.tracking_owner)?;
             if search_start_time.elapsed() > config.search_timeout {
                 println!("[WARN] Game process search timed out. Play time may not be recorded.");
                 return None;
