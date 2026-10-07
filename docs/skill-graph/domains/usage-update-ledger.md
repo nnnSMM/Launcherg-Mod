@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-07
+updated: 2026-10-08
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -173,6 +173,8 @@ links:
 - details:
   - 遊べるゲーム、最近プレイ、お気に入り、すべての絞り込みとタイトル・ブランド検索。
   - タイルをタップして作品を選び、大きなプレイボタンで既存の記録付き起動を行う。
+  - 各タイル右上のプレイボタンから直接起動もできる。一覧右端の上下ボタンで作品を送る。
+  - 歯車の表示設定から「標準」「大きめ」「特大」を選び、保存できる。初期値は文字・操作領域を1.3倍にした3列の大きめ。特大は1.55倍の2列で、画像の下部に作品名を重ねる。
   - 「通常画面へ」で前の全画面状態を復元する。「起動時もこの画面」は明示的な選択で保存する。
 - screenshot needed:
   - 720p横画面のライブラリと作品選択後の大きなプレイボタン。

@@ -90,8 +90,9 @@ describe("big picture touch flow", () => {
     library.set([game(1, { lastPlayAt: "2026-10-01" }), game(2, { lastPlayAt: "2026-10-02", exePath: "" })]);
     component = new BigPicture({ target: document.body });
     await tick();
-    expect(document.querySelector('.continue-panel h1')?.textContent).toBe("ゲーム1");
-    await click("プレイ");
+    expect(document.querySelector('.resume-badge')?.textContent).toBe("つづきから");
+    document.querySelector<HTMLButtonElement>('[aria-label="ゲーム1をプレイ"]')!.click();
+    await tick();
     expect(mocks.launch).toHaveBeenCalledWith(1, false);
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("起動しました"));
     expect(document.querySelector('.game-detail')).toBeNull();
@@ -140,5 +141,13 @@ describe("big picture touch flow", () => {
     expect(JSON.parse(localStorage.getItem("big-picture-startup")!)).toBe(true);
     await click("通常画面へ");
     expect(mocks.push).toHaveBeenCalledWith("/");
+  });
+  it("starts with larger controls and saves the extra-large size choice", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    expect([...document.querySelectorAll('button')].find((button) => button.textContent === "大きめ")?.getAttribute('aria-pressed')).toBe("true");
+    await click("特大");
+    expect(JSON.parse(localStorage.getItem("big-picture-size")!)).toBe("extra-large");
+    expect([...document.querySelectorAll('button')].find((button) => button.textContent === "特大")?.getAttribute('aria-pressed')).toBe("true");
   });
 });
