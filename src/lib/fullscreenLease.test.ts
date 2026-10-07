@@ -2,6 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { createFullscreenLease } from "./fullscreenLease";
 
 describe("fullscreen mode ownership", () => {
+  it("preserves the original state while old and new routed views overlap", async () => {
+    const windowHandle = { isFullscreen: vi.fn().mockResolvedValue(false), setFullscreen: vi.fn().mockResolvedValue(undefined) };
+    const outgoing = createFullscreenLease(windowHandle);
+    await outgoing.ready;
+    const incoming = createFullscreenLease(windowHandle);
+    await incoming.ready;
+    await outgoing.release();
+    expect(windowHandle.setFullscreen.mock.calls).toEqual([[true]]);
+    await incoming.release();
+    expect(windowHandle.setFullscreen.mock.calls).toEqual([[true], [false]]);
+    expect(windowHandle.isFullscreen).toHaveBeenCalledOnce();
+  });
   it("restores the preceding fullscreen state on exit", async () => {
     const windowHandle = { isFullscreen: vi.fn().mockResolvedValue(true), setFullscreen: vi.fn().mockResolvedValue(undefined) };
     const lease = createFullscreenLease(windowHandle);
@@ -42,5 +54,16 @@ describe("fullscreen mode ownership", () => {
     await expect(lease.release()).rejects.toThrow("window unavailable");
     await lease.release();
     expect(windowHandle.setFullscreen.mock.calls).toEqual([[true], [false], [false]]);
+  });
+  it("allows a new view to restore after an old destroyed view fails cleanup", async () => {
+    const windowHandle = { isFullscreen: vi.fn().mockResolvedValue(false), setFullscreen: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue(undefined) };
+    const old = createFullscreenLease(windowHandle);
+    await old.ready;
+    await expect(old.release()).rejects.toThrow("temporary failure");
+    const next = createFullscreenLease(windowHandle);
+    await next.ready;
+    await next.release();
+    expect(windowHandle.isFullscreen).toHaveBeenCalledOnce();
+    expect(windowHandle.setFullscreen.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 });

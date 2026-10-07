@@ -321,18 +321,15 @@
   {:catch error}
     <LoadFailure {error} scope="component.companion" />
   {/await}
-{:else if isBigPictureRoute}
-  <main class="big-picture-shell h-full w-full overflow-hidden">
-    <Router {routes} />
-  </main>
 {:else}
   <main
     class="relative h-full w-full font-sans overflow-hidden flex flex-col transition-colors duration-300"
     class:bg-bg-primary={!isWorkDetail}
     class:bg-transparent={isWorkDetail}
+    class:big-picture-shell={isBigPictureRoute}
     on:scroll={handleMainScroll}
   >
-    {#if titleBarComponentPromise}
+    {#if titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
         <svelte:component this={module.default} heightClass="h-10" />
       {:catch error}
@@ -348,6 +345,7 @@
           class:scale-100={isWorkDetail}
           class:blur-2xl={!isWorkDetail}
           class:opacity-50={!isWorkDetail}
+          class:hidden={isBigPictureRoute}
           style="background-image: url('{$backgroundState.imageUrl}'); {isWorkDetail ? 'filter: blur(64px) brightness(1.0);' : ''}"
         />
       {/key}
@@ -356,9 +354,9 @@
       {#await setDetailPromise then _}
         {#if layoutComponentPromise}
           {#await layoutComponentPromise then module}
-            <svelte:component this={module.default}>
+            <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
               <div class="route-viewport absolute inset-0">
-                <Router {routes} on:routeLoaded={routeLoaded} />
+                <Router {routes} on:routeLoaded={(event) => { if (event.detail.location !== "/big-picture") routeLoaded(event); }} />
               </div>
             </svelte:component>
           {:catch error}
