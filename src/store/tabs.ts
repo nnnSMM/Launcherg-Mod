@@ -1,4 +1,5 @@
-import { createLocalStorageWritable } from "@/lib/utils";
+import { createLocalStorageWritable, readLocalStorageJson } from "@/lib/utils";
+import { BIG_PICTURE_STARTUP_KEY, getPreferredStartupPath } from "@/lib/bigPicture";
 import { push, replace, type RouteLoadedEvent } from "svelte-spa-router";
 
 let isDemoBuildVal = import.meta.env.BASE_URL === "./";
@@ -301,7 +302,12 @@ const createTabs = () => {
         ? SHORTCUT_SETTINGS_PATH
         : lastPath;
     const currentHashPath = window.location.hash.replace(/^#/, "");
-    const isRootHash = currentHashPath === "" || currentHashPath === "/";
+    const startupPath = getPreferredStartupPath({
+      currentPath: currentHashPath,
+      previousPath: normalizedLastPath,
+      startInBigPicture: readLocalStorageJson(BIG_PICTURE_STARTUP_KEY, false),
+      isDemo: isDemoBuild(),
+    });
 
     if (isRemovedDiscoverPath) {
       localStorage.removeItem("last-path");
@@ -312,12 +318,11 @@ const createTabs = () => {
     }
 
     if (
-      normalizedLastPath &&
+      startupPath &&
       window.location.pathname === "/" &&
-      isRootHash &&
       !isDemoBuild()
     ) {
-      push(normalizedLastPath);
+      push(startupPath);
       return;
     }
 

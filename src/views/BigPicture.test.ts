@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import type { CollectionElement } from "@/lib/types";
+
+const mocks = await vi.hoisted(async () => {
+  const { writable } = await import("svelte/store");
+  return { load: vi.fn(), refetch: vi.fn(), launch: vi.fn(), push: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), reportError: vi.fn(), cleanups: [] as Array<() => void>, library: writable<CollectionElement[]>([]), loading: writable(false), error: writable<string | null>(null), starting: writable(new Set<number>()) };
+});
+const { library, loading, error, starting } = mocks;
+
+vi.mock("svelte", async () => ({
+  ...await vi.importActual<typeof import("svelte")>("svelte"),
+  onMount: (callback: () => void | (() => void)) => {
+    const cleanup = callback();
+    if (cleanup) mocks.cleanups.push(cleanup);
+  },
+}));
+vi.mock("@/store/sidebarCollectionElements", () => ({ sidebarCollectionElements: { subscribe: mocks.library.subscribe, load: mocks.load, refetch: mocks.refetch, loading: mocks.loading, error: mocks.error } }));
+vi.mock("@/store/startProcessMap", () => ({ launchGame: mocks.launch, startingGameIds: mocks.starting }));
+vi.mock("svelte-spa-router", () => ({ push: mocks.push }));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@/lib/errors", () => ({ reportError: mocks.reportError, getFriendlyErrorMessage: (_error: unknown, fallback: string) => fallback }));
+
+import BigPicture from "./BigPicture.svelte";
+
+const game = (id: number, changes: Partial<CollectionElement> = {}) => ({
+  id, gamename: `ゲーム${id}`, gamenameRuby: "げーむ", brandname: "ブランド", brandnameRuby: "ぶらんど", exePath: "game.exe", lnkPath: "", thumbnail: "", updatedAt: "", totalPlayTimeSeconds: 0, lastPlayAt: null, likeAt: null, ...changes,
+} as CollectionElement);
+
+describe("big picture touch flow", () => {
+  let component: BigPicture;
+  const click = async (text: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent?.trim() === text);
+    expect(button).toBeDefined();
+    button!.click();
+    await tick();
+  };
+  const selectFirst = async () => {
+    document.querySelector<HTMLButtonElement>(".game-tile")!.click();
+    await tick();
+  };
+  beforeEach(() => {
+    // @ts-expect-error Compile-time Vite constant.
+    globalThis.__PUBLIC_DEMO_BUILD__ = false;
+    mocks.load.mockResolvedValue([]);
+    mocks.refetch.mockResolvedValue([]);
+    mocks.launch.mockResolvedValue(123);
+    mocks.push.mockResolvedValue(undefined);
+    mocks.listen.mockResolvedValue(mocks.unlisten);
+    library.set([game(1), game(2, { exePath: "", likeAt: "2026-01-01" })]);
+    loading.set(false);
+    error.set(null);
+    starting.set(new Set());
+  });
+  afterEach(() => {
+    mocks.cleanups.splice(0).forEach((cleanup) => cleanup());
+    component?.$destroy();
+  });
+  it("opens a game with a tap and accepts the native null success response", async () => {
+    mocks.launch.mockResolvedValueOnce(null);
+    localStorage.setItem("play-admin-cache", JSON.stringify({ 1: true }));
+    component = new BigPicture({ target: document.body });
+    await tick();
+    expect(document.querySelectorAll(".game-tile")).toHaveLength(1);
+    await selectFirst();
+    await click("プレイ");
+    expect(mocks.launch).toHaveBeenCalledWith(1, true);
+    await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("起動しました"));
+    await click("ゲーム一覧へ");
+    expect(document.querySelectorAll(".game-tile")).toHaveLength(1);
+  });
+  it("disables launching unconfigured games and games already starting", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await click("お気に入り");
+    await selectFirst();
+    expect(document.querySelector<HTMLButtonElement>(".play-button")!.disabled).toBe(true);
+    await click("プレイ");
+    expect(mocks.launch).not.toHaveBeenCalled();
+    await click("ゲーム一覧へ");
+    await click("遊べるゲーム");
+    starting.set(new Set([1]));
+    await selectFirst();
+    expect(document.querySelector<HTMLButtonElement>(".play-button")!.disabled).toBe(true);
+    await click("起動中…");
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+  it("continues the most recent playable game with one tap", async () => {
+    library.set([game(1, { lastPlayAt: "2026-10-01" }), game(2, { lastPlayAt: "2026-10-02", exePath: "" })]);
+    component = new BigPicture({ target: document.body });
+    await tick();
+    expect(document.querySelector('.continue-panel h1')?.textContent).toBe("ゲーム1");
+    await click("プレイ");
+    expect(mocks.launch).toHaveBeenCalledWith(1, false);
+    await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("起動しました"));
+    expect(document.querySelector('.game-detail')).toBeNull();
+  });
+  it("ignores a completed launch after navigating to another game", async () => {
+    let completeLaunch!: (pid: number) => void;
+    mocks.launch.mockReturnValueOnce(new Promise<number>((resolve) => { completeLaunch = resolve; }));
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await selectFirst();
+    await click("プレイ");
+    await click("ゲーム一覧へ");
+    completeLaunch(123);
+    await tick();
+    await tick();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+  it("shows launch failures without announcing success", async () => {
+    mocks.launch.mockRejectedValueOnce(new Error("launch failed"));
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await selectFirst();
+    await click("プレイ");
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe("ゲームの起動に失敗しました"));
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+  it("refreshes play records on native updates and disposes the listener", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    expect(mocks.listen).toHaveBeenCalledWith("collection-element-updated", expect.any(Function));
+    const onUpdate = mocks.listen.mock.calls[0][1];
+    onUpdate({ payload: 1 });
+    expect(mocks.refetch).toHaveBeenCalledOnce();
+    mocks.cleanups.splice(0).forEach((cleanup) => cleanup());
+    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalledOnce());
+    onUpdate({ payload: 1 });
+    expect(mocks.refetch).toHaveBeenCalledOnce();
+  });
+  it("persists opt-in startup and always provides an exit to the normal screen", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox.checked).toBe(false);
+    checkbox.click();
+    await tick();
+    expect(JSON.parse(localStorage.getItem("big-picture-startup")!)).toBe(true);
+    await click("通常画面へ");
+    expect(mocks.push).toHaveBeenCalledWith("/");
+  });
+});

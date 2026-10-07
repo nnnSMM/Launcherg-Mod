@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-08-04
+updated: 2026-10-07
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -164,6 +164,21 @@ links:
   - CLEARバッジが表示されているカードがあると望ましい。
 - suggested image names:
   - `images/game_cards_simplified.png`
+
+### ビッグピクチャーモード
+
+- status: pending
+- target sections: ゲーム一覧 / スマホからのプレイ
+- summary: タイトルバーの全画面アイコンから、Moonlight経由でもタップしやすい専用モードへ切り替えられる。
+- details:
+  - 遊べるゲーム、最近プレイ、お気に入り、すべての絞り込みとタイトル・ブランド検索。
+  - タイルをタップして作品を選び、大きなプレイボタンで既存の記録付き起動を行う。
+  - 「通常画面へ」で前の全画面状態を復元する。「起動時もこの画面」は明示的な選択で保存する。
+- screenshot needed:
+  - 720p横画面のライブラリと作品選択後の大きなプレイボタン。
+- suggested image names:
+  - `images/big_picture_library.png`
+  - `images/big_picture_game.png`
 
 ## USAGE更新時の作業メモ
 

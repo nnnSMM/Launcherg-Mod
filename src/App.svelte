@@ -15,6 +15,7 @@
   import { shouldRunMainAppStartup } from "@/lib/appStartup";
 
   $: isWorkDetail = isWorkDetailRoute($location);
+  $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
 
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -320,6 +321,10 @@
   {:catch error}
     <LoadFailure {error} scope="component.companion" />
   {/await}
+{:else if isBigPictureRoute}
+  <main class="big-picture-shell h-full w-full overflow-hidden">
+    <Router {routes} />
+  </main>
 {:else}
   <main
     class="relative h-full w-full font-sans overflow-hidden flex flex-col transition-colors duration-300"

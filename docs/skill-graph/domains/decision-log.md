@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-03
+updated: 2026-10-07
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -13,6 +13,17 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-07: Moonlight向けにタップ中心のビッグピクチャーモードを追加する
+
+- Context: iPhoneのMoonlightからLaunchergを開いてゲームを選ぶ際、通常のタイトルバーやサイドバーは小さく、タップしづらい。
+- Decision: PC版の同じメインウィンドウに `/big-picture` を追加する。全画面の大きなタイル、作品選択後のプレイボタン、遊べるゲーム/最近プレイ/お気に入り/全作品の絞り込み、タイトル・ブランド検索、通常画面への復帰を備える。次回起動時の表示は明示的なチェックボックスで選ぶ。
+- Rationale: 映像と入力は既存のMoonlight/Sunshineに任せ、Launchergは作品選択と起動を扱う。`launchGame` と既存の管理者起動設定を再利用し、二重起動防止・プレイ時間記録を保つ。SQLiteの変更は不要。ネイティブの正常なnull応答を成功として表示し、collection-element-updated購読でプレイ記録を更新する。
+- Consequence: 起動可能判定は実行ファイルまたはショートカットの登録有無を使う。全画面遷移は直列化して終了時に以前の状態を復元する。ゲームパッド独自操作、配信品質調整、専用iOSクライアントは含めない。iPhone実機でのタップ位置とゲーム終了後の復帰は別途確認する。
+- Design: Steam公式Big Picture画面の作品画像中心の階層と明確なプレイ導線を参考に、最近のゲームを1タップで続けるパネルと4列の画像棚を採用する。720pのタップ領域は86px以上、作品名を常時表示し、起動時設定は表示設定へまとめる。見出しとボタンの数を減らし、戻る導線を固定する。直接タップモードでスクロールしやすいよう、大きな上下ボタンを常時表示する。
+- Tokens: 基本色 `#101a24`、ヘッダー `#17232f`、カード `#1d3348`、選択・プレイ `#66c0f4`、文字 `#eff6fc`、補足 `#a9bdcd`。日本語はYu Gothic UI/Meiryoを優先し、作品画像だけを背景の主役にする。常時アニメーションやリモートフォントは追加しない。
+- Sources: [Steam Big Picture](https://help.steampowered.com/en/faqs/view/3725-76D3-3F31-FB63)、[frontend-design SKILL.md](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)。外部スキルの配色・文字・レイアウトを事前設計してスクリーンショットで批評する手順を適用する。
+- Links: [[remote-play-hub]], [[architecture-map]], [[quality-gates]]
 
 ## 2026-10-03: 全体レビューで確認したデータ保護と非同期操作の不具合を修正する
 
@@ -609,6 +620,7 @@ links:
 - Links: [[architecture-map]], [[known-risks]]
 
 Launcherg-Modの継続改善に影響する判断を残す場所です。量が増えたら、判断ごとに別ノートへ分割します。
+
 
 ## 2026-05-10: 発売予定と最近のおすすめはErogameScape本体ページを優先する
 

@@ -60,6 +60,10 @@ const homeRoute = recoverableRoute(
 export const routes = {
   "/": homeRoute,
   "/demo": homeRoute,
+  "/big-picture": recoverableRoute(
+    "route.bigPicture",
+    () => import("@/views/BigPicture.svelte"),
+  ),
   "/stats": recoverableRoute(
     "route.stats",
     () => import("@/views/Stats.svelte"),

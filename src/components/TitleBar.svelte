@@ -5,6 +5,7 @@
   import tippy, { type Props as TippyOption } from "tippy.js";
   import { link, push, location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
+  import { BIG_PICTURE_PATH } from "@/lib/bigPicture";
   import {
     openSettingsTab,
     openShortcutSettingsTab,
@@ -48,6 +49,7 @@
     addShort: "\u8ffd\u52a0",
     shortcut: "\u30b7\u30e7\u30fc\u30c8\u30ab\u30c3\u30c8",
     mobileCompanion: "\u30b3\u30f3\u30c8\u30ed\u30fc\u30e9\u30fc",
+    bigPicture: "ビッグピクチャーモード",
     dark: "\u30c0\u30fc\u30af\u30e2\u30fc\u30c9",
     light: "\u30e9\u30a4\u30c8\u30e2\u30fc\u30c9",
     stats: "\u7d71\u8a08",
@@ -292,6 +294,15 @@
           on:click={openMobileCompanion}
         >
           <div class="i-material-symbols:sports-esports-outline-rounded text-[18px]" />
+        </button>
+        <button
+          type="button"
+          aria-label={navLabels.bigPicture}
+          use:titlebarTooltipAction={navLabels.bigPicture}
+          class={titlebarIconButtonClass}
+          on:click={() => push(BIG_PICTURE_PATH)}
+        >
+          <div class="i-material-symbols:fullscreen-rounded text-[18px]" />
         </button>
         <button
           type="button"
