@@ -30,6 +30,8 @@ const game = (id: number, changes: Partial<CollectionElement> = {}) => ({
 
 describe("big picture touch flow", () => {
   let component: BigPicture;
+  const nativeDialogMethods = ["showModal", "close"] as const;
+  const originalDialogMethods = nativeDialogMethods.map((name) => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name));
   const click = async (text: string) => {
     const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent?.trim() === text);
     expect(button).toBeDefined();
@@ -39,6 +41,11 @@ describe("big picture touch flow", () => {
   const selectFirst = async () => {
     document.querySelector<HTMLButtonElement>(".game-tile")!.click();
     await tick();
+  };
+  const openSettings = async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label="表示設定"]')!.click();
+    await tick();
+    expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(true);
   };
   beforeEach(() => {
     // @ts-expect-error Compile-time Vite constant.
@@ -52,10 +59,20 @@ describe("big picture touch flow", () => {
     loading.set(false);
     error.set(null);
     starting.set(new Set());
+    // jsdom has no top layer; model the native dialog's open/close state.
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event("close")); } },
+    });
   });
   afterEach(() => {
     mocks.cleanups.splice(0).forEach((cleanup) => cleanup());
     component?.$destroy();
+    nativeDialogMethods.forEach((name, index) => {
+      const original = originalDialogMethods[index];
+      if (original) Object.defineProperty(HTMLDialogElement.prototype, name, original);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+    });
   });
   it("opens a game with a tap and accepts the native null success response", async () => {
     mocks.launch.mockResolvedValueOnce(null);
@@ -138,12 +155,89 @@ describe("big picture touch flow", () => {
     await click("通常画面へ");
     expect(mocks.push).toHaveBeenCalledWith("/");
   });
-  it("starts with larger controls and saves the extra-large size choice", async () => {
+  it("offers small, standard and large, then saves the choice and closes settings", async () => {
     component = new BigPicture({ target: document.body });
     await tick();
+    await openSettings();
     expect([...document.querySelectorAll('button')].find((button) => button.textContent === "大きめ")?.getAttribute('aria-pressed')).toBe("true");
-    await click("特大");
-    expect(JSON.parse(localStorage.getItem("big-picture-size")!)).toBe("extra-large");
-    expect([...document.querySelectorAll('button')].find((button) => button.textContent === "特大")?.getAttribute('aria-pressed')).toBe("true");
+    expect([...document.querySelectorAll('button')].some((button) => button.textContent === "特大")).toBe(false);
+    expect(document.querySelector('dialog')!.textContent).not.toContain("Moonlight");
+    await click("小さめ");
+    expect(JSON.parse(localStorage.getItem("big-picture-size")!)).toBe("small");
+    expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(false);
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="表示設定"]'));
+    await openSettings();
+    expect([...document.querySelectorAll('button')].find((button) => button.textContent === "小さめ")?.getAttribute('aria-pressed')).toBe("true");
+  });
+  it("dismisses settings with close, backdrop or Escape without exiting the mode", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await openSettings();
+    document.querySelector<HTMLButtonElement>('[aria-label="表示設定を閉じる"]')!.click();
+    await tick();
+    expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(false);
+    await openSettings();
+    const dialog = document.querySelector<HTMLDialogElement>('dialog')!;
+    dialog.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    dialog.click();
+    await tick();
+    expect(dialog.open).toBe(false);
+    await openSettings();
+    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(dialog.open).toBe(false);
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it("keeps settings open after a drag starts inside and ends on the backdrop", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await openSettings();
+    document.querySelector('.options-panel')!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    document.querySelector<HTMLDialogElement>('dialog')!.click();
+    await tick();
+    expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(true);
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+  it("clears search in one tap or with Escape and keeps the current filter", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    await click("お気に入り");
+    const input = document.querySelector<HTMLInputElement>('[aria-label="ゲームを検索"]')!;
+    const searchForMissingGame = async () => {
+      input.value = "見つからない作品";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      expect(document.querySelectorAll('.game-tile')).toHaveLength(0);
+    };
+    await searchForMissingGame();
+    document.querySelector<HTMLButtonElement>('.clear-search')!.click();
+    await tick();
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(document.querySelectorAll('.game-tile')).toHaveLength(1);
+    expect([...document.querySelectorAll('button')].find((button) => button.textContent === "お気に入り")?.getAttribute('aria-pressed')).toBe("true");
+    await searchForMissingGame();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(input.value).toBe("");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it("leaves Escape to the Japanese IME while composing a search", async () => {
+    component = new BigPicture({ target: document.body });
+    await tick();
+    const input = document.querySelector<HTMLInputElement>('[aria-label="ゲームを検索"]')!;
+    for (const value of ["変換中", ""]) {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+        const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...options });
+        input.dispatchEvent(event);
+        await tick();
+        expect(input.value).toBe(value);
+        expect(event.defaultPrevented).toBe(false);
+        expect(mocks.push).not.toHaveBeenCalled();
+      }
+    }
   });
 });

@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-08
+updated: 2026-10-09
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -13,6 +13,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-09: 専用画面の設定と検索を少ないタップで操作する
+
+- Context: 特大表示は不要で、標準より小さい選択肢が求められた。設定を閉じる操作が歯車の再タップだけで、常設の説明も画面を占有していた。
+- Decision: 表示サイズは小さめ（0.9倍・5列）、標準（1倍・4列）、大きめ（1.3倍・3列）へ変更し、旧特大の保存値は大きめとして扱う。設定はネイティブdialogとし、×・背景タップ・Esc・サイズ選択で閉じる。検索クリアを常時操作できるボタンとして表示し、検索・フィルター変更で一覧を先頭へ戻す。
+- Rationale: モーダルの背後の起動ボタンを誤って押さずに設定を閉じられる。キーボードフォーカスはdialog内に留め、閉じた後は歯車へ戻す。設定内で始めたドラッグが背景で終わっても閉じない。Escは設定、作品詳細、検索の順に戻し、最後に通常画面へ戻る。日本語IME変換中のEscは検索や画面を変更せず、IMEの既定操作へ任せる。
+- Consequence: Moonlight起動の説明、常設の操作説明、起動可能な作品の記録説明を削除し、必要なエラー・未登録の案内だけを残す。狭いプレビューでも操作領域は44px以上を維持する。Moonlight専用の起動引数とデータベースは変更しない。
+- Links: [[remote-play-hub]], [[quality-gates]], [[review-and-commit]]
 
 ## 2026-10-08: Moonlightからの起動にだけ専用画面を指定する
 

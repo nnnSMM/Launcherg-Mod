@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CollectionElement } from "@/lib/types";
-import { BIG_PICTURE_PATH, canPlayInBigPicture, getBigPictureGames, getPreferredStartupPath } from "./bigPicture";
+import { BIG_PICTURE_PATH, canPlayInBigPicture, getBigPictureGames, getBigPictureSize, getPreferredStartupPath } from "./bigPicture";
 
 const game = (id: number, changes: Partial<CollectionElement> = {}) => ({
   id, gamename: `作品${id}`, gamenameRuby: "さくひん", brandname: "ブランド", brandnameRuby: "ぶらんど",
@@ -8,6 +8,13 @@ const game = (id: number, changes: Partial<CollectionElement> = {}) => ({
 } as CollectionElement);
 
 describe("big picture library", () => {
+  it("accepts the smaller size and maps removed or invalid sizes to large", () => {
+    expect(getBigPictureSize("small")).toBe("small");
+    expect(getBigPictureSize("standard")).toBe("standard");
+    for (const value of ["large", "extra-large", undefined, null, "invalid"]) {
+      expect(getBigPictureSize(value)).toBe("large");
+    }
+  });
   it("uses launch paths rather than stale installation dates", () => {
     const games = [game(1, { installAt: "2026-01-01" }), game(2, { exePath: "E:\\game.exe" }), game(3, { lnkPath: "E:\\game.lnk" }), game(4, { exePath: "  " })];
     expect(getBigPictureGames(games, "installed", "").map((item) => item.id)).toEqual([2, 3]);
