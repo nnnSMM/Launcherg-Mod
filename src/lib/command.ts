@@ -462,6 +462,9 @@ export const commandShowMainWindow = async () => {
   return await invoke<void>("show_main_window", {});
 };
 
+export const commandGetLaunchRequest = async () =>
+  invoke<import("@/lib/launchModeRouting").LaunchRequest>("get_launch_request");
+
 export const commandHideTrayMenu = async () => {
   return await invoke<void>("hide_tray_menu", {});
 };

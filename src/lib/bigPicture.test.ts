@@ -25,9 +25,9 @@ describe("big picture library", () => {
   });
 });
 
-describe("big picture startup preference", () => {
+describe("big picture explicit launch mode", () => {
   const defaults = { currentPath: "/", previousPath: "/works/7", startInBigPicture: true, isDemo: false };
-  it("opens the dedicated mode only when explicitly enabled", () => {
+  it("opens the dedicated mode only for the explicit launch request", () => {
     expect(getPreferredStartupPath(defaults)).toBe(BIG_PICTURE_PATH);
     expect(getPreferredStartupPath({ ...defaults, startInBigPicture: false })).toBe("/works/7");
     expect(getPreferredStartupPath({ ...defaults, startInBigPicture: "true" })).toBe("/works/7");
@@ -36,7 +36,7 @@ describe("big picture startup preference", () => {
     expect(getPreferredStartupPath({ ...defaults, currentPath: "/memos/7" })).toBeNull();
     expect(getPreferredStartupPath({ ...defaults, isDemo: true })).toBeNull();
   });
-  it("does not restore the mode after the startup preference is disabled", () => {
+  it("does not restore a previous dedicated mode on a normal launch", () => {
     expect(getPreferredStartupPath({ ...defaults, previousPath: BIG_PICTURE_PATH, startInBigPicture: false })).toBeNull();
   });
 });

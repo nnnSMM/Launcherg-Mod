@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   initializeAppUpdate: vi.fn(),
   reportError: vi.fn(),
   setupGlobalTooltips: vi.fn(() => () => {}),
+  getLaunchRequest: vi.fn().mockResolvedValue({ mode: "normal", revision: 0 }),
+  listen: vi.fn().mockResolvedValue(() => {}),
   windowLabel: "tray_menu",
   mountCleanups: [] as Array<() => void>,
 }));
@@ -37,6 +39,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
 }));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
@@ -89,6 +93,7 @@ vi.mock("@/lib/pwa", () => ({
 }));
 
 vi.mock("@/lib/command", () => ({
+  commandGetLaunchRequest: mocks.getLaunchRequest,
   commandGetAllElements: vi.fn().mockResolvedValue([]),
   commandGetAppSetting: vi.fn().mockResolvedValue(null),
   commandHideTrayMenu: vi.fn(),
@@ -125,6 +130,7 @@ describe("App window initialization", () => {
       });
 
       expect(mocks.initializeTabs).not.toHaveBeenCalled();
+      expect(mocks.getLaunchRequest).not.toHaveBeenCalled();
       expect(mocks.syncSelectedToLocation).not.toHaveBeenCalled();
       expect(mocks.initializeAllGameCache).not.toHaveBeenCalled();
       expect(mocks.ensureRegisteredStories).not.toHaveBeenCalled();
@@ -151,6 +157,17 @@ describe("App window initialization", () => {
     app.$destroy();
   });
 
+  it("initializes the main window in the native requested mode", async () => {
+    mocks.windowLabel = "main";
+    mocks.getLaunchRequest.mockResolvedValueOnce({ mode: "big-picture", revision: 0 });
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+    await vi.waitFor(() => expect(mocks.initializeTabs).toHaveBeenCalledWith(true));
+    expect(mocks.listen).toHaveBeenCalledWith("launch-request", expect.any(Function));
+    app.$destroy();
+  });
+
   it("keeps one route viewport without location-keyed fades", () => {
     const routeViewportMarkup = appSource.match(
       /<div class="route-viewport[\s\S]*?<\/div>/,
@@ -161,6 +178,7 @@ describe("App window initialization", () => {
     expect(routeViewportMarkup).not.toContain("out:fade");
     expect(appSource).not.toContain("{#key $location}");
   });
+
 
   it("keeps the main shell available when detail registration fails", async () => {
     const error = new Error("detail registration failed");

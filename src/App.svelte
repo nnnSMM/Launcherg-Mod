@@ -13,6 +13,9 @@
   import { loadComponentWithDeadline } from "@/lib/componentLoader";
   import { isStandalonePwa } from "@/lib/pwa";
   import { shouldRunMainAppStartup } from "@/lib/appStartup";
+  import { listen } from "@tauri-apps/api/event";
+  import { commandGetLaunchRequest } from "@/lib/command";
+  import { createLaunchModeRouting, type LaunchRequest } from "@/lib/launchModeRouting";
 
   $: isWorkDetail = isWorkDetailRoute($location);
   $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
@@ -21,6 +24,7 @@
 
   import InitializationOverlay from "@/components/UI/InitializationOverlay.svelte";
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
+  import RouteLoading from "@/components/UI/RouteLoading.svelte";
   import { theme } from "@/store/theme";
 
 
@@ -31,7 +35,9 @@
   const windowLabel = isTauriRuntime ? getCurrentWindow().label : "main";
   type ComponentModule = { default: ComponentType };
   let didInitializeMainApp = false;
+  let cleanupLaunchModeRouting = () => {};
   let isMounted = false;
+  let isLaunchModeReady = !isTauriRuntime;
   let overlayComponentPromise: Promise<ComponentModule> | null = null;
   let screenshotWindowComponentPromise: Promise<ComponentModule> | null = null;
   let trayMenuComponentPromise: Promise<ComponentModule> | null = null;
@@ -173,7 +179,22 @@
       return;
     }
     didInitializeMainApp = true;
-    initialize();
+    if (isTauriRuntime) {
+      const routing = createLaunchModeRouting({
+        subscribe: (receive) => listen<LaunchRequest>("launch-request", (event) => receive(event.payload)),
+        read: commandGetLaunchRequest,
+        initialize: (mode) => initialize(mode === "big-picture"),
+        navigate: replace,
+        currentPath: () => window.location.hash.replace(/^#/, ""),
+        onError: (error) => reportError("startup.launchMode", error),
+      });
+      cleanupLaunchModeRouting = routing.dispose;
+      void routing.ready.then(() => {
+        if (isMounted) isLaunchModeReady = true;
+      });
+    } else {
+      void initialize();
+    }
     void import("@/lib/scrapeAllGame")
       .then(({ initializeAllGameCache }) => initializeAllGameCache())
       .catch((error) => reportError("startup.allGameCache", error));
@@ -265,12 +286,14 @@
 
     return () => {
       didUnmount = true;
+      isMounted = false;
       window.removeEventListener("keydown", handleKeydown);
       if (!isCompanionRoute) {
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
       }
       cleanupGlobalErrorLogging();
+      cleanupLaunchModeRouting();
       cleanupTooltips();
       cleanupHistory();
     };
@@ -329,7 +352,7 @@
     class:big-picture-shell={isBigPictureRoute}
     on:scroll={handleMainScroll}
   >
-    {#if titleBarComponentPromise && !isBigPictureRoute}
+    {#if isLaunchModeReady && titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
         <svelte:component this={module.default} heightClass="h-10" />
       {:catch error}
@@ -352,7 +375,9 @@
     {/if}
     <div class="relative flex-1 w-full z-10 min-h-0">
       {#await setDetailPromise then _}
-        {#if layoutComponentPromise}
+        {#if !isLaunchModeReady}
+          <RouteLoading />
+        {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
               <div class="route-viewport absolute inset-0">

@@ -1,7 +1,6 @@
 import type { CollectionElement } from "@/lib/types";
 
 export const BIG_PICTURE_PATH = "/big-picture";
-export const BIG_PICTURE_STARTUP_KEY = "big-picture-startup";
 export const BIG_PICTURE_SIZE_KEY = "big-picture-size";
 export type BigPictureSize = "standard" | "large" | "extra-large";
 export const getBigPictureSize = (value: unknown): BigPictureSize =>

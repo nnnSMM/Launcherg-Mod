@@ -113,6 +113,20 @@ describe("tabs", () => {
     });
 
     describe("initialize", () => {
+        it("PC起動では旧全画面設定を無視して通常のタブを復元する", async () => {
+            setDemoBuildForTest(false);
+            localStorage.setItem("big-picture-startup", "true");
+            localStorage.setItem("last-path", "/works/7");
+            await initialize();
+            expect(push).toHaveBeenCalledWith("/works/7");
+        });
+        it("Moonlight起動指定では通常のタブより専用モードを優先する", async () => {
+            setDemoBuildForTest(false);
+            localStorage.setItem("last-path", "/works/7");
+            await initialize(true);
+            expect(push).toHaveBeenCalledWith("/big-picture");
+            expect(localStorage.getItem("last-path")).toBe("/works/7");
+        });
         it("削除済み discover 画面を復元せずホームに留まる", () => {
             setDemoBuildForTest(false);
             localStorage.setItem("last-path", "/discover/legacy");

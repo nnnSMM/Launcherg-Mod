@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// @ts-expect-error Vitest runtime global used by the Vite build.
+globalThis.__PUBLIC_DEMO_BUILD__ = false;
+
+const mocks = vi.hoisted(() => ({
+  initializeAllGameCache: vi.fn(),
+  ensureRegisteredStories: vi.fn(),
+  registerCollectionElementDetails: vi.fn(),
+  initializeAppUpdate: vi.fn(),
+  reportError: vi.fn(),
+  setupGlobalTooltips: vi.fn(() => () => {}),
+  getLaunchRequest: vi.fn().mockResolvedValue({ mode: "normal", revision: 0 }),
+  listen: vi.fn().mockResolvedValue(() => {}),
+  windowLabel: "main",
+  mountCleanups: [] as Array<() => void>,
+}));
+
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {
+    ...actual,
+    onMount: (callback: () => void | (() => void)) => {
+      const cleanup = callback();
+      if (typeof cleanup === "function") {
+        mocks.mountCleanups.push(cleanup);
+      }
+    },
+  };
+});
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ label: mocks.windowLabel }),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (path: string) => path,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+
+vi.mock("@/store/theme", () => ({
+  theme: {
+    subscribe: (run: (theme: "dark") => void) => {
+      run("dark");
+      return () => {};
+    },
+    initialize: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+vi.mock("@/lib/scrapeAllGame", () => ({
+  initializeAllGameCache: mocks.initializeAllGameCache,
+}));
+
+vi.mock("@/store/works", () => ({
+  works: { ensureRegisteredStories: mocks.ensureRegisteredStories },
+}));
+
+vi.mock("@/store/update", () => ({
+  appUpdate: { initialize: mocks.initializeAppUpdate },
+}));
+
+vi.mock("@/lib/registerCollectionElementDetails", () => ({
+  registerCollectionElementDetailsForStartup:
+    mocks.registerCollectionElementDetails,
+}));
+
+vi.mock("@/lib/errors", () => ({
+  reportError: mocks.reportError,
+  setupGlobalErrorLogging: () => () => {},
+}));
+
+vi.mock("@/lib/historyTrack", () => ({
+  setupHistoryTracker: () => () => {},
+}));
+
+vi.mock("@/lib/tooltip", () => ({
+  setupGlobalTooltips: mocks.setupGlobalTooltips,
+}));
+
+vi.mock("@/lib/pwa", () => ({
+  isStandalonePwa: () => false,
+}));
+
+vi.mock("@/lib/command", () => ({
+  commandGetLaunchRequest: mocks.getLaunchRequest,
+  commandGetAllElements: vi.fn().mockResolvedValue([]),
+  commandGetAppSetting: vi.fn().mockResolvedValue(null),
+  commandHideTrayMenu: vi.fn(),
+  commandLaunchShortcutGame: vi.fn(),
+  commandPlayGame: vi.fn(),
+  commandQuitApp: vi.fn(),
+  commandShowMainWindow: vi.fn(),
+}));
+
+vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/router/route", async () => {
+  const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
+  return { routes: { "/": Route, "/works/:id": Route } };
+});
+
+describe("native startup route restoration", () => {
+  afterEach(() => {
+    mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    document.body.innerHTML = "";
+    localStorage.clear();
+    window.location.hash = "";
+  });
+
+  it("preserves the previous normal page while native startup mode is pending", async () => {
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    localStorage.setItem("last-path", "/works/7");
+    let resolveMode!: (request: { mode: "normal"; revision: number }) => void;
+    mocks.getLaunchRequest.mockReturnValueOnce(new Promise((resolve) => { resolveMode = resolve; }));
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="画面を読み込み中"]')).not.toBeNull());
+      expect(document.querySelector(".route-viewport")).toBeNull();
+      expect(localStorage.getItem("last-path")).toBe("/works/7");
+
+      resolveMode({ mode: "normal", revision: 0 });
+      await vi.waitFor(() => {
+        expect(document.querySelector(".route-viewport")).not.toBeNull();
+        expect(window.location.hash).toBe("#/works/7");
+        expect(localStorage.getItem("last-path")).toBe("/works/7");
+      });
+    } finally {
+      app.$destroy();
+    }
+  });
+});

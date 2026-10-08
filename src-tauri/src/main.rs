@@ -4,6 +4,7 @@
 mod domain;
 mod infrastructure;
 mod interface;
+mod launch_mode;
 mod usecase;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +15,7 @@ use interface::{
     command,
     module::{Modules, ModulesExt},
 };
+use launch_mode::{LaunchMode, LaunchRequests};
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Listener, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
@@ -114,13 +116,17 @@ impl TrayLeftClickMenuToken {
 
 fn main() {
     tauri::Builder::default()
+        .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name(APP_AUTOSTART_NAME)
                 .arg("--autostart")
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Err(e) = launch_mode::request(app, LaunchMode::from_args(argv)) {
+                eprintln!("Failed to emit launch request: {}", e);
+            }
             if let Err(e) = app.emit("single-instance", ()) {
                 eprintln!("Failed to emit single-instance event: {}", e);
             }
@@ -227,6 +233,9 @@ fn main() {
                                     let token_state = app.state::<TrayLeftClickMenuToken>();
                                     token_state.run_immediate_menu_action(|| {
                                         token_state.arm_suppress_next_left_menu_open();
+                                        if let Err(e) = launch_mode::request(app, LaunchMode::Normal) {
+                                            eprintln!("Failed to request normal mode from tray: {}", e);
+                                        }
                                         if let Err(e) = show_main_window(app) {
                                             eprintln!(
                                                 "Failed to show main window from tray double-click: {}",
@@ -438,6 +447,7 @@ fn main() {
             command::save_main_window_state,
             command::hide_tray_menu,
             command::quit_app,
+            launch_mode::get_launch_request,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

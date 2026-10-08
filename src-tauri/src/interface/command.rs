@@ -2452,6 +2452,8 @@ pub async fn delete_collection_element_logical(
 
 #[tauri::command]
 pub fn show_main_window(handle: AppHandle) -> Result<(), CommandError> {
+    crate::launch_mode::request(&handle, crate::launch_mode::LaunchMode::Normal)
+        .map_err(anyhow::Error::from)?;
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.unminimize();
         window.show().map_err(anyhow::Error::from)?;

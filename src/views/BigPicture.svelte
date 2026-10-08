@@ -9,14 +9,13 @@
   import { launchGame, startingGameIds } from "@/store/startProcessMap";
   import { formatLastPlayed, formatPlayTime, localStorageWritable, readLocalStorageJson } from "@/lib/utils";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import { BIG_PICTURE_STARTUP_KEY, BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, getBigPictureGames, type BigPictureFilter } from "@/lib/bigPicture";
+  import { BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, getBigPictureGames, type BigPictureFilter } from "@/lib/bigPicture";
   import { createFullscreenLease } from "@/lib/fullscreenLease";
   import type { CollectionElement } from "@/lib/types";
   import Icon from "/icon.png";
 
   const loading = sidebarCollectionElements.loading;
   const collectionError = sidebarCollectionElements.error;
-  const startupPreference = localStorageWritable(BIG_PICTURE_STARTUP_KEY, false);
   const sizePreference = localStorageWritable<unknown>(BIG_PICTURE_SIZE_KEY, "large");
   $: displaySize = getBigPictureSize($sizePreference);
   $: displayScale = displaySize === "extra-large" ? 1.55 : displaySize === "large" ? 1.3 : 1;
@@ -157,7 +156,7 @@
   <header class="mode-header">
     {#if selected}<button type="button" class="back-button" on:click={returnToLibrary}><span class="i-material-symbols-arrow-back-rounded" aria-hidden="true" />ゲーム一覧へ</button>{:else}<div class="brand"><img src={Icon} alt="" /><span class="brand-name">Launcherg</span><span class="mode-name">ビッグピクチャー</span></div>{/if}
     <div class="header-actions">
-      <details class="mode-options"><summary aria-label="表示設定"><span class="i-material-symbols-settings-outline-rounded" aria-hidden="true" /></summary><div class="options-panel"><p class="options-heading">表示サイズ</p><div class="size-options" role="group" aria-label="表示サイズ">{#each [{ value: "standard", label: "標準" }, { value: "large", label: "大きめ" }, { value: "extra-large", label: "特大" }] as size}<button type="button" class:active={displaySize === size.value} aria-pressed={displaySize === size.value} on:click={() => sizePreference.set(size.value)}>{size.label}</button>{/each}</div><label class="startup-toggle"><input type="checkbox" checked={$startupPreference === true} on:change={(event) => startupPreference.set(event.currentTarget.checked)} /><span>起動時もこの画面</span></label><p>次回のLauncherg起動時から、この画面を表示します。</p></div></details>
+      <details class="mode-options"><summary aria-label="表示設定"><span class="i-material-symbols-settings-outline-rounded" aria-hidden="true" /></summary><div class="options-panel"><p class="options-heading">表示サイズ</p><div class="size-options" role="group" aria-label="表示サイズ">{#each [{ value: "standard", label: "標準" }, { value: "large", label: "大きめ" }, { value: "extra-large", label: "特大" }] as size}<button type="button" class:active={displaySize === size.value} aria-pressed={displaySize === size.value} on:click={() => sizePreference.set(size.value)}>{size.label}</button>{/each}</div><p>Moonlightの「Launcherg」から開くと、この画面で開始します。</p></div></details>
       <button class="exit-button" type="button" aria-label={exiting ? "切り替え中…" : "通常画面へ"} on:click={() => void exitMode()} disabled={exiting}><span class="i-material-symbols-desktop-windows-outline-rounded" aria-hidden="true" /><span class="exit-label">{exiting ? "切り替え中…" : "通常画面へ"}</span></button>
     </div>
   </header>
@@ -239,8 +238,6 @@
   .size-options { display: flex; gap: 8px; }
   .size-options button { flex: 1; min-height: var(--touch-size); padding: 0 8px; border: 1px solid #3a546b; border-radius: 6px; color: var(--ink); background: #223545; font-size: .75em !important; }
   .size-options button.active { background: var(--accent); color: #10263a; border-color: var(--accent); }
-  .startup-toggle { display: flex; align-items: center; gap: 14px; cursor: pointer; min-height: var(--touch-size); font-size: .86em; }
-  .startup-toggle input { width: 30px; height: 30px; accent-color: var(--accent); cursor: pointer; }
   .exit-button, .back-button, .empty-state button, .notice button { min-height: var(--touch-size); padding: 0 22px; display: inline-flex; align-items: center; justify-content: center; gap: 12px; border: 1px solid #3a546b; border-radius: 8px; color: var(--ink); background: #223545; }
   .exit-button { font-size: .85em !important; }
   .exit-button:hover, .back-button:hover, .empty-state button:hover { background: #2b455a; }

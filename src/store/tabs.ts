@@ -1,5 +1,5 @@
-import { createLocalStorageWritable, readLocalStorageJson } from "@/lib/utils";
-import { BIG_PICTURE_STARTUP_KEY, getPreferredStartupPath } from "@/lib/bigPicture";
+import { createLocalStorageWritable } from "@/lib/utils";
+import { getPreferredStartupPath } from "@/lib/bigPicture";
 import { push, replace, type RouteLoadedEvent } from "svelte-spa-router";
 
 let isDemoBuildVal = import.meta.env.BASE_URL === "./";
@@ -288,7 +288,7 @@ const createTabs = () => {
     selected.set(newSelectedRaw);
   };
 
-  const initialize = () => {
+  const initialize = async (startInBigPicture = false) => {
     tabs.update((currentTabs) =>
       currentTabs.filter((tab) => tab.path !== LEGACY_DISPLAY_SETTINGS_PATH),
     );
@@ -305,7 +305,7 @@ const createTabs = () => {
     const startupPath = getPreferredStartupPath({
       currentPath: currentHashPath,
       previousPath: normalizedLastPath,
-      startInBigPicture: readLocalStorageJson(BIG_PICTURE_STARTUP_KEY, false),
+      startInBigPicture,
       isDemo: isDemoBuild(),
     });
 
@@ -322,7 +322,7 @@ const createTabs = () => {
       window.location.pathname === "/" &&
       !isDemoBuild()
     ) {
-      push(startupPath);
+      await push(startupPath);
       return;
     }
 
@@ -453,7 +453,7 @@ interface TabsStore {
   getSelectedTab: () => Tab | undefined;
   routeLoaded: (event: RouteLoadedEvent) => void;
   deleteTab: (idToDelete: number) => void;
-  initialize: () => void;
+  initialize: (startInBigPicture?: boolean) => Promise<void>;
   reorderTabs: (oldIndex: number, newIndex: number) => void;
   openSettingsTab: () => void;
   openShortcutSettingsTab: () => void;

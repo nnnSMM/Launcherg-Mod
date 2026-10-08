@@ -131,14 +131,10 @@ describe("big picture touch flow", () => {
     onUpdate({ payload: 1 });
     expect(mocks.refetch).toHaveBeenCalledOnce();
   });
-  it("persists opt-in startup and always provides an exit to the normal screen", async () => {
+  it("offers a normal-screen exit without a global startup toggle", async () => {
     component = new BigPicture({ target: document.body });
     await tick();
-    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(checkbox.checked).toBe(false);
-    checkbox.click();
-    await tick();
-    expect(JSON.parse(localStorage.getItem("big-picture-startup")!)).toBe(true);
+    expect(document.querySelector('input[type="checkbox"]')).toBeNull();
     await click("通常画面へ");
     expect(mocks.push).toHaveBeenCalledWith("/");
   });
