@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, createEventDispatcher } from "svelte";
   import { get } from "svelte/store";
   import { location, push } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -17,6 +17,8 @@
   import type { DesignExtension } from "@/lib/designPack";
   import type { PlayStatus } from "@/lib/types";
   export let extension: DesignExtension;
+  export let editor = false;
+  const dispatch = createEventDispatcher<{ failure: void }>();
   const loading = sidebarCollectionElements.loading;
   const collectionError = sidebarCollectionElements.error;
   let hostElement: HTMLElement;
@@ -32,23 +34,40 @@
   const gestures = new Map<string, number>();
   let composing = false;
   let pendingView: { html: string; css: string; route: string } | null = null;
-  const nativeViews = createNativeViews(extension, undefined, message => fail(message));
+  let editorView: { html: string; css: string; route: string } | undefined;
+  const nativeViews = createNativeViews(extension, undefined, message => {
+    if (editor) dispatch("failure"); else fail(message);
+  }, editor);
+  const editorFallback = '<main class="design-editor-native" data-native-view="design"></main>';
   let requests = 0;
   let rateStart = Date.now();
   let rate = 0;
   const send = (payload: unknown) => { if (!stopped) frame?.contentWindow?.postMessage({ channel, payload }, "*"); };
   $: snapshot = extensionData(extension, $sidebarCollectionElements, $playNext, $location, $theme, $loading, $collectionError);
   $: if (ready && !stopped) send({ type: "data", data: snapshot });
+  $: if (editor && shadow) refreshEditorTheme(snapshot.theme);
+  function refreshEditorTheme(_theme: string) {
+    if (editorView) render(editorView.html, editorView.css, editorView.route);
+  }
   const fail = (message: string) => {
     if (disposed || stopped) return;
     error = message.slice(0, 500); stopped = true; ready = false; status = "";
-    nativeViews.destroy();
+    if (editor) {
+      // Keep the host editor and its draft usable when generated code fails.
+      try { render(editorFallback); } catch { dispatch("failure"); }
+    } else nativeViews.destroy();
     frame?.remove(); clearTimeout(startTimer); gestures.clear();
   };
   function render(html: string, css = "", route = snapshot.route) {
     if (route !== snapshot.route) return;
     if (composing) { pendingView = { html, css, route }; return; }
     const fragment = extensionMarkup(html);
+    if (editor) {
+      const slots = fragment.querySelectorAll<HTMLElement>("[data-native-view]");
+      if (!slots.length) return;
+      if (slots.length !== 1) throw new Error("編集画面の標準部品は1つだけ配置してください。");
+      slots[0].dataset.nativeView = "design";
+    }
     if (!extension.permissions.includes("library.read")) fragment.querySelectorAll("img").forEach(image => image.remove());
     else for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-work-id]")) {
       const work = get(sidebarCollectionElements).find(work => work.id === Number(image.dataset.workId));
@@ -61,6 +80,7 @@
     nativeViews.prepare(fragment, style.textContent, snapshot.route, snapshot.theme, get(sidebarCollectionElements).map(work => work.id));
     replaceExtensionView(shadow, style, fragment);
     nativeViews.restoreFocus();
+    if (editor) editorView = { html, css, route };
   }
   function handleEvent(event: Event, type = event.type) {
     if (!event.isTrusted || !ready || stopped) return;
@@ -130,6 +150,7 @@
     };
     window.addEventListener("message", receive);
     try {
+      if (editor) render(editorFallback);
       render(extension.html);
       frame = document.createElement("iframe"); frame.title = "拡張の実行環境"; frame.hidden = true;
       frame.setAttribute("sandbox", "allow-scripts"); frame.srcdoc = extensionBroker(extension, channel);
@@ -147,8 +168,8 @@
 </script>
 
 <section class="extension-workspace" aria-label="AI拡張ワークスペース">
-  {#if error}<div class="extension-controls"><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>デザインを編集</button></div>{/if}
-  {#if status}<p role="status">{status}</p>{/if}
+  {#if error && !editor}<div class="extension-controls"><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>デザインを編集</button></div>{/if}
+  {#if status && !editor}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="extension-output" data-theme={$theme} bind:this={hostElement} />
 </section>

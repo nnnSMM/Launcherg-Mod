@@ -23,10 +23,11 @@ vi.mock("svelte", async () => {
   return {
     ...actual,
     onMount: (callback: () => void | (() => void)) => {
-      const cleanup = callback();
-      if (typeof cleanup === "function") {
-        mocks.mountCleanups.push(cleanup);
-      }
+      let cleanup: void | (() => void), disposed = false;
+      const destroy = () => { if (!disposed) { disposed = true; cleanup?.(); } };
+      actual.onDestroy(destroy);
+      mocks.mountCleanups.push(destroy);
+      queueMicrotask(() => { if (!disposed) cleanup = callback(); });
     },
   };
 });
@@ -86,6 +87,9 @@ vi.mock("@/lib/pwa", () => ({
 vi.mock("@/lib/command", () => ({
   commandGetLaunchRequest: mocks.getLaunchRequest,
   commandGetAllElements: mocks.getAllElements,
+  commandGetAllCollectionElementDailyPlayTimes: vi.fn(),
+  commandUpdateElementLike: vi.fn(),
+  commandUpdateElementPlayStatus: vi.fn(),
   commandGetAppSetting: vi.fn().mockResolvedValue(null),
   commandHideTrayMenu: vi.fn(),
   commandLaunchShortcutGame: vi.fn(),
@@ -96,7 +100,11 @@ vi.mock("@/lib/command", () => ({
 
 vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeNavigation.svelte"));
 vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLayout.svelte"));
-vi.mock("@/components/UI/ExtensionWorkspace.svelte", async () => import("./test/LaunchModeExtension.svelte"));
+vi.mock("@/components/UI/ExtensionWorkspace.svelte", async () => {
+  const { default: Actual } = await vi.importActual<typeof import("@/components/UI/ExtensionWorkspace.svelte")>("@/components/UI/ExtensionWorkspace.svelte");
+  const { default: Fixture } = await import("./test/LaunchModeExtension.svelte");
+  return { default: class { constructor(options: any) { return new (options.props?.editor ? Actual : Fixture)(options); } } };
+});
 vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/router/route", async () => {
   const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
@@ -189,7 +197,7 @@ describe("native startup route restoration", () => {
     const app = new App({target:document.body});
     const originalScroll = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
-    const editorRoot = () => document.querySelector('.design-editor-frame')?.shadowRoot?.querySelector('main')?.shadowRoot;
+    const editorRoot = () => document.querySelector('.design-editor-frame .extension-output')?.shadowRoot?.querySelector('main')?.shadowRoot;
     try {
       await editExtension();
       await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).toBeTruthy());
@@ -197,7 +205,7 @@ describe("native startup route restoration", () => {
       expect(root.querySelectorAll('style')[1].textContent).toContain('.design-studio{border-top:3px solid red}');
       expect(document.querySelector('.h-10[data-design="true"]')).not.toBeNull();
       expect(document.documentElement.style.getPropertyValue('--color-bg-primary')).toBe('18, 31, 35');
-      expect(document.querySelector('iframe')).toBeNull();
+      expect(document.querySelector('iframe')?.hidden).toBe(true);
       const request = root.getElementById('design-request') as HTMLTextAreaElement;
       request.value = '全画面で同じデザイン'; request.dispatchEvent(new Event('input')); await tick();
       await theme.set('light'); await tick();

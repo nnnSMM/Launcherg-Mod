@@ -26,4 +26,14 @@ describe("Sessionの完全再現サンプル", () => {
     await handle({type:"click",name:"route",id:"/stats",token:"click"});
     expect(app.call).toHaveBeenCalledWith("route.open", {route:"/stats"}, "click");
   });
+
+  it("AIデザイン編集でも外枠ナビを表示し、Workerに編集用native viewを作らせない", () => {
+    let html = "";
+    const app = {data:{route:"/settings/design"}, escape:String, render:(value:string) => {html=value;}, onData:vi.fn(), onEvent:vi.fn(), call:vi.fn()};
+    runInNewContext(exampleExtensionPack.extension.javascript, {app});
+    const fragment = extensionMarkup(html);
+    expect(fragment.querySelector("[data-native-view]")?.getAttribute("data-native-view")).toBe("library");
+    expect(fragment.querySelector('button[data-id="/"]')?.hasAttribute("aria-current")).toBe(false);
+    expect(fragment.querySelector(".session-navigation")).not.toBeNull();
+  });
 });

@@ -22,9 +22,10 @@ const icons={home:'<path d="m3 10 9-7 9 7v10H3z M9 20v-8h6v8"/>',stats:'<path d=
 const button=(label,route,icon,active)=>'<button data-event="route" data-id="'+route+'" '+(active?'class="nav-current" aria-current="page"':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[icon]+'</svg>'+label+'</button>';
 function draw(){
  const route=app.data.route;
- const view=route.startsWith('/works/')?'work':route==='/stats'?'stats':route==='/settings/play-status'?'play-status':route==='/settings/shortcut'?'shortcuts':'library';
+ const view=route.startsWith('/works/')?'work':route==='/stats'?'stats':route==='/settings/play-status'?'play-status':route==='/settings/shortcut'?'shortcuts':route==='/settings/design'?'design':'library';
+ const nativeView=view==='design'?'library':view;
  const navigation='<header class="session-navigation"><nav class="library-navigation" aria-label="メインナビゲーション">'+button('ホーム','/','home',view==='library')+button('プレイ記録','/stats','stats',view==='stats')+button('状態編集','/settings/play-status','status',view==='play-status')+'</nav><nav class="library-tools" aria-label="ツール">'+button('キー設定','/settings/shortcut','keys',view==='shortcuts')+'<button data-event="help"><svg viewBox="0 0 24 24" aria-hidden="true">'+icons.help+'</svg>使い方</button></nav></header>';
- app.render('<div class="session-sample">'+navigation+'<main class="session-native" data-native-view="'+view+'"></main></div>');
+ app.render('<div class="session-sample">'+navigation+'<main class="session-native" data-native-view="'+nativeView+'"></main></div>');
 }
 app.onData(draw);
 app.onEvent(async e=>{if(e.type==='click'&&e.name==='route'){try{await app.call('route.open',{route:e.id},e.token);}catch(error){app.render('<p role="alert">'+esc(error.message)+'</p>');}}else if(e.type==='click'&&e.name==='help'){await app.call('help.open',{},e.token);}});

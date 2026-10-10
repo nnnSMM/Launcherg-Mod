@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { exampleExtensionPack } from "@/lib/extensionExample";
-const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,nativeMount:vi.fn(async (): Promise<{$destroy:()=>void}> => ({$destroy:vi.fn()}))}));
+// @ts-expect-error Vitest runtime global used by the Vite build.
+globalThis.__PUBLIC_DEMO_BUILD__ = false;
+const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,nativeMount:vi.fn(async (_name: string, _target: HTMLElement): Promise<{$destroy:()=>void}> => ({$destroy:vi.fn()}))}));
 vi.mock("svelte",async()=>({...await vi.importActual("svelte"),onMount:(callback:()=>void|(()=>void))=>{mocks.mounts.push(callback);}}));
 vi.mock("svelte-spa-router",()=>({location:writable("/demo"),push:vi.fn()}));
 vi.mock("@/store/sidebarCollectionElements",()=>{const store=writable([]);return {sidebarCollectionElements:{...store,loading:writable(false),error:writable(null),load:vi.fn(),refetch:vi.fn()}};});
@@ -19,6 +21,56 @@ import { location } from "svelte-spa-router";
 let component:ExtensionWorkspace|undefined, cleanup:(()=>void)|undefined;
 afterEach(()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();});
 describe("Worker描画の画面移動との競合",()=>{
+  it("編集でも生成ナビを標準タブの外側に置き、再描画・実行エラー後も入力を保持する", async () => {
+    (location as ReturnType<typeof writable<string>>).set('/settings/design');
+    const destroy = vi.fn();
+    mocks.nativeMount.mockImplementationOnce(async (_name, target) => {
+      target.innerHTML = '<div class="tabs">AIデザイン</div><textarea data-event="secret" data-live></textarea>';
+      return {$destroy:destroy};
+    });
+    const listeners = vi.spyOn(ShadowRoot.prototype, 'addEventListener');
+    try {
+      component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension,editor:true}});
+      await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+      const shadow = document.querySelector('.extension-output')!.shadowRoot!;
+      const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+      const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+      await vi.waitFor(() => expect(shadow.querySelector('main')?.shadowRoot?.querySelector('textarea')).toBeTruthy());
+      const editorRoot = shadow.querySelector('main')!.shadowRoot!;
+      const input = editorRoot.querySelector('textarea')!; input.value = '非公開のJSON下書き';
+      const posted = vi.spyOn(frame.contentWindow!, 'postMessage');
+      send({type:'broker-ready'}); send({type:'ready'}); await tick();
+      expect(JSON.stringify(posted.mock.calls)).not.toContain(input.value);
+      const html = '<div class="session-sample"><header class="session-navigation"><button data-event="route" data-id="/">ホーム</button><button>プレイ記録</button></header><main class="session-native" data-native-view="library"></main></div>';
+      send({type:'view',route:'/settings/design',html}); await tick();
+      const navigation = shadow.querySelector('.session-navigation')!;
+      expect(navigation.textContent).toBe('ホームプレイ記録');
+      expect(shadow.querySelector('.session-sample')?.children[0]).toBe(navigation);
+      expect(shadow.querySelector('main')?.shadowRoot).toBe(editorRoot);
+      expect(input.value).toBe('非公開のJSON下書き');
+      expect(mocks.nativeMount).toHaveBeenCalledTimes(1);
+      const handleInput = listeners.mock.calls.find(([type]) => type === 'input')![1] as EventListener;
+      const before = posted.mock.calls.length;
+      handleInput({isTrusted:true,target:input,composedPath:()=>[input,editorRoot,editorRoot.host]} as unknown as Event);
+      expect(posted).toHaveBeenCalledTimes(before);
+      const home = navigation.querySelector('button')!;
+      const handleClick = listeners.mock.calls.find(([type]) => type === 'click')![1] as EventListener;
+      handleClick({isTrusted:true,target:home,composedPath:()=>[home,navigation],preventDefault:vi.fn()} as unknown as Event);
+      const event = posted.mock.calls.at(-1)![0].payload.event;
+      expect(event).toMatchObject({name:'route',id:'/'});
+      send({type:'call',id:1,method:'route.open',args:{route:'/'},token:event.token});
+      const { push } = await import('svelte-spa-router');
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/'));
+      send({type:'view',route:'/settings/design',html}); await tick();
+      expect(shadow.querySelector('main')?.shadowRoot).toBe(editorRoot);
+      send({type:'error',message:'Worker停止'}); await tick();
+      expect(shadow.querySelector('main')?.shadowRoot).toBe(editorRoot);
+      expect(input.value).toBe('非公開のJSON下書き');
+      expect(destroy).not.toHaveBeenCalled();
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(document.querySelector('.extension-controls')).toBeNull();
+    } finally { listeners.mockRestore(); }
+  });
   it("前のルートから届く描画を破棄し、同じルートの不正部品は停止する",async()=>{
     (location as ReturnType<typeof writable<string>>).set("/demo");
     component=new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension}});
