@@ -1,6 +1,7 @@
 type FullscreenWindow = {
   isFullscreen: () => Promise<boolean>;
   setFullscreen: (fullscreen: boolean) => Promise<void>;
+  restore?: () => Promise<void>;
 };
 
 // Serialize transitions so a late cleanup cannot undo a newly opened mode.
@@ -43,7 +44,8 @@ export const createFullscreenLease = (windowHandle: FullscreenWindow) => {
       }
       if (owners === 0 && restorePending) {
         // A failed cleanup preserves the original state, never a dead owner.
-        await restoreWindow!.setFullscreen(previousFullscreen);
+        if (restoreWindow!.restore) await restoreWindow!.restore();
+        else await restoreWindow!.setFullscreen(previousFullscreen);
         restoreWindow = null;
         restorePending = false;
       }

@@ -694,6 +694,8 @@ export const invoke = async <T = unknown>(
   }
 
   if (cmd === "get_pause_state") return pauseState as T;
+  if (cmd === "is_main_window_fullscreen") return false as T;
+  if (cmd === "set_main_window_fullscreen" || cmd === "restore_main_window_fullscreen") return undefined as T;
   if (cmd === "get_tracking_state") {
     return {
       isTracking: true,

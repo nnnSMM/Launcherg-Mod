@@ -4,7 +4,7 @@ import type { CollectionElement } from "@/lib/types";
 
 const mocks = await vi.hoisted(async () => {
   const { writable } = await import("svelte/store");
-  return { load: vi.fn(), refetch: vi.fn(), launch: vi.fn(), push: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), reportError: vi.fn(), cleanups: [] as Array<() => void>, library: writable<CollectionElement[]>([]), loading: writable(false), error: writable<string | null>(null), starting: writable(new Set<number>()) };
+  return { load: vi.fn(), refetch: vi.fn(), launch: vi.fn(), push: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), reportError: vi.fn(), isFullscreen: vi.fn(), setFullscreen: vi.fn(), restoreFullscreen: vi.fn(), cleanups: [] as Array<() => void>, library: writable<CollectionElement[]>([]), loading: writable(false), error: writable<string | null>(null), starting: writable(new Set<number>()) };
 });
 const { library, loading, error, starting } = mocks;
 
@@ -21,6 +21,7 @@ vi.mock("svelte-spa-router", () => ({ push: mocks.push }));
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@/lib/errors", () => ({ reportError: mocks.reportError, getFriendlyErrorMessage: (_error: unknown, fallback: string) => fallback }));
+vi.mock("@/lib/command", () => ({ commandIsMainWindowFullscreen: mocks.isFullscreen, commandSetMainWindowFullscreen: mocks.setFullscreen, commandRestoreMainWindowFullscreen: mocks.restoreFullscreen }));
 
 import BigPicture from "./BigPicture.svelte";
 
@@ -32,6 +33,7 @@ describe("big picture touch flow", () => {
   let component: BigPicture;
   const nativeDialogMethods = ["showModal", "close"] as const;
   const originalDialogMethods = nativeDialogMethods.map((name) => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name));
+  const originalTauriInternals = Object.getOwnPropertyDescriptor(window, "__TAURI_INTERNALS__");
   const click = async (text: string) => {
     const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent?.trim() === text);
     expect(button).toBeDefined();
@@ -55,6 +57,9 @@ describe("big picture touch flow", () => {
     mocks.launch.mockResolvedValue(123);
     mocks.push.mockResolvedValue(undefined);
     mocks.listen.mockResolvedValue(mocks.unlisten);
+    mocks.isFullscreen.mockResolvedValue(false);
+    mocks.setFullscreen.mockResolvedValue(undefined);
+    mocks.restoreFullscreen.mockResolvedValue(undefined);
     library.set([game(1), game(2, { exePath: "", likeAt: "2026-01-01" })]);
     loading.set(false);
     error.set(null);
@@ -73,6 +78,8 @@ describe("big picture touch flow", () => {
       if (original) Object.defineProperty(HTMLDialogElement.prototype, name, original);
       else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
     });
+    if (originalTauriInternals) Object.defineProperty(window, "__TAURI_INTERNALS__", originalTauriInternals);
+    else Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
   it("opens a game with a tap and accepts the native null success response", async () => {
     mocks.launch.mockResolvedValueOnce(null);
@@ -154,6 +161,18 @@ describe("big picture touch flow", () => {
     expect(document.querySelector('input[type="checkbox"]')).toBeNull();
     await click("通常画面へ");
     expect(mocks.push).toHaveBeenCalledWith("/");
+  });
+  it("uses native fullscreen and awaits snapshot restoration before exiting", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    mocks.restoreFullscreen.mockRejectedValueOnce(new Error("restore failed"));
+    component = new BigPicture({ target: document.body });
+    await vi.waitFor(() => expect(mocks.setFullscreen).toHaveBeenCalledWith(true));
+    await click("通常画面へ");
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("通常画面に戻れませんでした"));
+    expect(mocks.push).not.toHaveBeenCalled();
+    await click("通常画面へ");
+    await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/"));
+    expect(mocks.restoreFullscreen).toHaveBeenCalledTimes(2);
   });
   it("offers small, standard and large, then saves the choice and closes settings", async () => {
     component = new BigPicture({ target: document.body });

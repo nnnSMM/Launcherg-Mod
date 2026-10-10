@@ -462,6 +462,18 @@ export const commandShowMainWindow = async () => {
   return await invoke<void>("show_main_window", {});
 };
 
+export const commandIsMainWindowFullscreen = async () => {
+  return await invoke<boolean>("is_main_window_fullscreen");
+};
+
+export const commandSetMainWindowFullscreen = async (fullscreen: boolean) => {
+  return await invoke<void>("set_main_window_fullscreen", { fullscreen });
+};
+
+export const commandRestoreMainWindowFullscreen = async () => {
+  return await invoke<void>("restore_main_window_fullscreen");
+};
+
 export const commandGetLaunchRequest = async () =>
   invoke<import("@/lib/launchModeRouting").LaunchRequest>("get_launch_request");
 

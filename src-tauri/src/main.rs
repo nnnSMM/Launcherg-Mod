@@ -5,6 +5,7 @@ mod domain;
 mod infrastructure;
 mod interface;
 mod launch_mode;
+mod main_window_state;
 mod usecase;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,7 +25,7 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_log::{Target, TargetKind};
-use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+use tauri_plugin_window_state::StateFlags;
 
 const TRAY_MENU_WIDTH: f64 = 312.0;
 const TRAY_MENU_HEIGHT: f64 = 448.0;
@@ -155,8 +156,11 @@ fn main() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
+                .map_label(|label| if label == "main" { "untracked-main" } else { label })
+                .with_denylist(&["untracked-main"])
                 .build(),
         )
+        .plugin(main_window_state::init())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 // Ephemeral screenshot windows must release their WebView resources on close.
@@ -445,6 +449,9 @@ fn main() {
             command::delete_collection_element_logical,
             command::show_main_window,
             command::save_main_window_state,
+            main_window_state::is_main_window_fullscreen,
+            main_window_state::set_main_window_fullscreen,
+            main_window_state::restore_main_window_fullscreen,
             command::hide_tray_menu,
             command::quit_app,
             launch_mode::get_launch_request,
@@ -472,13 +479,9 @@ fn window_state_flags() -> StateFlags {
 }
 
 fn save_current_window_state(app_handle: &AppHandle) {
-    if let Some(window) = app_handle.get_webview_window("main") {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
+    if let Err(error) = main_window_state::save(app_handle) {
+        log::error!("Failed to save normal window: {error}");
     }
-
-    let _ = app_handle.save_window_state(window_state_flags());
 }
 
 #[cfg(all(windows, desktop, not(debug_assertions)))]

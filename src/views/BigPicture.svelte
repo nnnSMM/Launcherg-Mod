@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { push } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen } from "@tauri-apps/api/event";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -11,6 +10,7 @@
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import { BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, getBigPictureGames, type BigPictureFilter } from "@/lib/bigPicture";
   import { createFullscreenLease } from "@/lib/fullscreenLease";
+  import { commandIsMainWindowFullscreen, commandRestoreMainWindowFullscreen, commandSetMainWindowFullscreen } from "@/lib/command";
   import type { CollectionElement } from "@/lib/types";
   import Icon from "/icon.png";
 
@@ -179,7 +179,11 @@
       (error) => reportError("bigPicture.library.listen", error),
     );
     if ("__TAURI_INTERNALS__" in window) {
-      fullscreenLease = createFullscreenLease(getCurrentWindow());
+      fullscreenLease = createFullscreenLease({
+        isFullscreen: commandIsMainWindowFullscreen,
+        setFullscreen: commandSetMainWindowFullscreen,
+        restore: commandRestoreMainWindowFullscreen,
+      });
       void fullscreenLease.ready.catch((error) => {
         reportError("bigPicture.fullscreen.enter", error);
         if (mounted) {

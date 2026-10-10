@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import { createFullscreenLease } from "./fullscreenLease";
 
 describe("fullscreen mode ownership", () => {
+  it("uses the native bounds restoration once after the last view exits", async () => {
+    const windowHandle = { isFullscreen: vi.fn().mockResolvedValue(true), setFullscreen: vi.fn().mockResolvedValue(undefined), restore: vi.fn().mockResolvedValue(undefined) };
+    const first = createFullscreenLease(windowHandle);
+    await first.ready;
+    const second = createFullscreenLease(windowHandle);
+    await second.ready;
+    await first.release();
+    expect(windowHandle.restore).not.toHaveBeenCalled();
+    await second.release();
+    await second.release();
+    expect(windowHandle.setFullscreen.mock.calls).toEqual([[true]]);
+    expect(windowHandle.restore).toHaveBeenCalledOnce();
+  });
   it("preserves the original state while old and new routed views overlap", async () => {
     const windowHandle = { isFullscreen: vi.fn().mockResolvedValue(false), setFullscreen: vi.fn().mockResolvedValue(undefined) };
     const outgoing = createFullscreenLease(windowHandle);

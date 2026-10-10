@@ -34,7 +34,6 @@ use tauri::{
     WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
@@ -2467,20 +2466,8 @@ pub fn show_main_window(handle: AppHandle) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn window_state_flags() -> StateFlags {
-    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
-}
-
 fn save_current_window_state(handle: &AppHandle) -> anyhow::Result<()> {
-    if let Some(window) = handle.get_webview_window("main") {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-    }
-
-    handle
-        .save_window_state(window_state_flags())
-        .map_err(anyhow::Error::from)
+    crate::main_window_state::save(handle)
 }
 
 #[tauri::command]

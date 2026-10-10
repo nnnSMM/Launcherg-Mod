@@ -3,7 +3,7 @@ id: architecture-map
 title: Architecture Map
 type: domain
 status: active
-updated: 2026-05-10
+updated: 2026-10-10
 links:
   - launcherg-improvement-moc
   - app-inventory
@@ -25,6 +25,7 @@ links:
 ## バックエンド
 
 - `src-tauri/src/main.rs` がTauri Builder、プラグイン、トレイ、グローバルショートカット、ウィンドウ生成を設定する。
+- `src-tauri/src/main_window_state.rs` がmainの通常サイズ・位置・最大化状態を保存し、Big Pictureの一時状態と最小化座標を除外する。旧window-stateプラグインは他ウィンドウを追跡する。
 - `src-tauri/src/interface/command.rs` がフロントエンド公開コマンドの入口。
 - `domain`、`usecase`、`infrastructure` の分割があるため、仕様変更時はもっとも近い層を読む。
 - SQLiteのスキーマ変更は `src-tauri/src/migrations` に追加する。
