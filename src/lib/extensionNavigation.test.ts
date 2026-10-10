@@ -13,10 +13,10 @@ describe("プレビューからの復帰", () => {
   it.each([false,true])("保存済み拡張が有効=%sでも終了時は編集に戻り、拡張を再起動しない", async active => {
     const m = await import("@/store/customDesign"), native = await import("@/store/extensionView");
     m.customDesign.setRenderingEnabled(true);
-    if (active) { m.customDesign.preview(exampleDesignPack); m.customDesign.savePreview(); }
+    if (active) { m.customDesign.preview(exampleDesignPack); m.customDesign.reportPreviewStatus(get(m.previewDesign)!.extension, "ready"); m.customDesign.savePreview(); }
     m.customDesign.preview({ ...exampleDesignPack, name: "編集中" });
     const nav = await import("./extensionNavigation"); await nav.exitExtensionPreview();
-    expect(router.push).toHaveBeenCalledWith("/settings/design"); expect(get(native.extensionNativeView)).toBe(true); expect(get(m.previewDesign)).toBeNull();
+    expect(router.push).toHaveBeenCalledWith("/settings/design"); expect(get(native.extensionNativeView)).toBe(false); expect(get(m.previewDesign)).toBeNull();
     expect(get(m.customDesignState).active).toBe(active);
   });
   it("宣言したキー設定だけを拡張で表示する", async () => {
@@ -25,7 +25,7 @@ describe("プレビューからの復帰", () => {
     expect(isExtensionWorkspaceRoute("/memos/7", ["/settings/shortcut"])).toBe(false);
   });
   it("専用画面の標準復帰は一覧へ戻り、既存パックを削除しない", async () => {
-    const m = await import("@/store/customDesign"); m.customDesign.preview(exampleDesignPack); m.customDesign.savePreview();
+    const m = await import("@/store/customDesign"); m.customDesign.preview(exampleDesignPack); m.customDesign.reportPreviewStatus(get(m.previewDesign)!.extension, "ready"); m.customDesign.savePreview();
     const nav = await import("./extensionNavigation"); await nav.showStandardWorkspace();
     expect(router.push).toHaveBeenCalledWith("/"); expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
   });
@@ -33,7 +33,7 @@ describe("プレビューからの復帰", () => {
     vi.stubGlobal("__PUBLIC_DEMO_BUILD__", demo);
     const m = await import("@/store/customDesign"), native = await import("@/store/extensionView");
     m.customDesign.setRenderingEnabled(true);
-    m.customDesign.preview(exampleDesignPack); m.customDesign.savePreview();
+    m.customDesign.preview(exampleDesignPack); m.customDesign.reportPreviewStatus(get(m.previewDesign)!.extension, "ready"); m.customDesign.savePreview();
     const saved = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
     m.designStudioDraft.set({ request: "編集中の依頼", definition: "未保存のJSON" });
     m.customDesign.preview({ ...exampleDesignPack, name: "保存しない案" });
@@ -45,5 +45,16 @@ describe("プレビューからの復帰", () => {
     expect(get(m.effectiveCustomDesign)).toEqual(exampleDesignPack);
     expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(saved);
     expect(get(m.designStudioDraft)).toEqual({ request: "編集中の依頼", definition: "未保存のJSON" });
+  });
+  it("編集への移動が完了するまでプレビューを解除せず、復旧操作では標準編集にする", async () => {
+    let navigate!: () => void;
+    router.push.mockReturnValueOnce(new Promise<void>(resolve => navigate = resolve));
+    const m = await import("@/store/customDesign"), native = await import("@/store/extensionView");
+    m.customDesign.preview(exampleDesignPack);
+    const nav = await import("./extensionNavigation");
+    const exit = nav.exitExtensionPreview(true);
+    expect(get(m.previewDesign)).not.toBeNull();
+    navigate(); await exit;
+    expect(get(m.previewDesign)).toBeNull(); expect(get(native.extensionNativeView)).toBe(true);
   });
 });

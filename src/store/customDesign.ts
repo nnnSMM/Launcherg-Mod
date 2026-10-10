@@ -11,7 +11,12 @@ function restore(): SavedDesign {
     if (!text || text.length > 150000) return empty;
     const value = JSON.parse(text);
     if (typeof value?.active !== "boolean") return empty;
-    return { active: value.active, pack: value.pack === null ? null : parseDesignPack(JSON.stringify(value.pack)), previous: value.previous === null ? null : parseDesignPack(JSON.stringify(value.previous)) };
+    const pack = value.pack === null ? null : parseDesignPack(JSON.stringify(value.pack));
+    let previous: DesignPack | null = null;
+    if (value.previous !== null) {
+      try { previous = parseDesignPack(JSON.stringify(value.previous)); } catch { /* Keep a valid current design when only its history is damaged. */ }
+    }
+    return { active: value.active, pack, previous };
   } catch { return empty; }
 }
 const saved = writable<SavedDesign>(restore());
@@ -30,14 +35,15 @@ function persist(value: SavedDesign) {
 export const customDesign = {
   setRenderingEnabled: renderingEnabled.set,
   preview(pack: DesignPack) { const checked = parseDesignPack(JSON.stringify(pack)); previewReadiness.set("unchecked"); preview.set(checked); extensionNativeView.set(false); },
-  reportPreviewStatus(extension: DesignExtension, status: "ready" | "failed") { if (get(preview)?.extension === extension) previewReadiness.set(status); },
+  reportPreviewStatus(extension: DesignExtension, status: "unchecked" | "ready" | "failed") { if (get(preview)?.extension === extension) previewReadiness.set(status); },
   cancelPreview() { preview.set(null); previewReadiness.set("unchecked"); },
   savePreview() {
     const pack = get(preview);
-    if (!pack) return;
+    if (!pack || get(previewReadiness) !== "ready") return;
     const current = get(saved);
     persist({ active: true, pack, previous: current.pack });
     preview.set(null);
+    previewReadiness.set("unchecked");
   },
   activate() {
     const current = get(saved);
@@ -45,11 +51,13 @@ export const customDesign = {
     persist({ ...current, active: true });
     extensionNativeView.set(false);
     preview.set(null);
+    previewReadiness.set("unchecked");
   },
   deactivate() {
     const current = get(saved);
     if (current.active) persist({ ...current, active: false });
     preview.set(null);
+    previewReadiness.set("unchecked");
   },
   restorePrevious() {
     const current = get(saved);
@@ -57,5 +65,6 @@ export const customDesign = {
     persist({ active: true, pack: current.previous, previous: current.pack });
     extensionNativeView.set(false);
     preview.set(null);
+    previewReadiness.set("unchecked");
   },
 };

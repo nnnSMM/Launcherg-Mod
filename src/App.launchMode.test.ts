@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
 
 // @ts-expect-error Vitest runtime global used by the Vite build.
 globalThis.__PUBLIC_DEMO_BUILD__ = false;
@@ -39,12 +40,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
-vi.mock("@/store/theme", () => ({
+vi.mock("@/store/theme", async () => ({
   theme: {
-    subscribe: (run: (theme: "dark") => void) => {
-      run("dark");
-      return () => {};
-    },
+    ...(await import("svelte/store")).writable<"dark" | "light">("dark"),
     initialize: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -165,6 +163,62 @@ describe("native startup route restoration", () => {
     } finally { app.$destroy(); }
   });
 
+  it("編集でも保存済みのバー・配色・CSSを維持し、同期を待たず開いて標準復旧後も下書きを残す", async () => {
+    const { get } = await import("svelte/store");
+    const { customDesign, previewDesign, customDesignState, designStudioDraft } = await import("@/store/customDesign");
+    const { exampleExtensionPack } = await import("@/lib/extensionExample");
+    const { editExtension, showStandardWorkspace } = await import("@/lib/extensionNavigation");
+    const { push } = await import("svelte-spa-router");
+    const { extensionNativeView } = await import("@/store/extensionView");
+    const { theme } = await import("@/store/theme");
+    const { default: App } = await import("./App.svelte");
+    let finishSync!: () => void;
+    mocks.registerCollectionElementDetails.mockReturnValueOnce(new Promise<void>(resolve => finishSync = resolve));
+    designStudioDraft.set(null);
+    customDesign.preview({...exampleExtensionPack, extension:{...exampleExtensionPack.extension,css:exampleExtensionPack.extension.css + '.design-studio{border-top:3px solid red}'}});
+    customDesign.reportPreviewStatus(get(previewDesign)!.extension, "ready"); customDesign.savePreview();
+    await push("/stats");
+    const app = new App({target:document.body});
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const editorRoot = () => document.querySelector('.design-editor-frame')?.shadowRoot?.querySelector('main')?.shadowRoot;
+    try {
+      await editExtension();
+      await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).not.toBeNull());
+      const root = editorRoot()!;
+      expect(root.querySelectorAll('style')[1].textContent).toContain('.design-studio{border-top:3px solid red}');
+      expect(document.querySelector('.h-10[data-design="true"]')).not.toBeNull();
+      expect(document.documentElement.style.getPropertyValue('--color-bg-primary')).toBe('18, 31, 35');
+      expect(document.querySelector('iframe')).toBeNull();
+      const request = root.getElementById('design-request') as HTMLTextAreaElement;
+      request.value = '全画面で同じデザイン'; request.dispatchEvent(new Event('input')); await tick();
+      await theme.set('light'); await tick();
+      expect(editorRoot()).toBe(root);
+      expect(root.host.getAttribute('data-theme')).toBe('light');
+      expect(document.documentElement.style.getPropertyValue('--color-bg-primary')).toBe('247, 250, 247');
+      expect(request.value).toBe('全画面で同じデザイン');
+      window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD',ctrlKey:true,shiftKey:true,cancelable:true}));
+      await vi.waitFor(() => expect(document.getElementById('design-request')).not.toBeNull());
+      expect((document.getElementById('design-request') as HTMLTextAreaElement).value).toBe('全画面で同じデザイン');
+      expect(document.querySelector('.h-10[data-design="false"]')).not.toBeNull();
+      expect(document.documentElement.dataset.aiDesign).toBeUndefined();
+      expect(get(customDesignState).active).toBe(true);
+      finishSync(); await push('/stats');
+      await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe('true'));
+      expect(get(extensionNativeView)).toBe(false);
+      await editExtension();
+      await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
+      await showStandardWorkspace();
+      await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
+      expect(window.location.hash).toBe('#/');
+      expect(get(extensionNativeView)).toBe(true);
+      expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull();
+      expect(get(customDesignState).active).toBe(true);
+      await editExtension();
+      await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
+    } finally { finishSync(); app.$destroy(); customDesign.deactivate(); designStudioDraft.set(null); await theme.set('dark'); await tick(); HTMLElement.prototype.scrollIntoView = originalScroll; }
+  });
+
   it("preserves the previous normal page while native startup mode is pending", async () => {
     (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     localStorage.setItem("last-path", "/works/7");
@@ -209,7 +263,9 @@ describe("native startup route restoration", () => {
     extensionNativeView.set(false);
     await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
     await push("/settings/design");
-    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
+    expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("25, 22, 34");
+    expect(document.querySelector('.h-10[data-design="true"]')).not.toBeNull();
     app.$destroy();
     expect(document.documentElement.dataset.aiDesign).toBeUndefined();
     expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
@@ -219,6 +275,9 @@ describe("native startup route restoration", () => {
     const { customDesign } = await import("@/store/customDesign");
     const { exampleDesignPack } = await import("@/lib/designPack");
     customDesign.preview({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
+    const { get } = await import("svelte/store");
+    const { previewDesign } = await import("@/store/customDesign");
+    customDesign.reportPreviewStatus(get(previewDesign)!.extension, "ready");
     customDesign.savePreview(); customDesign.setRenderingEnabled(false);
     const { default: App } = await import("./App.svelte");
     const { push } = await import("svelte-spa-router");

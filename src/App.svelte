@@ -19,8 +19,12 @@
 
   $: isWorkDetail = isWorkDetailRoute($location);
   $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
-  // The editor is always native, and leaving its tab resumes the chosen design.
-  $: if ($location === "/settings/design") extensionNativeView.set(false);
+  let previousRoute = $location;
+  $: if (previousRoute !== $location) {
+    const leavingEditor = previousRoute === "/settings/design";
+    previousRoute = $location;
+    if (leavingEditor && $extensionEditorRecovery) { extensionEditorRecovery.set(false); extensionNativeView.set(false); }
+  }
 
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -32,7 +36,8 @@
   import { designPackVariables } from "@/lib/designPack";
   import DesignPreviewBar from "@/components/UI/DesignPreviewBar.svelte";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
-  import { extensionNativeView } from "@/store/extensionView";
+  import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
+  import { extensionNativeView, extensionEditorRecovery } from "@/store/extensionView";
   import { isExtensionWorkspaceRoute, exitExtensionPreview } from "@/lib/extensionNavigation";
   let activeExtension: import("@/lib/designPack").DesignExtension | undefined;
   $: {
@@ -41,6 +46,10 @@
     activeExtension = enabled ? $effectiveCustomDesign?.extension : undefined;
   }
   $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location, activeExtension.nativeRoutes) : $location === "/extensions/current");
+  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && $location === "/settings/design") ? $effectiveCustomDesign : null;
+  let editorStyleFailed = false;
+  let previousEditorExtension: typeof activeExtension;
+  $: if (previousEditorExtension !== activeExtension) { previousEditorExtension = activeExtension; editorStyleFailed = false; }
   let customVariableNames: string[] = [];
   onDestroy(() => {
     customDesign.setRenderingEnabled(false);
@@ -49,10 +58,10 @@
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
-    const variables = showExtension && $effectiveCustomDesign ? designPackVariables($effectiveCustomDesign, $theme) : {};
+    const variables = shellDesign ? designPackVariables(shellDesign, $theme) : {};
     customVariableNames = Object.keys(variables);
     for (const [key, value] of Object.entries(variables)) document.documentElement.style.setProperty(key, value);
-    if (showExtension && $effectiveCustomDesign) document.documentElement.dataset.aiDesign = "true";
+    if (shellDesign) document.documentElement.dataset.aiDesign = "true";
     else delete document.documentElement.dataset.aiDesign;
   }
 
@@ -78,6 +87,8 @@
   let screenshotNotificationComponentPromise: Promise<ComponentModule> | null = null;
   let didStartDetailRegistration = false;
   let setDetailPromise: Promise<void> = Promise.resolve();
+  const editorReady = Promise.resolve();
+  $: contentReady = $location === "/settings/design" ? editorReady : setDetailPromise;
   const isCompanionDocument =
     typeof window !== "undefined" &&
     window.location.pathname.endsWith("/companion.html");
@@ -246,7 +257,7 @@
   onMount(() => {
     const openEditor = (event: KeyboardEvent) => {
       if (shouldRunMainStartup && event.ctrlKey && event.shiftKey && event.code === "KeyD") {
-        event.preventDefault(); void exitExtensionPreview();
+        event.preventDefault(); void exitExtensionPreview(true);
       }
     };
     window.addEventListener("keydown", openEditor);
@@ -390,7 +401,7 @@
   >
     {#if isLaunchModeReady && titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
-        <svelte:component this={module.default} heightClass="h-10" design={showExtension ? $effectiveCustomDesign : null} />
+        <svelte:component this={module.default} heightClass="h-10" design={shellDesign} />
       {:catch error}
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
@@ -411,11 +422,13 @@
       {/key}
     {/if}
     <div class="relative flex-1 w-full z-10 min-h-0">
-      {#await setDetailPromise then _}
+      {#await contentReady then _}
         {#if !isLaunchModeReady}
           <RouteLoading />
         {:else if showExtension && activeExtension}
           {#key activeExtension}<ExtensionWorkspace extension={activeExtension} />{/key}
+        {:else if shellDesign && $location === "/settings/design" && !editorStyleFailed}
+          {#key shellDesign.extension}<DesignStudioFrame extension={shellDesign.extension} on:failure={() => editorStyleFailed = true} />{/key}
         {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default} hideChrome={isBigPictureRoute}>

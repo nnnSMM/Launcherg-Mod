@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { exampleExtensionPack } from "@/lib/extensionExample";
-const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,report:vi.fn()}));
+const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,report:vi.fn(),nativeMount:vi.fn(async (): Promise<{$destroy:()=>void}> => ({$destroy:vi.fn()}))}));
 vi.mock("svelte",async()=>({...await vi.importActual("svelte"),onMount:(callback:()=>void|(()=>void))=>{mocks.mounts.push(callback);}}));
 vi.mock("svelte-spa-router",()=>({location:writable("/demo"),push:vi.fn()}));
 vi.mock("@/store/sidebarCollectionElements",()=>{const store=writable([]);return {sidebarCollectionElements:{...store,loading:writable(false),error:writable(null),load:vi.fn(),refetch:vi.fn()}};});
@@ -13,12 +13,12 @@ vi.mock("@/store/customDesign",()=>({customDesign:{reportPreviewStatus:mocks.rep
 vi.mock("@/lib/extensionNavigation",()=>({editExtension:vi.fn(),showStandardWorkspace:vi.fn()}));
 vi.mock("@/lib/extensionNativeViews",async()=>{
   const actual=await vi.importActual<typeof import("@/lib/extensionNativeViews")>("@/lib/extensionNativeViews");
-  return {...actual,createNativeViews:(extension:any,_mount:unknown,onError:(message:string)=>void)=>actual.createNativeViews(extension,async()=>({$destroy:vi.fn()}),onError)};
+  return {...actual,createNativeViews:(extension:any,_mount:unknown,onError:(message:string)=>void,trustedEditor:boolean,onStatus:(status:'loading'|'ready')=>void)=>actual.createNativeViews(extension,mocks.nativeMount,onError,trustedEditor,onStatus)};
 });
 import ExtensionWorkspace from "./ExtensionWorkspace.svelte";
 import { location } from "svelte-spa-router";
 let component:ExtensionWorkspace|undefined, cleanup:(()=>void)|undefined;
-afterEach(()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;});
+afterEach(()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();});
 describe("Worker描画の画面移動との競合",()=>{
   it("前のルートから届く描画を破棄し、同じルートの不正部品は停止する",async()=>{
     (location as ReturnType<typeof writable<string>>).set("/demo");
@@ -33,10 +33,45 @@ describe("Worker描画の画面移動との競合",()=>{
     send({type:"view",route:"/demo",html:'<div data-native-view="library"></div>',css:""});await tick();
     expect(mocks.report).not.toHaveBeenCalled();expect(document.querySelector('[role="alert"]')).toBeNull();
     send({type:"view",route:"/stats",html:'<div data-native-view="stats"></div>',css:""});await tick();
-    expect(mocks.report).not.toHaveBeenCalled();
+    expect(mocks.report).not.toHaveBeenCalledWith(exampleExtensionPack.extension,"failed");
     send({type:"view",route:"/stats",html:'<div data-native-view="library"></div>',css:""});await tick();
     expect(mocks.report).toHaveBeenCalledWith(exampleExtensionPack.extension,"failed");
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("対応する種類");
     expect(document.querySelector(".extension-controls")?.textContent).toContain("標準画面を表示");
+  });
+  it("Worker起動後でも標準画面の読み込み完了までは保存可能にしない", async () => {
+    let finishMount!: (view:{$destroy:()=>void}) => void;
+    mocks.nativeMount.mockImplementationOnce(() => new Promise(resolve => finishMount = resolve));
+    (location as ReturnType<typeof writable<string>>).set('/demo');
+    component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension}});
+    await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+    const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+    const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+    send({type:'view',route:'/demo',html:'<main data-native-view="library"></main>'});
+    send({type:'ready'}); await tick();
+    expect(mocks.report.mock.lastCall?.[1]).toBe('unchecked');
+    finishMount({$destroy:vi.fn()});
+    await vi.waitFor(() => expect(mocks.report.mock.lastCall?.[1]).toBe('ready'));
+  });
+  it("編集への移動後に古いAPIがタイムアウトしても、再開したプレビューを失敗にしない", async () => {
+    vi.useFakeTimers();
+    (location as ReturnType<typeof writable<string>>).set('/demo');
+    const { commandGetAllCollectionElementDailyPlayTimes } = await import('@/lib/command');
+    vi.mocked(commandGetAllCollectionElementDailyPlayTimes).mockReturnValueOnce(new Promise(() => {}));
+    const extension = {...exampleExtensionPack.extension,permissions:[...exampleExtensionPack.extension.permissions,'history.read'] as typeof exampleExtensionPack.extension.permissions};
+    const mount = async () => {
+      component = new ExtensionWorkspace({target:document.body,props:{extension}});
+      await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+      const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+      return (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+    };
+    const old = await mount();
+    old({type:'ready'}); old({type:'call',id:1,method:'history.read',args:{}}); await tick();
+    expect(commandGetAllCollectionElementDailyPlayTimes).toHaveBeenCalledOnce();
+    cleanup?.(); cleanup = undefined; component!.$destroy(); component = undefined;
+    const current = await mount(); current({type:'ready'}); await tick(); mocks.report.mockClear();
+    await vi.advanceTimersByTimeAsync(41000);
+    expect(mocks.report).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 });

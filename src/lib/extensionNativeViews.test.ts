@@ -13,8 +13,20 @@ afterEach(() => { document.body.replaceChildren(); });
 describe("標準画面部品の隔離と寿命", () => {
   it("既存メモや未対応ルートを標準部品で横取りしない", () => {
     expect(nativeViewForRoute("/memos/7")).toBeNull();
-    expect(nativeViewForRoute("/settings/design")).toBeNull();
+    expect(nativeViewForRoute("/settings/design")).toBe("design");
     expect(nativeViewForRoute("/works/7?gamename=x")).toBe("work");
+  });
+  it("生成画面には編集部品を渡さず、ホストだけが権限を増やさず編集を表示できる", async () => {
+    const mount = vi.fn(async (_name: NativeViewName) => ({$destroy:vi.fn()}));
+    const workerViews = createNativeViews(extension, mount);
+    const editorViews = createNativeViews({...extension, permissions:[]}, mount, undefined, true);
+    try {
+      expect(() => workerViews.prepare(fragment("design"), "", "/settings/design", "dark", [])).toThrow("アプリ");
+      expect(() => editorViews.prepare(fragment("library"), "", "/demo", "dark", [])).toThrow("アプリ");
+      const output = fragment("design"); editorViews.prepare(output, "", "/settings/design", "dark", []); document.body.append(output);
+      await vi.waitFor(() => expect(mount).toHaveBeenCalledOnce());
+      expect(mount.mock.calls[0][0]).toBe("design");
+    } finally { workerViews.destroy(); editorViews.destroy(); }
   });
   it("許可・現在ルート・登録ID・部品数を検証する", () => {
     const noPermission = createNativeViews({...extension,permissions:["library.read"]}, vi.fn());
