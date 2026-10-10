@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import { location, push } from "svelte-spa-router";
 import { customDesign } from "@/store/customDesign";
 import { extensionNativeView } from "@/store/extensionView";
+import { openDesignSettingsTab } from "@/store/tabs";
 
 export function isExtensionWorkspaceRoute(route: string, nativeRoutes: readonly string[] = []) {
   return ["/", "/demo", "/stats", "/settings/play-status", "/extensions/current"].includes(route) || /^\/works\/\d+(?:\?.*)?$/.test(route) || nativeRoutes.includes(route);
@@ -9,7 +10,7 @@ export function isExtensionWorkspaceRoute(route: string, nativeRoutes: readonly 
 
 export function editExtension() {
   extensionNativeView.set(true);
-  return push("/settings/design");
+  return openDesignSettingsTab();
 }
 export function exitExtensionPreview() {
   // Navigate first: an active saved workspace must not flash/restart on cancel.

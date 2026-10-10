@@ -42,6 +42,10 @@ const STATS_TAB_ID = -102;
 const STATS_PATH = "/stats";
 const STATS_TITLE = "統計";
 
+const DESIGN_SETTINGS_TAB_ID = -103;
+const DESIGN_SETTINGS_PATH = "/settings/design";
+const DESIGN_SETTINGS_TITLE = "AIデザイン";
+
 const LEGACY_DISPLAY_SETTINGS_PATH = "/settings/display";
 const ROOT_PATHS = new Set(["/", "/demo"]);
 
@@ -115,6 +119,12 @@ const createTabs = () => {
       return getTabs().findIndex(
         (tab) =>
           tab.id === SHORTCUT_SETTINGS_TAB_ID && tab.type === "settings",
+      );
+    }
+
+    if (location === DESIGN_SETTINGS_PATH) {
+      return getTabs().findIndex(
+        (tab) => tab.id === DESIGN_SETTINGS_TAB_ID && tab.type === "settings",
       );
     }
 
@@ -200,6 +210,10 @@ const createTabs = () => {
         SHORTCUT_SETTINGS_PATH,
         SHORTCUT_SETTINGS_TITLE,
         "settings",
+      );
+    } else if (location === DESIGN_SETTINGS_PATH) {
+      tabToSelectIndex = findOrCreateFixedTab(
+        DESIGN_SETTINGS_TAB_ID, DESIGN_SETTINGS_PATH, DESIGN_SETTINGS_TITLE, "settings",
       );
     } else if (location === STATS_PATH && tabTypeSegment === "stats") {
       tabToSelectIndex = findOrCreateFixedTab(
@@ -395,8 +409,7 @@ const createTabs = () => {
 
     if (existingTabIndex !== -1) {
       selected.set(existingTabIndex);
-      replace(tabPath);
-      return;
+      return replace(tabPath);
     }
 
     const newIndex = insertNewTab({
@@ -407,7 +420,7 @@ const createTabs = () => {
       path: tabPath,
     });
     selected.set(newIndex);
-    push(tabPath);
+    return push(tabPath);
   };
 
   const openSettingsTab = () => {
@@ -432,6 +445,10 @@ const createTabs = () => {
     openSpecificTab(STATS_TAB_ID, STATS_PATH, STATS_TITLE, "stats");
   };
 
+  const openDesignSettingsTab = () => openSpecificTab(
+    DESIGN_SETTINGS_TAB_ID, DESIGN_SETTINGS_PATH, DESIGN_SETTINGS_TITLE, "settings",
+  );
+
   return {
     tabs,
     selected,
@@ -443,6 +460,7 @@ const createTabs = () => {
     openSettingsTab,
     openShortcutSettingsTab,
     openStatsTab,
+    openDesignSettingsTab,
     syncSelectedToLocation,
   };
 };
@@ -458,6 +476,7 @@ interface TabsStore {
   openSettingsTab: () => void;
   openShortcutSettingsTab: () => void;
   openStatsTab: () => void;
+  openDesignSettingsTab: () => Promise<void>;
   syncSelectedToLocation: (rawLocation: string) => void;
 }
 
@@ -474,5 +493,6 @@ export const {
   openSettingsTab,
   openShortcutSettingsTab,
   openStatsTab,
+  openDesignSettingsTab,
   syncSelectedToLocation,
 } = createdTabs;

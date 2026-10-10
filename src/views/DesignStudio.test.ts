@@ -43,19 +43,18 @@ describe("外部AIのデザイン取込", () => {
     expect((document.getElementById("design-request") as HTMLTextAreaElement).value).toBe("目標を追加");
     expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("未保存の案");
   });
-  it("戻る操作はスクロール領域の外にあり、保存パックなしでも一覧へ戻れて入力を保持する", async () => {
+  it("工程は切り替えて表示し、下書きを保持する", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign");
     component = new Studio({ target: document.body });
-    expect(document.querySelector('a[href="/extensions/current"]')).toBeNull();
+    const panels = document.querySelectorAll<HTMLDivElement>(".studio-panel");
+    expect(panels[0].hidden).toBe(false); expect(panels[1].hidden).toBe(true);
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("JSONを取り込む"))!.click(); await tick();
+    expect(panels[0].hidden).toBe(true); expect(panels[1].hidden).toBe(false);
     const input = document.getElementById("design-definition") as HTMLTextAreaElement;
     input.value = "編集中のJSON"; input.dispatchEvent(new Event("input")); await tick();
-    const back = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("ライブラリに戻る"))!;
-    expect(back.closest(".studio-content")).toBeNull();
-    back.click(); await tick(); expect(router.push).toHaveBeenCalledWith("/");
     component.$destroy(); component = new Studio({ target: document.body });
     expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toBe("編集中のJSON");
-    expect(get(m.customDesignState).pack).toBeNull();
+    expect(document.querySelectorAll<HTMLDivElement>(".studio-panel")[1].hidden).toBe(false);
   });
   it("補助操作は初期状態で折り畳み、開けばSessionサンプルを読み込んでプレビューできる", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");

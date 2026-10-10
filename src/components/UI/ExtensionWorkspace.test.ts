@@ -27,6 +27,8 @@ describe("Worker描画の画面移動との競合",()=>{
     const frame=document.querySelector("iframe")!, channel=JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
     const send=(payload:unknown)=>window.dispatchEvent(new MessageEvent("message",{source:frame.contentWindow,data:{channel,payload}}));
     send({type:"ready"});await tick();mocks.report.mockClear();
+    expect(document.querySelector(".extension-controls")).toBeNull();
+    expect(document.body.textContent).not.toContain("AI拡張 ·");
     (location as ReturnType<typeof writable<string>>).set("/stats");await tick();
     send({type:"view",route:"/demo",html:'<div data-native-view="library"></div>',css:""});await tick();
     expect(mocks.report).not.toHaveBeenCalled();expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -35,5 +37,6 @@ describe("Worker描画の画面移動との競合",()=>{
     send({type:"view",route:"/stats",html:'<div data-native-view="library"></div>',css:""});await tick();
     expect(mocks.report).toHaveBeenCalledWith(exampleExtensionPack.extension,"failed");
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("対応する種類");
+    expect(document.querySelector(".extension-controls")?.textContent).toContain("標準画面を表示");
   });
 });

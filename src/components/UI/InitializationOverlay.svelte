@@ -1,39 +1,11 @@
 <script lang="ts">
   import { systemStatus } from "@/store/systemStatus";
-  import { fade } from "svelte/transition";
-
-  $: ({ isInitializing, title, message, detail } = $systemStatus);
+  $: ({ isInitializing, title, message } = $systemStatus);
 </script>
 
 {#if isInitializing}
-  <div
-    in:fade={{ duration: 300 }}
-    out:fade={{ duration: 0 }}
-    class="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-bg-backdrop/80 backdrop-blur-md select-none pointer-events-auto"
-  >
-    <div class="relative flex flex-col items-center max-w-md px-8 text-center">
-      <!-- Loading Spinner -->
-      <div class="relative mb-8 h-16 w-16">
-        <div class="absolute inset-0 rounded-full border-4 border-accent-accent/20"></div>
-        <div
-          class="absolute inset-0 animate-spin rounded-full border-4 border-accent-accent border-t-transparent"
-        ></div>
-      </div>
-
-      <!-- Message Header -->
-      <h2 class="mb-3 text-h2 font-bold text-text-primary tracking-tight">
-        {title || "処理中です"}
-      </h2>
-
-      <!-- Progress Message -->
-      <p class="text-body2 text-text-secondary leading-relaxed">
-        {message || "しばらくお待ちください..."}
-      </p>
-
-      <!-- Sub text -->
-      <p class="mt-8 text-caption text-text-tertiary">
-        {detail || "処理が完了するまで、アプリケーションの操作を制限しています。"}
-      </p>
-    </div>
-  </div>
+  <aside role="status" aria-live="polite" class="fixed bottom-3 right-3 z-50 max-w-sm rounded-lg border border-border-primary bg-bg-secondary/95 px-4 py-3 shadow-lg pointer-events-none">
+    <div class="flex items-center gap-2"><span class="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-border-primary border-t-accent-accent" /><strong class="text-body2 font-medium text-text-primary">{title || "処理中です"}</strong></div>
+    <p class="mt-1 text-caption text-text-secondary">{message || "しばらくお待ちください..."}</p>
+  </aside>
 {/if}

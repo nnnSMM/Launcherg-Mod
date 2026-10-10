@@ -148,7 +148,7 @@
 </script>
 
 <section class="extension-workspace" aria-label="AI拡張ワークスペース">
-  <div class="extension-controls"><span>AI拡張 · {extension.id}</span><div><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>拡張を編集</button><button on:click={() => { try { customDesign.deactivate(); void showStandardWorkspace(); } catch { error = "停止状態の保存に失敗しました。標準画面を表示できます。"; } }}>拡張を停止</button></div></div>
+  {#if error}<div class="extension-controls"><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>デザインを編集</button></div>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="extension-output" data-theme={$theme} bind:this={hostElement} />
@@ -157,7 +157,6 @@
 <style>
   .extension-workspace { display:flex; flex-direction:column; height:100%; min-height:0; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
   .extension-controls { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:8px 12px; flex-shrink:0; border-bottom:1px solid var(--color-border-primary); font:11px/1.6 system-ui; background:rgb(var(--color-bg-secondary)); }
-  .extension-controls div { display:flex; flex-wrap:wrap; gap:8px; }
   button { padding:4px 8px; border:1px solid var(--color-border-primary); color:inherit; background:transparent; border-radius:4px; cursor:pointer; }
   button:focus-visible { outline:2px solid rgb(var(--color-accent-accent)); }
   p { padding:12px; }

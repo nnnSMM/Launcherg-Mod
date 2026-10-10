@@ -1,10 +1,12 @@
 import type { DesignPack } from "./designPack";
 import sessionCss from "./sessionExtension.css?raw";
+import { sessionTitlebar } from "./sessionTitlebar";
 
 // Port of codex/session-all-screens@7812784. Public native parts preserve the
 // existing metadata, memo, screenshot, settings and game-management behavior.
 export const exampleExtensionPack: DesignPack = {
   format:"launcherg-extension", version:1, name:"Session · 完全再現サンプル",
+  titlebar: sessionTitlebar,
   palettes:{
     dark:{background:"#121F23",surface:"#192B2F",raised:"#24393D",text:"#ECF6F3",muted:"#CBDFDA",accent:"#97E0C9",actionText:"#112C26",border:"#38514D"},
     light:{background:"#F7FAF7",surface:"#E8F2EB",raised:"#DBE9DF",text:"#16332C",muted:"#314F46",accent:"#18634F",actionText:"#FFFFFF",border:"#BFCFC3"},

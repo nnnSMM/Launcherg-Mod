@@ -94,13 +94,14 @@ vi.mock("@/lib/command", () => ({
   commandShowMainWindow: vi.fn(),
 }));
 
-vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeNavigation.svelte"));
 vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/components/UI/ExtensionWorkspace.svelte", async () => import("./test/LaunchModeExtension.svelte"));
 vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/router/route", async () => {
   const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
-  return { routes: { "/": Route, "/works/:id": Route } };
+  const { default: Studio } = await import("@/views/DesignStudio.svelte");
+  return { routes: { "/": Route, "/works/:id": Route, "/stats": Route, "/settings/design": Studio } };
 });
 
 describe("native startup route restoration", () => {
@@ -112,7 +113,37 @@ describe("native startup route restoration", () => {
     window.location.hash = "";
   });
 
-  it("AIデザイン編集では通常ナビゲーションを隠し、一覧へ戻ると再表示する", async () => {
+  it("実ルーターと通常タブで編集→統計→編集→ホーム→再開→閉じるが動き、下書きを保持する", async () => {
+    const { customDesign, designStudioDraft } = await import("@/store/customDesign");
+    customDesign.deactivate(); designStudioDraft.set(null);
+    const store = await import("@/store/tabs");
+    store.tabs.set([{id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0}]); store.selected.set(-1);
+    const { push } = await import("svelte-spa-router"); await push("/");
+    const { default: App } = await import("./App.svelte");
+    const app = new App({target:document.body});
+    const click = (label:string) => document.querySelector<HTMLElement>(`[aria-label='${label}']`)!.click();
+    try {
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AIデザイン・機能を作成・読み込み"]')).not.toBeNull());
+      click("AIデザイン・機能を作成・読み込み");
+      await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
+      const request = document.getElementById("design-request") as HTMLTextAreaElement;
+      request.value = "タイトルバーも変える"; request.dispatchEvent(new Event("input"));
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("統計"))!.click();
+      await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
+      expect(document.getElementById("design-request")).toBeNull();
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("AIデザイン"))!.click();
+      await vi.waitFor(() => expect((document.getElementById("design-request") as HTMLTextAreaElement)?.value).toBe("タイトルバーも変える"));
+      click("ホーム"); await vi.waitFor(() => expect(window.location.hash).toBe("#/"));
+      click("AIデザイン・機能を作成・読み込み");
+      await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
+      expect(JSON.parse(localStorage.getItem("tabs")!).filter((t:any) => t.path === "/settings/design")).toHaveLength(1);
+      click('タブ「AIデザイン」を閉じる');
+      await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
+      expect(document.getElementById("design-request")).toBeNull();
+    } finally { app.$destroy(); store.tabs.set([]); designStudioDraft.set(null); }
+  });
+
+  it("AIデザイン編集でもホームと通常タブのナビゲーションを維持する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     customDesign.deactivate();
     const { push } = await import("svelte-spa-router");
@@ -121,8 +152,8 @@ describe("native startup route restoration", () => {
     const app = new App({ target: document.body });
     try {
       await vi.waitFor(() => {
-        expect(document.querySelector('.route-viewport')?.closest('[data-hide-chrome]')?.getAttribute('data-hide-chrome')).toBe("true");
-        expect(document.querySelector('.h-10[data-show-navigation="false"]')).not.toBeNull();
+        expect(document.querySelector('.route-viewport')?.closest('[data-hide-chrome]')?.getAttribute('data-hide-chrome')).toBe("false");
+        expect(document.querySelector('.h-10[data-show-navigation="true"]')).not.toBeNull();
       });
       const { leaveDesignStudio } = await import("@/lib/extensionNavigation");
       await leaveDesignStudio();

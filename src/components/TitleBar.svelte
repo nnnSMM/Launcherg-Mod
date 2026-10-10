@@ -36,10 +36,27 @@
   import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import ExtensionAccess from "@/components/UI/ExtensionAccess.svelte";
+  import { titlebarActions, type TitlebarAction } from "@/lib/designTitlebar";
+  import { editExtension, showStandardWorkspace } from "@/lib/extensionNavigation";
+  import GeneratedTitlebar from "@/components/UI/GeneratedTitlebar.svelte";
+  import type { DesignPack } from "@/lib/designPack";
+  import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
-  export let showNavigation = true;
+  export let design: DesignPack | null = null;
+  const sides = ["left", "right"] as const;
+  let titlebarFailed = false;
+  let previousTitlebar: DesignPack["titlebar"];
+  let isOpenGeneratedImport = false;
+  let titlebarElement: HTMLElement;
+  let importTop = 48;
+  let importLeft = 16;
+  $: if (previousTitlebar !== design?.titlebar) { previousTitlebar = design?.titlebar; titlebarFailed = false; isOpenGeneratedImport = false; }
+  $: generated = variant === "main" && !!design?.titlebar && !titlebarFailed;
+  $: if (!generated) isOpenGeneratedImport = false;
+  $: { $location; isOpenGeneratedImport = false; }
+  $: regions = design?.extension.view === "workspace" ? { left: ["back", "forward", "add"] as (keyof typeof titlebarActions)[], right: ["companion", "big-picture", "theme"] as (keyof typeof titlebarActions)[] } : { left: ["sidebar", "back", "forward", "home", "add"] as (keyof typeof titlebarActions)[], right: ["shortcuts", "companion", "big-picture", "theme", "stats", "play-status", "help"] as (keyof typeof titlebarActions)[] };
 
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
@@ -73,13 +90,6 @@
     `h-8 w-8 flex items-center justify-center rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-transparent border border-transparent text-text-secondary ${
       $theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40"
     } hover:text-text-primary`;
-  const titlebarActionButtonClass =
-    "h-8 px-3 flex items-center gap-1.5 rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-accent-primary/12 border border-accent-primary/40 text-text-primary hover:bg-accent-primary/24 text-[12px] font-medium whitespace-nowrap";
-  $: titlebarGameAddButtonClass =
-    `h-8 w-8 flex items-center justify-center rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-transparent border border-transparent text-text-secondary ${
-      $theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40"
-    } hover:text-text-primary`;
-  const titlebarDividerClass = "h-5 w-px bg-border-primary/80 mx-1";
   const titlebarTooltipAction = (node: HTMLElement, label: string) => {
     const tp = tippy(node, {
       content: label,
@@ -206,166 +216,91 @@
   function openMobileCompanion() {
     isOpenMobileCompanion = true;
   }
+  function actionLabel(action: keyof typeof titlebarActions) {
+    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, shortcuts: navLabels.shortcut, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel, stats: navLabels.stats, "play-status": navLabels.bulkEdit, help: navLabels.help })[action];
+  }
+  function actionIcon(action: keyof typeof titlebarActions) {
+    return ({ sidebar: $showSidebar ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", shortcuts: "i-material-symbols:keyboard-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: $theme === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded", stats: "i-material-symbols-bar-chart-rounded", "play-status": "i-material-symbols:fact-check-outline-rounded", help: "i-material-symbols:help-outline-rounded" })[action];
+  }
+  function runAction(action: TitlebarAction) {
+    if (action === "design") void editExtension();
+    else if (action === "standard") void showStandardWorkspace();
+    else if (action === "minimize") void minimize();
+    else if (action === "maximize") void toggleMaximize();
+    else if (action === "close") void closeWindow();
+    else if (action === "add") {
+      const rect = titlebarElement.querySelector(".generated-titlebar")?.shadowRoot?.querySelector('[data-titlebar-action="add"]')?.getBoundingClientRect();
+      importTop = rect?.bottom ?? titlebarElement.getBoundingClientRect().bottom;
+      importLeft = Math.max(8, Math.min(rect?.left ?? 16, window.innerWidth - 320));
+      isOpenGeneratedImport = !isOpenGeneratedImport;
+    }
+    else if (action === "home") void push(isDemoBuild ? "/demo" : "/");
+    else if (action === "help") window.open("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md", "_blank", "noopener,noreferrer");
+    else if (action === "sidebar") showSidebar.update(v => !v);
+    else if (action === "back") goBack();
+    else if (action === "forward") goForward();
+    else if (action === "shortcuts") openShortcutSettingsTab();
+    else if (action === "companion") openMobileCompanion();
+    else if (action === "big-picture") void push(BIG_PICTURE_PATH);
+    else if (action === "theme") void toggleTheme();
+    else if (action === "stats") openStatsTab();
+    else if (action === "play-status") openSettingsTab();
+  }
 </script>
 
-<div class="{heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300">
+<div class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:generated bind:this={titlebarElement}>
+  {#if generated && design?.titlebar}
+    <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
+  {:else}
   <div class="flex h-full min-w-0 flex-1 items-center pr-[132px]">
-    <div class="flex items-center h-full gap-1 pl-1.5 pr-2 shrink-0">
-      {#if variant === "main" && showNavigation}
-        <button
-          type="button"
-          aria-label={navLabels.toggleSidebar}
-          use:titlebarTooltipAction={navLabels.toggleSidebar}
-          class={titlebarIconButtonClass}
-          on:click={() => showSidebar.update((v) => !v)}
-        >
-          <div class={$showSidebar ? "i-material-symbols:left-panel-close-outline text-[18px]" : "i-material-symbols:left-panel-open-outline text-[18px]"} />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.back}
-          use:titlebarTooltipAction={navLabels.back}
-          class={`${titlebarIconButtonClass} disabled:opacity-30 disabled:pointer-events-none`}
-          disabled={!$canGoBack}
-          on:click={goBack}
-        >
-          <div class="i-material-symbols:arrow-back-rounded text-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.forward}
-          use:titlebarTooltipAction={navLabels.forward}
-          class={`${titlebarIconButtonClass} disabled:opacity-30 disabled:pointer-events-none`}
-          disabled={!$canGoForward}
-          on:click={goForward}
-        >
-          <div class="i-material-symbols:arrow-forward-rounded text-[18px]" />
-        </button>
-        <a
-          href={isDemoBuild ? "/demo" : "/"}
-          use:link
-          aria-label={navLabels.home}
-          use:titlebarTooltipAction={navLabels.home}
-          class={titlebarIconButtonClass}
-        >
-          <div class="i-material-symbols:home-outline-rounded text-[18px]" />
-        </a>
-        <div class={titlebarDividerClass} />
-        <APopover panelClass="left-0" let:close>
-          <button
-            slot="button"
-            type="button"
-            aria-label={navLabels.gameAdd}
-            use:titlebarTooltipAction={navLabels.gameAdd}
-            class={titlebarGameAddButtonClass}
-          >
-            <div class="i-material-symbols:library-add-outline-rounded text-[18px]" />
-          </button>
-          <ImportPopover
-            on:close={() => close(null)}
-            on:startAuto={() => (isOpenImportAutomatically = true)}
-            on:startManual={() => (isOpenImportManually = true)}
-          />
-        </APopover>
-        <UpdateBadge />
+    {#each sides as side}
+      {#if side === "right"}
+        <!-- svelte-ignore a11y-no-static-element-interactions -->
+        <div on:mousedown={startDragging} class="flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative"><slot name="center" /></div>
       {/if}
-      <slot name="left" />
-    </div>
-
-    <!-- svelte-ignore a11y-no-static-element-interactions -->
-    <div on:mousedown={startDragging} class="flex h-full min-w-0 flex-1 items-center justify-center cursor-default relative">
-      <slot name="center" />
-    </div>
-
-    <div class="flex h-full min-w-0 shrink-0 items-center gap-1 px-2">
-      {#if variant === "main" && showNavigation}
-        <ExtensionAccess />
-        <button
-          type="button"
-          aria-label={navLabels.shortcut}
-          use:titlebarTooltipAction={navLabels.shortcut}
-          class={titlebarIconButtonClass}
-          on:click={openShortcutSettingsTab}
-        >
-          <div class="i-material-symbols:keyboard-outline-rounded text-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.mobileCompanion}
-          use:titlebarTooltipAction={navLabels.mobileCompanion}
-          class={titlebarIconButtonClass}
-          on:click={openMobileCompanion}
-        >
-          <div class="i-material-symbols:sports-esports-outline-rounded text-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.bigPicture}
-          use:titlebarTooltipAction={navLabels.bigPicture}
-          class={titlebarIconButtonClass}
-          on:click={() => push(BIG_PICTURE_PATH)}
-        >
-          <div class="i-material-symbols:fullscreen-rounded text-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={themeButtonLabel}
-          use:titlebarTooltipAction={themeButtonLabel}
-          class={titlebarIconButtonClass}
-          on:click={toggleTheme}
-        >
-          <div
-            class={`${$theme === "dark"
-              ? "i-material-symbols:dark-mode-outline-rounded"
-              : "i-material-symbols:light-mode-outline-rounded"} text-[18px]`}
-          />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.stats}
-          use:titlebarTooltipAction={navLabels.stats}
-          class={titlebarIconButtonClass}
-          on:click={openStatsTab}
-        >
-          <div class="i-material-symbols-bar-chart-rounded text-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={navLabels.bulkEdit}
-          use:titlebarTooltipAction={navLabels.bulkEdit}
-          class={titlebarIconButtonClass}
-          on:click={openSettingsTab}
-        >
-          <div class="i-material-symbols:fact-check-outline-rounded text-[18px]" />
-        </button>
-        <a
-          href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={navLabels.help}
-          use:titlebarTooltipAction={navLabels.help}
-          class={titlebarIconButtonClass}
-        >
-          <div class="i-material-symbols:help-outline-rounded text-[18px]" />
-        </a>
-      {/if}
-      <slot name="right" />
-    </div>
+      <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
+        {#if variant === "main"}
+          {#each regions[side] as action (action)}
+            {#if action === "add"}
+              <APopover panelClass="left-0" let:close>
+                <button data-titlebar-action slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:library-add-outline-rounded text-[18px]" /></button>
+                <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
+              </APopover>
+            {:else if action === "home"}
+              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class={titlebarIconButtonClass}><div class="i-material-symbols:home-outline-rounded text-[18px]" /></a>
+            {:else if action === "help"}
+              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
+            {:else}
+              <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30 disabled:pointer-events-none`} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
+                <div class="{actionIcon(action)} text-[18px]" />
+              </button>
+            {/if}
+          {/each}
+          {#if side === "left"}<UpdateBadge />{:else}<ExtensionAccess />{/if}
+        {/if}
+        {#if side === "left"}<slot name="left" />{:else}<slot name="right" />{/if}
+      </div>
+    {/each}
   </div>
 
   <!-- window controls -->
-  <div class="absolute top-0 right-0 flex {heightClass} items-start border-l {isWorkDetail ? 'border-border-primary/30' : 'border-border-primary'}">
-    <button aria-label="最小化" on:click={minimize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
+  <div class="window-controls absolute top-0 right-0 flex h-full items-start border-l {isWorkDetail ? 'border-border-primary/30' : 'border-border-primary'}">
+    <button aria-label="最小化" on:click={minimize} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class="i-material-symbols:remove text-lg"></div>
     </button>
-    <button aria-label={isMaximized ? "元のサイズに戻す" : "最大化"} on:click={toggleMaximize} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button aria-label={isMaximized ? "元のサイズに戻す" : "最大化"} on:click={toggleMaximize} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class={isMaximized ? "i-material-symbols:filter-none text-[14px]" : "i-material-symbols:check-box-outline-blank text-base"}></div>
     </button>
-    <button aria-label="閉じる" on:click={closeWindow} class="w-11 {heightClass} flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-accent-error outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button aria-label="閉じる" on:click={closeWindow} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-accent-error outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class="i-material-symbols:close text-lg"></div>
     </button>
   </div>
+  {/if}
 </div>
+
+{#if isOpenGeneratedImport}
+  <div use:dismissTitlebarImport={() => isOpenGeneratedImport = false} class="generated-import" style:top={`${importTop}px`} style:left={`${importLeft}px`}><ImportPopover on:close={() => isOpenGeneratedImport = false} on:startAuto={() => { isOpenGeneratedImport = false; isOpenImportAutomatically = true; }} on:startManual={() => { isOpenGeneratedImport = false; isOpenImportManually = true; }} /></div>
+{/if}
 
 {#if $autoImportProgress.isRunning}
   <div class="fixed top-10 right-3 z-[60] rounded-md border border-border-primary bg-bg-secondary/95 px-3 py-2 shadow-lg backdrop-blur-sm">
@@ -407,4 +342,7 @@
     -webkit-user-drag: none;
     user-select: none;
   }
+  .titlebar.generated { height: auto; min-height: 36px; max-height: 120px; border: 0; backdrop-filter: none; }
+  .titlebar-actions { gap: 4px; }
+  .generated-import { position: fixed; z-index: 100; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 </style>

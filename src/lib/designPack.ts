@@ -23,6 +23,11 @@ const color: Schema = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" };
 const paletteSchema = object({ background: color, surface: color, raised: color, text: color, muted: color, accent: color, actionText: color, border: color });
 export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.write", "queue.read", "queue.write", "work.open", "route.open", "game.launch", "state.write", "native.ui"] as const;
 export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number];
+export type DesignTitlebar = { html: string; css: string };
+const titlebarSchema = object({
+  html: { type: "string", minLength: 1, maxLength: 8192 },
+  css: { type: "string", maxLength: 8192 },
+});
 export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string; nativeRoutes?: "/settings/shortcut"[] };
 const extensionSchema = object({
   id: { type: "string", pattern: "^[a-z][a-z0-9-]{2,39}$" }, view: choice(["workspace", "page"]),
@@ -40,6 +45,7 @@ export const designPackSchema = {
     name: { type: "string", minLength: 1, maxLength: 60 },
     palettes: object({ dark: paletteSchema, light: paletteSchema }),
     extension: extensionSchema,
+    titlebar: titlebarSchema,
   }),
   required: ["format", "version", "name", "extension"],
 };
@@ -49,6 +55,7 @@ export type DesignPack = {
   format: "launcherg-extension"; version: 1; name: string;
   palettes?: { dark: DesignPalette; light: DesignPalette };
   extension: DesignExtension;
+  titlebar?: DesignTitlebar;
 };
 
 export const exampleDesignPack: DesignPack = {
@@ -98,6 +105,7 @@ export function parseDesignPack(text: string): DesignPack {
   try { value = JSON.parse(text); } catch { throw new Error("JSONを読み込めません。AIの説明文やコード囲みを除き、JSON全体を貼り付けてください。"); }
   validate(value, designPackSchema, "design");
   const pack = value as DesignPack;
+  if (pack.titlebar && [pack.titlebar.html, pack.titlebar.css].some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("タイトルバーのHTMLとCSSはそれぞれ8KB以内にしてください。");
   for (const [mode, palette] of Object.entries(pack.palettes ?? {})) {
     for (const background of ["background", "surface", "raised"] as const) {
       for (const foreground of ["text", "muted", "accent"] as const) {

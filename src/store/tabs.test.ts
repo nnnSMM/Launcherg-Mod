@@ -8,6 +8,7 @@ import {
     syncSelectedToLocation,
     routeLoaded,
     initialize,
+    openDesignSettingsTab,
 } from "./tabs";
 import { push, replace } from "svelte-spa-router";
 import { get } from "svelte/store";
@@ -25,6 +26,23 @@ describe("tabs", () => {
         vi.mocked(push).mockClear();
         vi.mocked(replace).mockClear();
         window.history.replaceState({}, "", "/");
+    });
+
+    it("AIデザインは通常の設定タブとして再利用し、直接遷移でも重複しない", async () => {
+        setDemoBuildForTest(false);
+        await openDesignSettingsTab();
+        expect(get(tabs)).toEqual([{ id: -103, type: "settings", scrollTo: 0, title: "AIデザイン", path: "/settings/design" }]);
+        expect(push).toHaveBeenCalledWith("/settings/design");
+        routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
+        expect(get(tabs)).toHaveLength(1);
+        syncSelectedToLocation("/"); expect(get(selected)).toBe(-1);
+        await openDesignSettingsTab();
+        expect(replace).toHaveBeenCalledWith("/settings/design");
+        expect(get(selected)).toBe(0);
+        deleteTab(-103);
+        expect(get(tabs)).toHaveLength(0); expect(replace).toHaveBeenLastCalledWith("/");
+        routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
+        expect(get(selected)).toBe(0); expect(get(tabs)).toHaveLength(1);
     });
 
     it.each([false, true])("開発サーバーのBASE_URLでもビルド種別で最後のタブの復帰先を選ぶ（デモ=%s）", async demo => {

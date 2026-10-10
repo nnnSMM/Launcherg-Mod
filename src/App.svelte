@@ -19,6 +19,8 @@
 
   $: isWorkDetail = isWorkDetailRoute($location);
   $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
+  // The editor is always native, and leaving its tab resumes the chosen design.
+  $: if ($location === "/settings/design") extensionNativeView.set(false);
 
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -31,7 +33,7 @@
   import DesignPreviewBar from "@/components/UI/DesignPreviewBar.svelte";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import { extensionNativeView } from "@/store/extensionView";
-  import { isExtensionWorkspaceRoute } from "@/lib/extensionNavigation";
+  import { isExtensionWorkspaceRoute, exitExtensionPreview } from "@/lib/extensionNavigation";
   let activeExtension: import("@/lib/designPack").DesignExtension | undefined;
   $: {
     const enabled = shouldRunMainStartup && !isBigPictureRoute;
@@ -242,6 +244,12 @@
   };
 
   onMount(() => {
+    const openEditor = (event: KeyboardEvent) => {
+      if (shouldRunMainStartup && event.ctrlKey && event.shiftKey && event.code === "KeyD") {
+        event.preventDefault(); void exitExtensionPreview();
+      }
+    };
+    window.addEventListener("keydown", openEditor);
     if (!isCompanionRoute) {
       void theme.initialize().catch((error) => {
         reportError("startup.theme", error);
@@ -315,6 +323,7 @@
       didUnmount = true;
       isMounted = false;
       window.removeEventListener("keydown", handleKeydown);
+      window.removeEventListener("keydown", openEditor);
       if (!isCompanionRoute) {
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
@@ -381,7 +390,7 @@
   >
     {#if isLaunchModeReady && titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
-        <svelte:component this={module.default} heightClass="h-10" showNavigation={$location !== "/settings/design"} />
+        <svelte:component this={module.default} heightClass="h-10" design={showExtension ? $effectiveCustomDesign : null} />
       {:catch error}
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
@@ -409,7 +418,7 @@
           {#key activeExtension}<ExtensionWorkspace extension={activeExtension} />{/key}
         {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
-            <svelte:component this={module.default} hideChrome={isBigPictureRoute || $location === "/settings/design"}>
+            <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
               <div class="route-viewport absolute inset-0">
                 <Router {routes} on:routeLoaded={(event) => { if (event.detail.location !== "/big-picture") routeLoaded(event); }} />
               </div>

@@ -1,0 +1,48 @@
+<script lang="ts">
+  import { createEventDispatcher } from "svelte";
+  import type { DesignTitlebar } from "@/lib/designPack";
+  import { titlebarMarkup, type TitlebarAction } from "@/lib/designTitlebar";
+  import Icon from "/icon.png";
+  export let definition: DesignTitlebar;
+  export let theme: "dark" | "light";
+  export let canGoBack = false;
+  export let canGoForward = false;
+  export let isMaximized = false;
+  const dispatch = createEventDispatcher<{ action: TitlebarAction; drag: void; failure: void }>();
+  let shadow: ShadowRoot | undefined;
+  let installed: DesignTitlebar | undefined;
+  function mount(node: HTMLElement) {
+    shadow = node.attachShadow({ mode: "open" });
+    const click = (event: Event) => {
+      const control = (event.target as Element).closest<HTMLButtonElement>("button[data-titlebar-action]");
+      if (event.isTrusted && control && shadow?.contains(control) && !control.disabled) dispatch("action", control.dataset.titlebarAction as TitlebarAction);
+    };
+    const drag = (event: MouseEvent) => {
+      const target = event.target as Element;
+      if (event.isTrusted && event.button === 0 && target.closest("[data-titlebar-drag]") && !target.closest("button,input,a,select,textarea")) dispatch("drag");
+    };
+    shadow.addEventListener("click", click);
+    shadow.addEventListener("mousedown", drag as EventListener);
+    return { destroy() { shadow?.removeEventListener("click", click); shadow?.removeEventListener("mousedown", drag as EventListener); shadow = undefined; } };
+  }
+  $: if (shadow && installed !== definition) {
+    installed = definition;
+    try {
+      const { fragment, css } = titlebarMarkup(definition);
+      for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-titlebar-icon]")) { image.src = Icon; image.alt = ""; }
+      const style = document.createElement("style");
+      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}` + css;
+      shadow.replaceChildren(style, fragment);
+    } catch { dispatch("failure"); }
+  }
+  $: if (shadow && installed === definition) {
+    const back = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="back"]');
+    const forward = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="forward"]');
+    if (back) back.disabled = !canGoBack;
+    if (forward) forward.disabled = !canGoForward;
+    shadow.querySelector('[data-titlebar-action="maximize"]')?.setAttribute("aria-pressed", String(isMaximized));
+  }
+</script>
+
+<div class="generated-titlebar" data-theme={theme} use:mount />
+<style>.generated-titlebar { flex: 1; width: 100%; min-width: 0; contain: layout paint; isolation: isolate; }</style>

@@ -35,4 +35,12 @@ describe("AIデザインの検証", () => {
     expect(prompt).toContain("state.save");
     expect(prompt).not.toContain("exePath");
   });
+  it.each(["html", "css"])("タイトルバーの%sを文字数ではなくUTF-8の8KBで制限する", field => {
+    const pack = sample();
+    pack.titlebar = { html: "<header></header>", css: "" };
+    pack.titlebar[field] = "あ".repeat(2731);
+    expect(() => parseDesignPack(JSON.stringify(pack))).toThrow("8KB");
+    pack.titlebar[field] = "あ".repeat(2730);
+    expect(() => parseDesignPack(JSON.stringify(pack))).not.toThrow();
+  });
 });

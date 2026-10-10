@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { exampleDesignPack } from "./designPack";
 const router = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("svelte-spa-router", () => ({ push: router.push, location: writable("/extensions/current") }));
+vi.mock("svelte-spa-router", () => ({ push: router.push, replace: router.push, location: writable("/extensions/current") }));
 beforeEach(() => { localStorage.clear(); vi.resetModules(); router.push.mockClear(); vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
 describe("プレビューからの復帰", () => {
   it("主要画面を拡張へ渡し、既存メモ・ショートカット等を横取りしない", async () => {
