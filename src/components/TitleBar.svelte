@@ -39,9 +39,10 @@
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
+  export let showNavigation = true;
 
   const appWindow = getCurrentWindow();
-  const isDemoBuild = import.meta.env.BASE_URL === "./";
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
   const navLabels = {
     back: "\u623b\u308b",
     forward: "\u9032\u3080",
@@ -210,7 +211,7 @@
 <div class="{heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300">
   <div class="flex h-full min-w-0 flex-1 items-center pr-[132px]">
     <div class="flex items-center h-full gap-1 pl-1.5 pr-2 shrink-0">
-      {#if variant === "main"}
+      {#if variant === "main" && showNavigation}
         <button
           type="button"
           aria-label={navLabels.toggleSidebar}
@@ -277,7 +278,7 @@
     </div>
 
     <div class="flex h-full min-w-0 shrink-0 items-center gap-1 px-2">
-      {#if variant === "main"}
+      {#if variant === "main" && showNavigation}
         <ExtensionAccess />
         <button
           type="button"

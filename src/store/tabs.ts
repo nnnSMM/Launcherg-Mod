@@ -2,7 +2,7 @@ import { createLocalStorageWritable } from "@/lib/utils";
 import { getPreferredStartupPath } from "@/lib/bigPicture";
 import { push, replace, type RouteLoadedEvent } from "svelte-spa-router";
 
-let isDemoBuildVal = import.meta.env.BASE_URL === "./";
+let isDemoBuildVal = typeof __PUBLIC_DEMO_BUILD__ !== "undefined" && __PUBLIC_DEMO_BUILD__;
 
 export const isDemoBuild = () => isDemoBuildVal;
 

@@ -57,6 +57,22 @@ describe("外部AIのデザイン取込", () => {
     expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toBe("編集中のJSON");
     expect(get(m.customDesignState).pack).toBeNull();
   });
+  it("補助操作は初期状態で折り畳み、開けばSessionサンプルを読み込んでプレビューできる", async () => {
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    const m = await import("@/store/customDesign");
+    m.customDesign.setRenderingEnabled(true);
+    component = new Studio({ target: document.body });
+    expect([...document.querySelectorAll<HTMLDetailsElement>("details")].every(detail => !detail.open)).toBe(true);
+    const sample = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "サンプルJSONを入れる")!;
+    const options = sample.closest("details")!;
+    options.querySelector("summary")!.click(); expect(options.open).toBe(true);
+    sample.click(); await tick();
+    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("Session · 完全再現サンプル");
+    expect(get(m.previewDesign)).toBeNull(); expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBeNull();
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "デザインをプレビュー")!.click(); await tick();
+    expect(get(m.previewDesign)?.extension.id).toBe("session");
+    expect(router.push).toHaveBeenCalledWith("/extensions/current");
+  });
   it("外部リソースを読むCSSは、画面を切り替える前に編集画面で拒否する", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");
     const m = await import("@/store/customDesign"); component = new Studio({target:document.body});

@@ -27,6 +27,16 @@ describe("tabs", () => {
         window.history.replaceState({}, "", "/");
     });
 
+    it.each([false, true])("開発サーバーのBASE_URLでもビルド種別で最後のタブの復帰先を選ぶ（デモ=%s）", async demo => {
+        vi.stubGlobal("__PUBLIC_DEMO_BUILD__", demo);
+        vi.stubEnv("BASE_URL", "/");
+        vi.resetModules();
+        const store = await import("./tabs");
+        store.tabs.set([{ id: 1, type: "works", scrollTo: 0, title: "Game", path: "/works/1" }]);
+        store.selected.set(0); store.deleteTab(1);
+        expect(replace).toHaveBeenCalledWith(demo ? "/demo" : "/");
+    });
+
     describe("isValidTabType", () => {
         it("should return true for 'works'", () => {
             expect(isValidTabType("works")).toBe(true);

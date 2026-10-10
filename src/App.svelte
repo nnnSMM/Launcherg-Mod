@@ -381,7 +381,7 @@
   >
     {#if isLaunchModeReady && titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
-        <svelte:component this={module.default} heightClass="h-10" />
+        <svelte:component this={module.default} heightClass="h-10" showNavigation={$location !== "/settings/design"} />
       {:catch error}
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
@@ -409,7 +409,7 @@
           {#key activeExtension}<ExtensionWorkspace extension={activeExtension} />{/key}
         {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
-            <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
+            <svelte:component this={module.default} hideChrome={isBigPictureRoute || $location === "/settings/design"}>
               <div class="route-viewport absolute inset-0">
                 <Router {routes} on:routeLoaded={(event) => { if (event.detail.location !== "/big-picture") routeLoaded(event); }} />
               </div>

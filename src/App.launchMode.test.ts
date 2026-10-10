@@ -112,6 +112,28 @@ describe("native startup route restoration", () => {
     window.location.hash = "";
   });
 
+  it("AIデザイン編集では通常ナビゲーションを隠し、一覧へ戻ると再表示する", async () => {
+    const { customDesign } = await import("@/store/customDesign");
+    customDesign.deactivate();
+    const { push } = await import("svelte-spa-router");
+    await push("/settings/design");
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+    try {
+      await vi.waitFor(() => {
+        expect(document.querySelector('.route-viewport')?.closest('[data-hide-chrome]')?.getAttribute('data-hide-chrome')).toBe("true");
+        expect(document.querySelector('.h-10[data-show-navigation="false"]')).not.toBeNull();
+      });
+      const { leaveDesignStudio } = await import("@/lib/extensionNavigation");
+      await leaveDesignStudio();
+      await vi.waitFor(() => {
+        expect(window.location.hash).toBe("#/");
+        expect(document.querySelector('.route-viewport')?.closest('[data-hide-chrome]')?.getAttribute('data-hide-chrome')).toBe("false");
+        expect(document.querySelector('.h-10[data-show-navigation="true"]')).not.toBeNull();
+      });
+    } finally { app.$destroy(); }
+  });
+
   it("preserves the previous normal page while native startup mode is pending", async () => {
     (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     localStorage.setItem("last-path", "/works/7");
