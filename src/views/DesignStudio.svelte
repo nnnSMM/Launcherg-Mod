@@ -9,7 +9,7 @@
   import { extensionCss } from "@/lib/extensionRuntime";
   import { push } from "svelte-spa-router";
   const draft = get(designStudioDraft);
-  let request = "作品画像を大きく、落ち着いた配色に。ナビゲーションは左、次に遊ぶリストは右へ。プレイ記録と状態編集も一からデザインし、作品ごとの楽しみたいことメモとプレイ時間の目標を追加してください。";
+  let request = "Sessionのサンプルを参考に、作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。必要に応じて標準画面部品を使うか、公開APIで独自の画面を実装してください。";
   const current = get(previewDesign) ?? get(customDesignState).pack;
   let definition = draft?.definition ?? (current ? JSON.stringify(current, null, 2) : "");
   request = draft?.request ?? request;
@@ -65,12 +65,12 @@
       <button class="studio-primary" on:click={() => void copy(prompt, "AIへの依頼文をコピーしました。外部AIへ貼り付けてください。")}>AIへの依頼文をコピー</button>
       <p class="studio-note">作品名、プレイ履歴、メモ、ファイルの場所を依頼文に自動で含めません。上の要望に書いた内容はコピーされます。</p>
       <details><summary>依頼文と仕様を確認</summary><textarea aria-label="AIへの依頼文" readonly value={prompt} /></details>
-      <div class="studio-capabilities"><h3>AIが実装できること</h3><ul><li>HTML・CSS・JavaScriptでナビゲーション、一覧、詳細、記録、状態編集を一から作成</li><li>作品情報・日別記録を使う独自の分析、選択、管理機能</li><li>独自のリスト、目標、タグ、メモなどを端末に保存</li><li>「次に遊ぶ」の追加・並べ替え、起動、状態・お気に入りの編集</li></ul><p>自由な画面実装に対応します。ファイル操作・任意のネイティブAPI・外部通信は提供しません。</p></div>
+      <div class="studio-capabilities"><h3>AIが実装できること</h3><ul><li>HTML・CSS・JavaScriptでナビゲーション、一覧、詳細、記録、状態編集を一から作成</li><li>作品情報・日別記録を使う独自の分析、選択、管理機能</li><li>独自のリスト、目標、タグ、メモなどを端末に保存</li><li>「次に遊ぶ」の追加・並べ替え、起動、状態・お気に入りの編集</li><li>標準画面部品を配置し、既存のメモ・画像・設定も使えるデザインを作成</li></ul><p>自由な画面実装に対応します。Workerからの任意ファイル操作・任意のネイティブAPI・外部通信は提供しません。</p></div>
     </section>
     <section aria-labelledby="design-import-title">
       <h2 id="design-import-title">AIが作ったデザインを試す</h2>
       <p>JSONファイルを読み込むか、返答のJSON全体を貼り付けてください。</p>
-      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><button disabled={reading} on:click={() => { definition = JSON.stringify(exampleExtensionPack, null, 2); error = ""; message = "Session Labを入力しました。画面と独自機能をコードだけで実装したサンプルです。"; }}>サンプルJSONを入れる</button></div>
+      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><button disabled={reading} on:click={() => { definition = JSON.stringify(exampleExtensionPack, null, 2); error = ""; message = "Sessionの完全再現サンプルを入力しました。プレビューして各画面を確認できます。"; }}>サンプルJSONを入れる</button></div>
       <input class="sr-only" tabindex="-1" type="file" accept=".json,application/json" bind:this={fileInput} on:change={readFile} aria-label="デザインJSONファイル" disabled={reading} />
       <label for="design-definition">デザインのJSON</label>
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />

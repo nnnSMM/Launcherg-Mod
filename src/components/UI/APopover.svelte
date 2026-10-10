@@ -73,14 +73,12 @@
   };
 
   const handleWindowPointerDown = (event: PointerEvent) => {
-    const target = event.target as Node;
     pointerDownStartedInside =
-      root?.contains(target) === true || panelElement?.contains(target) === true;
+      event.composedPath().some(node => node === root || node === panelElement);
   };
 
   const handleWindowClick = (event: MouseEvent) => {
-    const target = event.target as Node;
-    if (root?.contains(target) || panelElement?.contains(target)) {
+    if (event.composedPath().some(node => node === root || node === panelElement)) {
       pointerDownStartedInside = false;
       return;
     }

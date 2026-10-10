@@ -10,6 +10,7 @@
   import { get } from "svelte/store";
   import { shouldCleanupBgImage } from "@/lib/routeHelper";
 
+  export let sectioned = false;
   export let work: Work;
   export let element: CollectionElement;
 
@@ -74,7 +75,7 @@
   <div class="w-full min-h-0 flex justify-center">
     {#if work && element}
       {#key work.imgUrl}
-        <WorkLayout {work} {element} {scrollY} />
+        <WorkLayout {sectioned} {work} {element} {scrollY} />
       {/key}
     {/if}
   </div>

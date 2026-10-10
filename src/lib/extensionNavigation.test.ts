@@ -19,6 +19,11 @@ describe("プレビューからの復帰", () => {
     expect(router.push).toHaveBeenCalledWith("/settings/design"); expect(get(native.extensionNativeView)).toBe(true); expect(get(m.previewDesign)).toBeNull();
     expect(get(m.customDesignState).active).toBe(active);
   });
+  it("宣言したキー設定だけを拡張で表示する", async () => {
+    const {isExtensionWorkspaceRoute} = await import("./extensionNavigation");
+    expect(isExtensionWorkspaceRoute("/settings/shortcut", ["/settings/shortcut"])).toBe(true);
+    expect(isExtensionWorkspaceRoute("/memos/7", ["/settings/shortcut"])).toBe(false);
+  });
   it("専用画面の標準復帰は一覧へ戻り、既存パックを削除しない", async () => {
     const m = await import("@/store/customDesign"); m.customDesign.preview(exampleDesignPack); m.customDesign.savePreview();
     const nav = await import("./extensionNavigation"); await nav.showStandardWorkspace();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContextMenuComponent from "./ContextMenu.svelte";
 
 describe("ContextMenu", () => {
@@ -37,5 +37,15 @@ describe("ContextMenu", () => {
       expect(classes).toContain("bg-transparent");
       expect(classes).not.toContain("bg-bg-tertiary");
     }
+  });
+  it("Shadow DOMではウィンドウ座標に対応するbodyへ配置し、破棄時に取り除く", () => {
+    const host=document.createElement("div");document.body.append(host);
+    const target=document.createElement("div"), root=host.attachShadow({mode:"open"});root.append(target);
+    const select=vi.fn();component=new ContextMenuComponent({target,props:{x:100,y:200,options:[{label:"選ぶ",onSelect:select}]}});
+    const menu=document.body.querySelector('[role="menu"]') as HTMLElement;
+    expect(menu?.parentElement).toBe(document.body);expect(root.querySelector('[role="menu"]')).toBeNull();
+    expect(menu.style.left).toBe("100px");expect(menu.style.top).toBe("200px");
+    menu.querySelector("button")!.click();expect(select).toHaveBeenCalledOnce();
+    component.$destroy();component=undefined;expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
 });

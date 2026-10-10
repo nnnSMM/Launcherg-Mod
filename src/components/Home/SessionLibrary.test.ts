@@ -1,0 +1,73 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { get } from "svelte/store";
+import SessionLibrary from "./SessionLibrary.svelte";
+import { playNext } from "@/store/playNext";
+import { query } from "@/store/query";
+import { currentAttributes, toggleAttribute } from "@/store/viewSettings";
+import type { CollectionElement } from "@/lib/types";
+
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path }));
+vi.mock("svelte-spa-router", () => ({ link: (node: HTMLAnchorElement) => {
+  node.setAttribute("href", `#${node.getAttribute("href")}`);
+  return { destroy() {} };
+} }));
+const game = (id: number): CollectionElement => ({
+  id, gamename: `作品${id}`, gamenameRuby: "さくひん", brandname: "ブランド", brandnameRuby: "ぶらんど", sellday: "2026-10-10", isNukige: false,
+  installAt: null, firstPlayAt: null, lastPlayAt: null, likeAt: null, playStatus: 0, totalPlayTimeSeconds: 0,
+  registeredAt: "2026-10-10", exePath: "game.exe", lnkPath: "", icon: "", thumbnail: "cover.png", thumbnailWidth: 600, thumbnailHeight: 800, updatedAt: "2026-10-10",
+});
+let component: SessionLibrary;
+beforeEach(() => {
+  vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+  for (const id of get(playNext)) playNext.remove(id);
+  query.set("");
+  for (const attribute of get(currentAttributes)) if (attribute.enabled) toggleAttribute(attribute.key);
+});
+afterEach(() => { component?.$destroy(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+const click = async (label: string) => { document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click(); await tick(); };
+const mount = (collection: CollectionElement[]) => {
+  component = new SessionLibrary({ target: document.body, props: { collection, elements: collection, recent: [], featured: collection[0], startingIds: new Set() } });
+};
+
+describe("Sessionの選択と次に遊ぶ操作", () => {
+  it("選択変更後もhashリンク・起動IDを同期し、起動中とパスなしを制限する", async () => {
+    const collection = [game(1), game(2), { ...game(3), exePath: "" }];
+    mount(collection);
+    const play = vi.fn(); component.$on("play", play);
+    await click("作品2の操作を表示");
+    expect([...document.querySelectorAll<HTMLAnchorElement>(".session-player a")].every(anchor => anchor.getAttribute("href")?.startsWith("#/works/2?"))).toBe(true);
+    document.querySelector<HTMLButtonElement>(".session-primary-play")!.click();
+    expect(play.mock.calls[0][0].detail.id).toBe(2);
+    component.$set({ startingIds: new Set([2]) }); await tick();
+    expect(document.querySelector<HTMLButtonElement>(".session-primary-play")!.disabled).toBe(true);
+    await click("作品3の操作を表示");
+    expect(document.querySelector<HTMLButtonElement>(".session-primary-play")!.disabled).toBe(true);
+    expect(document.querySelector(".session-player")?.textContent).toContain("実行ファイルを登録");
+    expect(document.querySelector("a button")).toBeNull();
+  });
+  it("追加・並び替え・取り外しを反映し、検索でリストを消さない", async () => {
+    const collection = [game(1), game(2)]; mount(collection);
+    await click("作品1を次に遊ぶに追加"); await click("作品2を次に遊ぶに追加");
+    await click("作品2を前へ移動");
+    expect(get(playNext)).toEqual([2, 1]);
+    component.$set({ elements: [collection[0]] }); await tick();
+    expect(document.querySelectorAll(".session-queue li")).toHaveLength(2);
+    await click("作品2を選択");
+    expect(document.querySelector(".session-player h2")?.textContent).toBe("作品2");
+    await click("作品2をリストから外す"); expect(get(playNext)).toEqual([1]);
+  });
+  it("大量一覧を24件に制限し、末尾ページと絞り込み後の先頭を表示する", async () => {
+    const collection = Array.from({ length: 50 }, (_, index) => game(index + 1)); mount(collection);
+    const next = () => [...document.querySelectorAll<HTMLButtonElement>(".session-pagination button")][1];
+    expect(document.querySelectorAll(".session-poster")).toHaveLength(24);
+    // jsdom has no native scrolling implementation.
+    Object.defineProperty(document.querySelector(".session-collection"), "scrollTo", { value: vi.fn() });
+    next().click(); await tick(); next().click(); await tick();
+    expect(document.querySelectorAll(".session-poster")).toHaveLength(2);
+    expect(document.querySelector(".session-poster h2 a")?.getAttribute("href")).toMatch(/^#\/works\/49\?/);
+    component.$set({ elements: [collection[4]] }); await tick();
+    expect(document.querySelector(".session-poster h2 a")?.getAttribute("href")).toMatch(/^#\/works\/5\?/);
+    expect(document.querySelector(".session-pagination")?.textContent).toContain("1 / 1");
+  });
+});

@@ -16,6 +16,7 @@
   export let order: SortOrder;
   export let playStatusAttributes: Attribute[];
   export let otherAttributes: Attribute[];
+  export let compact = false;
 
   const dispatcher = createEventDispatcher<{
     toggleAttributeEnabled: { key: AttributeKey };
@@ -115,6 +116,13 @@
     </APopover>
   </div>
 
+  <svelte:element this={compact ? "details" : "div"} class={compact ? "library-filters" : "space-y-2"}>
+    {#if compact}<summary>
+      絞り込み
+      {#if [...playStatusAttributes, ...otherAttributes].some((attribute) => attribute.enabled)}
+        <span>{[...playStatusAttributes, ...otherAttributes].filter((attribute) => attribute.enabled).length} 件</span>
+      {/if}
+    </summary>{/if}
   {#if playStatusAttributes && playStatusAttributes.length > 0}
     <div class="relative min-w-0 rounded-lg border border-border-primary bg-bg-primary/20 px-2 py-2">
       <div class="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
@@ -182,4 +190,5 @@
       </div>
     </div>
   {/if}
+  </svelte:element>
 </div>

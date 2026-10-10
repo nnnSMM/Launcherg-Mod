@@ -10,16 +10,14 @@
 
 <svelte:window
   on:keydown={(e) => {
-    if (e.key === "/") {
-      const active = document.activeElement;
-      if (
-        active &&
-        (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
-      ) {
+    if (e.key === "/" && !e.defaultPrevented && !e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (!input?.getClientRects().length || e.composedPath().some(node =>
+        node instanceof HTMLElement && (node.matches("input,textarea,select") || node.isContentEditable)
+      )) {
         return;
       }
       setTimeout(() => {
-        if (input) {
+        if (input?.isConnected && input.getClientRects().length) {
           input.focus();
         }
       }, 20);

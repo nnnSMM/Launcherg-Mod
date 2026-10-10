@@ -1,6 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import APopoverTestHelper from "./APopoverTestHelper.svelte";
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {...actual, onMount:(callback:()=>void | (()=>void)) => {
+    const cleanup=callback(); if (typeof cleanup === "function") actual.onDestroy(cleanup);
+  }};
+});
 
 describe("APopover", () => {
   let component: APopoverTestHelper | undefined;
@@ -83,5 +89,18 @@ describe("APopover", () => {
     await tick();
 
     expect(target.querySelector("#popover-content")).not.toBeNull();
+  });
+  it("recognizes a retargeted pointer event from its Shadow DOM trigger", async () => {
+    const host=document.createElement("div");document.body.append(host);
+    const target=document.createElement("div");host.attachShadow({mode:"open"}).append(target);
+    component=new APopoverTestHelper({target});await tick();
+    const trigger=target.querySelector("#trigger-btn") as HTMLButtonElement;
+    trigger.click();await tick();await tick();
+    trigger.dispatchEvent(new Event("pointerdown",{bubbles:true,composed:true}));
+    document.body.dispatchEvent(new MouseEvent("click",{bubbles:true}));await tick();
+    expect(document.querySelector("#popover-content")).not.toBeNull();
+    document.body.dispatchEvent(new Event("pointerdown",{bubbles:true}));
+    document.body.dispatchEvent(new MouseEvent("click",{bubbles:true}));await tick();
+    expect(document.querySelector("#popover-content")).toBeNull();
   });
 });

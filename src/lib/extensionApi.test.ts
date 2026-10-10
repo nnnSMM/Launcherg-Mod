@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "./types";
 import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "./extensionApi";
-import { exampleExtensionPack } from "./extensionExample";
+import { labExtensionPack as exampleExtensionPack } from "./extensionLabExample";
 const work = { id: 7, gamename: "作品", brandname: "ブランド", exePath: "E:/private/game.exe", thumbnail: "E:/private/cover.png", playStatus: 0, totalPlayTimeSeconds: 3600, likeAt: null } as CollectionElement;
 function context() {
   let used = false;
-  return { collection: () => [work], consumeGesture: (token: unknown) => { if (token !== "click" || used) return false; used = true; return true; }, history: vi.fn().mockResolvedValue([{collectionElementId:7,playDate:"2026-10-10",playTimeSeconds:3600},{collectionElementId:8,playDate:"2026-10-10",playTimeSeconds:10}]), toggleQueue: vi.fn(), moveQueue: vi.fn(), openWork: vi.fn(), openRoute: vi.fn(), launch: vi.fn(), update: vi.fn() };
+  return { collection: () => [work], consumeGesture: (token: unknown) => { if (token !== "click" || used) return false; used = true; return true; }, history: vi.fn().mockResolvedValue([{collectionElementId:7,playDate:"2026-10-10",playTimeSeconds:3600},{collectionElementId:8,playDate:"2026-10-10",playTimeSeconds:10}]), toggleQueue: vi.fn(), moveQueue: vi.fn(), openWork: vi.fn(), openRoute: vi.fn(), launch: vi.fn(), update: vi.fn(), openHelp: vi.fn() };
 }
 describe("拡張が利用するデータと操作API", () => {
   afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -49,5 +49,12 @@ describe("拡張が利用するデータと操作API", () => {
     vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new Error("quota");});
     await expect(callExtensionApi(ext, context(), "state.save", {}, "click")).rejects.toThrow("quota");
     expect(loadExtensionState(ext.id)).toMatchObject({goalHours:400});
+  });
+  it("ヘルプを開くには移動権限と実操作を要求し、任意URLを渡さない", async () => {
+    const host = context();
+    await expect(callExtensionApi(exampleExtensionPack.extension,host,"help.open",{},null)).rejects.toThrow("画面の操作");
+    await callExtensionApi(exampleExtensionPack.extension,host,"help.open",{url:"https://untrusted.example"},"click");
+    expect(host.openHelp).toHaveBeenCalledWith();
+    await expect(callExtensionApi({...exampleExtensionPack.extension,permissions:[]},context(),"help.open",{},"click")).rejects.toThrow("許可");
   });
 });

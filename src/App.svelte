@@ -38,7 +38,7 @@
     customDesign.setRenderingEnabled(enabled);
     activeExtension = enabled ? $effectiveCustomDesign?.extension : undefined;
   }
-  $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location) : $location === "/extensions/current");
+  $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location, activeExtension.nativeRoutes) : $location === "/extensions/current");
   let customVariableNames: string[] = [];
   onDestroy(() => {
     customDesign.setRenderingEnabled(false);

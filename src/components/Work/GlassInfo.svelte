@@ -278,7 +278,7 @@
 </script>
 
 <div
-    class="relative z-20 bg-bg-primary/28 border-t border-border-primary p-4 sm:p-6 lg:p-8 shadow-2xl"
+    class="work-information relative z-20 bg-bg-primary/28 border-t border-border-primary p-4 sm:p-6 lg:p-8 shadow-2xl"
     style="backdrop-filter: blur(8px);"
 >
     <div
@@ -288,7 +288,7 @@
     />
     <div class="max-w-[1440px] mx-auto space-y-8">
         <div
-            class={`${isActionBarStuck ? "sticky top-1.5" : "relative"} z-50 h-9 min-w-0`}
+            class={`work-actions ${isActionBarStuck ? "sticky top-1.5" : "relative"} z-50 h-9 min-w-0`}
             aria-label="作品操作"
         >
             <div
@@ -301,6 +301,7 @@
                     sticky={isActionBarStuck}
                     on:scrollToTop={scrollDetailToTop}
                 />
+                <slot name="secondary-actions" />
             </div>
         </div>
         <div class="min-w-0 px-1 lg:px-2" aria-label="作品情報">

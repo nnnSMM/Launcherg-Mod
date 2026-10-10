@@ -13,6 +13,16 @@
     export let offset: number = 0;
     export let heroHeight: number = 0;
     export let glassBoundaryY: number = 0;
+    export let sessioned = false;
+
+    function focusViewer(node: HTMLElement) {
+        const root = node.getRootNode();
+        const previousFocus = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+        node.focus();
+        return { destroy() {
+            if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+        } };
+    }
 
     const dispatch = createEventDispatcher();
 
@@ -133,20 +143,25 @@
     bind:clientWidth={heroWidth}
     bind:clientHeight={heroHeight}
     class="relative z-30 w-full min-h-[60vh] min-h-[300px] group flex flex-col pointer-events-none"
+    class:session-work-hero={sessioned}
+    class:session-hero-overlay={sessioned && (showFullscreenImage || menu.isOpen)}
 >
+    {#if sessioned}
+        <div class="session-art-backdrop" aria-hidden="true"><img src={bgImage} alt="" on:error={handleImageError} /></div>
+    {/if}
     <!-- Content -->
     <div
-        class="relative z-10 flex-1 flex flex-col justify-between pt-12 px-12 pb-24 pointer-events-none"
+        class="work-hero-content relative z-10 flex-1 flex flex-col justify-between pt-12 px-12 pb-24 pointer-events-none"
     >
         <!-- Top: Title Section -->
         <div
-            class="flex items-start justify-between gap-12 pointer-events-none"
+            class="work-hero-cover-row flex items-start justify-between gap-12 pointer-events-none"
         >
             <div class="flex-1"></div>
 
             <!-- 右側: 浮遊するカバー画像 -->
             <div
-                class="relative z-50 shrink-0 hidden lg:block pointer-events-auto"
+                class="work-hero-cover relative z-50 shrink-0 hidden lg:block pointer-events-auto"
                 style="width: {floatingImageWidth}px; transform: translate({floatingImageOffsetX}px, {floatingImageOffsetY}px);"
                 on:contextmenu={handleContextMenu}
             >
@@ -170,7 +185,7 @@
 
         <!-- Bottom: Title Section -->
         <div
-            class="pointer-events-none transition-transform duration-300 ease-out"
+            class="work-hero-heading pointer-events-none transition-transform duration-300 ease-out"
             style="transform: translateY(-{offset}px);"
         >
             {#if element.playStatus === 2}
@@ -189,6 +204,7 @@
             >
                 {element.gamename}
             </h1>
+            {#if sessioned}<p class="session-work-brand">{element.brandname}</p>{/if}
         </div>
     </div>
 
@@ -204,6 +220,7 @@
     <!-- Fullscreen Image Viewer -->
     {#if showFullscreenImage}
         <div
+            use:focusViewer
             class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm pointer-events-auto"
             on:click={() => (showFullscreenImage = false)}
             on:keydown={(e) =>

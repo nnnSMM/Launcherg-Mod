@@ -1,10 +1,11 @@
 import DOMPurify from "dompurify";
 import type { DesignExtension } from "./designPack";
+import { MAX_EXTENSION_CSS } from "./designPack";
 
 export const MAX_EXTENSION_OUTPUT = 65536;
 export function extensionCss(css: string): string {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  if (plain.length > 20000 || /[\\<]|(?:url|image-set|image|src|paint|attr)\s*\(/i.test(plain) || /@(?!media\b|supports\b|container\b|keyframes\b|layer\b)/i.test(plain)) throw new Error("拡張CSSでは外部リソース・エスケープ・importを使用できません。");
+  if (plain.length > MAX_EXTENSION_CSS || /[\\<]|(?:url|image-set|image|src|paint|attr)\s*\(/i.test(plain) || /@(?!media\b|supports\b|container\b|keyframes\b|layer\b)/i.test(plain)) throw new Error("拡張CSSでは外部リソース・エスケープ・importを使用できません。");
   return plain;
 }
 export function extensionMarkup(html: string): DocumentFragment {
@@ -27,7 +28,7 @@ export function extensionBroker(extension: DesignExtension, channel: string): st
   const worker = `let eventHandler = () => {}, dataHandler = () => {}; let sequence = 0; const pending = new Map();
 const app = {
  data: {}, state: null,
- render(html, css = '') { self.postMessage({type:'view', html, css}); },
+ render(html, css = '') { self.postMessage({type:'view', html, css, route:app.data.route}); },
  onEvent(handler) { eventHandler = handler; }, onData(handler) { dataHandler = handler; },
  call(method, args = {}, token) { return new Promise((resolve, reject) => { const id = ++sequence; pending.set(id, {resolve, reject}); self.postMessage({type:'call', id, method, args, token}); }); },
  escape(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }

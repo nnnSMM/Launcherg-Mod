@@ -3,8 +3,8 @@ import { location, push } from "svelte-spa-router";
 import { customDesign } from "@/store/customDesign";
 import { extensionNativeView } from "@/store/extensionView";
 
-export function isExtensionWorkspaceRoute(route: string) {
-  return ["/", "/demo", "/stats", "/settings/play-status", "/extensions/current"].includes(route) || /^\/works\/\d+(?:\?.*)?$/.test(route);
+export function isExtensionWorkspaceRoute(route: string, nativeRoutes: readonly string[] = []) {
+  return ["/", "/demo", "/stats", "/settings/play-status", "/extensions/current"].includes(route) || /^\/works\/\d+(?:\?.*)?$/.test(route) || nativeRoutes.includes(route);
 }
 
 export function editExtension() {

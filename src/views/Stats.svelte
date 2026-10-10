@@ -25,6 +25,15 @@
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { reportError } from "@/lib/errors";
+  export let sectioned = false;
+  import { theme } from "@/store/theme";
+
+  let statsRoot: HTMLDivElement;
+  function revealSection(id: string) {
+    const section = statsRoot.querySelector<HTMLElement>(`#${id}`);
+    section?.scrollIntoView({ block: "start" });
+    section?.focus({ preventScroll: true });
+  }
 
   type OverviewCard = {
     label: string;
@@ -57,7 +66,9 @@
     latestDate: string | null;
   };
 
-  const totalHeatmapColor = { r: 72, g: 122, b: 249 };
+  $: totalHeatmapColor = sectioned
+    ? $theme === "light" ? { r: 24, g: 99, b: 79 } : { r: 151, g: 224, b: 201 }
+    : { r: 72, g: 122, b: 249 };
   const now = new Date();
   const statusOrder: PlayStatusType[] = [
     PlayStatus.Unplayed,
@@ -410,16 +421,16 @@
   ] satisfies OverviewCard[];
 </script>
 
-<div class="stats-page h-full overflow-y-auto text-text-primary">
+<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary">
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
       <div class="min-w-0">
-        <div class="mb-2 flex items-center gap-2 text-caption font-semibold tracking-[0.08em] text-accent-primary">
+        {#if !sectioned}<div class="mb-2 flex items-center gap-2 text-caption font-semibold tracking-[0.08em] text-accent-primary">
           <div class="i-material-symbols-bar-chart-rounded h-4 w-4 text-accent-primary" />
           <span>ライブラリ統計</span>
-        </div>
+        </div>{/if}
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 class="text-h1 font-bold tracking-tight text-text-primary">統計</h1>
+          <h1 class="text-h1 font-bold tracking-tight text-text-primary">{sectioned ? "プレイ記録" : "統計"}</h1>
           <p class="text-body2 text-text-tertiary">プレイの積み重ねとライブラリの傾向</p>
         </div>
       </div>
@@ -449,6 +460,16 @@
         </button>
       {/if}
     </header>
+
+    {#if sectioned && totalGames > 0}
+      <nav class="session-stats-navigation" aria-label="プレイ記録の項目">
+        <button on:click={() => revealSection("stats-summary")}>記録の概要</button>
+        <button on:click={() => revealSection("stats-activity")}>日別の記録</button>
+        <button on:click={() => revealSection("stats-patterns")}>プレイの傾向</button>
+        <button on:click={() => revealSection("stats-library")}>作品別の記録</button>
+      </nav>
+    {/if}
+    <div class="stats-body space-y-7">
 
     {#if isInitialLoading}
       <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
@@ -498,11 +519,17 @@
           </button>
         </div>
       {/if}
-      <section
+      <section id="stats-summary" tabindex="-1"
         class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="主要指標"
       >
-        {#each overviewCards as card (card.label)}
+        {#if sectioned}
+          <dl class="session-stats-summary">
+            {#each overviewCards as card (card.label)}
+              <div><dt>{card.label}</dt><dd>{card.value}</dd><p>{card.caption}</p></div>
+            {/each}
+          </dl>
+        {:else}{#each overviewCards as card (card.label)}
           <div class="stats-panel stats-overview-card group relative flex min-h-[124px] flex-col overflow-hidden rounded-xl p-4">
             <div class="pointer-events-none absolute inset-x-4 top-0 h-px bg-accent-primary/35 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
             <div class="mb-4 flex items-center justify-between gap-3">
@@ -520,9 +547,10 @@
               {card.caption}
             </div>
           </div>
-        {/each}
+        {/each}{/if}
       </section>
 
+      <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
       {#if isDailyStatsLoading}
         <section class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-4 flex items-center gap-3">
@@ -548,8 +576,8 @@
           日別プレイ記録の一部を読み込めませんでした。登録数、プレイ状態、累計時間の統計は表示しています。
         </div>
       {/if}
-
-      <section class="grid gap-4 xl:grid-cols-[1fr_1fr]">
+      </section>
+      <section id="stats-patterns" tabindex="-1" class="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -620,7 +648,7 @@
         </div>
       </section>
 
-      <section class="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
+      <section id="stats-library" tabindex="-1" class="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -793,6 +821,7 @@
         </section>
       {/if}
     {/if}
+    </div>
   </div>
 </div>
 

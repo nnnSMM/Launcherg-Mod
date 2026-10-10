@@ -39,6 +39,8 @@
 
   import { selectAll, deselectAll, toggleAll } from "@/lib/selection";
   import { theme } from "@/store/theme";
+  export let sectioned = false;
+  let controlsOpen = window.innerWidth >= 850;
 
   const noControlBorderClass =
     "!border-transparent !border-opacity-0 hover:!border-transparent hover:!border-opacity-0";
@@ -348,7 +350,36 @@
   ];
 </script>
 
-<div class="p-4 md:p-6 h-full flex flex-col gap-4">
+<div class="bulk-editor p-4 md:p-6 h-full flex flex-col gap-4" class:session-bulk={sectioned}>
+  {#if sectioned}
+    <header class="session-bulk-heading"><div><h1>プレイ状況を整理</h1><p>作品を選び、まとめて状態を更新できます。</p></div><span>{$processedDisplayGames.length} / {$allGamesFromApi.length}作品</span></header>
+    <details class="session-bulk-controls" bind:open={controlsOpen}>
+      <summary>変更先・表示条件<span>{playStatusOptions.find(option => option.value === $targetPlayStatusStore)?.label}</span></summary>
+      <div class="session-bulk-control-body">
+        <fieldset><legend>変更先の状態</legend><div class="session-status-options">
+          {#each playStatusOptions as option (option.value)}
+            <button type="button" aria-pressed={$targetPlayStatusStore === option.value} disabled={isControlDisabled} on:click={() => handleTargetPlayStatusChange(option.value)}><span class={option.icon} aria-hidden="true" />{option.label}<span class="session-choice-mark" aria-hidden="true">✓</span></button>
+          {/each}
+        </div></fieldset>
+        <p class="session-bulk-hint">選択した作品に変更後の状態を表示します。下の「適用」で保存されます。</p>
+        <fieldset><legend>表示する状態</legend><div class="session-status-filters">
+          {#each playStatusOptions as option (option.value)}
+            {@const filterKey = playStatusFilterKey[option.value]}
+            <button type="button" aria-pressed={!!$currentAttributes.find(a => a.key === filterKey)?.enabled} disabled={isControlDisabled} on:click={() => toggleAttribute(filterKey)}>{option.label}</button>
+          {/each}
+        </div></fieldset>
+      </div>
+    </details>
+    <div class="session-bulk-tools">
+      <label class="session-bulk-search"><span class="i-material-symbols-search-rounded" aria-hidden="true" /><input aria-label="状態編集の作品を検索" placeholder="作品名・ブランドで検索" bind:value={$textQueryStore} disabled={isControlDisabled} /></label>
+      <div class="session-selection-tools">
+        <button disabled={isControlDisabled} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button>
+        <button disabled={isControlDisabled} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">選択を解除</button>
+        <button disabled={isControlDisabled} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">反転</button>
+        <div class="session-view-switch"><button aria-label="タイル表示" aria-pressed={$viewModeStore === "masonry"} disabled={isControlDisabled} on:click={() => viewModeStore.set("masonry")}><span class="i-material-symbols-view-module-outline-rounded" /></button><button aria-label="リスト表示" aria-pressed={$viewModeStore === "list"} disabled={isControlDisabled} on:click={() => viewModeStore.set("list")}><span class="i-material-symbols-view-list-outline-rounded" /></button></div>
+      </div>
+    </div>
+  {:else}
   <div
     class="flex flex-wrap items-center justify-between gap-4 p-3 md:p-4 rounded-lg bg-bg-secondary sticky top-0 z-10 shadow"
   >
@@ -455,7 +486,8 @@
       />
     </div>
   </div>
-
+  {/if}
+  <div class="bulk-results flex-1 min-h-0 flex flex-col">
   {#if isLoading && $allGamesFromApi.length === 0}
     <div
       class="flex-1 overflow-hidden p-4"
@@ -489,6 +521,8 @@
     <div class="flex-1 flex items-center justify-center text-lg text-text-secondary">
       登録されているゲームがありません。
     </div>
+  {:else if sectioned && $processedDisplayGames.length === 0}
+    <div class="session-bulk-empty"><h2>条件に合う作品がありません</h2><p>検索語や表示する状態を変更してください。非表示の作品の選択は保持されています。</p></div>
   {:else}
     {#if loadError}
       <div class="flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body2 text-accent-error" role="alert">
@@ -511,7 +545,7 @@
           let:containerHeight
           let:contentsScrollTo
         >
-          <MasonryLayoutForPlayStatus
+          <MasonryLayoutForPlayStatus {sectioned}
             elementsStore={displayGamesWithPreview}
             selectedIdsStore={selectedGameIdsStore}
             previewTargetPlayStatus={$targetPlayStatusStore}
@@ -529,7 +563,7 @@
           />
         </VirtualScroller>
       {:else if $viewModeStore === "list"}
-        <GameListLayout
+        <GameListLayout {sectioned}
           elementsStore={displayGamesWithPreview}
           selectedIdsStore={selectedGameIdsStore}
           previewTargetPlayStatus={$targetPlayStatusStore}
@@ -539,5 +573,12 @@
         />
       {/if}
     </div>
+  {/if}
+  </div>
+  {#if sectioned}
+    <footer class="session-bulk-footer">
+      <div aria-live="polite"><strong>{$selectedGameIdsStore.size}作品を選択</strong><span>変更先: {playStatusOptions.find(option => option.value === $targetPlayStatusStore)?.label}</span></div>
+      <button class="session-bulk-apply" disabled={$selectedGameIdsStore.size === 0 || isControlDisabled} on:click={handleBulkUpdate}>{isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `選択した${$selectedGameIdsStore.size}作品に適用`}</button>
+    </footer>
   {/if}
 </div>

@@ -22,7 +22,7 @@ links:
 
 プレビュー開始は拡張画面へ自動移動し、終了は必ず編集画面へ戻る。未保存の要望・JSONはメモリで保持する。起動未確認・実行失敗中は保存ボタンを無効にする。編集・標準画面では生成パレットを解除し、専用拡張画面からの標準復帰は作品一覧へ移動する。
 
-format: launcherg-extension、version: 1、UTF-8最大64KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。ショートカット等の設定・既存メモ・その他のルートは標準機能へ渡し、拡張で横取りしない。タイトルバー・復帰・停止・編集は生成画面の外。Big Picture、補助ウィンドウ、ランディング、スマホ画面は対象外。
+format: launcherg-extension、version: 1、UTF-8最大64KiB、CSS合計32KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。キー設定はnativeRoutesに/settings/shortcutを明示した場合だけ差し替える。既存メモ・その他のルートは標準機能へ渡す。タイトルバー・復帰・停止・編集は生成画面の外。Big Picture、補助ウィンドウ、ランディング、スマホ画面は対象外。
 
 CSS Grid/Flex、複数ペイン、大型画像、レスポンシブ構成、SVG等で自由に実装する。配色はCSSで指定でき、任意のpalettesでホストの明暗配色も指定できる。基本コントラストを検査するが、全生成画面のアクセシビリティを保証するものではない。
 
@@ -48,8 +48,12 @@ ai-extension-pack-v1に有効状態・パック・直前のパックを保存す
 
 ## 参照と検証
 
-サンプルの一覧・状態編集・次に遊ぶは各12作品ずつページ分割し、大量の登録作品でもHTML上限を超えないようにする。状態編集の選択はページ間で保持し、100件を超えた場合は理由を表示して適用を無効にする。
+既定サンプルはSession最終版(codex/session-all-screens@7812784)の構成・配色・CSSを再現する。一覧は順序付きキュー・24作品の表紙一覧・常設起動バー、詳細は大型カバーと標準操作/情報/記録/メモ/画像、統計は概要・日別・傾向・作品別、状態編集は対象・選択・適用フッター、キー設定は二列カード。タイトルバーと復帰バーはホスト側に残す。
 
-参照: [DOMPurify](https://github.com/cure53/DOMPurify)、[WorkerのCSP継承](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers)、[JSON Schema](https://json-schema.org/understanding-json-schema/reference/object)。実装仕様とサンプルはsrc/lib/extensionContract.ts、extensionExample.ts。Session Labは公開APIだけで一覧・詳細・記録・状態編集・共有リストに加え、目標時間と作品別独自メモを実装する。
+任意の標準画面部品はnative.uiとlibrary.readを要求する。data-native-viewで現在ルートに合うlibrary/work/stats/play-status/shortcutsを1つ配置し、登録済み作品だけを開く。標準Svelte部品を別のShadow DOMへマウントし、アプリCSSと検証済み生成CSSを適用する。位置・サイズ・安定クラスによる見た目は外部AIが変更できるが、内部HTML・処理を変更することはできない。自由なHTML/公開APIによる独自UIも引き続き使える。
+
+標準部品の入力・メモ・パス・設定・イベントはWorkerへ送らない。native.uiは部品内の通常操作（メモ・ファイル・設定を含む）を利用する許可であり、Workerの直接APIには権限を追加しない。再描画は同じ部品を再利用して入力とフォーカスを保持し、ルート変更・終了は遅いマウントも中断する。Workerの描画には表示ルートを添付し、古いルートからの描画を破棄する。部品のHTMLはホスト生成なので生成HTML64KiBの制限を消費しない。埋め込み一覧はSidebarに依存せず共有検索・フィルター・ソートを購読する。
+
+参照: [DOMPurify](https://github.com/cure53/DOMPurify)、[WorkerのCSP継承](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers)、[JSON Schema](https://json-schema.org/understanding-json-schema/reference/object)。実装仕様と既定サンプルはsrc/lib/extensionContract.ts、extensionExample.ts。以前のSession LabはextensionLabExample.tsに保持し、公開APIだけで目標時間・独自メモ等を作る参考と大量作品の回帰検証に使う。
 
 検証はスキーマ・保存失敗/復元・データ投影・権限/トークン/引数・サニタイズ/トップレイヤー/CSS・UI取込をテストする。ブラウザーで実Worker起動、API操作、独自保存、再起動、復帰、停止、通信拒否、生成ミス、明暗・狭幅を確認する。Windows WebViewでの隔離・クリップボード・ファイル選択・実ゲーム起動は別途実機確認が必要。

@@ -276,7 +276,7 @@
   }
 </script>
 
-<div class="p-4 text-text-primary space-y-4 h-full overflow-y-auto">
+<div class="shortcut-settings p-4 text-text-primary space-y-4 h-full overflow-y-auto">
   <div class="flex items-center gap-2">
     <div class="i-material-symbols-settings-outline w-6 h-6" />
     <h1 class="text-2xl font-bold">ショートカット設定</h1>
@@ -298,7 +298,7 @@
       {/each}
     </div>
   {:else}
-    <div class="space-y-6">
+    <div class="shortcut-settings-fields space-y-6">
       <Card className="relative z-20">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-sports-esports-outline w-5 h-5" />

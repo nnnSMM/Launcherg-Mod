@@ -7,6 +7,7 @@
   import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
+  export let sectioned = false;
   import Icon from "/icon.png";
 
   export let game: CollectionElement;
@@ -121,17 +122,19 @@
     }
   })();
 
-  $: visibleTileRingStyle = `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
+  $: visibleTileRingStyle = sectioned
+    ? `box-shadow: none; border-color: ${isSelected ? "rgb(var(--color-accent-primary))" : "var(--color-border-primary)"};`
+    : `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
 
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
 
-  $: textFillColor = isSelected
+  $: textFillColor = sectioned ? "rgb(var(--color-text-primary))" : isSelected
     ? textColorSelected
     : displayPlayStatus === PSConst.Unplayed
       ? textColorNormalBase
       : currentStatusColor;
-  $: textFillColorForLabel = isSelected
+  $: textFillColorForLabel = sectioned ? "rgb(var(--color-text-secondary))" : isSelected
     ? textColorSelected
     : displayPlayStatus === PSConst.Unplayed
       ? textColorNormalBase
@@ -139,8 +142,9 @@
 </script>
 
 <button
-  class="w-full flex items-center p-3 rounded-lg border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
-  style="background-color: {currentHoverBgColor};
+  class="bulk-game-row w-full flex items-center p-3 rounded-lg border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
+  aria-pressed={isSelected}
+  style="background-color: {sectioned ? `rgb(var(--color-bg-${isSelected || isHovered ? 'tertiary' : 'secondary'}))` : currentHoverBgColor};
          {visibleTileRingStyle}
          min-height: 4rem;
          z-index: {isHovered ? 10 : 1};"

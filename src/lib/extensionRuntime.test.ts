@@ -55,13 +55,13 @@ describe("生成画面と実行環境の隔離", () => {
   it("初期コードのawaitと5秒以上のAPI応答待ちを許可し、完了後に描画する", async () => {
     vi.useFakeTimers();
     const r = runtime("const rows = await app.call('history.read'); app.render('<p>'+rows.length+'</p>');");
-    r.send({type:"init",data:{},state:null});
+    r.send({type:"init",data:{route:"/stats"},state:null});
     const call = r.output.find(message => message.type === "call"); expect(call.method).toBe("history.read");
     r.send({type:"api-pending",id:call.id});
     await vi.advanceTimersByTimeAsync(12000); expect(r.worker().stopped).toBe(false);
     r.send({type:"result",id:call.id,value:[{}]});
     await vi.advanceTimersByTimeAsync(0);
-    expect(r.output).toContainEqual({type:"view",html:"<p>1</p>",css:""}); expect(r.output.some(message => message.type === "ready")).toBe(true);
+    expect(r.output).toContainEqual({type:"view",html:"<p>1</p>",css:"",route:"/stats"}); expect(r.output.some(message => message.type === "ready")).toBe(true);
     await vi.advanceTimersByTimeAsync(6000); expect(r.worker().stopped).toBe(false);
   });
   it("API待ち後もデータ更新の監視を再開し、未応答のハンドラーを停止する", async () => {

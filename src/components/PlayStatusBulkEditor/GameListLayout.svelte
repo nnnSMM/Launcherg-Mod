@@ -7,6 +7,8 @@
   import { onDestroy, onMount } from "svelte";
   import GameListItemSelectable from "@/components/PlayStatusBulkEditor/GameListItemSelectable.svelte";
 
+  export let sectioned = false;
+
   export let elementsStore: Readable<CollectionElement[]>;
   export let selectedIdsStore: Writable<Set<number>>;
   export let onToggleSelection: (id: number) => void;
@@ -103,7 +105,7 @@
           style="top: {itemIndexInFullList *
             itemHeight}px; left: 0; right: 0; height: {itemHeight}px;"
         >
-          <GameListItemSelectable
+          <GameListItemSelectable {sectioned}
             {game}
             isSelected={$selectedIdsStore.has(game.id)}
             previewTargetPlayStatus={$selectedIdsStore.has(game.id)

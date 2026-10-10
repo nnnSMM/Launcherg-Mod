@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createNativeViews, nativeViewForRoute, type NativeViewName } from "./extensionNativeViews";
+import { exampleExtensionPack } from "./extensionExample";
+
+const extension = exampleExtensionPack.extension;
+const fragment = (name = "library") => {
+  const template = document.createElement("template");
+  template.innerHTML = `<main class="session-native" data-native-view="${name}" data-event="leak"><input value="untrusted"></main>`;
+  return template.content;
+};
+afterEach(() => { document.body.replaceChildren(); });
+
+describe("標準画面部品の隔離と寿命", () => {
+  it("既存メモや未対応ルートを標準部品で横取りしない", () => {
+    expect(nativeViewForRoute("/memos/7")).toBeNull();
+    expect(nativeViewForRoute("/settings/design")).toBeNull();
+    expect(nativeViewForRoute("/works/7?gamename=x")).toBe("work");
+  });
+  it("許可・現在ルート・登録ID・部品数を検証する", () => {
+    const noPermission = createNativeViews({...extension,permissions:["library.read"]}, vi.fn());
+    const views = createNativeViews(extension, vi.fn());
+    try {
+      expect(() => noPermission.prepare(fragment(), "", "/demo", "dark", [7])).toThrow("許可");
+      expect(() => views.prepare(fragment("work"), "", "/demo", "dark", [7])).toThrow("対応");
+      expect(() => views.prepare(fragment("work"), "", "/works/8", "dark", [7])).toThrow("登録済み");
+      const two = fragment(); two.append(fragment());
+      expect(() => views.prepare(two, "", "/demo", "dark", [7])).toThrow("1つ");
+    } finally { views.destroy(); noPermission.destroy(); }
+  });
+  it("生成された子要素を除去し、更新でも入力・フォーカス・部品を保持する", async () => {
+    const destroy = vi.fn();
+    const mount = vi.fn(async (_name, target:HTMLElement) => { const input=document.createElement("input");input.value="標準メモ";target.append(input);return {$destroy:destroy}; });
+    const views = createNativeViews(extension, mount);
+    try {
+      const initial = fragment(); views.prepare(initial, "input{color:red}", "/demo", "dark", []); document.body.append(initial);
+      await mount.mock.results[0].value;
+      const host = document.body.querySelector("main")!;
+      expect(host.childNodes).toHaveLength(0); expect(host.hasAttribute("data-event")).toBe(false);
+      const input = host.shadowRoot!.querySelector("input")!; input.focus();
+      const next = fragment(); views.prepare(next, "input{color:blue}", "/demo", "light", []); document.body.replaceChildren(next);views.restoreFocus();
+      expect(mount).toHaveBeenCalledOnce(); expect(destroy).not.toHaveBeenCalled();
+      expect(host.dataset.theme).toBe("light");expect(input.value).toBe("標準メモ");expect(host.shadowRoot!.activeElement).toBe(input);
+      expect(host.shadowRoot!.querySelectorAll("style")[1].textContent).toBe("input{color:blue}");
+    } finally { views.destroy(); }
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+  });
+  it("終了・ルート変更で未完了マウントを中断し、遅れた結果も破棄する", async () => {
+    let resolve!: (value:{$destroy:()=>void}) => void;
+    const destroy = vi.fn(), mount = vi.fn((_name:NativeViewName, _target:HTMLElement, _id:number, _signal:AbortSignal) => new Promise<{$destroy:()=>void}>(done => {resolve=done;}));
+    const views = createNativeViews(extension, mount);
+    views.prepare(fragment(), "", "/demo", "dark", []);
+    const signal = mount.mock.calls[0][3] as AbortSignal;
+    views.prepare(document.createDocumentFragment(), "", "/memos/7", "dark", []);
+    expect(signal.aborted).toBe(true);
+    resolve({$destroy:destroy});await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+    views.destroy(); expect(destroy).toHaveBeenCalledOnce();
+  });
+  it("部品の読込失敗をホストへ通知し、失敗したプレビューの保存を抑止できる", async () => {
+    const failed=vi.fn(), views=createNativeViews(extension,vi.fn(async () => {throw new Error("load failed");}),failed);
+    try {
+      const output=fragment();views.prepare(output,"","/demo","dark",[]);document.body.append(output);
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(expect.stringContaining("load failed")));
+      expect(document.body.querySelector("main")!.shadowRoot!.querySelector('[role="alert"]')?.textContent).toContain("読み込めません");
+    } finally {views.destroy();}
+  });
+});

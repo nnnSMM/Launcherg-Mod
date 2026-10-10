@@ -6,7 +6,7 @@
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import VirtualScrollerMasonry from "@/components/UI/VirtualScrollerMasonry.svelte";
-  import { derived } from "svelte/store";
+  import { derived, get } from "svelte/store";
   import Button from "@/components/UI/Button.svelte";
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -21,6 +21,13 @@
   import { listen } from "@tauri-apps/api/event";
   import DemoMatchingTrial from "@/components/Home/DemoMatchingTrial.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+
+  import SessionLibrary from "@/components/Home/SessionLibrary.svelte";
+  import { collectionElementsToOptions, useFilter } from "@/lib/filter";
+  import { search } from "@/components/Sidebar/search";
+  import { query } from "@/store/query";
+  import { currentAttributes, currentSortOrder } from "@/store/viewSettings";
+  export let collectionLayout = false;
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
 
@@ -71,7 +78,13 @@
 
   const loading = sidebarCollectionElements.loading;
   const collectionError = sidebarCollectionElements.error;
-  const shown = sidebarCollectionElements.shown;
+  // Embedded screens do not mount Sidebar, which normally owns filtering.
+  const sessionShown = () => {
+    const options = derived(sidebarCollectionElements, collectionElementsToOptions);
+    const {filtered} = useFilter(query, options, () => get(options));
+    return derived([filtered, currentAttributes, currentSortOrder], ([matches,attributes,order]) => search(matches,attributes,order));
+  };
+  const shown = collectionLayout ? sessionShown() : sidebarCollectionElements.shown;
   const flattenShown = derived(shown, ($shown) =>
     $shown.flatMap((v) => v.elements),
   );
@@ -123,6 +136,10 @@
 </script>
 
 <svelte:window bind:innerWidth />
+
+{#if collectionLayout}
+  <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} featured={shortcutGame ?? $recentlyPlayed[0] ?? null} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
+{:else}
 
 <VirtualScroller
   className="p-8"
@@ -360,3 +377,5 @@
     />
   {/if}
 </VirtualScroller>
+
+{/if}

@@ -11,6 +11,7 @@
   import { workPath } from "@/lib/routeHelper";
   import { editExtension, showStandardWorkspace } from "@/lib/extensionNavigation";
   import { replaceExtensionView } from "@/lib/extensionRender";
+  import { createNativeViews } from "@/lib/extensionNativeViews";
   import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
   import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "@/lib/extensionApi";
   import { customDesign } from "@/store/customDesign";
@@ -30,7 +31,8 @@
   const channel = crypto.randomUUID();
   const gestures = new Map<string, number>();
   let composing = false;
-  let pendingView: { html: string; css: string } | null = null;
+  let pendingView: { html: string; css: string; route: string } | null = null;
+  const nativeViews = createNativeViews(extension, undefined, message => fail(message));
   let requests = 0;
   let rateStart = Date.now();
   let rate = 0;
@@ -40,10 +42,12 @@
   const fail = (message: string) => {
     error = message.slice(0, 500); stopped = true; ready = false; status = "";
     customDesign.reportPreviewStatus(extension, "failed");
+    nativeViews.destroy();
     frame?.remove(); clearTimeout(startTimer); gestures.clear();
   };
-  function render(html: string, css = "") {
-    if (composing) { pendingView = { html, css }; return; }
+  function render(html: string, css = "", route = snapshot.route) {
+    if (route !== snapshot.route) return;
+    if (composing) { pendingView = { html, css, route }; return; }
     const fragment = extensionMarkup(html);
     if (!extension.permissions.includes("library.read")) fragment.querySelectorAll("img").forEach(image => image.remove());
     else for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-work-id]")) {
@@ -54,10 +58,13 @@
     }
     const style = document.createElement("style");
     style.textContent = `:host{display:block;min-width:0;color:inherit;font:14px/1.6 system-ui}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}img{max-width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:3px}` + extensionCss(extension.css + css);
+    nativeViews.prepare(fragment, style.textContent, snapshot.route, snapshot.theme, get(sidebarCollectionElements).map(work => work.id));
     replaceExtensionView(shadow, style, fragment);
+    nativeViews.restoreFocus();
   }
   function handleEvent(event: Event, type = event.type) {
     if (!event.isTrusted || !ready || stopped) return;
+    if (event.composedPath().some(node => node instanceof Element && node.hasAttribute("data-native-view"))) return;
     const control = (event.target as Element)?.closest<HTMLElement>("[data-event]");
     if (!control || !shadow.contains(control)) return;
     if (type === "input" && (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) || !control.hasAttribute("data-live") || composing || (event as InputEvent).isComposing)) return;
@@ -74,7 +81,7 @@
     composing = event.type === "compositionstart";
     if (!composing) {
       handleEvent(event, "input");
-      if (pendingView) { const view = pendingView; pendingView = null; render(view.html, view.css); }
+      if (pendingView) { const view = pendingView; pendingView = null; render(view.html, view.css, view.route); }
     }
   }
   const host = {
@@ -86,6 +93,7 @@
     openWork: (id: number) => { const work = get(sidebarCollectionElements).find(work => work.id === id)!; void push(workPath(id, work.gamename)); },
     openRoute: (route: string) => { void push(__PUBLIC_DEMO_BUILD__ && route === "/" ? "/demo" : route); },
     launch: (id: number) => launchGame(id, false),
+    openHelp: () => { window.open("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md", "_blank", "noopener,noreferrer"); },
     async update(ids: number[], status?: PlayStatus, liked?: boolean) {
       let updated = 0;
       try { for (const id of ids) { if (stopped) throw new Error("拡張を終了しました。"); if (status !== undefined) await commandUpdateElementPlayStatus(id, status); if (liked !== undefined) { if (stopped) throw new Error("拡張を終了しました。"); await commandUpdateElementLike(id, liked); } updated++; } }
@@ -108,7 +116,7 @@
       try {
         if (message.type === "broker-ready") { send({ type: "init", data: snapshot, state: loadExtensionState(extension.id) }); }
         else if (message.type === "ready") { ready = true; status = ""; clearTimeout(startTimer); customDesign.reportPreviewStatus(extension, "ready"); }
-        else if (message.type === "view") { if (typeof message.html !== "string" || message.css !== undefined && typeof message.css !== "string") throw new Error("拡張の描画にはHTML・CSS文字列が必要です。"); render(message.html, message.css); }
+        else if (message.type === "view") { if (typeof message.html !== "string" || typeof message.route !== "string" || message.css !== undefined && typeof message.css !== "string") throw new Error("拡張の描画にはHTML・CSS・表示ルートが必要です。"); render(message.html, message.css, message.route); }
         else if (message.type === "error") fail(typeof message.message === "string" ? message.message : "拡張の実行中にエラーが起きました。");
         else if (message.type === "call" && Number.isSafeInteger(message.id)) {
           if (requests >= 16) { send({ type: "result", id: message.id, error: "同時に実行できる操作は16件までです。" }); return; }
@@ -131,7 +139,7 @@
     } catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を開始できませんでした。"); }
     return () => {
       disposed = true; stopped = true; ready = false; clearTimeout(startTimer); gestures.clear(); pendingView = null;
-      window.removeEventListener("message", receive); frame?.remove();
+      window.removeEventListener("message", receive); frame?.remove(); nativeViews.destroy();
       for (const type of ["click", "change", "input"]) shadow.removeEventListener(type, handleEvent);
       shadow.removeEventListener("compositionstart", composition as EventListener);
       shadow.removeEventListener("compositionend", composition as EventListener);
@@ -143,7 +151,7 @@
   <div class="extension-controls"><span>AI拡張 · {extension.id}</span><div><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>拡張を編集</button><button on:click={() => { try { customDesign.deactivate(); void showStandardWorkspace(); } catch { error = "停止状態の保存に失敗しました。標準画面を表示できます。"; } }}>拡張を停止</button></div></div>
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  <div class="extension-output" bind:this={hostElement} />
+  <div class="extension-output" data-theme={$theme} bind:this={hostElement} />
 </section>
 
 <style>

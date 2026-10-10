@@ -1,5 +1,6 @@
 import { extensionAuthoringContract } from "./extensionContract";
 export const MAX_DESIGN_LENGTH = 65536;
+export const MAX_EXTENSION_CSS = 32768;
 
 type Schema = {
   type: "object" | "string" | "integer" | "array";
@@ -20,14 +21,16 @@ const object = (properties: Record<string, Schema>): Schema => ({ type: "object"
 const choice = (values: readonly string[]): Schema => ({ type: "string", enum: values });
 const color: Schema = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" };
 const paletteSchema = object({ background: color, surface: color, raised: color, text: color, muted: color, accent: color, actionText: color, border: color });
-export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.write", "queue.read", "queue.write", "work.open", "route.open", "game.launch", "state.write"] as const;
+export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.write", "queue.read", "queue.write", "work.open", "route.open", "game.launch", "state.write", "native.ui"] as const;
 export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number];
-export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string };
+export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string; nativeRoutes?: "/settings/shortcut"[] };
 const extensionSchema = object({
   id: { type: "string", pattern: "^[a-z][a-z0-9-]{2,39}$" }, view: choice(["workspace", "page"]),
-  permissions: { type: "array", items: choice(EXTENSION_PERMISSIONS), maxItems: 9, uniqueItems: true },
-  html: { type: "string", maxLength: 40000 }, css: { type: "string", maxLength: 20000 }, javascript: { type: "string", maxLength: 40000 },
+  permissions: { type: "array", items: choice(EXTENSION_PERMISSIONS), maxItems: 10, uniqueItems: true },
+  html: { type: "string", maxLength: 40000 }, css: { type: "string", maxLength: MAX_EXTENSION_CSS }, javascript: { type: "string", maxLength: 40000 },
+  nativeRoutes: { type: "array", items: choice(["/settings/shortcut"]), maxItems: 1, uniqueItems: true },
 });
+extensionSchema.required = ["id", "view", "permissions", "html", "css", "javascript"];
 
 export const designPackSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",

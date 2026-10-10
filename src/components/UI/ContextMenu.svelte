@@ -10,6 +10,15 @@
 
   const closeMenu = () => dispatch("close");
 
+  // Client coordinates are relative to the window, including inside a native
+  // screen part whose extension creates a different fixed-position container.
+  const portalFromShadow = (node: HTMLElement) => {
+    if (node.getRootNode() instanceof ShadowRoot) {
+      document.body.appendChild(node);
+      return { destroy() { node.remove(); } };
+    }
+  };
+
   onMount(() => {
     window.addEventListener("click", closeMenu);
     window.addEventListener("contextmenu", closeMenu, { capture: true });
@@ -22,6 +31,7 @@
 </script>
 
 <div
+  use:portalFromShadow
   role="menu"
   tabindex="-1"
   class="glass-menu-surface fixed z-50 rounded-md py-1"

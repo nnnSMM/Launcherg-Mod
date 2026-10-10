@@ -56,6 +56,7 @@
   class:cursor-pointer={!isAnyTabDragging && !isPlaceholder && !isDragging}
   class:cursor-grabbing={isDragging && !isPlaceholder}
   class:placeholder-style={isPlaceholder}
+  class:tab-selected={selected && !isPlaceholder && !isDragging}
 >
   <div
     class="tab-content-area flex items-center gap-2 px-3 h-10 transition-all border-b-1px border-r-1px border-solid border-border-primary group max-w-60 {isWorkDetail ? (selected ? 'bg-white/10 backdrop-blur-md' : 'bg-transparent') : (selected ? 'bg-bg-primary' : 'bg-bg-disabled')} {isWorkDetail && !selected && !isPlaceholder && !isDragging && !isAnyTabDragging ? 'hover:bg-white/10' : ''} {!selected && !isPlaceholder && !isDragging && !isAnyTabDragging && !isWorkDetail ? 'hover:bg-bg-primary' : ''}"

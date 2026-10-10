@@ -31,10 +31,11 @@ type Host = {
   openWork: (id: number) => void;
   openRoute: (route: string) => void;
   launch: (id: number) => Promise<unknown>;
+  openHelp: () => void;
   update: (ids: number[], status?: PlayStatus, liked?: boolean) => Promise<void>;
 };
 const permissions: Record<string, ExtensionPermission> = {
-  "history.read": "history.read", "queue.toggle": "queue.write", "queue.move": "queue.write", "work.open": "work.open", "route.open": "route.open", "game.launch": "game.launch", "library.update": "library.write", "state.save": "state.write",
+  "history.read": "history.read", "queue.toggle": "queue.write", "queue.move": "queue.write", "work.open": "work.open", "route.open": "route.open", "help.open": "route.open", "game.launch": "game.launch", "library.update": "library.write", "state.save": "state.write",
 };
 export async function callExtensionApi(extension: DesignExtension, host: Host, method: unknown, args: unknown, token: unknown): Promise<unknown> {
   if (typeof method !== "string" || !Object.hasOwn(permissions, method) || !extension.permissions.includes(permissions[method])) throw new Error("この操作は拡張に許可されていません。");
@@ -43,6 +44,7 @@ export async function callExtensionApi(extension: DesignExtension, host: Host, m
     return (await host.history()).filter(row => ids.has(row.collectionElementId)).map(row => ({ id: row.collectionElementId, date: row.playDate, seconds: row.playTimeSeconds }));
   }
   if (!host.consumeGesture(token)) throw new Error("変更・起動・移動は画面の操作から実行してください。");
+  if (method === "help.open") { host.openHelp(); return null; }
   if (method === "state.save") { saveExtensionState(extension.id, args); return null; }
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("操作の引数を確認してください。");
   const input = args as Record<string, unknown>;

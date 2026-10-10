@@ -28,7 +28,7 @@
   <div slot="button">
     <slot>
       <button
-        class={`h-8 w-full flex items-center gap-2 border border-border-button border-opacity-10 border-solid rounded bg-bg-button px-3 transition-all hover:border-border-button-hover hover:bg-bg-button-hover overflow-hidden ${buttonBorderlessClass}`}
+        class={`ui-select h-8 w-full flex items-center gap-2 border border-border-button border-opacity-10 border-solid rounded bg-bg-button px-3 transition-all hover:border-border-button-hover hover:bg-bg-button-hover overflow-hidden ${buttonBorderlessClass}`}
       >
         {#if iconClass}
           <div class={`${iconClass} w-4 h-4`} />

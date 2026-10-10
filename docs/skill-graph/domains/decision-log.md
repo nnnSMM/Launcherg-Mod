@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-10: Session最終版を標準部品付きAIサンプルとして再現
+
+- Context: Session Labの簡略UIではなく、過去のSessionを完全再現したサンプルが求められた。
+- Decision: codex/session-all-screens@7812784の一覧・詳細・統計・状態編集・キー設定とCSS/明暗配色を移植する。標準画面部品を別のShadow DOMへ配置する任意のnative.uiを公開し、JSONから配置とCSSを指定する。既存画面は既定propsを保ち、Sessionの構造は部品利用時だけ有効にする。
+- Rationale: 既存メモ・画像・設定等をWorkerへ渡さず、元の処理を維持できる。自由なHTML/APIによる新機能と、既存機能を含むデザイン変更の両方を支える。
+- Consequence: 標準部品は現在ルートと登録IDだけを許可し、1画面1部品。内部HTML/処理の変更は公開しない。CSS上限を32KiBへ広げ、パック全体64KiBは維持する。タイトルバーと復帰バーはホスト側に残す。キー設定の差し替えは明示宣言時だけ。旧Session Labは参考実装として保持する。
+- Links: [[ai-design-customization]], [[architecture-map]], [[quality-gates]], [[review-and-commit]]
+
 ## 2026-10-10: AI拡張のプレビュー復帰と実行を安定化
 
 - Context: プレビューから戻れず、画面内の操作も不安定との報告。終了時の戻り先不足、再描画での入力/フォーカス喪失、ネイティブ応答待ちを5秒で停止する問題を確認した。

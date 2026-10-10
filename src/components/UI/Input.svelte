@@ -27,7 +27,7 @@
     <div class="text-text-primary text-body font-medium mb-1">{label}</div>
   {/if}
   <div
-    class="w-full border-2px border-solid border-border-primary rounded transition-all {disabled ? '' : 'focus-within:border-accent-accent'}"
+    class="ui-field w-full border-2px border-solid border-border-primary rounded transition-all {disabled ? '' : 'focus-within:border-accent-accent'}"
   >
     <input
       bind:this={input}

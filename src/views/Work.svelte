@@ -10,6 +10,7 @@
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import WorkLoading from "@/components/Work/WorkLoading.svelte";
 
+  export let sectioned = false;
   export let params: { id: string };
 
   let currentWork: WorkType | null = null;
@@ -448,7 +449,7 @@
       aria-busy={isRouteLoading}
       inert={isRouteLoading}
     >
-      <Work work={currentWork} element={currentElement} />
+      <Work {sectioned} work={currentWork} element={currentElement} />
     </div>
   {:else}
     <WorkLoading />
