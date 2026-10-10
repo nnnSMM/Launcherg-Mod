@@ -17,6 +17,11 @@ export function exitExtensionPreview() {
   customDesign.cancelPreview();
   return navigation;
 }
+export function leaveDesignStudio() {
+  customDesign.cancelPreview();
+  extensionNativeView.set(false);
+  return push(__PUBLIC_DEMO_BUILD__ ? "/demo" : "/");
+}
 export function showStandardWorkspace() {
   extensionNativeView.set(true);
   if (get(location) === "/extensions/current" || get(location) === "/settings/design") return push(__PUBLIC_DEMO_BUILD__ ? "/demo" : "/");

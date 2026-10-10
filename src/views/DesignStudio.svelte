@@ -8,6 +8,7 @@
   import { extensionNativeView } from "@/store/extensionView";
   import { extensionCss } from "@/lib/extensionRuntime";
   import { push } from "svelte-spa-router";
+  import { leaveDesignStudio } from "@/lib/extensionNavigation";
   const draft = get(designStudioDraft);
   let request = "Sessionのサンプルを参考に、作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。必要に応じて標準画面部品を使うか、公開APIで独自の画面を実装してください。";
   const current = get(previewDesign) ?? get(customDesignState).pack;
@@ -23,7 +24,6 @@
   let hasDefinition = false;
   $: { try { inspected = parseDesignPack(definition).extension; hasDefinition = true; } catch { hasDefinition = false; } }
   $: prompt = designRequestPrompt(request, reference);
-  const home = __PUBLIC_DEMO_BUILD__ ? "/demo" : "/";
   onDestroy(() => { disposed = true; designStudioDraft.set({ request, definition }); });
   function preview() {
     const pack = parseDesignPack(definition);
@@ -55,7 +55,13 @@
 </script>
 
 <div class="design-studio">
-  <header><div><h1>AIで、画面も機能も自分のものに。</h1><p>外部AIが実装したUIと機能を読み込み、プレビューして保存できます。</p></div><a href={$previewDesign || $customDesignState.active ? "/extensions/current" : home} on:click={() => extensionNativeView.set(false)} use:link>拡張画面で確認 →</a></header>
+  <nav class="studio-navigation" aria-label="AIデザイン画面の移動">
+    <button type="button" on:click={() => void leaveDesignStudio()}><span class="i-material-symbols:arrow-back-rounded" aria-hidden="true" />ライブラリに戻る</button>
+    <span>AIデザイン・機能</span>
+    {#if $previewDesign || ($customDesignState.active && $customDesignState.pack)}<a href="/extensions/current" on:click={() => extensionNativeView.set(false)} use:link>拡張画面で確認 →</a>{/if}
+  </nav>
+  <div class="studio-content">
+  <header><div><h1>AIで、画面も機能も自分のものに。</h1><p>外部AIが実装したUIと機能を読み込み、プレビューして保存できます。</p></div></header>
   <div class="studio-workflow">
     <section aria-labelledby="design-request-title">
       <h2 id="design-request-title">AIへの依頼を作る</h2>
@@ -82,16 +88,22 @@
   {#if error}<div class="studio-error" role="alert">{error}</div>{/if}
   {#if message}<div class="studio-message" role="status">{message}</div>{/if}
   <section class="studio-saved" aria-labelledby="design-saved-title"><div><h2 id="design-saved-title">保存したデザイン</h2><p>{$customDesignState.pack?.name ?? "まだ保存していません"}{$customDesignState.pack ? $customDesignState.active ? " · 使用中" : " · 保存済み" : ""}</p></div><div class="studio-buttons"><button disabled={!$customDesignState.pack} on:click={() => attempt(customDesign.activate, "保存したデザインへ切り替えました。")}>保存したデザインを使う</button><button disabled={!$customDesignState.previous} on:click={() => attempt(customDesign.restorePrevious, "前のデザインに戻しました。")}>前のデザインに戻す</button><button disabled={!$customDesignState.active && !$previewDesign} on:click={() => attempt(customDesign.deactivate, "元の標準デザインに戻しました。")}>標準デザインに戻す</button></div></section>
+  </div>
 </div>
 
 <style>
-  .design-studio { height: 100%; overflow-y: auto; padding: 32px; background: rgb(var(--color-bg-primary)); color: rgb(var(--color-text-primary)); font: 14px/1.8 system-ui, sans-serif; }
+  .design-studio { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: rgb(var(--color-bg-primary)); color: rgb(var(--color-text-primary)); font: 14px/1.8 system-ui, sans-serif; }
+  .studio-navigation { display: flex; align-items: center; flex-wrap: wrap; flex-shrink: 0; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--color-border-primary); }
+  .studio-navigation button { display: flex; align-items: center; gap: 8px; }
+  .studio-navigation button span { width: 18px; height: 18px; }
+  .studio-navigation > span { font-size: 12px; color: rgb(var(--color-text-secondary)); }
+  .studio-navigation a { margin-left: auto; padding: 8px 0; color: rgb(var(--color-text-link)); font-size: 12px; }
+  .studio-content { flex: 1; min-height: 0; overflow-y: auto; padding: 32px; }
   header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; max-width: 1280px; margin: 0 auto 28px; }
   h1 { font-size: 28px; line-height: 1.5; font-weight: 600; letter-spacing: -.03em; }
   h2 { font-size: 18px; font-weight: 600; }
   h3 { font-size: 13px; font-weight: 600; }
   p { color: rgb(var(--color-text-secondary)); font-size: 12px; margin: 8px 0 16px; }
-  header a { align-self: center; color: rgb(var(--color-text-link)); font-size: 12px; padding: 8px 0; }
   .studio-workflow { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; max-width: 1280px; margin: auto; }
   .studio-workflow > section { min-width: 0; }
   label { display: block; font-size: 12px; margin-bottom: 8px; }
@@ -114,5 +126,5 @@
   .studio-saved { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; max-width: 1280px; margin: 28px auto 0; border-top: 1px solid var(--color-border-primary); padding-top: 24px; }
   .studio-saved .studio-buttons { margin-bottom: 0; }
   @media (max-width: 900px) { .studio-workflow { grid-template-columns: 1fr; } }
-  @media (max-width: 650px) { .design-studio { padding: 20px 16px; } h1 { font-size: 22px; } }
+  @media (max-width: 650px) { .studio-content { padding: 20px 16px; } h1 { font-size: 22px; } }
 </style>

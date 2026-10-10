@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { exampleDesignPack } from "@/lib/designPack";
+const router = vi.hoisted(() => ({ push: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("svelte-spa-router", async importOriginal => ({ ...await importOriginal<typeof import("svelte-spa-router")>(), push: router.push }));
 describe("外部AIのデザイン取込", () => {
   let component: { $destroy(): void } | undefined;
-  beforeEach(() => { vi.resetModules(); localStorage.clear(); document.body.innerHTML = ""; vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
+  beforeEach(() => { vi.resetModules(); router.push.mockClear(); localStorage.clear(); document.body.innerHTML = ""; vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
   afterEach(() => { component?.$destroy(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   it("依頼文をコピーし、AIのJSONをプレビューできる。無効な更新はプレビューを壊さない", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -40,6 +42,20 @@ describe("外部AIのデザイン取込", () => {
     await tick(); component.$destroy(); component = new Studio({ target: document.body });
     expect((document.getElementById("design-request") as HTMLTextAreaElement).value).toBe("目標を追加");
     expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("未保存の案");
+  });
+  it("戻る操作はスクロール領域の外にあり、保存パックなしでも一覧へ戻れて入力を保持する", async () => {
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    const m = await import("@/store/customDesign");
+    component = new Studio({ target: document.body });
+    expect(document.querySelector('a[href="/extensions/current"]')).toBeNull();
+    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
+    input.value = "編集中のJSON"; input.dispatchEvent(new Event("input")); await tick();
+    const back = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("ライブラリに戻る"))!;
+    expect(back.closest(".studio-content")).toBeNull();
+    back.click(); await tick(); expect(router.push).toHaveBeenCalledWith("/");
+    component.$destroy(); component = new Studio({ target: document.body });
+    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toBe("編集中のJSON");
+    expect(get(m.customDesignState).pack).toBeNull();
   });
   it("外部リソースを読むCSSは、画面を切り替える前に編集画面で拒否する", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");

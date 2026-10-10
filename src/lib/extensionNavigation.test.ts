@@ -29,4 +29,21 @@ describe("プレビューからの復帰", () => {
     const nav = await import("./extensionNavigation"); await nav.showStandardWorkspace();
     expect(router.push).toHaveBeenCalledWith("/"); expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
   });
+  it.each([false, true])("AIデザイン画面から履歴に依存せずライブラリへ戻る（デモ=%s）", async demo => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", demo);
+    const m = await import("@/store/customDesign"), native = await import("@/store/extensionView");
+    m.customDesign.setRenderingEnabled(true);
+    m.customDesign.preview(exampleDesignPack); m.customDesign.savePreview();
+    const saved = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    m.designStudioDraft.set({ request: "編集中の依頼", definition: "未保存のJSON" });
+    m.customDesign.preview({ ...exampleDesignPack, name: "保存しない案" });
+    m.previewReadiness.set("failed"); native.extensionNativeView.set(true);
+    const nav = await import("./extensionNavigation"); await nav.leaveDesignStudio();
+    expect(router.push).toHaveBeenCalledWith(demo ? "/demo" : "/");
+    expect(get(m.previewDesign)).toBeNull(); expect(get(m.previewReadiness)).toBe("unchecked");
+    expect(get(native.extensionNativeView)).toBe(false);
+    expect(get(m.effectiveCustomDesign)).toEqual(exampleDesignPack);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(saved);
+    expect(get(m.designStudioDraft)).toEqual({ request: "編集中の依頼", definition: "未保存のJSON" });
+  });
 });
