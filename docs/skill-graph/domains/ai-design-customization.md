@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-10-10
+updated: 2026-10-11
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -14,11 +14,11 @@ links:
 
 # 外部AIで作る画面と機能
 
-外部AIへ依頼してHTML・CSS・JavaScriptを実装させ、JSONパックを取り込む。固定部品や6案の設定項目だけに制限せず、新しい画面・計算・操作・独自保存データを作れる。mainから作成した codex/ai-extension-platform に実装し、以前の6案を固定デザインとしては取り込まない。
+外部AIへ依頼してHTML・CSS・JavaScriptを実装させ、JSONパックを取り込む。固定部品や6案の設定項目だけに制限せず、新しい画面・計算・操作・独自保存データを作れる。mainから作成した codex/ai-extension-platform に実装する。以前の6案は編集可能な通常のJSONサンプルとして取り込み、独自UIの作成も引き続き許可する。
 
 ## 操作と生成範囲
 
-タイトルバーのパレットで /settings/design を開く。初期表示は「デザインを適用」。JSONを貼り付ける、ファイルを読む、SessionのJSONを読む、のいずれかから同じ「このデザインを適用」を押す。パック・CSS・タイトルバーを検証して保存し、そのまま拡張画面を開く。サンプルも自作も同じパックとして扱い、プレビューや追加の保存操作は設けない。保存したパックと前のパック、標準画面へ戻せる。
+タイトルバーのパレットで /settings/design を開く。初期表示は「デザインを適用」。JSONを貼り付ける、ファイルを読む、Glass/Gallery/Atelier/Orbit/Index/Sessionを選んでJSONを読む、のいずれかから同じ「このデザインを適用」を押す。パック・CSS・タイトルバーを検証して保存し、そのまま拡張画面を開く。サンプルも自作も同じパックとして扱い、プレビューや追加の保存操作は設けない。保存したパックと前のパック、標準画面へ戻せる。
 
 「AIに作成を依頼」で要望・公開API・JSON Schema・参考実装をコピーし、外部AIへ渡す。返答を取り込んで同じ適用操作を行う。未適用の要望・JSONはメモリで保持する。保存失敗では現在のパックと表示モードを保持し、遷移しない。明示的な標準復帰では生成パレットを解除し、専用拡張画面からの標準復帰は作品一覧へ移動する。
 
@@ -67,3 +67,11 @@ ai-extension-pack-v1に有効状態・パック・直前のパックを保存す
 参照: [DOMPurify](https://github.com/cure53/DOMPurify)、[WorkerのCSP継承](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers)、[JSON Schema](https://json-schema.org/understanding-json-schema/reference/object)。実装仕様と既定サンプルはsrc/lib/extensionContract.ts、extensionExample.ts。以前のSession LabはextensionLabExample.tsに保持し、公開APIだけで目標時間・独自メモ等を作る参考と大量作品の回帰検証に使う。
 
 検証はスキーマ・保存失敗/復元・データ投影・権限/トークン/引数・サニタイズ/トップレイヤー/CSS・UI取込をテストする。ブラウザーで実Worker起動、API操作、独自保存、再起動、復帰、停止、通信拒否、生成ミス、明暗・狭幅を確認する。Windows WebViewでの隔離・クリップボード・ファイル選択・実ゲーム起動は別途実機確認が必要。
+
+## 6案の最終版サンプル
+
+6案は7812784に残る最終版から復元する。Glass/Galleryの大型カード、Atelierの再開作品・縦履歴・棚、Orbitの写真ステージ・112px作品行、Indexの選択机・二列目録・下部ナビ、Sessionの保存リスト・表紙一覧・起動バーを保持する。詳細画面もAtelier/Orbit/Indexの専用構成を使い、記録・状態編集は当時の構成、Sessionのみ項目別構成を使う。
+
+任意のextension.nativeLayoutで標準部品の構成を指定できる。省略は従来のSession部品と互換。ホストがナビ・目録・タブ・入力・処理を管理し、生成Workerには内容を渡さない。AI編集にも同じ外枠を使い、適用変更・明暗・再描画でタブ操作と下書きを保つ。固定プリセットのみへの制限ではなく、標準部品を使わない自由なHTML/APIも引き続き作成できる。
+
+src/lib/designSamplesのSCSSは最終ソースのスナップショット。script/build-design-samples.mjsで:host向けの通常/明色CSSとタイトルバーCSSを再生成し、外部通信・エスケープを除く。サンプルJSONは同じ容量制限・CSS検証・保存・復帰経路を通す。デモのホームルートは標準と同じ__PUBLIC_DEMO_BUILD__で判定する。

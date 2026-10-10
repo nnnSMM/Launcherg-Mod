@@ -11,6 +11,7 @@
   import WorkLoading from "@/components/Work/WorkLoading.svelte";
 
   export let sectioned = false;
+  export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let params: { id: string };
 
   let currentWork: WorkType | null = null;
@@ -449,7 +450,7 @@
       aria-busy={isRouteLoading}
       inert={isRouteLoading}
     >
-      <Work {sectioned} work={currentWork} element={currentElement} />
+      <Work {sectioned} {presentation} work={currentWork} element={currentElement} />
     </div>
   {:else}
     <WorkLoading />

@@ -14,6 +14,9 @@
     export let heroHeight: number = 0;
     export let glassBoundaryY: number = 0;
     export let sessioned = false;
+    export let editorial = false;
+    export let inspector = false;
+    export let indexed = false;
 
     function focusViewer(node: HTMLElement) {
         const root = node.getRootNode();
@@ -144,6 +147,11 @@
     bind:clientHeight={heroHeight}
     class="relative z-30 w-full min-h-[60vh] min-h-[300px] group flex flex-col pointer-events-none"
     class:session-work-hero={sessioned}
+    class:atelier-work-hero={editorial}
+    class:orbit-work-hero={inspector}
+    class:orbit-hero-overlay={inspector && (showFullscreenImage || menu.isOpen)}
+    class:index-work-hero={indexed}
+    class:index-hero-overlay={indexed && (showFullscreenImage || menu.isOpen)}
     class:session-hero-overlay={sessioned && (showFullscreenImage || menu.isOpen)}
 >
     {#if sessioned}

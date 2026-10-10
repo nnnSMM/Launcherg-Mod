@@ -75,4 +75,15 @@ describe("標準画面部品の隔離と寿命", () => {
       expect(document.body.querySelector("main")!.shadowRoot!.querySelector('[role="alert"]')?.textContent).toContain("読み込めません");
     } finally {views.destroy();}
   });
+  it("標準部品へ任意指定の再現レイアウトを渡し、更新でも部品を維持する", async () => {
+    const mount = vi.fn(async () => ({$destroy:vi.fn()}));
+    const views = createNativeViews({...extension,nativeLayout:"orbit"}, mount);
+    try {
+      views.prepare(fragment(), "", "/demo", "dark", []);
+      await mount.mock.results[0].value;
+      expect(mount.mock.calls[0]).toEqual(["library",expect.any(HTMLElement),0,expect.any(AbortSignal),"/demo","orbit"]);
+      views.prepare(fragment(), "", "/demo", "light", []);
+      expect(mount).toHaveBeenCalledOnce();
+    } finally { views.destroy(); }
+  });
 });

@@ -9,6 +9,12 @@
   import { fly } from "svelte/transition";
   import { location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
+  import DesktopNavigation from "./DesktopNavigation.svelte";
+
+  export let catalogOnly = false;
+  export let rightAligned = false;
+  export let redesigned = false;
+  let sidebarElement: HTMLDivElement;
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
   $: isWorkDetail = isWorkDetailRoute($location);
@@ -80,7 +86,9 @@
 
   function onMouseMove(e: MouseEvent) {
     if (!isResizing) return;
-    let newWidth = e.clientX;
+    let newWidth = rightAligned
+      ? sidebarElement.getBoundingClientRect().right - e.clientX
+      : e.clientX - sidebarElement.getBoundingClientRect().left;
     if (newWidth < 200) newWidth = 200; // min width
     if (newWidth > 800) newWidth = 800; // max width
     sidebarWidth.set(newWidth);
@@ -94,12 +102,14 @@
 <svelte:window on:mousemove={onMouseMove} on:mouseup={onMouseUp} />
 
 <div
-  class="h-full min-h-0 relative border-solid border-border-primary flex-shrink-0 overflow-hidden transition-colors duration-300 {isWorkDetail ? 'bg-transparent border-border-primary backdrop-blur-none' : 'bg-bg-secondary'}"
+  bind:this={sidebarElement}
+  class="library-sidebar h-full min-h-0 relative border-solid border-border-primary flex-shrink-0 overflow-hidden transition-colors duration-300 {isWorkDetail ? 'bg-transparent border-border-primary backdrop-blur-none' : 'bg-bg-secondary'}"
   class:border-r-1px={$showSidebar}
   style="width: {$showSidebar ? `${$sidebarWidth}px` : '0px'};"
 >
   {#if $showSidebar}
     <div class="absolute inset-0 min-w-0 flex flex-col">
+      {#if redesigned && !catalogOnly}<DesktopNavigation />{/if}
       <div
         class="min-h-0 min-w-0 w-full flex-1 grid grid-rows-[min-content_min-content_1fr]"
       >
@@ -108,6 +118,7 @@
         </div>
         <div class="w-full mt-2 px-2 min-w-0">
           <Search
+            compact={redesigned}
             bind:query={$query}
             bind:order={$currentSortOrder}
             playStatusAttributes={$playStatusAttributes}
@@ -129,9 +140,12 @@
           />
         </div>
       </div>
+      {#if redesigned && !catalogOnly}<DesktopNavigation tools compact />{/if}
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div
-        class="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-accent-primary/50 transition-colors z-50 -mr-[1px]"
+        class="catalog-resize absolute top-0 w-1.5 h-full cursor-col-resize hover:bg-accent-primary/50 transition-colors z-50 -mr-[1px]"
+        class:right-0={!rightAligned}
+        class:left-0={rightAligned}
         on:mousedown={startResize}
       ></div>
     </div>

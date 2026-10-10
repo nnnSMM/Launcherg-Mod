@@ -16,6 +16,7 @@
 
   import { playNext } from "@/store/playNext";
   export let sectioned = false;
+  export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let work: Work;
   export let element: CollectionElement;
   export let scrollY: number = 0;
@@ -234,7 +235,12 @@
 </script>
 
 <svelte:window bind:innerHeight />
-{#if sectioned}
+{#if presentation === "atelier" || presentation === "orbit" || presentation === "index"}
+  <div class="{presentation}-work">
+    <Hero {element} editorial={presentation === "atelier"} inspector={presentation === "orbit"} indexed={presentation === "index"} />
+    <GlassInfo {work} {element} />
+  </div>
+{:else if sectioned}
   <div class="session-work">
     <Hero {element} sessioned />
     <GlassInfo {work} {element}>

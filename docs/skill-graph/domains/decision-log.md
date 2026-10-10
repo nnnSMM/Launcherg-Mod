@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-10
+updated: 2026-10-11
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -14,6 +14,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-11: 6案すべてを編集可能なJSONサンプルへ復元
+
+- Context: ユーザーが以前制作した新デザインすべてについてSessionと同じ完全再現を求めた。配色だけの変更では各案の配置や操作を保持できない。
+- Decision: 最終履歴7812784の6案を元にCSS・タイトルバーと専用作品一覧・詳細構成を復元する。標準部品に任意nativeLayoutを追加し、入力と処理はホストの隔離領域内に保持する。通常のサンプル選択・JSON読込・共通適用を使う。
+- Rationale: ナビ配置、右/左目録、作品棚、選択机など構造も再現しつつ、自作JSONと自由なHTML/APIの仕組みを維持する。元のSCSSを保存してCSSを決定的に再生成する。
+- Consequence: 旧Sessionパックと未指定のnativeLayoutは互換。Big Picture・補助ウィンドウ・ゲーム起動処理は変更しない。各サンプルの全ルート・容量・CSS/タイトルバー検証・読込時非適用、既存フロントエンドと明暗/狭幅を確認する。Windowsでの実ゲーム起動とウィンドウ操作は別途実機確認。
+- Links: [[ai-design-customization]], [[quality-gates]], [[review-and-commit]]
 
 ## 2026-10-10: AI編集の変換中描画とJSONサイズ境界を安定させる
 

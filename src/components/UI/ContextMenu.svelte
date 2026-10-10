@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { createEventDispatcher, onMount, onDestroy } from "svelte";
+  import { createEventDispatcher, onMount, onDestroy, getContext } from "svelte";
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
 
   export let x: number;
   export let y: number;
@@ -13,10 +15,12 @@
   // Client coordinates are relative to the window, including inside a native
   // screen part whose extension creates a different fixed-position container.
   const portalFromShadow = (node: HTMLElement) => {
+    const styles = presentation(node);
     if (node.getRootNode() instanceof ShadowRoot) {
       document.body.appendChild(node);
-      return { destroy() { node.remove(); } };
+      return { update:styles?.update, destroy() { styles?.destroy(); node.remove(); } };
     }
+    return styles;
   };
 
   onMount(() => {

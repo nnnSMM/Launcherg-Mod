@@ -11,6 +11,7 @@
   import { shouldCleanupBgImage } from "@/lib/routeHelper";
 
   export let sectioned = false;
+  export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let work: Work;
   export let element: CollectionElement;
 
@@ -75,7 +76,7 @@
   <div class="w-full min-h-0 flex justify-center">
     {#if work && element}
       {#key work.imgUrl}
-        <WorkLayout {sectioned} {work} {element} {scrollY} />
+        <WorkLayout {sectioned} {presentation} {work} {element} {scrollY} />
       {/key}
     {/if}
   </div>

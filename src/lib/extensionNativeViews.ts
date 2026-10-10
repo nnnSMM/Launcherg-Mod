@@ -1,9 +1,10 @@
-import type { DesignExtension } from "./designPack";
+import type { DesignExtension, NativeLayout } from "./designPack";
 import { loadComponentWithDeadline } from "./componentLoader";
+import { NATIVE_PRESENTATION_CONTEXT } from "./nativePresentation";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
-type MountView = (name: NativeViewName, target: HTMLElement, id: number, signal: AbortSignal, route: string) => Promise<MountedView>;
+type MountView = (name: NativeViewName, target: HTMLElement, id: number, signal: AbortSignal, route: string, layout?: NativeLayout) => Promise<MountedView>;
 
 export function nativeViewForRoute(route: string): NativeViewName | null {
   if (["/", "/demo", "/extensions/current"].includes(route)) return "library";
@@ -11,18 +12,21 @@ export function nativeViewForRoute(route: string): NativeViewName | null {
   return ({"/stats":"stats", "/settings/play-status":"play-status", "/settings/shortcut":"shortcuts", "/settings/design":"design"} as const)[route] ?? null;
 }
 
-const mountView: MountView = async (name, target, id, signal, route) => {
-  const module = name === "library" ? import("@/views/Home.svelte") : name === "work" ? import("@/views/Work.svelte") : name === "stats" ? import("@/views/Stats.svelte") : name === "play-status" ? import("@/views/PlayStatusBulkEditor.svelte") : name === "design" ? import("@/views/DesignStudio.svelte") : import("@/views/Settings.svelte");
-  const [{default:View}, {default:Tabs}, {routeLoaded}, {get}, {querystring}] = await loadComponentWithDeadline(() => Promise.all([module, import("@/components/Tab/ATabList.svelte"), import("@/store/tabs"), import("svelte/store"), import("svelte-spa-router")]), `extension.native.${name}`);
+const mountView: MountView = async (name, target, id, signal, route, layout) => {
+  const restored = layout && layout !== "session";
+  const module = name === "library" ? restored ? import("@/views/RestoredLibrary.svelte") : import("@/views/Home.svelte") : name === "work" ? import("@/views/Work.svelte") : name === "stats" ? import("@/views/Stats.svelte") : name === "play-status" ? import("@/views/PlayStatusBulkEditor.svelte") : name === "design" ? import("@/views/DesignStudio.svelte") : import("@/views/Settings.svelte");
+  const [{default:View}, {default:Tabs}, {routeLoaded}, {get}, {querystring}, workspace] = await loadComponentWithDeadline(() => Promise.all([module, import("@/components/Tab/ATabList.svelte"), import("@/store/tabs"), import("svelte/store"), import("svelte-spa-router"), restored ? import("@/components/UI/NativeWorkspace.svelte") : Promise.resolve(null)]), `extension.native.${name}`);
   if (signal.aborted) throw new Error("標準部品の表示を終了しました。");
+  if (route !== "/extensions/current") routeLoaded(new CustomEvent("routeLoaded", {detail:{location:route, querystring:get(querystring) ?? "", component:View, name:name, route:route, params:name === "work" ? {id:String(id)} : null}}));
+  const props = name === "library" ? restored ? {layout} : {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:!restored, presentation:layout} : name === "shortcuts" || name === "design" ? {} : {sectioned:!restored};
+  const context = new Map([[NATIVE_PRESENTATION_CONTEXT, target]]);
+  if (workspace) return new workspace.default({target, context, props:{layout:layout!, component:View, viewProps:props}});
   const frame = document.createElement("div"), tabTarget = document.createElement("div"), viewTarget = document.createElement("div");
   frame.className = "session-layout native-frame"; tabTarget.className = "desktop-tabs"; viewTarget.className = "desktop-content"; frame.append(tabTarget, viewTarget); target.append(frame);
-  if (route !== "/extensions/current") routeLoaded(new CustomEvent("routeLoaded", {detail:{location:route, querystring:get(querystring) ?? "", component:View, name:name, route:route, params:name === "work" ? {id:String(id)} : null}}));
   const tabs = new Tabs({target:tabTarget});
   let view: MountedView;
   try {
-    const props = name === "library" ? {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:true} : name === "shortcuts" || name === "design" ? {} : {sectioned:true};
-    view = new View({target:viewTarget, props} as any);
+    view = new View({target:viewTarget, context, props} as any);
   } catch (error) { tabs.$destroy(); frame.remove(); throw error; }
   return {$destroy() { view.$destroy(); tabs.$destroy(); frame.remove(); }};
 };
@@ -40,7 +44,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     // Restore it for bundled Uno icons without accepting URLs from the Worker.
     current.base.textContent = Array.from(document.styleSheets).map(sheet => {
       try { return Array.from(sheet.cssRules, rule => rule.cssText).join("\n"); } catch { return ""; }
-    }).join("\n") + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
+    }).join("\n") + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };
   const observer = new MutationObserver(scheduleStyles);
@@ -68,7 +72,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         root.append(base, custom, target);
         const entry = {abort:new AbortController(), key, host:slot, base, custom, disposed:false, view:undefined as MountedView | undefined};
         current = entry;
-        void mount(name, target, id, entry.abort.signal, route).then(view => {
+        void mount(name, target, id, entry.abort.signal, route, extension.nativeLayout).then(view => {
           if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); }
         }).catch(error => { if (!entry.disposed && !disposed) { const message = `標準画面を読み込めませんでした。${error instanceof Error ? error.message : ""}`; target.textContent = message; target.setAttribute("role", "alert"); onError(message); } });
       }

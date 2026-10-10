@@ -5,7 +5,9 @@
     Transition,
     TransitionChild,
   } from "@rgossiaux/svelte-headlessui";
-  import { createEventDispatcher } from "svelte";
+  import { createEventDispatcher, getContext } from "svelte";
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
   export let isOpen = true;
   export let panelClass = "";
   export let fullmodal = false;
@@ -25,7 +27,7 @@
       leaveFrom="opacity-100 scale-100"
       leaveTo="opacity-0 scale-95"
     >
-      <div class="fixed inset-0 z-10 w-full h-full">
+      <div class="fixed inset-0 z-10 w-full h-full" use:presentation>
         <div class="relative p-12 w-full h-full">
           <DialogOverlay
             class="absolute inset-0 z-20 bg-bg-backdrop/80"

@@ -4,6 +4,7 @@
   import { customDesign, customDesignState, designStudioDraft } from "@/store/customDesign";
   import { designRequestPrompt, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
   import { exampleExtensionPack } from "@/lib/extensionExample";
+  import { designSamples } from "@/lib/designSamples";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { push } from "svelte-spa-router";
   const draft = get(designStudioDraft);
@@ -18,6 +19,7 @@
   let fileInput: HTMLInputElement;
   let step: "request" | "import" = "import";
   let showPrompt = false;
+  let sampleIndex = 5;
   $: reference = $customDesignState.pack ?? exampleExtensionPack;
   let inspected = exampleDesignPack.extension;
   let inspectedTitlebar: import("@/lib/designPack").DesignTitlebar | undefined;
@@ -76,13 +78,13 @@
       </details>
     </div>
     <div class="studio-panel" hidden={step !== "import"}>
-      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><button disabled={reading} on:click={() => { definition = formatDesignPack(exampleExtensionPack); error = ""; message = "SessionのJSONを読み込みました。「このデザインを適用」で使えます。"; }}>SessionのJSONを読み込む</button></div>
+      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><select aria-label="読み込むサンプル" bind:value={sampleIndex} disabled={reading}>{#each designSamples as sample, index}<option value={index}>{sample.name.split(" · ")[0]}</option>{/each}</select><button disabled={reading} on:click={() => { const sample = designSamples[sampleIndex]; definition = formatDesignPack(sample); error = ""; message = `${sample.name.split(" · ")[0]}のJSONを読み込みました。「このデザインを適用」で使えます。`; }}>{designSamples[sampleIndex].name.split(" · ")[0]}のJSONを読み込む</button></div>
       <label for="design-definition">デザインのJSONを貼り付ける</label>
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />
       <input hidden tabindex="-1" type="file" accept=".json,application/json" bind:this={fileInput} on:change={readFile} aria-label="デザインJSONファイル" disabled={reading} />
       {#if hasDefinition}<p>読み込んだデザイン：<strong>{inspectedName}</strong></p>{/if}
       {#if !isApplied}<div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(apply, "")}>このデザインを適用</button></div>{/if}
-      <p>適用すると保存され、そのまま画面が開きます。Sessionも自作のJSONも同じ手順で使えます。前のデザインは下から戻せます。</p>
+      <p>適用すると保存され、そのまま画面が開きます。サンプルも自作のJSONも同じ手順で使えます。前のデザインは下から戻せます。</p>
       <details><summary>コード・権限を確認</summary>{#if hasDefinition}<p>{inspected.id} · {inspected.view === "workspace" ? "ワークスペース全体" : "専用画面"}</p><ul>{#each inspected.permissions as permission}<li>{permission}</li>{/each}</ul><textarea aria-label="拡張HTML" readonly value={inspected.html} /><textarea aria-label="拡張CSS" readonly value={inspected.css} /><textarea aria-label="拡張JavaScript" readonly value={inspected.javascript} />{#if inspectedTitlebar}<p>タイトルバー</p><textarea aria-label="タイトルバーHTML" readonly value={inspectedTitlebar.html} /><textarea aria-label="タイトルバーCSS" readonly value={inspectedTitlebar.css} />{/if}{/if}<button disabled={!definition.trim() || reading} on:click={() => void copy(definition, "デザインJSONをコピーしました。")}>デザインJSONをコピー</button></details>
     </div>
     {#if error}<div class="studio-error" role="alert">{error}</div>{/if}
@@ -106,6 +108,7 @@
   .request-input { min-height: 180px; }
   .definition-input { min-height: 240px; font: 12px/1.7 Consolas, monospace; }
   button { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-tertiary)); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+  select { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; font: inherit; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .studio-primary { background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }

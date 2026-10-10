@@ -19,18 +19,18 @@
   $: isInstalled = !!(collectionElement.exePath || collectionElement.lnkPath);
 </script>
 
-<div class="group w-full h-full relative">
+<div class="game-card group w-full h-full relative">
   <a
     href={workPath(collectionElement.id, collectionElement.gamename)}
     use:link
-    class="block w-full h-full relative overflow-hidden rounded-md shadow-lg transition-all duration-300 group-hover:shadow-xl group-hover:-translate-y-1 group-focus-within:shadow-xl group-focus-within:-translate-y-1"
+    class="game-card-link block w-full h-full relative overflow-hidden rounded-md shadow-lg transition-all duration-300 group-hover:shadow-xl group-hover:-translate-y-1 group-focus-within:shadow-xl group-focus-within:-translate-y-1"
   >
-    <div class="w-full h-full bg-bg-secondary">
+    <div class="game-card-image w-full h-full bg-bg-secondary">
       {#if collectionElement.thumbnail}
         <img
           {src}
           alt={collectionElement.gamename}
-          class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 group-focus-within:scale-110"
+          class="game-card-art w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 group-focus-within:scale-110"
           loading="lazy"
           on:error={(e) => {
             const img = e.currentTarget;
@@ -51,18 +51,19 @@
     </div>
 
     <div
-      class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300"
+      class="game-card-shade absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300"
     />
 
     <div
-      class="absolute bottom-0 left-0 right-0 p-4 translate-y-full group-hover:translate-y-0 group-focus-within:translate-y-0 transition-transform duration-300 flex flex-col gap-1"
+      class="game-card-caption absolute bottom-0 left-0 right-0 p-4 translate-y-full group-hover:translate-y-0 group-focus-within:translate-y-0 transition-transform duration-300 flex flex-col gap-1"
     >
-      <div class="text-white font-bold text-sm line-clamp-2 drop-shadow-md">
+      <div class="game-card-title text-white font-bold text-sm line-clamp-2 drop-shadow-md">
         {collectionElement.gamename}
       </div>
+      <div class="game-card-brand hidden">{collectionElement.brandname}</div>
 
       <div
-        class="flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 delay-100"
+        class="game-card-meta flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 delay-100"
       >
         {#if collectionElement.lastPlayAt}
           <div>最終プレイ: {formatLastPlayed(collectionElement.lastPlayAt)}</div>
@@ -85,7 +86,7 @@
   </a>
 
   {#if isInstalled}
-    <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+    <div class="game-card-launch pointer-events-none absolute inset-0 z-20 grid place-items-center">
       <button
         type="button"
         disabled={isLaunching}

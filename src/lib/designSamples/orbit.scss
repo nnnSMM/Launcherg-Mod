@@ -1,0 +1,206 @@
+// Orbit uses a console rail, a photographic launch stage and a linear queue.
+// Lime identifies actions; the artwork supplies the visual energy.
+html[data-design="orbit"] {
+  --color-accent-accent: 203, 233, 89;
+  --color-accent-primary: 82, 105, 26;
+  --color-accent-primary-hover: 102, 128, 34;
+  --color-bg-primary: 20, 23, 24;
+  --color-bg-secondary: 28, 32, 33;
+  --color-bg-tertiary: 40, 45, 46;
+  --color-bg-disabled: 24, 27, 28;
+  --color-bg-button: 40, 45, 46;
+  --color-bg-button-hover: 54, 61, 62;
+  --color-bg-backdrop: 15, 18, 19;
+  --color-border-primary: rgba(222, 232, 230, 0.16);
+  --color-text-primary: 239, 243, 242;
+  --color-text-secondary: 206, 215, 214;
+  --color-text-tertiary: 161, 176, 174;
+  --color-text-link: 203, 233, 89;
+  --color-tooltip-bg: 40, 45, 46;
+  --color-tooltip-text: 239, 243, 242;
+  --color-editor-bg: 28, 32, 33;
+  --color-editor-border: 76, 89, 86;
+  --color-editor-active: 40, 45, 46;
+  --color-toast-bg: 28, 32, 33;
+  --color-toast-text: 239, 243, 242;
+  --orbit-lime: 203, 233, 89;
+  --orbit-ink: 16, 22, 20;
+  --orbit-stage-text: 249, 251, 248;
+  --orbit-stage-muted: 206, 215, 207;
+  --orbit-radius: 12px;
+
+  &[data-theme="light"] {
+    --color-accent-accent: 70, 96, 19;
+    --color-accent-primary: 70, 96, 19;
+    --color-accent-primary-hover: 53, 73, 13;
+    --color-bg-primary: 246, 248, 246;
+    --color-bg-secondary: 234, 239, 235;
+    --color-bg-tertiary: 222, 230, 223;
+    --color-bg-disabled: 238, 241, 238;
+    --color-bg-button: 222, 230, 223;
+    --color-bg-button-hover: 210, 222, 211;
+    --color-bg-backdrop: 246, 248, 246;
+    --color-border-primary: rgba(28, 48, 34, 0.2);
+    --color-text-primary: 24, 34, 29;
+    --color-text-secondary: 59, 75, 65;
+    --color-text-tertiary: 85, 106, 94;
+    --color-text-link: 70, 96, 19;
+    --color-tooltip-bg: 24, 34, 29;
+    --color-tooltip-text: 246, 248, 246;
+    --color-editor-bg: 246, 248, 246;
+    --color-editor-border: 177, 195, 181;
+    --color-editor-active: 234, 239, 235;
+    --color-toast-bg: 246, 248, 246;
+    --color-toast-text: 24, 34, 29;
+  }
+
+  .desktop-titlebar { background: rgb(var(--color-bg-primary)); backdrop-filter: none; border-bottom: 1px solid var(--color-border-primary); }
+  .desktop-titlebar .desktop-brand { font-family: "Bahnschrift", "Yu Gothic UI", sans-serif; color: rgb(var(--color-text-primary)); letter-spacing: -0.04em; font-size: 17px; }
+  .design-select { border-radius: 20px; background: transparent; }
+  .orbit-layout { position: relative; grid-template-columns: 80px min-content minmax(0, 1fr); background: rgb(var(--color-bg-primary)); }
+  .orbit-rail { display: flex; flex-direction: column; justify-content: space-between; min-height: 0; overflow-y: auto; border-right: 1px solid var(--color-border-primary); }
+  .orbit-rail :is(.library-navigation, .library-tools) { padding: 12px 8px; border: 0; gap: 8px; }
+  .orbit-rail :is(a, button) { flex-direction: column; justify-content: center; padding: 10px 2px; gap: 8px; font-size: 10px; line-height: 1.3; min-height: 64px; border-radius: var(--orbit-radius); text-align: center; }
+  .orbit-rail :is(a, button) span { width: 22px; height: 22px; }
+  .orbit-rail .nav-current { background: rgb(var(--orbit-lime)); color: rgb(var(--orbit-ink)); }
+  .orbit-rail .nav-current span { color: inherit; }
+  .orbit-layout .desktop-catalog { border-right: 1px solid var(--color-border-primary); }
+  .orbit-layout .library-sidebar { background: rgb(var(--color-bg-primary)); border: 0; }
+  .orbit-layout .library-heading { padding: 24px 16px 8px; }
+  .orbit-layout .library-heading-inner { border: 0; border-radius: 0; background: transparent; padding: 0; }
+  .orbit-layout .library-heading-inner .font-semibold { font-size: 16px; }
+  .orbit-layout .library-search { border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
+  .orbit-layout .library-item { margin: 0 8px; border-radius: 8px; min-height: 38px; }
+  .orbit-layout .library-item img { border-radius: 4px; box-shadow: none; }
+  .orbit-layout .desktop-tabs { padding: 8px 24px 0; }
+  .orbit-layout .desktop-tabs .border-b-1px { border: 0; background: transparent; }
+  .orbit-layout .tab-content-area { border: 0; background: transparent; border-radius: 6px; color: rgb(var(--color-text-tertiary)); }
+  .orbit-layout .tab-selected .tab-content-area { background: rgb(var(--color-bg-secondary)); color: rgb(var(--color-text-primary)); }
+
+  .orbit-layout .library-home { padding: 24px 28px 28px; }
+  .orbit-layout .home-sections { gap: 20px; }
+  .orbit-layout .home-intro h1 { font-size: 20px; letter-spacing: -0.04em; }
+  .orbit-layout .home-summary { display: flex; align-items: center; gap: 16px; }
+  .orbit-layout .home-demo-trial { font-size: 11px; }
+  .orbit-layout .home-summary:has(details[open]) { align-items: flex-start; flex-direction: column; max-width: 50%; }
+  .orbit-stage { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--orbit-radius); background: rgb(var(--orbit-ink)); color: rgb(var(--orbit-stage-text)); }
+  .orbit-stage-art { position: absolute; inset: 0 0 0 auto; width: 68%; height: 100%; object-fit: cover; object-position: center 30%; z-index: -2; }
+  .orbit-stage::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(var(--orbit-ink)) 12%, rgba(var(--orbit-ink), 0.94) 35%, rgba(var(--orbit-ink), 0.25) 100%); z-index: -1; }
+  .orbit-stage-copy { padding: 28px; width: 72%; min-height: 310px; display: flex; align-items: flex-start; flex-direction: column; }
+  .orbit-stage-label { font-size: 12px; color: rgb(var(--orbit-lime)); margin-bottom: 18px; }
+  .orbit-stage h2 { font-size: clamp(22px, 2.4vw, 32px); font-weight: 700; line-height: 1.5; letter-spacing: -0.04em; overflow-wrap: anywhere; }
+  .orbit-stage-brand { font-size: 12px; margin-top: 8px; color: rgb(var(--orbit-stage-muted)); }
+  .orbit-stage-action { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 24px 0; }
+  .orbit-stage-action > a { font-size: 12px; padding: 8px 0; }
+  .orbit-play { height: 44px !important; padding: 0 22px !important; background: rgb(var(--orbit-lime)) !important; color: rgb(var(--orbit-ink)) !important; border-radius: 24px; box-shadow: none; }
+  .orbit-play > div { color: inherit; }
+  .orbit-play:hover { filter: brightness(1.08); }
+  .orbit-play:disabled { background: rgb(var(--color-bg-disabled)) !important; color: rgb(var(--color-text-tertiary)) !important; }
+  .orbit-stage-hint { font-size: 12px; margin-bottom: 16px; color: rgb(var(--orbit-stage-muted)); }
+  .orbit-stage-record { display: flex; gap: 20px; flex-wrap: wrap; margin-top: auto; color: rgb(var(--orbit-stage-muted)); font-size: 10px; }
+  .orbit-stage-record span { display: flex; flex-direction: column; gap: 4px; }
+  .orbit-stage-record strong { font-size: 12px; font-weight: 500; color: rgb(var(--orbit-stage-text)); font-variant-numeric: tabular-nums; }
+  .orbit-recent-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .orbit-recent-heading h2 { font-size: 13px; font-weight: 600; }
+  .orbit-recent-heading > div { display: flex; }
+  .orbit-recent-item { flex: 0 0 280px; display: flex; align-items: center; gap: 8px; padding: 10px; margin-right: 10px; background: rgb(var(--color-bg-secondary)); border-radius: 8px; }
+  .orbit-recent-item > a { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+  .orbit-recent-item img { width: 52px; height: 56px; object-fit: cover; border-radius: 4px; }
+  .orbit-recent-item a > span { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .orbit-recent-item strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; font-weight: 500; line-height: 1.5; }
+  .orbit-recent-item small { font-size: 10px; color: rgb(var(--color-text-tertiary)); }
+  .orbit-recent-item button { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 44px; border-radius: 24px; border: 1px solid var(--color-border-primary); color: rgb(var(--color-accent-accent)); cursor: pointer; }
+  .orbit-recent-item button span { width: 20px; height: 20px; }
+  .orbit-recent-item button:hover { background: rgb(var(--color-bg-button-hover)); }
+  .orbit-recent-item button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .orbit-layout .home-section-heading h2 { font-size: 16px; }
+  .orbit-layout .home-quick-filters { margin-top: -10px; gap: 8px; }
+  .orbit-layout .home-quick-filters button { border-radius: 20px; padding: 6px 14px; font-size: 11px; }
+  .orbit-layout .home-quick-filters button[aria-pressed="true"] { color: rgb(var(--orbit-ink)); background: rgb(var(--orbit-lime)); border-color: transparent; }
+
+  .orbit-list .game-card { border-bottom: 1px solid var(--color-border-primary); }
+  .orbit-list .game-card-link { display: flex; align-items: center; gap: 20px; border: 0; border-radius: 0; padding: 12px 64px 12px 0; box-shadow: none; }
+  .orbit-list .game-card-link:hover { background: rgba(var(--color-bg-secondary), 0.6); }
+  .orbit-list .game-card-image { width: 110px; height: 78px; flex-shrink: 0; border-radius: 6px; overflow: hidden; }
+  .orbit-list .game-card-art { object-fit: cover; }
+  .orbit-list .game-card-shade { display: none; }
+  .orbit-list .game-card-caption { position: static; flex: 1; min-width: 0; padding: 0; gap: 5px; }
+  .orbit-list .game-card-title { color: rgb(var(--color-text-primary)); font-size: 14px; font-weight: 600; filter: none; line-height: 1.5; }
+  .orbit-list .game-card-brand { display: block; color: rgb(var(--color-text-tertiary)); font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .orbit-list .game-card-meta { display: flex; flex-direction: row; gap: 12px; color: rgb(var(--color-text-tertiary)); font-size: 10px; filter: none; }
+  .orbit-list .game-card:hover .game-card-meta, .orbit-list .game-card:focus-within .game-card-meta { display: flex; }
+  .orbit-list .game-card-link > .absolute { top: 12px; right: auto; left: 6px; font-size: 9px; padding: 2px 5px; }
+  .orbit-list .game-card-launch { justify-items: end; padding-right: 4px; }
+  .orbit-list .game-card-launch button { width: 44px; height: 44px; background: transparent; color: rgb(var(--color-accent-accent)); border-color: var(--color-border-primary); box-shadow: none; backdrop-filter: none; }
+  .orbit-list .game-card-launch button:hover { color: rgb(var(--orbit-ink)); background: rgb(var(--orbit-lime)); }
+
+  .orbit-work { display: grid; grid-template-columns: minmax(220px, 0.75fr) minmax(0, 1.5fr); gap: 28px; padding: 28px; align-items: start; }
+  .orbit-work-hero { min-height: 0; position: sticky; top: 28px; }
+  // SimpleBar's mask creates a stacking context. Raise the content only while
+  // its image viewer or image menu is open, above the catalog drawer.
+  .orbit-layout .desktop-content:has(.orbit-hero-overlay) { position: relative; z-index: 50; }
+  .orbit-work-hero .work-hero-content { flex-direction: column-reverse; gap: 24px; padding: 0; }
+  .orbit-work-hero .work-hero-cover-row > div:first-child { display: none; }
+  .orbit-work-hero .work-hero-cover { display: block; width: 100% !important; transform: none !important; }
+  .orbit-work-hero .work-hero-cover > div { border: 0; box-shadow: none; border-radius: var(--orbit-radius); }
+  .orbit-work-hero .work-hero-cover > div:hover { transform: none; }
+  .orbit-work-hero .work-hero-cover img { max-height: 430px; object-fit: contain; background: rgb(var(--color-bg-secondary)); }
+  .orbit-work-hero .work-hero-heading { transform: none !important; }
+  .orbit-work-hero h1 { font-size: 24px; line-height: 1.65; color: rgb(var(--color-text-primary)); filter: none; overflow-wrap: anywhere; }
+  .orbit-work .work-information { padding: 0; border: 0; box-shadow: none; background: transparent; backdrop-filter: none !important; min-width: 0; }
+  .orbit-work .work-overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .orbit-work .work-overview-grid > div { border-left: 0; }
+  .orbit-work .work-overview-panel { box-shadow: none; backdrop-filter: none; background: transparent; border: 0; border-radius: 0; }
+  .orbit-work [aria-label="作品操作"] .bg-accent-success { background: rgb(var(--orbit-lime)); color: rgb(var(--orbit-ink)); }
+  .orbit-work [aria-label="作品操作"] .bg-accent-success > div { color: inherit; }
+  .orbit-work [aria-label="作品情報"] { background: rgb(var(--color-bg-secondary)); border: 0; border-radius: var(--orbit-radius); padding: 16px; }
+  .orbit-work [role="tablist"] { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border-primary); }
+  .orbit-work [role="tab"] { width: auto; flex: 1; font-size: 12px; padding: 8px 2px; }
+
+  @media (max-width: 1150px) {
+    .orbit-layout .desktop-catalog { position: absolute; left: 80px; top: 0; bottom: 0; z-index: 40; box-shadow: 12px 0 24px rgba(var(--orbit-ink), 0.15); }
+    .orbit-layout { grid-template-columns: 80px minmax(0, 1fr); }
+    .orbit-layout .desktop-content { grid-column: 2; }
+    .orbit-layout .library-sidebar { max-width: 75vw; }
+  }
+  @media (max-width: 850px) {
+    .orbit-layout .library-home { padding: 20px; }
+    .orbit-work { grid-template-columns: minmax(0, 1fr); padding: 24px; }
+    .orbit-work-hero { position: relative; top: auto; }
+    .orbit-work-hero .work-hero-content { flex-direction: row-reverse; align-items: center; }
+    .orbit-work-hero .work-hero-cover-row { flex: 0 0 30%; }
+    .orbit-work-hero .work-hero-heading { flex: 1; min-width: 0; }
+  }
+  @media (max-width: 650px) {
+    .desktop-titlebar { min-height: 96px; }
+    .desktop-titlebar .titlebar-inner { height: 96px; flex-wrap: wrap; padding-right: 0; align-content: flex-start; }
+    .desktop-titlebar .titlebar-brand-area { display: none; }
+    .desktop-titlebar .titlebar-history { flex: 0 0 calc(100% - 132px); height: 48px; margin-right: 132px; order: -1; }
+    .desktop-titlebar .titlebar-preferences { flex: 0 0 100%; height: 48px; justify-content: flex-end; padding-right: 12px; }
+    .orbit-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .orbit-layout .desktop-content { grid-column: 1; grid-row: 1; }
+    .orbit-rail { grid-row: 2; display: flex; flex-direction: row; overflow-x: auto; border-top: 1px solid var(--color-border-primary); border-right: 0; }
+    .orbit-rail :is(.library-navigation, .library-tools) { display: flex; gap: 4px; padding: 6px; }
+    .orbit-rail :is(a, button) { min-height: 52px; min-width: 56px; padding: 6px; gap: 4px; font-size: 9px; }
+    .orbit-layout .desktop-catalog { left: 0; bottom: 70px; }
+    .orbit-layout .library-home { padding: 16px; }
+    .orbit-layout .desktop-tabs { padding: 4px 12px 0; }
+    .orbit-layout .home-summary { flex-direction: column; align-items: flex-end; gap: 6px; }
+    .orbit-stage-copy { padding: 24px; width: 100%; min-height: 300px; }
+    .orbit-stage::before { background: linear-gradient(90deg, rgba(var(--orbit-ink), 0.94), rgba(var(--orbit-ink), 0.82)); }
+    .orbit-stage h2 { font-size: 22px; }
+    .orbit-list .game-card-link { gap: 12px; padding-right: 50px; }
+    .orbit-list .game-card-image { width: 70px; }
+    .orbit-list .game-card-title { font-size: 12px; }
+    .orbit-list .game-card-meta { display: none !important; }
+    .orbit-work { padding: 20px; }
+    .orbit-work-hero h1 { font-size: 18px; }
+  }
+  @media (max-width: 400px) {
+    .desktop-titlebar .titlebar-history { gap: 2px; }
+    .desktop-titlebar .titlebar-history > :is(button, a) { width: 28px; flex-shrink: 0; }
+    .desktop-titlebar .titlebar-history [aria-label="ゲーム追加"] { width: 32px; padding: 0; }
+    .desktop-titlebar .titlebar-history [aria-label="ゲーム追加"] > span { display: none; }
+    .desktop-titlebar .titlebar-history > .h-5 { margin: 0; }
+  }
+}

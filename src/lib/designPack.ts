@@ -34,12 +34,15 @@ const titlebarSchema = object({
   html: { type: "string", minLength: 1, maxLength: 8192 },
   css: { type: "string", maxLength: 8192 },
 });
-export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string; nativeRoutes?: "/settings/shortcut"[] };
+export const NATIVE_LAYOUTS = ["glass", "gallery", "atelier", "orbit", "index", "session"] as const;
+export type NativeLayout = typeof NATIVE_LAYOUTS[number];
+export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string; nativeRoutes?: "/settings/shortcut"[]; nativeLayout?: NativeLayout };
 const extensionSchema = object({
   id: { type: "string", pattern: "^[a-z][a-z0-9-]{2,39}$" }, view: choice(["workspace", "page"]),
   permissions: { type: "array", items: choice(EXTENSION_PERMISSIONS), maxItems: 10, uniqueItems: true },
   html: { type: "string", maxLength: 40000 }, css: { type: "string", maxLength: MAX_EXTENSION_CSS }, javascript: { type: "string", maxLength: 40000 },
   nativeRoutes: { type: "array", items: choice(["/settings/shortcut"]), maxItems: 1, uniqueItems: true },
+  nativeLayout: choice(NATIVE_LAYOUTS),
 });
 extensionSchema.required = ["id", "view", "permissions", "html", "css", "javascript"];
 

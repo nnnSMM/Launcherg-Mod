@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "svelte/store";
+
+const prepareDesign = async (nativeLayout: "index" | "session") => {
+  const [{ customDesign }, { exampleDesignPack }] = await Promise.all([
+    import("@/store/customDesign"),
+    import("@/lib/designPack"),
+  ]);
+  customDesign.setRenderingEnabled(true);
+  customDesign.apply({
+    ...exampleDesignPack,
+    extension: {
+      ...exampleDesignPack.extension,
+      nativeLayout,
+      permissions: [],
+    },
+  });
+  return customDesign;
+};
+
+describe("custom design sidebar visibility", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.resetModules();
+  });
+
+  it("Index starts hidden and keeps its visibility separate from the legacy setting", async () => {
+    const { showSidebar } = await import("./showSidebar");
+    expect(get(showSidebar)).toBe(true);
+    await prepareDesign("index");
+
+    expect(get(showSidebar)).toBe(false);
+    showSidebar.set(true);
+    expect(get(showSidebar)).toBe(true);
+    expect(localStorage.getItem("show-sidebar")).toBe("true");
+    showSidebar.update((visible) => !visible);
+    expect(get(showSidebar)).toBe(false);
+    expect(localStorage.getItem("show-sidebar")).toBe("true");
+    expect(localStorage.getItem("index-show-sidebar")).toBe("false");
+  });
+
+  it("Session uses its own hidden default and does not change the legacy setting", async () => {
+    const { showSidebar } = await import("./showSidebar");
+    showSidebar.set(false);
+    await prepareDesign("session");
+
+    expect(get(showSidebar)).toBe(false);
+    showSidebar.set(true);
+    expect(get(showSidebar)).toBe(true);
+    expect(localStorage.getItem("show-sidebar")).toBe("false");
+    expect(localStorage.getItem("session-show-sidebar")).toBe("true");
+  });
+
+  it("returns to the legacy visibility when the custom design is deactivated", async () => {
+    const { showSidebar } = await import("./showSidebar");
+    showSidebar.set(true);
+    const customDesign = await prepareDesign("index");
+
+    expect(get(showSidebar)).toBe(false);
+    showSidebar.set(false);
+    customDesign.deactivate();
+    expect(get(showSidebar)).toBe(true);
+  });
+
+  it("reuses the saved Index visibility after the stores are reloaded", async () => {
+    const { showSidebar } = await import("./showSidebar");
+    await prepareDesign("index");
+    showSidebar.set(true);
+
+    vi.resetModules();
+    const [{ customDesign }, { showSidebar: reloadedSidebar }] = await Promise.all([
+      import("@/store/customDesign"),
+      import("./showSidebar"),
+    ]);
+    customDesign.setRenderingEnabled(true);
+    expect(get(reloadedSidebar)).toBe(true);
+  });
+});

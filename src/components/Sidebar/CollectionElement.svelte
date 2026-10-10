@@ -89,7 +89,7 @@
 </script>
 
 <div
-  class="flex items-center py-1 px-2 mx-2 rounded-lg transition-all overflow-hidden group relative {itemStateClass}"
+  class="library-item flex items-center py-1 px-2 mx-2 rounded-lg transition-all overflow-hidden group relative {itemStateClass}"
   on:contextmenu={handleContextMenu}
 >
   {#if isActive}
