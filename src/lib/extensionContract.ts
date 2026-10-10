@@ -1,0 +1,27 @@
+export const extensionAuthoringContract = `
+extension={id:英小文字始まりの3〜40字の英小文字/数字/ハイフン,view:"workspace"|"page",permissions:必要権限だけの配列,html:初期HTML,css:CSS,javascript:JavaScript}。
+workspaceはナビ・一覧・詳細・記録・状態編集を含む通常ワークスペース全体を置き換えます。pageはAI拡張画面のみ。タイトルバー・プレビュー・標準画面への復帰はアプリ側に残ります。部品やレイアウトを既定の選択肢から選ぶ必要はありません。
+これまでの構成を参考にできます: Glass=半透明の大型カード、Gallery=大型画像の展示、Atelier=読書机と棚、Orbit=縦ナビ/写真ステージ/線形リスト、Index=選択机/二列目録/下部ナビ、Session=順序付き次に遊ぶ/表紙一覧/常設起動バー。これらや独自のUIをコードで実装してください。
+JavaScriptはDOMのない隔離Workerで動きます。document/window/localStorage/Tauri/ネットワーク/import/外部ライブラリは使えません。以下のapp APIを使います。独自の計算・絞込・UI・目標・タグ・保存リスト等を実装できます。
+app.data={route,theme:"dark"|"light",loading,error,library,queue}。起動時に利用できます。
+library.read権限:libraryに全登録作品の{id,title,brand,releaseDate,installedAt,firstPlayedAt,lastPlayedAt,liked:boolean,status:0未プレイ/1プレイ中/2クリア/3中断/4旧中断,playSeconds,registeredAt,updatedAt,launchable:boolean}。権限なしは空配列。ファイルパス・既存メモは渡しません。
+queue.read権限:queueに順序付き作品ID。権限なしは空配列。
+app.stateはこの拡張id固有の保存済みJSON（初回null）。独自リスト/目標/タグ/メモ等に使えます。既存DBは変えません。
+app.escape(value)で作品名・入力をHTMLエスケープ。
+app.render(html,optionalCss)でHTML全体を描画。任意の安全なHTML・inline SVG・CSS grid/flex/メディアクエリ/動的CSSに対応。HTMLはサニタイズ、style属性/script/form/外部URLは除去。CSSは@media/@supports/@container/@keyframes/@layer対応、@import/url()/image-set()/エスケープは不可。画像は<img data-work-id="作品ID" alt="...">。ホストが登録画像を表示します。HTML64KB、CSS合計20KB以内。
+操作部品にdata-event="自由なイベント名"と必要ならdata-id="値"を付けます。
+app.onEvent(async e=>{...})に{type:"click"|"change",name,id:string,value:string,checked:boolean,token}が来ます。input/select/textareaはchangeのみ。onclickやDOMイベント登録は使いません。
+app.onData(()=>{...})でroute/theme/library/queue/loadingの更新時に再描画。初回描画は自分で実行。入力値をJS変数に保持し、不要な再描画を避けます。
+await app.call(method,args,e.token)で操作。書込/起動/移動はユーザー操作1回につき1API、5秒以内（同じtokenを再利用しない）。読み取りはtoken不要。APIエラーをcatchし画面へ表示。自動起動・自動状態編集は不可。
+API（括弧内は必要権限）:
+history.read({}) → [{id,date,seconds}] 日別プレイ記録(history.read)
+queue.toggle({id}) → 次に遊ぶへ追加/削除(queue.write)
+queue.move({id,direction:-1|1}) → 次に遊ぶ順を変更(queue.write)
+work.open({id}) → /works/:idへ移動(work.open)
+route.open({route:"/"|"/demo"|"/stats"|"/settings/play-status"|"/settings/shortcut"}) → アプリ内移動(route.open)。workspaceはapp.data.routeから自分で各画面を描画。
+game.launch({id}) → 既存起動経路から起動(game.launch)。launchable=falseは無効化。
+library.update({ids:[登録ID1〜100件],status?:0|1|2|3,liked?:boolean}) → 状態/お気に入り更新(library.write)。対象を明示して操作し、成功・失敗を表示。
+state.save(任意JSON64KB以内) → 拡張固有データ保存(state.write)。成功後に自分の状態も更新。
+任意ファイル/SQL/削除/ネットワークは提供しません。プレビュー中の操作も実データに反映され、デザイン取消では操作内容を戻しません。
+例:app.onEvent(async e=>{if(e.type==='click'&&e.name==='next'){try{await app.call('queue.toggle',{id:Number(e.id)},e.token);}catch(error){app.render('<p>'+app.escape(error.message)+'</p>');}}});
+`;

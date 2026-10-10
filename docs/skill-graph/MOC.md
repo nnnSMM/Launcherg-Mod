@@ -5,7 +5,7 @@ aliases:
 title: Launcherg-Mod Improvement MOC
 type: moc
 status: active
-updated: 2026-09-30
+updated: 2026-10-10
 links:
   - source-skill-graphs-note
   - product-context
@@ -19,6 +19,7 @@ links:
   - maintenance-routine
   - usage-update-ledger
   - decision-log
+  - ai-design-customization
 ---
 
 # Launcherg-Mod Improvement MOC
@@ -35,6 +36,8 @@ Launcherg-Modを継続的に改善するための見取り図です。作業を�
 - [[external-research]]: 新機能相談やアイデア出しで外部情報を使う時の調査ルール。
 
 ## Domain
+
+- [[ai-design-customization]]: 外部AIが画面と新機能を実装する拡張基盤。
 
 - [[idea-pipeline]]: アイデア出し、分類、評価、実験化の流れ。
 - [[quality-gates]]: 変更ごとの検証基準と実行コマンド。

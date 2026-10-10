@@ -32,6 +32,7 @@
     "@tauri-apps/plugin-shell": "^2.0.0-rc.0",
     "@tauri-apps/plugin-updater": "2.8.1",
     "@unocss/reset": "^0.52.5",
+    "dompurify": "^3.4.16",
     "easymde": "^2.18.0",
     "embla-carousel-svelte": "^8.6.0",
     "encoding-japanese": "^2.0.0",

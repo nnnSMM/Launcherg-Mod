@@ -3,10 +3,11 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-09
+updated: 2026-10-10
 links:
   - launcherg-improvement-moc
   - maintenance-routine
+  - ai-design-customization
 ---
 
 # USAGE Update Ledger
@@ -22,6 +23,15 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### AIによるUI・機能の拡張
+
+- status: pending
+- target sections: 設定 / AIデザイン・機能
+- summary: パレットから依頼文をコピーし、外部AIが実装したHTML/CSS/JavaScript入りJSONを読み込み、プレビュー・保存・復元・停止できる。
+- details: 作品情報と日別記録から独自画面を実装でき、拡張固有の目標・タグ・メモ等を保存できる。Session Labをサンプルにする。プレビュー中の作品編集や保存も実データへ反映する。標準画面へ戻る操作は常設する。
+- screenshot needed: 取込画面、Session Lab一覧/詳細/記録/状態編集、独自目標と保存後の復元。
+- Links: [[ai-design-customization]]
 
 ### 累計時間と日別ヒートマップの独立管理
 

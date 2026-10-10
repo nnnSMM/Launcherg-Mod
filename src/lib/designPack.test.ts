@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { contrastRatio, designPackVariables, designRequestPrompt, exampleDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
+const sample = () => JSON.parse(JSON.stringify(exampleDesignPack));
+describe("AIデザインの検証", () => {
+  it("明暗のサンプルを検証し、指定された値だけCSS変数にする", () => {
+    const pack = parseDesignPack(JSON.stringify(exampleDesignPack));
+    expect(designPackVariables(pack, "light")["--color-accent-primary"]).toBe("102, 50, 139");
+    expect(designPackVariables(pack, "dark")["--session-action-text"]).toBe("39, 22, 62");
+    expect(contrastRatio("#000000", "#FFFFFF")).toBe(21);
+  });
+  it.each([
+    (p: any) => { p.version = 2; },
+    (p: any) => { p.css = "body{display:none}"; },
+    (p: any) => { p.extension.view = "hidden"; },
+    (p: any) => { p.extension.permissions = ["invoke"]; },
+    (p: any) => { p.extension.id = "../other"; },
+    (p: any) => { p.palettes.dark.background = "url(https://example.com)"; },
+    (p: any) => { p.palettes.dark.text = p.palettes.dark.background; },
+    (p: any) => { delete p.palettes.light; },
+    (p: any) => { p.palettes.dark.actionText = p.palettes.dark.accent; },
+  ])("未対応の値やコード・読めない配色を拒否する", mutate => {
+    const pack = sample(); mutate(pack);
+    expect(() => parseDesignPack(JSON.stringify(pack))).toThrow();
+  });
+  it("不正なJSON、大きすぎる入力、未知のキーを拒否する", () => {
+    expect(() => parseDesignPack("```json\n{}\n```" )).toThrow("JSON");
+    expect(() => parseDesignPack("あ".repeat(MAX_DESIGN_LENGTH / 2))).toThrow("64KB");
+    expect(() => parseDesignPack(JSON.stringify(sample()).replace('"format":', '"__proto__":{},"format":'))).toThrow("未対応");
+  });
+  it("要望と仕様・参考設定だけを外部AIへの依頼文に含める", () => {
+    const prompt = designRequestPrompt("表紙を大きく", exampleDesignPack);
+    expect(prompt).toContain("表紙を大きく");
+    expect(prompt).toContain('"additionalProperties": false');
+    expect(prompt).toContain("workspaceはナビ");
+    expect(prompt).toContain("state.save");
+    expect(prompt).not.toContain("exePath");
+  });
+});

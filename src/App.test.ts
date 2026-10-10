@@ -23,6 +23,9 @@ vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
   return {
     ...actual,
+    onDestroy: (callback: () => void) => {
+      mocks.mountCleanups.push(callback);
+    },
     onMount: (callback: () => void | (() => void)) => {
       const cleanup = callback();
       if (typeof cleanup === "function") {

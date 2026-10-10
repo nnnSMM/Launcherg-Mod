@@ -3,7 +3,7 @@
   import Router from "svelte-spa-router";
   import { routes } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import { setupHistoryTracker } from "@/lib/historyTrack";
   import { backgroundState } from "@/store/background";
   import { location, replace } from "svelte-spa-router";
@@ -26,6 +26,32 @@
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import RouteLoading from "@/components/UI/RouteLoading.svelte";
   import { theme } from "@/store/theme";
+  import { customDesign, effectiveCustomDesign } from "@/store/customDesign";
+  import { designPackVariables } from "@/lib/designPack";
+  import DesignPreviewBar from "@/components/UI/DesignPreviewBar.svelte";
+  import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
+  import { extensionNativeView } from "@/store/extensionView";
+  let activeExtension: import("@/lib/designPack").DesignExtension | undefined;
+  $: {
+    const enabled = shouldRunMainStartup && !isBigPictureRoute;
+    customDesign.setRenderingEnabled(enabled);
+    activeExtension = enabled ? $effectiveCustomDesign?.extension : undefined;
+  }
+  $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" || $location === "/extensions/current");
+  let customVariableNames: string[] = [];
+  onDestroy(() => {
+    customDesign.setRenderingEnabled(false);
+    for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
+    delete document.documentElement.dataset.aiDesign;
+  });
+  $: {
+    for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
+    const variables = $effectiveCustomDesign ? designPackVariables($effectiveCustomDesign, $theme) : {};
+    customVariableNames = Object.keys(variables);
+    for (const [key, value] of Object.entries(variables)) document.documentElement.style.setProperty(key, value);
+    if ($effectiveCustomDesign) document.documentElement.dataset.aiDesign = "true";
+    else delete document.documentElement.dataset.aiDesign;
+  }
 
 
   const isPublicDemoBuild = __PUBLIC_DEMO_BUILD__;
@@ -359,6 +385,7 @@
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
+    {#if shouldRunMainStartup && !isBigPictureRoute}<DesignPreviewBar />{/if}
     {#if $backgroundState.imageUrl}
       {#key $backgroundState.imageUrl}
         <div
@@ -377,6 +404,8 @@
       {#await setDetailPromise then _}
         {#if !isLaunchModeReady}
           <RouteLoading />
+        {:else if showExtension && activeExtension}
+          {#key activeExtension}<ExtensionWorkspace extension={activeExtension} />{/key}
         {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default} hideChrome={isBigPictureRoute}>

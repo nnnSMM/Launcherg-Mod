@@ -89,6 +89,8 @@ export const routes = {
     "route.settings",
     () => import("@/views/Settings.svelte"),
   ),
+  "/settings/design": recoverableRoute("route.designStudio", () => import("@/views/DesignStudio.svelte")),
+  "/extensions/current": recoverableRoute("route.extension", () => import("@/views/ExtensionPage.svelte")),
   "/overlay": recoverableRoute(
     "route.overlay",
     () => import("@/views/Overlay.svelte"),

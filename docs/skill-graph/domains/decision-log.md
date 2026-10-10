@@ -3,16 +3,25 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-09
+updated: 2026-10-10
 links:
   - launcherg-improvement-moc
   - template-decision-record
   - source-skill-graphs-note
   - stability-black-screen-investigation
   - review-and-commit
+  - ai-design-customization
 ---
 
 # Decision Log
+
+## 2026-10-10: 外部AIが画面と機能を実装する拡張基盤
+
+- Context: デザインの選択肢追加ではなく、外部AIに独自UIと保持情報を使った新機能を実装させて取り込む仕組みが求められた。過去6案を表現できる自由度とmainからの新規ブランチが指定された。
+- Decision: HTML/CSS/隔離Worker JavaScript、公開データ/操作API、拡張別JSON保存を追加する。通常ワークスペース全体を差し替えられ、既定の部品構成へ制限しない。Session Labを公開APIだけで実装し、一覧・詳細・記録・状態編集・共有リスト・新しい目標と独自メモを検証する。
+- Rationale: 生成コードへネイティブ権限を直接与えず、DOMPurifyとShadow DOM、WorkerのCSP、許可APIと実操作の検証で分離する。復帰と停止を生成画面の外に残す。
+- Consequence: AI依頼文へ作品情報を自動送信しない。パックの保存・復元と独自機能のデータ保存は分離する。CPU/メモリの厳密な制限や任意のネイティブ機能は提供しない。以前の6案は既存ブランチに保持する。
+- Links: [[ai-design-customization]], [[architecture-map]], [[quality-gates]], [[review-and-commit]]
 
 ## 2026-10-09: 専用画面の設定と検索を少ないタップで操作する
 

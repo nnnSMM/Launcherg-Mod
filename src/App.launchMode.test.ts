@@ -96,6 +96,7 @@ vi.mock("@/lib/command", () => ({
 
 vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/components/UI/ExtensionWorkspace.svelte", async () => import("./test/LaunchModeExtension.svelte"));
 vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/router/route", async () => {
   const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
@@ -132,5 +133,41 @@ describe("native startup route restoration", () => {
     } finally {
       app.$destroy();
     }
+  });
+
+  it("カスタム配色は通常画面だけで有効にし、ビッグピクチャーと画面破棄で解除する", async () => {
+    const { customDesign } = await import("@/store/customDesign");
+    const { exampleDesignPack } = await import("@/lib/designPack");
+    customDesign.preview(exampleDesignPack);
+    const { default: App } = await import("./App.svelte");
+    const { push } = await import("svelte-spa-router");
+    const app = new App({ target: document.body });
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
+    expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("25, 22, 34");
+    await push("/big-picture");
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
+    expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
+    await push("/");
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
+    app.$destroy();
+    expect(document.documentElement.dataset.aiDesign).toBeUndefined();
+    expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
+    customDesign.cancelPreview();
+  });
+  it("保存済みワークスペースを起動時に復元し、Big Pictureでは停止して戻ると復帰する", async () => {
+    const { customDesign } = await import("@/store/customDesign");
+    const { exampleDesignPack } = await import("@/lib/designPack");
+    customDesign.preview({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
+    customDesign.savePreview(); customDesign.setRenderingEnabled(false);
+    const { default: App } = await import("./App.svelte");
+    const { push } = await import("svelte-spa-router");
+    const app = new App({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await push("/big-picture");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull());
+      await push("/");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+    } finally { app.$destroy(); customDesign.deactivate(); }
   });
 });

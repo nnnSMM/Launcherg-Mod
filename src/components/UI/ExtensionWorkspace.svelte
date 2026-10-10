@@ -1,0 +1,138 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { get } from "svelte/store";
+  import { location, push } from "svelte-spa-router";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+  import { playNext } from "@/store/playNext";
+  import { theme } from "@/store/theme";
+  import { launchGame } from "@/store/startProcessMap";
+  import { commandGetAllCollectionElementDailyPlayTimes, commandUpdateElementLike, commandUpdateElementPlayStatus } from "@/lib/command";
+  import { workPath } from "@/lib/routeHelper";
+  import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
+  import { callExtensionApi, extensionData, loadExtensionState } from "@/lib/extensionApi";
+  import { customDesign } from "@/store/customDesign";
+  import { extensionNativeView } from "@/store/extensionView";
+  import type { DesignExtension } from "@/lib/designPack";
+  import type { PlayStatus } from "@/lib/types";
+  export let extension: DesignExtension;
+  const loading = sidebarCollectionElements.loading;
+  const collectionError = sidebarCollectionElements.error;
+  let hostElement: HTMLElement;
+  let shadow: ShadowRoot;
+  let frame: HTMLIFrameElement;
+  let ready = false;
+  let stopped = false;
+  let error = "";
+  let status = "拡張を起動しています…";
+  let startTimer: ReturnType<typeof setTimeout>;
+  const channel = crypto.randomUUID();
+  const gestures = new Map<string, number>();
+  let eventTimer: ReturnType<typeof setTimeout>;
+  let requests = 0;
+  let rateStart = Date.now();
+  let rate = 0;
+  const send = (payload: unknown) => { if (!stopped) frame?.contentWindow?.postMessage({ channel, payload }, "*"); };
+  $: snapshot = extensionData(extension, $sidebarCollectionElements, $playNext, $location, $theme, $loading, $collectionError);
+  $: if (ready && !stopped) send({ type: "data", data: snapshot });
+  const fail = (message: string) => {
+    error = message.slice(0, 500); stopped = true; ready = false; status = "";
+    frame?.remove(); clearTimeout(startTimer); clearTimeout(eventTimer); gestures.clear();
+  };
+  function render(html: string, css = "") {
+    const fragment = extensionMarkup(html);
+    if (!extension.permissions.includes("library.read")) fragment.querySelectorAll("img").forEach(image => image.remove());
+    else for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-work-id]")) {
+      const work = get(sidebarCollectionElements).find(work => work.id === Number(image.dataset.workId));
+      image.src = work?.thumbnail ? `${convertFileSrc(work.thumbnail)}?v=${work.updatedAt}` : "/images/dummy_thumbnail.svg";
+      image.loading = "lazy";
+      image.addEventListener("error", () => { image.src = "/images/dummy_thumbnail.svg"; }, { once: true });
+    }
+    const style = document.createElement("style");
+    style.textContent = `:host{display:block;min-width:0;color:inherit;font:14px/1.6 system-ui}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}img{max-width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:3px}` + extensionCss(extension.css + css);
+    shadow.replaceChildren(style, fragment);
+  }
+  function handleEvent(event: Event) {
+    if (!event.isTrusted || !ready || stopped) return;
+    const control = (event.target as Element)?.closest<HTMLElement>("[data-event]");
+    if (!control || !shadow.contains(control)) return;
+    if (event.type === "click" && control.matches("input,select,textarea")) return;
+    if (event.type === "click") event.preventDefault();
+    const token = crypto.randomUUID();
+    gestures.clear(); gestures.set(token, Date.now() + 5000);
+    const input = control as HTMLInputElement;
+    send({ type: "event", event: { type: event.type, name: control.dataset.event, id: control.dataset.id ?? "", value: input.value ?? "", checked: input.checked ?? false, token } });
+    clearTimeout(eventTimer); eventTimer = setTimeout(() => fail("拡張の操作が時間内に完了しませんでした。"), 6000);
+  }
+  const host = {
+    collection: () => get(sidebarCollectionElements),
+    consumeGesture(token: unknown) { const expires = typeof token === "string" ? gestures.get(token) : undefined; if (!expires || expires < Date.now()) return false; gestures.delete(token as string); return true; },
+    history: commandGetAllCollectionElementDailyPlayTimes,
+    toggleQueue: (id: number) => playNext.toggle(id),
+    moveQueue: (id: number, direction: -1 | 1) => playNext.move(id, direction, get(playNext).filter(id => get(sidebarCollectionElements).some(work => work.id === id))),
+    openWork: (id: number) => { const work = get(sidebarCollectionElements).find(work => work.id === id)!; void push(workPath(id, work.gamename)); },
+    openRoute: (route: string) => { void push(__PUBLIC_DEMO_BUILD__ && route === "/" ? "/demo" : route); },
+    launch: (id: number) => launchGame(id, false),
+    async update(ids: number[], status?: PlayStatus, liked?: boolean) {
+      let updated = 0;
+      try { for (const id of ids) { if (status !== undefined) await commandUpdateElementPlayStatus(id, status); if (liked !== undefined) await commandUpdateElementLike(id, liked); updated++; } }
+      catch { throw new Error(`${updated}件の更新後に保存が失敗しました。標準画面で状態を確認してください。`); }
+      finally { await sidebarCollectionElements.refetch(); }
+    },
+  };
+  onMount(() => {
+    let disposed = false;
+    shadow = hostElement.attachShadow({ mode: "open" });
+    for (const type of ["click", "change"]) shadow.addEventListener(type, handleEvent);
+    const receive = async (event: MessageEvent) => {
+      if (stopped || event.source !== frame?.contentWindow || event.data?.channel !== channel) return;
+      if (Date.now() - rateStart >= 1000) { rateStart = Date.now(); rate = 0; }
+      if (++rate > 100) { fail("拡張からの通信が多すぎるため停止しました。"); return; }
+      const message = event.data.payload;
+      if (!message || typeof message !== "object") return;
+      try {
+        if (message.type === "broker-ready") { send({ type: "init", data: snapshot, state: loadExtensionState(extension.id) }); }
+        else if (message.type === "ready") { ready = true; status = ""; clearTimeout(startTimer); }
+        else if (message.type === "done") { clearTimeout(eventTimer); }
+        else if (message.type === "view") { if (typeof message.html !== "string" || message.css !== undefined && typeof message.css !== "string") throw new Error("拡張の描画にはHTML・CSS文字列が必要です。"); render(message.html, message.css); }
+        else if (message.type === "error") fail(typeof message.message === "string" ? message.message : "拡張の実行中にエラーが起きました。");
+        else if (message.type === "call" && Number.isSafeInteger(message.id) && requests < 16) {
+          requests++;
+          try { const value = await callExtensionApi(extension, host, message.method, message.args, message.token); if (!disposed) send({ type: "result", id: message.id, value }); }
+          catch (cause) { if (!disposed) send({ type: "result", id: message.id, error: cause instanceof Error ? cause.message : "操作を完了できませんでした。" }); }
+          finally { requests--; }
+        }
+      } catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を表示できませんでした。"); }
+    };
+    window.addEventListener("message", receive);
+    try {
+      render(extension.html);
+      frame = document.createElement("iframe"); frame.title = "拡張の実行環境"; frame.hidden = true;
+      frame.setAttribute("sandbox", "allow-scripts"); frame.srcdoc = extensionBroker(extension, channel);
+      hostElement.append(frame); startTimer = setTimeout(() => fail("拡張を開始できませんでした。JavaScriptや実行環境を確認してください。"), 7000);
+      void sidebarCollectionElements.load().catch(() => {});
+    } catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を開始できませんでした。"); }
+    return () => {
+      disposed = true; stopped = true; ready = false; clearTimeout(startTimer); clearTimeout(eventTimer); gestures.clear();
+      window.removeEventListener("message", receive); frame?.remove();
+      for (const type of ["click", "change"]) shadow.removeEventListener(type, handleEvent);
+    };
+  });
+</script>
+
+<section class="extension-workspace" aria-label="AI拡張ワークスペース">
+  <div class="extension-controls"><span>AI拡張 · {extension.id}</span><div><button on:click={() => extensionNativeView.set(true)}>標準画面を表示</button><button on:click={() => { extensionNativeView.set(true); void push("/settings/design"); }}>拡張を編集</button><button on:click={() => { try { customDesign.deactivate(); } catch { error = "停止状態の保存に失敗しました。標準画面を表示できます。"; } }}>拡張を停止</button></div></div>
+  {#if status}<p role="status">{status}</p>{/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  <div class="extension-output" bind:this={hostElement} />
+</section>
+
+<style>
+  .extension-workspace { display:flex; flex-direction:column; height:100%; min-height:0; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+  .extension-controls { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:8px 12px; flex-shrink:0; border-bottom:1px solid var(--color-border-primary); font:11px/1.6 system-ui; background:rgb(var(--color-bg-secondary)); }
+  .extension-controls div { display:flex; flex-wrap:wrap; gap:8px; }
+  button { padding:4px 8px; border:1px solid var(--color-border-primary); color:inherit; background:transparent; border-radius:4px; cursor:pointer; }
+  button:focus-visible { outline:2px solid rgb(var(--color-accent-accent)); }
+  p { padding:12px; }
+  .extension-output { flex:1; min-height:0; overflow:auto; contain:strict; isolation:isolate; position:relative; }
+</style>

@@ -35,6 +35,7 @@
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
   import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+  import ExtensionAccess from "@/components/UI/ExtensionAccess.svelte";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -277,6 +278,7 @@
 
     <div class="flex h-full min-w-0 shrink-0 items-center gap-1 px-2">
       {#if variant === "main"}
+        <ExtensionAccess />
         <button
           type="button"
           aria-label={navLabels.shortcut}
