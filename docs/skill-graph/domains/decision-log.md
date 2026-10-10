@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-11: AtelierホームとSession詳細をFolioに組み合わせる
+
+- Context: ホームはAtelier、個別ゲームはSessionが理想との指定。詳細の4タブで幅が変わる問題を修正し、プレイ記録・状態編集は新しい構成にする。
+- Decision: 過去6案を残して通常のJSONサンプルFolioを追加する。外枠とホームはAtelier、詳細はSessionの構成を使い幅を親に固定する。プレイ記録は月カレンダー・選択日の作品・月別作品時間を中心にし、全体統計は折り畳みで残す。状態編集は右側に変更先と絞り込み、下部に選択数と適用を置く。
+- Rationale: [外部frontend-designスキル](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)の方針に沿い、既存の好みを保ちながら用途に合う構造を選ぶ。日別記録から決定的に月集計し、既存の取得・保存処理、隔離境界を使う。記録の文字色はAtelierのボタン用アクセントより明暗両方で読みやすくする。
+- Consequence: nativeLayoutにfolioを追加しAI作成用契約に記載する。サンプルの初期HTMLはルートに依存しない準備表示にし、詳細・統計からの再起動でも不一致で停止させない。月集計、選択維持、再取得、適用前の非保存、全サンプルのJSON検証を回帰確認する。Windowsの実ゲーム起動・ウィンドウ操作は変更しない。
+- Links: [[ai-design-customization]], [[quality-gates]], [[review-and-commit]]
+
 ## 2026-10-11: 生成タイトルバーの状態とアイコンを同期する
 
 - Context: Sessionの最大化後も復元ボタンが同じ四角で表示され、共通の6案とテーマ切替にも固定アイコンが残っていた。状態のaria-pressed更新だけでは絵と操作名が変わらない。

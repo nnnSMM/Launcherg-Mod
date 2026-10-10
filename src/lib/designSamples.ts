@@ -6,6 +6,7 @@ import gallery from "./designSamples/gallery.css?raw";
 import atelier from "./designSamples/atelier.css?raw";
 import orbit from "./designSamples/orbit.css?raw";
 import index from "./designSamples/index.css?raw";
+import folio from "./designSamples/folio.css?raw";
 import glassTitlebar from "./designSamples/glass-titlebar.css?raw";
 import galleryTitlebar from "./designSamples/gallery-titlebar.css?raw";
 import atelierTitlebar from "./designSamples/atelier-titlebar.css?raw";
@@ -22,9 +23,9 @@ const titlebarHtml = sessionTitlebar.html.replace('<nav class="titlebar-history"
 function snapshot(layout: NativeLayout, css: string, titlebarCss: string): DesignPack {
   return {
     format:"launcherg-extension", version:1, name:layout[0].toUpperCase() + layout.slice(1) + " · 完全再現サンプル",
-    titlebar:{html:titlebarHtml, css:titlebarBase + titlebarCss + (layout === "atelier" ? ':host{height:56px}' : '') + narrowTitlebar},
+    titlebar:{html:titlebarHtml, css:titlebarBase + titlebarCss + (layout === "atelier" || layout === "folio" ? ':host{height:56px}' : '') + narrowTitlebar},
     extension:{id:layout, view:"workspace", permissions:["library.read","native.ui"], nativeLayout:layout, nativeRoutes:["/settings/shortcut"],
-      html:'<main class="sample-native" data-native-view="library"></main>',
+      html:'<p>デザインを準備しています…</p>',
       css:css + '.sample-native{display:block;height:100%;min-height:0}',
       javascript:`function draw(){const r=app.data.route;const view=r.startsWith('/works/')?'work':r==='/stats'?'stats':r==='/settings/play-status'?'play-status':r==='/settings/shortcut'?'shortcuts':'library';app.render('<main class="sample-native" data-native-view="'+view+'"></main>');}app.onData(draw);draw();`,
     },
@@ -34,4 +35,5 @@ export const designSamples: readonly DesignPack[] = [
   snapshot("glass",glass,glassTitlebar), snapshot("gallery",gallery,galleryTitlebar),
   snapshot("atelier",atelier,atelierTitlebar), snapshot("orbit",orbit,orbitTitlebar),
   snapshot("index",index,indexTitlebar), exampleExtensionPack,
+  {...snapshot("folio",folio,atelierTitlebar),name:"Folio · AtelierとSession"},
 ];

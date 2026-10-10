@@ -121,4 +121,20 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     unsubscribeSelection();
     component.$destroy();
   });
+
+  it("Folioの変更先と選択を操作しても適用するまで保存しない", async () => {
+    const games = [{id:1,gamename:"A",brandname:"Brand",playStatus:"unplayed"}];
+    mocks.getAllElements.mockResolvedValue(games);
+    mocks.updatePlayStatus.mockResolvedValue(undefined);
+    const component = new PlayStatusBulkEditor({target:document.body,props:{journal:true,sectioned:true}});
+    await vi.waitFor(()=>expect((document.querySelector('[aria-label="表示中のすべてを選択"]') as HTMLButtonElement).disabled).toBe(false));
+    (document.querySelector('.folio-state-choices button:nth-child(3)') as HTMLButtonElement).click();
+    (document.querySelector('[aria-label="表示中のすべてを選択"]') as HTMLButtonElement).click();
+    await vi.waitFor(()=>expect(document.querySelector('.folio-bulk-footer')?.textContent).toContain("1"));
+    expect(document.querySelector('.folio-state-choices button:nth-child(3)')?.getAttribute('aria-pressed')).toBe("true");
+    expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    (document.querySelector('.folio-bulk-footer button') as HTMLButtonElement).click();
+    await vi.waitFor(()=>expect(mocks.updatePlayStatus).toHaveBeenCalledWith(1,2));
+    component.$destroy();
+  });
 });

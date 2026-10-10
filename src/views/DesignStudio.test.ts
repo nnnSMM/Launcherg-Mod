@@ -80,13 +80,13 @@ describe("外部AIのデザイン取込", () => {
     expect(JSON.parse(localStorage.getItem(m.CUSTOM_DESIGN_KEY)!).pack.extension.id).toBe("session");
     expect(router.push).toHaveBeenCalledWith("/extensions/current");
   });
-  it("6案を選んでJSONを読み込み、読み込んだだけでは現在のデザインを変えない", async () => {
+  it("7案を選んでJSONを読み込み、読み込んだだけでは現在のデザインを変えない", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");
     const { designSamples } = await import("@/lib/designSamples");
     const m = await import("@/store/customDesign");
     component = new Studio({target:document.body});
     const select = document.querySelector<HTMLSelectElement>('[aria-label="読み込むサンプル"]')!;
-    expect([...select.options].map(option => option.text)).toEqual(["Glass","Gallery","Atelier","Orbit","Index","Session"]);
+    expect([...select.options].map(option => option.text)).toEqual(["Glass","Gallery","Atelier","Orbit","Index","Session","Folio"]);
     for (let index = 0; index < designSamples.length; index++) {
       select.value = String(index); select.dispatchEvent(new Event("change")); await tick();
       [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === select.options[index].text + "のJSONを読み込む")!.click(); await tick();

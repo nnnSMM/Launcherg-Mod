@@ -57,6 +57,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("svelte-spa-router", () => ({
   push: vi.fn(),
+  link: () => ({destroy() {}}),
 }));
 
 vi.mock("@/lib/command", () => ({
@@ -121,7 +122,6 @@ describe("Stats daily play time loading", () => {
     document.body.innerHTML = "";
     mocks.elementsStore.reset();
     vi.clearAllMocks();
-    vi.resetModules();
   });
 
   it("loads all daily rows once per collection snapshot instead of once per game", async () => {
@@ -199,6 +199,21 @@ describe("Stats daily play time loading", () => {
       expect(document.querySelector('[title*="15分"]')).not.toBeNull();
       expect(document.body.textContent).not.toContain("累計時間");
     });
+    component.$destroy();
+  });
+
+  it("Folioは日別記録の失敗を表示して再取得でき、全体統計も残す", async () => {
+    mocks.getAllDailyPlayTimes.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([{collectionElementId:1,playDate:"2024-02-01",playTimeSeconds:3600}]);
+    const {default:Stats} = await import("./Stats.svelte");
+    const component = new Stats({target:document.body,props:{journal:true,sectioned:true}});
+    mocks.elementsStore.emit([element(1)]);
+    await vi.waitFor(()=>expect(document.querySelector('.journal-notice')?.textContent).toContain("日別の記録を読み込めませんでした"));
+    (document.querySelector('.journal-notice button') as HTMLButtonElement).click();
+    await vi.waitFor(()=>expect(document.querySelector('.journal-day-detail')?.textContent).toContain("Game 1"));
+    expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
+    expect((document.querySelector('.stats-analysis') as HTMLDetailsElement).open).toBe(false);
+    expect(document.querySelector('.stats-analysis')?.textContent).toContain("総プレイ");
     component.$destroy();
   });
 });

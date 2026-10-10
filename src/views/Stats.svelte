@@ -26,6 +26,8 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { reportError } from "@/lib/errors";
   export let sectioned = false;
+  export let journal = false;
+  import PlayJournal from "@/components/Stats/PlayJournal.svelte";
   import { theme } from "@/store/theme";
 
   let statsRoot: HTMLDivElement;
@@ -421,7 +423,12 @@
   ] satisfies OverviewCard[];
 </script>
 
-<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary">
+<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary" class:folio-records={journal}>
+  {#if journal}
+    <PlayJournal {elements} rows={dailyPlayTimes} busy={isDailyStatsLoading || isInitialLoading} error={$collectionError ?? (hasDailyStatsError ? "日別の記録を読み込めませんでした。" : "")} on:retry={() => $collectionError ? retryCollection() : void loadDailyStats(elements)} />
+  {/if}
+  <details class="stats-analysis" open={!journal}>
+    <summary hidden={!journal}>ライブラリ全体の傾向</summary>
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
       <div class="min-w-0">
@@ -823,6 +830,7 @@
     {/if}
     </div>
   </div>
+  </details>
 </div>
 
 <style>

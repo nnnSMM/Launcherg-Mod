@@ -40,6 +40,7 @@
   import { selectAll, deselectAll, toggleAll } from "@/lib/selection";
   import { theme } from "@/store/theme";
   export let sectioned = false;
+  export let journal = false;
   let controlsOpen = window.innerWidth >= 850;
 
   const noControlBorderClass =
@@ -350,8 +351,16 @@
   ];
 </script>
 
-<div class="bulk-editor p-4 md:p-6 h-full flex flex-col gap-4" class:session-bulk={sectioned}>
-  {#if sectioned}
+<div class="bulk-editor p-4 md:p-6 h-full flex flex-col gap-4" class:session-bulk={sectioned} class:folio-bulk={journal}>
+  {#if journal}
+    <header class="folio-bulk-heading"><div><h1>状態編集</h1><p>作品を選び、変更先を決めて適用する。</p></div><span>{$processedDisplayGames.length} / {$allGamesFromApi.length}作品</span></header>
+    <aside class="folio-bulk-controls" aria-label="状態の変更と絞り込み">
+      <fieldset><legend>変更先の状態</legend><div class="folio-state-choices">{#each playStatusOptions as option}<button aria-pressed={$targetPlayStatusStore === option.value} disabled={isControlDisabled} on:click={() => handleTargetPlayStatusChange(option.value)}><span class={option.icon} aria-hidden="true" />{option.label}<span class="folio-choice-check" aria-hidden="true">✓</span></button>{/each}</div></fieldset>
+      <p class="folio-bulk-hint">選択した作品に変更後の状態を表示します。適用するまで保存されません。</p>
+      <fieldset><legend>一覧に表示する状態</legend><div class="folio-state-filters">{#each playStatusOptions as option}{@const filterKey = playStatusFilterKey[option.value]}<button aria-pressed={!!$currentAttributes.find(a => a.key === filterKey)?.enabled} disabled={isControlDisabled} on:click={() => toggleAttribute(filterKey)}><span>{option.label}</span><small>{$allGamesFromApi.filter(game => option.value === PlayStatus.Interrupted ? game.playStatus === PlayStatus.Interrupted || game.playStatus === PlayStatus.LegacyShelved : game.playStatus === option.value).length}</small></button>{/each}</div></fieldset>
+    </aside>
+    <div class="folio-bulk-tools"><label><span class="i-material-symbols-search-rounded" aria-hidden="true" /><input aria-label="状態編集の作品を検索" placeholder="作品名・ブランドで検索" bind:value={$textQueryStore} disabled={isControlDisabled} /></label><div class="folio-selection-tools"><button disabled={isControlDisabled} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button><button disabled={isControlDisabled} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">解除</button><button disabled={isControlDisabled} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">反転</button><button aria-label="タイル表示" aria-pressed={$viewModeStore === "masonry"} disabled={isControlDisabled} on:click={() => viewModeStore.set("masonry")}><span class="i-material-symbols-view-module-outline-rounded" /></button><button aria-label="リスト表示" aria-pressed={$viewModeStore === "list"} disabled={isControlDisabled} on:click={() => viewModeStore.set("list")}><span class="i-material-symbols-view-list-outline-rounded" /></button></div></div>
+  {:else if sectioned}
     <header class="session-bulk-heading"><div><h1>プレイ状況を整理</h1><p>作品を選び、まとめて状態を更新できます。</p></div><span>{$processedDisplayGames.length} / {$allGamesFromApi.length}作品</span></header>
     <details class="session-bulk-controls" bind:open={controlsOpen}>
       <summary>変更先・表示条件<span>{playStatusOptions.find(option => option.value === $targetPlayStatusStore)?.label}</span></summary>
@@ -576,9 +585,19 @@
   {/if}
   </div>
   {#if sectioned}
-    <footer class="session-bulk-footer">
+    <footer class="session-bulk-footer" class:folio-bulk-footer={journal}>
       <div aria-live="polite"><strong>{$selectedGameIdsStore.size}作品を選択</strong><span>変更先: {playStatusOptions.find(option => option.value === $targetPlayStatusStore)?.label}</span></div>
       <button class="session-bulk-apply" disabled={$selectedGameIdsStore.size === 0 || isControlDisabled} on:click={handleBulkUpdate}>{isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `選択した${$selectedGameIdsStore.size}作品に適用`}</button>
     </footer>
   {/if}
 </div>
+
+<style>
+  .folio-bulk{display:grid;grid-template: auto auto minmax(0,1fr) auto / minmax(0,1fr) 236px;gap:20px 28px;padding:28px 32px 0;max-width:1600px;margin:auto;min-width:0;background:rgb(var(--color-bg-primary))}
+  .folio-bulk-heading{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px}.folio-bulk-heading h1{font-size:26px;letter-spacing:-.04em;font-weight:600}.folio-bulk-heading p{font-size:12px;color:rgb(var(--color-text-tertiary));margin-top:8px}.folio-bulk-heading>span{font-size:12px;color:rgb(var(--color-text-tertiary));white-space:nowrap}
+  .folio-bulk-controls{grid-column:2;grid-row:2/4;min-height:0;overflow-y:auto;padding:20px;background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary);border-radius:8px}.folio-bulk-controls legend{font-size:12px;font-weight:600;margin-bottom:14px}.folio-state-choices,.folio-state-filters{display:grid;gap:6px}.folio-bulk button{cursor:pointer;background:transparent;color:inherit;font:inherit;border-radius:5px;transition:background .15s}.folio-bulk button:disabled{opacity:.5;cursor:default}.folio-bulk button:focus-visible,.folio-bulk input:focus-visible{outline:2px solid rgb(var(--color-accent-accent));outline-offset:2px}.folio-bulk button:hover:not(:disabled){background:rgb(var(--color-bg-tertiary))}
+  .folio-state-choices button{display:flex;align-items:center;gap:10px;border:1px solid var(--color-border-primary);padding:11px 12px;font-size:13px;text-align:left}.folio-state-choices button>span:first-child{width:18px;height:18px}.folio-state-choices button[aria-pressed=true]{background:rgba(var(--color-accent-primary),.13);border-color:rgb(var(--color-accent-accent));color:rgb(var(--color-accent-accent))}.folio-choice-check{margin-left:auto;visibility:hidden}.folio-state-choices button[aria-pressed=true] .folio-choice-check{visibility:visible}.folio-bulk-hint{font-size:11px;color:rgb(var(--color-text-tertiary));line-height:1.8;margin:14px 0 28px}.folio-state-filters button{display:flex;justify-content:space-between;padding:8px 10px;font-size:12px;border:1px solid transparent}.folio-state-filters button[aria-pressed=true]{background:rgb(var(--color-bg-tertiary));border-color:var(--color-border-primary)}.folio-state-filters small{color:rgb(var(--color-text-tertiary));font-variant-numeric:tabular-nums}
+  .folio-bulk-tools{grid-column:1;grid-row:2;display:flex;flex-wrap:wrap;gap:12px;align-items:center}.folio-bulk-tools label{display:flex;align-items:center;gap:8px;flex:1;min-width:160px;padding:10px 12px;border:1px solid var(--color-border-primary);border-radius:6px;background:rgb(var(--color-bg-secondary))}.folio-bulk-tools label>span{width:18px;height:18px;color:rgb(var(--color-text-tertiary))}.folio-bulk-tools input{min-width:0;width:100%;background:transparent;color:inherit;outline:none;font-size:12px}.folio-selection-tools{display:flex;gap:4px;align-items:center}.folio-selection-tools button{padding:8px;font-size:11px;border:1px solid transparent}.folio-selection-tools button[aria-pressed=true]{background:rgb(var(--color-bg-tertiary));border-color:var(--color-border-primary)}.folio-selection-tools button>span{display:block;width:18px;height:18px}.folio-bulk .bulk-results{grid-column:1;grid-row:3;min-width:0}.folio-bulk-footer{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--color-border-primary);padding:16px 0;gap:16px}.folio-bulk-footer>div{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:13px}.folio-bulk-footer span{font-size:12px;color:rgb(var(--color-text-tertiary))}.folio-bulk-footer .session-bulk-apply{padding:12px 18px;font-size:13px;background:rgb(var(--color-accent-primary));color:#fff;border:1px solid transparent}.folio-bulk-footer .session-bulk-apply:hover:not(:disabled){background:rgb(var(--color-accent-primary-hover))}
+  @media(max-width:850px){.folio-bulk{grid-template:auto auto auto minmax(220px,1fr) auto / minmax(0,1fr);padding:20px 16px 0;overflow-y:auto;height:100%;gap:16px}.folio-bulk-heading h1{font-size:23px}.folio-bulk-controls{grid-column:1;grid-row:2;padding:16px;overflow:visible}.folio-state-choices{grid-template-columns:repeat(4,minmax(0,1fr))}.folio-state-choices button{font-size:11px;padding:10px 8px;justify-content:center}.folio-state-choices button>span:first-child,.folio-choice-check{display:none}.folio-state-filters{grid-template-columns:repeat(4,minmax(0,1fr))}.folio-bulk-hint{margin:10px 0 16px}.folio-bulk-tools{grid-row:3}.folio-bulk .bulk-results{grid-row:4;min-height:220px}.folio-bulk-footer{grid-row:5;flex-wrap:wrap}.folio-bulk-footer .session-bulk-apply{width:100%}}
+  @media(prefers-reduced-motion:reduce){.folio-bulk button{transition:none}}
+</style>

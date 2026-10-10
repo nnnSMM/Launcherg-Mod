@@ -241,7 +241,7 @@
     <GlassInfo {work} {element} />
   </div>
 {:else if sectioned}
-  <div class="session-work">
+  <div class="session-work w-full min-w-0">
     <Hero {element} sessioned />
     <GlassInfo {work} {element}>
       <button slot="secondary-actions" type="button" class="session-work-queue" aria-pressed={$playNext.includes(element.id)} on:click={() => playNext.toggle(element.id)}><span class={$playNext.includes(element.id) ? "i-material-symbols-check-rounded" : "i-material-symbols-add-rounded"} aria-hidden="true" />{$playNext.includes(element.id) ? "次に遊ぶから外す" : "次に遊ぶに追加"}</button>
