@@ -34,11 +34,10 @@
   import { theme } from "@/store/theme";
   import { customDesign, effectiveCustomDesign } from "@/store/customDesign";
   import { designPackVariables } from "@/lib/designPack";
-  import DesignPreviewBar from "@/components/UI/DesignPreviewBar.svelte";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
   import { extensionNativeView, extensionEditorRecovery } from "@/store/extensionView";
-  import { isExtensionWorkspaceRoute, exitExtensionPreview } from "@/lib/extensionNavigation";
+  import { isExtensionWorkspaceRoute, editExtension } from "@/lib/extensionNavigation";
   let activeExtension: import("@/lib/designPack").DesignExtension | undefined;
   $: {
     const enabled = shouldRunMainStartup && !isBigPictureRoute;
@@ -257,7 +256,7 @@
   onMount(() => {
     const openEditor = (event: KeyboardEvent) => {
       if (shouldRunMainStartup && event.ctrlKey && event.shiftKey && event.code === "KeyD") {
-        event.preventDefault(); void exitExtensionPreview(true);
+        event.preventDefault(); void editExtension(true);
       }
     };
     window.addEventListener("keydown", openEditor);
@@ -406,7 +405,6 @@
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
-    {#if shouldRunMainStartup && !isBigPictureRoute}<DesignPreviewBar />{/if}
     {#if $backgroundState.imageUrl}
       {#key $backgroundState.imageUrl}
         <div

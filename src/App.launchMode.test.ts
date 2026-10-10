@@ -165,7 +165,7 @@ describe("native startup route restoration", () => {
 
   it("編集でも保存済みのバー・配色・CSSを維持し、同期を待たず開いて標準復旧後も下書きを残す", async () => {
     const { get } = await import("svelte/store");
-    const { customDesign, previewDesign, customDesignState, designStudioDraft } = await import("@/store/customDesign");
+    const { customDesign, customDesignState, designStudioDraft } = await import("@/store/customDesign");
     const { exampleExtensionPack } = await import("@/lib/extensionExample");
     const { editExtension, showStandardWorkspace } = await import("@/lib/extensionNavigation");
     const { push } = await import("svelte-spa-router");
@@ -175,8 +175,7 @@ describe("native startup route restoration", () => {
     let finishSync!: () => void;
     mocks.registerCollectionElementDetails.mockReturnValueOnce(new Promise<void>(resolve => finishSync = resolve));
     designStudioDraft.set(null);
-    customDesign.preview({...exampleExtensionPack, extension:{...exampleExtensionPack.extension,css:exampleExtensionPack.extension.css + '.design-studio{border-top:3px solid red}'}});
-    customDesign.reportPreviewStatus(get(previewDesign)!.extension, "ready"); customDesign.savePreview();
+    customDesign.apply({...exampleExtensionPack, extension:{...exampleExtensionPack.extension,css:exampleExtensionPack.extension.css + '.design-studio{border-top:3px solid red}'}});
     await push("/stats");
     const app = new App({target:document.body});
     const originalScroll = HTMLElement.prototype.scrollIntoView;
@@ -208,6 +207,15 @@ describe("native startup route restoration", () => {
       expect(get(extensionNativeView)).toBe(false);
       await editExtension();
       await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
+      const definition = editorRoot()!.getElementById('design-definition') as HTMLTextAreaElement;
+      const appliedPack = {...exampleExtensionPack, name:'直接適用したデザイン'};
+      definition.value = JSON.stringify(appliedPack); definition.dispatchEvent(new Event('input')); await tick();
+      [...editorRoot()!.querySelectorAll('button')].find(button => button.textContent === 'このデザインを適用')!.click();
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/extensions/current'));
+      expect(get(customDesignState).pack).toEqual(appliedPack);
+      expect(document.querySelector('.design-preview-bar')).toBeNull();
+      await editExtension();
+      await vi.waitFor(() => expect(JSON.parse((editorRoot()?.getElementById('design-definition') as HTMLTextAreaElement)?.value || '{}').name).toBe('直接適用したデザイン'));
       await showStandardWorkspace();
       await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
       expect(window.location.hash).toBe('#/');
@@ -245,7 +253,7 @@ describe("native startup route restoration", () => {
   it("カスタム配色は通常画面だけで有効にし、ビッグピクチャーと画面破棄で解除する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     const { exampleDesignPack } = await import("@/lib/designPack");
-    customDesign.preview({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
+    customDesign.apply({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
     const { default: App } = await import("./App.svelte");
     const { push } = await import("svelte-spa-router");
     const app = new App({ target: document.body });
@@ -269,16 +277,13 @@ describe("native startup route restoration", () => {
     app.$destroy();
     expect(document.documentElement.dataset.aiDesign).toBeUndefined();
     expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
-    customDesign.cancelPreview();
+    customDesign.deactivate();
   });
   it("保存済みワークスペースを起動時に復元し、Big Pictureでは停止して戻ると復帰する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     const { exampleDesignPack } = await import("@/lib/designPack");
-    customDesign.preview({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
-    const { get } = await import("svelte/store");
-    const { previewDesign } = await import("@/store/customDesign");
-    customDesign.reportPreviewStatus(get(previewDesign)!.extension, "ready");
-    customDesign.savePreview(); customDesign.setRenderingEnabled(false);
+    customDesign.apply({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
+    customDesign.setRenderingEnabled(false);
     const { default: App } = await import("./App.svelte");
     const { push } = await import("svelte-spa-router");
     const app = new App({ target: document.body });

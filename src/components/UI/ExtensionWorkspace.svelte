@@ -14,7 +14,6 @@
   import { createNativeViews } from "@/lib/extensionNativeViews";
   import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
   import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "@/lib/extensionApi";
-  import { customDesign } from "@/store/customDesign";
   import type { DesignExtension } from "@/lib/designPack";
   import type { PlayStatus } from "@/lib/types";
   export let extension: DesignExtension;
@@ -24,7 +23,6 @@
   let shadow: ShadowRoot;
   let frame: HTMLIFrameElement;
   let ready = false;
-  let nativeReady = true;
   let stopped = false;
   let disposed = false;
   let error = "";
@@ -34,10 +32,7 @@
   const gestures = new Map<string, number>();
   let composing = false;
   let pendingView: { html: string; css: string; route: string } | null = null;
-  const reportReadiness = () => {
-    if (!disposed && !stopped) customDesign.reportPreviewStatus(extension, ready && nativeReady ? "ready" : "unchecked");
-  };
-  const nativeViews = createNativeViews(extension, undefined, message => fail(message), false, status => { nativeReady = status === "ready"; reportReadiness(); });
+  const nativeViews = createNativeViews(extension, undefined, message => fail(message));
   let requests = 0;
   let rateStart = Date.now();
   let rate = 0;
@@ -47,7 +42,6 @@
   const fail = (message: string) => {
     if (disposed || stopped) return;
     error = message.slice(0, 500); stopped = true; ready = false; status = "";
-    customDesign.reportPreviewStatus(extension, "failed");
     nativeViews.destroy();
     frame?.remove(); clearTimeout(startTimer); gestures.clear();
   };
@@ -108,7 +102,6 @@
     },
   };
   onMount(() => {
-    reportReadiness();
     shadow = hostElement.attachShadow({ mode: "open" });
     for (const type of ["click", "change", "input"]) shadow.addEventListener(type, handleEvent);
     shadow.addEventListener("compositionstart", composition as EventListener);
@@ -121,7 +114,7 @@
       if (!message || typeof message !== "object") return;
       try {
         if (message.type === "broker-ready") { send({ type: "init", data: snapshot, state: loadExtensionState(extension.id) }); }
-        else if (message.type === "ready") { ready = true; status = ""; clearTimeout(startTimer); reportReadiness(); }
+        else if (message.type === "ready") { ready = true; status = ""; clearTimeout(startTimer); }
         else if (message.type === "view") { if (typeof message.html !== "string" || typeof message.route !== "string" || message.css !== undefined && typeof message.css !== "string") throw new Error("拡張の描画にはHTML・CSS・表示ルートが必要です。"); render(message.html, message.css, message.route); }
         else if (message.type === "error") fail(typeof message.message === "string" ? message.message : "拡張の実行中にエラーが起きました。");
         else if (message.type === "call" && Number.isSafeInteger(message.id)) {

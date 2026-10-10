@@ -67,7 +67,7 @@ describe("標準画面部品の隔離と寿命", () => {
     resolve({$destroy:destroy});await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
     views.destroy(); expect(destroy).toHaveBeenCalledOnce();
   });
-  it("部品の読込失敗をホストへ通知し、失敗したプレビューの保存を抑止できる", async () => {
+  it("標準部品の読み込み失敗をホストへ通知する", async () => {
     const failed=vi.fn(), views=createNativeViews(extension,vi.fn(async () => {throw new Error("load failed");}),failed);
     try {
       const output=fragment();views.prepare(output,"","/demo","dark",[]);document.body.append(output);

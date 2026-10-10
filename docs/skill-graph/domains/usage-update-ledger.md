@@ -28,9 +28,9 @@ links:
 
 - status: pending
 - target sections: 設定 / AIデザイン・機能
-- summary: パレットから依頼文をコピーし、外部AIが実装したHTML/CSS/JavaScript入りJSONを読み込み、プレビュー・保存・復元・停止できる。
-- details: 作品情報と日別記録から独自画面を実装でき、拡張固有の目標・タグ・メモ等を保存できる。Session Labをサンプルにする。プレビュー中の作品編集や保存も実データへ反映する。標準画面へ戻る操作は常設する。
-- screenshot needed: 取込画面、Session Lab一覧/詳細/記録/状態編集、独自目標と保存後の復元。
+- summary: 外部AIが実装したHTML/CSS/JavaScript入りJSONを貼付・ファイル・Sessionから読み込み、「このデザインを適用」で保存して使う。プレビュー操作は設けない。
+- details: パレットから適用画面を開き、AIへの依頼文もコピーできる。Sessionも自作と同じJSON適用で使う。作品情報と日別記録から独自画面を実装でき、拡張固有の目標・タグ・メモ等を保存できる。以前のデザインと標準画面へ戻せる。作品編集やデータ保存はデザインを戻しても巻き戻らない。
+- screenshot needed: 適用画面、Session一覧/詳細/記録/状態編集、独自目標と保存後の復元。
 - Links: [[ai-design-customization]]
 
 ### 累計時間と日別ヒートマップの独立管理

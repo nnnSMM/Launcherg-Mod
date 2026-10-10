@@ -29,7 +29,7 @@ const mountView: MountView = async (name, target, id, signal, route) => {
 
 // Native components own their events and data. Only their presentation is exposed
 // to the extension; paths, memo contents, settings and IPC never enter the Worker.
-export function createNativeViews(extension: DesignExtension, mount: MountView = mountView, onError: (message:string)=>void = () => {}, trustedEditor = false, onStatus: (status: "loading" | "ready") => void = () => {}) {
+export function createNativeViews(extension: DesignExtension, mount: MountView = mountView, onError: (message:string)=>void = () => {}, trustedEditor = false) {
   let current: {key:string; host:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
@@ -52,7 +52,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       const slots = Array.from(fragment.querySelectorAll<HTMLElement>("[data-native-view]"));
       if (slots.length > 1) throw new Error("標準画面部品は1画面につき1つ配置してください。");
       const slot = slots[0];
-      if (!slot) { disposeCurrent(); onStatus("ready"); return; }
+      if (!slot) { disposeCurrent(); return; }
       if (!trustedEditor && (!extension.permissions.includes("native.ui") || !extension.permissions.includes("library.read"))) throw new Error("標準画面部品にはnative.uiとlibrary.readの許可が必要です。");
       const name = nativeViewForRoute(route);
       if (trustedEditor ? name !== "design" : name === "design") throw new Error("AIデザイン編集はアプリが表示します。");
@@ -68,9 +68,8 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         root.append(base, custom, target);
         const entry = {abort:new AbortController(), key, host:slot, base, custom, disposed:false, view:undefined as MountedView | undefined};
         current = entry;
-        onStatus("loading");
         void mount(name, target, id, entry.abort.signal, route).then(view => {
-          if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); onStatus("ready"); }
+          if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); }
         }).catch(error => { if (!entry.disposed && !disposed) { const message = `標準画面を読み込めませんでした。${error instanceof Error ? error.message : ""}`; target.textContent = message; target.setAttribute("role", "alert"); onError(message); } });
       }
       current!.host.dataset.theme = theme;
