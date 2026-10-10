@@ -47,10 +47,13 @@
   $: if (ready && !stopped) send({ type: "data", data: snapshot });
   $: if (editor && shadow) refreshEditorTheme(snapshot.theme);
   function refreshEditorTheme(_theme: string) {
-    if (editorView) render(editorView.html, editorView.css, editorView.route);
+    const view = pendingView ?? editorView;
+    if (view) render(view.html, view.css, view.route);
   }
   const fail = (message: string) => {
     if (disposed || stopped) return;
+    composing = false;
+    pendingView = null;
     error = message.slice(0, 500); stopped = true; ready = false; status = "";
     if (editor) {
       // Keep the host editor and its draft usable when generated code fails.
@@ -101,7 +104,12 @@
     composing = event.type === "compositionstart";
     if (!composing) {
       handleEvent(event, "input");
-      if (pendingView) { const view = pendingView; pendingView = null; render(view.html, view.css, view.route); }
+      if (pendingView) {
+        const view = pendingView;
+        pendingView = null;
+        try { render(view.html, view.css, view.route); }
+        catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を表示できませんでした。"); }
+      }
     }
   }
   const host = {

@@ -19,8 +19,79 @@ vi.mock("@/lib/extensionNativeViews",async()=>{
 import ExtensionWorkspace from "./ExtensionWorkspace.svelte";
 import { location } from "svelte-spa-router";
 let component:ExtensionWorkspace|undefined, cleanup:(()=>void)|undefined;
-afterEach(()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();});
+afterEach(async()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();const {theme}=await import("@/store/theme");theme.set("dark");});
 describe("Worker描画の画面移動との競合",()=>{
+  it("IME中の最新Worker viewをテーマ更新で古いviewに戻さない", async () => {
+    (location as ReturnType<typeof writable<string>>).set('/settings/design');
+    mocks.nativeMount.mockImplementationOnce(async (_name, target) => {
+      target.textContent = 'design editor';
+      return {$destroy:vi.fn()};
+    });
+    component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension,editor:true}});
+    await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+    const shadow = document.querySelector('.extension-output')!.shadowRoot!;
+    const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+    const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+    send({type:'ready'}); await tick();
+    const view = (label:string) => `<header class="session-navigation">${label}</header><main data-native-view="library"></main>`;
+    send({type:'view',route:'/settings/design',html:view('古いナビ')}); await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,composed:true}));
+    send({type:'view',route:'/settings/design',html:view('最新ナビ')}); await tick();
+    const {theme}=await import("@/store/theme");
+    theme.set('light');
+    await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true}));
+    await tick();
+    expect(shadow.querySelector('.session-navigation')?.textContent).toBe('最新ナビ');
+    theme.set('dark');
+  });
+  it("IME中の保留native viewはWorker停止後に描画・mountしない", async () => {
+    (location as ReturnType<typeof writable<string>>).set('/demo');
+    component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension}});
+    await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+    const shadow = document.querySelector('.extension-output')!.shadowRoot!;
+    const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+    const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+    send({type:'ready'}); await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,composed:true}));
+    send({type:'view',route:'/demo',html:'<main data-native-view="library"></main>'}); await tick();
+    const before = shadow.innerHTML;
+    send({type:'error',message:'Worker stopped'}); await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true})); await tick();
+    expect(mocks.nativeMount).not.toHaveBeenCalled();
+    expect(shadow.innerHTML).toBe(before);
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+  it("IME中に保留された不正viewは停止し、編集下書きを保つ", async () => {
+    (location as ReturnType<typeof writable<string>>).set('/settings/design');
+    const destroy = vi.fn();
+    mocks.nativeMount.mockImplementationOnce(async (_name, target) => {
+      target.innerHTML = '<textarea data-event="secret" data-live></textarea>';
+      return {$destroy:destroy};
+    });
+    component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension,editor:true}});
+    await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+    const shadow = document.querySelector('.extension-output')!.shadowRoot!;
+    const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+    const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+    await vi.waitFor(() => expect(shadow.querySelector('main')?.shadowRoot?.querySelector('textarea')).toBeTruthy());
+    const editorRoot = shadow.querySelector('main')!.shadowRoot!;
+    const input = editorRoot.querySelector('textarea')!;
+    input.value = '編集途中のJSON';
+    send({type:'ready'}); await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,composed:true}));
+    send({type:'view',route:'/settings/design',html:'<main data-native-view="library"></main><aside data-native-view="stats"></aside>',css:''});
+    await tick();
+    expect(document.querySelector('iframe')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(() => shadow.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true}))).not.toThrow();
+    await tick();
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(shadow.querySelector('main')?.shadowRoot).toBe(editorRoot);
+    expect(input.value).toBe('編集途中のJSON');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('編集画面の標準部品は1つだけ');
+    expect(destroy).not.toHaveBeenCalled();
+  });
   it("編集でも生成ナビを標準タブの外側に置き、再描画・実行エラー後も入力を保持する", async () => {
     (location as ReturnType<typeof writable<string>>).set('/settings/design');
     const destroy = vi.fn();

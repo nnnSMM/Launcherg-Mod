@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get } from "svelte/store";
-import { exampleDesignPack } from "@/lib/designPack";
+import { exampleDesignPack, MAX_DESIGN_LENGTH } from "@/lib/designPack";
 const router = vi.hoisted(() => ({ push: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("svelte-spa-router", async importOriginal => ({ ...await importOriginal<typeof import("svelte-spa-router")>(), push: router.push }));
 describe("外部AIのデザイン取込", () => {
@@ -139,5 +139,32 @@ describe("外部AIのデザイン取込", () => {
     m.customDesign.deactivate(); await tick();
     expect(button('このデザインを適用')).toBeTruthy();
     expect(button('保存したデザインを使う')).toBeTruthy();
+  });
+  it("上限近くの現在パックを再編集して再適用できる", async () => {
+    const m = await import("@/store/customDesign");
+    const pack = JSON.parse(JSON.stringify(exampleDesignPack));
+    pack.extension.html = " ".repeat(39000);
+    const baseBytes = new TextEncoder().encode(JSON.stringify(pack)).byteLength;
+    pack.extension.javascript = "x".repeat(MAX_DESIGN_LENGTH - baseBytes + pack.extension.javascript.length - 32);
+    const compact = JSON.stringify(pack);
+    expect(new TextEncoder().encode(compact).byteLength).toBeLessThanOrEqual(MAX_DESIGN_LENGTH);
+    expect(new TextEncoder().encode(JSON.stringify(pack, null, 2)).byteLength).toBeGreaterThan(MAX_DESIGN_LENGTH);
+    m.customDesign.apply(pack);
+
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    component = new Studio({ target: document.body });
+    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
+    expect(JSON.parse(input.value).name).toBe(exampleDesignPack.name);
+    expect(input.value).toBe(compact);
+    const button = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === "このデザインを適用");
+    expect(button()).toBeUndefined();
+
+    const edited = JSON.parse(input.value);
+    edited.name = "軽微な変更";
+    input.value = JSON.stringify(edited); input.dispatchEvent(new Event("input")); await tick();
+    expect(button()).toBeTruthy();
+    button()!.click(); await tick();
+    expect(get(m.customDesignState).pack?.name).toBe("軽微な変更");
+    expect(router.push).toHaveBeenCalledWith("/extensions/current");
   });
 });

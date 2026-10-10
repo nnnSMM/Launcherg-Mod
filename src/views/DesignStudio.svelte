@@ -2,14 +2,14 @@
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { customDesign, customDesignState, designStudioDraft } from "@/store/customDesign";
-  import { designRequestPrompt, exampleDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
+  import { designRequestPrompt, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
   import { exampleExtensionPack } from "@/lib/extensionExample";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { push } from "svelte-spa-router";
   const draft = get(designStudioDraft);
   let request = "Sessionのサンプルを参考に、作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。必要に応じて標準画面部品を使うか、公開APIで独自の画面を実装してください。";
   const current = get(customDesignState).pack;
-  let definition = draft?.definition ?? (current ? JSON.stringify(current, null, 2) : "");
+  let definition = draft?.definition ?? (current ? formatDesignPack(current) : "");
   request = draft?.request ?? request;
   let message = "";
   let error = "";
@@ -76,7 +76,7 @@
       </details>
     </div>
     <div class="studio-panel" hidden={step !== "import"}>
-      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><button disabled={reading} on:click={() => { definition = JSON.stringify(exampleExtensionPack, null, 2); error = ""; message = "SessionのJSONを読み込みました。「このデザインを適用」で使えます。"; }}>SessionのJSONを読み込む</button></div>
+      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><button disabled={reading} on:click={() => { definition = formatDesignPack(exampleExtensionPack); error = ""; message = "SessionのJSONを読み込みました。「このデザインを適用」で使えます。"; }}>SessionのJSONを読み込む</button></div>
       <label for="design-definition">デザインのJSONを貼り付ける</label>
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />
       <input hidden tabindex="-1" type="file" accept=".json,application/json" bind:this={fileInput} on:change={readFile} aria-label="デザインJSONファイル" disabled={reading} />

@@ -2,6 +2,12 @@ import { extensionAuthoringContract } from "./extensionContract";
 export const MAX_DESIGN_LENGTH = 65536;
 export const MAX_EXTENSION_CSS = 32768;
 
+export function formatDesignPack(pack: DesignPack): string {
+  const compact = JSON.stringify(pack);
+  const pretty = JSON.stringify(pack, null, 2);
+  return new TextEncoder().encode(pretty).byteLength <= MAX_DESIGN_LENGTH ? pretty : compact;
+}
+
 type Schema = {
   type: "object" | "string" | "integer" | "array";
   items?: Schema;

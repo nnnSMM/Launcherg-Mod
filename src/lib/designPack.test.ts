@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrastRatio, designPackVariables, designRequestPrompt, exampleDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
+import { contrastRatio, designPackVariables, designRequestPrompt, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
 const sample = () => JSON.parse(JSON.stringify(exampleDesignPack));
 describe("AIデザインの検証", () => {
   it("明暗のサンプルを検証し、指定された値だけCSS変数にする", () => {
@@ -26,6 +26,18 @@ describe("AIデザインの検証", () => {
     expect(() => parseDesignPack("```json\n{}\n```" )).toThrow("JSON");
     expect(() => parseDesignPack("あ".repeat(MAX_DESIGN_LENGTH / 2))).toThrow("64KB");
     expect(() => parseDesignPack(JSON.stringify(sample()).replace('"format":', '"__proto__":{},"format":'))).toThrow("未対応");
+  });
+  it("整形後のJSONがUTF-8上限を超える場合はコンパクト形式にする", () => {
+    const pack = sample();
+    const encoder = new TextEncoder();
+    const baseBytes = encoder.encode(JSON.stringify(pack)).byteLength;
+    const oldScriptBytes = encoder.encode(pack.extension.javascript).byteLength;
+    pack.extension.javascript = "あ".repeat(Math.floor((MAX_DESIGN_LENGTH - baseBytes + oldScriptBytes - 32) / 3));
+    const compact = JSON.stringify(pack);
+    expect(encoder.encode(compact).byteLength).toBeLessThanOrEqual(MAX_DESIGN_LENGTH);
+    expect(compact.length).toBeLessThan(MAX_DESIGN_LENGTH);
+    expect(encoder.encode(JSON.stringify(pack, null, 2)).byteLength).toBeGreaterThan(MAX_DESIGN_LENGTH);
+    expect(formatDesignPack(pack)).toBe(compact);
   });
   it("要望と仕様・参考設定だけを外部AIへの依頼文に含める", () => {
     const prompt = designRequestPrompt("表紙を大きく", exampleDesignPack);
