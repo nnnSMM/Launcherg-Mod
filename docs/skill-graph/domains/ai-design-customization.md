@@ -26,7 +26,7 @@ links:
 
 編集は「デザインを適用」「AIに作成を依頼」を切り替える。仕様・コード確認・保存済み管理は折り畳む。読込方法と適用ボタンを同じ画面に並べ、適用時に保存されることを明示する。使用中と同じJSONの適用ボタン、使用中画面への専用ボタンは表示しない。標準デザインへ戻したときは保存済みデザインを再有効化できる。使用中を知らせる常設バーや追加のAI拡張ボタンは置かず、実行失敗時に標準復帰・編集を表示する。ゲーム情報同期は画面隅の進捗表示にし、ホームやタブの操作を遮らない。
 
-パック直下のtitlebar={html,css}でタイトルバー全体を任意HTML/SVG/CSSから組める。左右ボタン配列・プリセットに制限しない。隔離したShadow DOMで描画し、data-titlebar-action付きbuttonを既存のアプリ操作へ接続する。ウィンドウ移動はdata-titlebar-drag。design/minimize/maximize/closeと移動領域を必須とし、不正なHTML/CSSは適用前に拒否、復元時は標準バーへ戻す。HTML/CSS各8KiB、表示枠36〜120px。CSSは描画領域の外に出さず、外部URL・script・イベント属性は通常拡張と同様に除去する。Ctrl+Shift+Dで生成バーに依存せず標準編集へ戻れる。未指定の旧workspaceは重複ナビを省いた標準バーを使う。SessionサンプルもこのHTML/CSSでブランド表示・登録・デスクトップ操作・ウィンドウ操作を再現し、ホームは画面内のナビにまとめる。
+パック直下のtitlebar={html,css}でタイトルバー全体を任意HTML/SVG/CSSから組める。左右ボタン配列・プリセットに制限しない。隔離したShadow DOMで描画し、data-titlebar-action付きbuttonを既存のアプリ操作へ接続する。ウィンドウ移動はdata-titlebar-drag。最大化ボタン内のdata-titlebar-state=normal/maximized、テーマボタン内のdark/lightは実状態に合わせて表示を切り替える。SVGや要素の内容はデザイン側で指定でき、操作名・最大化aria-pressedとホストのdata-window-stateも同期する。旧サンプルの固定SVGだけは描画時に互換補完し、保存JSONや独自アイコンを変更しない。design/minimize/maximize/closeと移動領域を必須とし、不正なHTML/CSSは適用前に拒否、復元時は標準バーへ戻す。HTML/CSS各8KiB、表示枠36〜120px。CSSは描画領域の外に出さず、外部URL・script・イベント属性は通常拡張と同様に除去する。Ctrl+Shift+Dで生成バーに依存せず標準編集へ戻れる。未指定の旧workspaceは重複ナビを省いた標準バーを使う。SessionサンプルもこのHTML/CSSでブランド表示・登録・デスクトップ操作・ウィンドウ操作を再現し、ホームは画面内のナビにまとめる。
 
 format: launcherg-extension、version: 1、UTF-8最大64KiB、拡張CSSは32KiB、タイトルバーHTML/CSSは各8KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。キー設定はnativeRoutesに/settings/shortcutを明示した場合だけ差し替える。既存メモ・その他のルートは標準機能へ渡す。タイトルバーは任意の生成HTML/CSSへ置換でき、適用・保存と標準編集への復帰はアプリが処理する。Big Picture、補助ウィンドウ、ランディング、スマホ画面は対象外。
 

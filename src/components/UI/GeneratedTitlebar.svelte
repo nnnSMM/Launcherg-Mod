@@ -31,7 +31,7 @@
       const { fragment, css } = titlebarMarkup(definition);
       for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-titlebar-icon]")) { image.src = Icon; image.alt = ""; }
       const style = document.createElement("style");
-      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}` + css;
+      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}` + css + '[data-titlebar-state][hidden]{display:none!important}';
       shadow.replaceChildren(style, fragment);
     } catch { dispatch("failure"); }
   }
@@ -40,9 +40,18 @@
     const forward = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="forward"]');
     if (back) back.disabled = !canGoBack;
     if (forward) forward.disabled = !canGoForward;
-    shadow.querySelector('[data-titlebar-action="maximize"]')?.setAttribute("aria-pressed", String(isMaximized));
+    const maximize = shadow.querySelector('[data-titlebar-action="maximize"]');
+    maximize?.setAttribute("aria-pressed", String(isMaximized));
+    for (const [control, state, label] of [
+      [maximize, isMaximized ? "maximized" : "normal", isMaximized ? "元のサイズに戻す" : "最大化"],
+      [shadow.querySelector('[data-titlebar-action="theme"]'), theme, theme === "dark" ? "ライトモードに切り替える" : "ダークモードに切り替える"],
+    ] as const) {
+      control?.setAttribute("aria-label", label);
+      control?.setAttribute("title", label);
+      for (const icon of control?.querySelectorAll("[data-titlebar-state]") ?? []) icon.toggleAttribute("hidden", icon.getAttribute("data-titlebar-state") !== state);
+    }
   }
 </script>
 
-<div class="generated-titlebar" data-theme={theme} use:mount />
+<div class="generated-titlebar" data-theme={theme} data-window-state={isMaximized ? "maximized" : "normal"} use:mount />
 <style>.generated-titlebar { flex: 1; width: 100%; min-width: 0; contain: layout paint; isolation: isolate; }</style>

@@ -2,10 +2,38 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import GeneratedTitlebar from "./GeneratedTitlebar.svelte";
 import { sessionTitlebar } from "@/lib/sessionTitlebar";
+import { designSamples } from "@/lib/designSamples";
 
 let component: GeneratedTitlebar | undefined;
 afterEach(() => { component?.$destroy(); component = undefined; document.body.innerHTML = ""; });
 describe("生成タイトルバーの標準操作との接続", () => {
+  it.each(designSamples)("$name の最大化・復元・テーマの絵と説明を実状態に合わせる", async sample => {
+    component = new GeneratedTitlebar({target:document.body,props:{definition:sample.titlebar!,theme:"dark"}});
+    await tick();
+    const host = document.querySelector<HTMLElement>(".generated-titlebar")!, root = host.shadowRoot!;
+    const maximize = root.querySelector('[data-titlebar-action="maximize"]')!;
+    const theme = root.querySelector('[data-titlebar-action="theme"]')!;
+    const visibleStates = (control: Element) => [...control.querySelectorAll('[data-titlebar-state]:not([hidden])')].map(icon => icon.getAttribute("data-titlebar-state"));
+    expect(visibleStates(maximize)).toEqual(["normal"]);
+    const normalDrawing = maximize.querySelector('[data-titlebar-state="normal"]')!.innerHTML;
+    expect(maximize.getAttribute("aria-label")).toBe("最大化");
+    expect(visibleStates(theme)).toEqual(["dark"]);
+    expect(theme.getAttribute("title")).toBe("ライトモードに切り替える");
+    component.$set({isMaximized:true,theme:"light"}); await tick();
+    expect(host.dataset.windowState).toBe("maximized");
+    expect(visibleStates(maximize)).toEqual(["maximized"]);
+    expect(maximize.querySelector('[data-titlebar-state="maximized"]')!.innerHTML).not.toBe(normalDrawing);
+    expect(maximize.getAttribute("title")).toBe("元のサイズに戻す");
+    expect(maximize.getAttribute("aria-pressed")).toBe("true");
+    expect(visibleStates(theme)).toEqual(["light"]);
+    expect(theme.getAttribute("aria-label")).toBe("ダークモードに切り替える");
+    component.$set({isMaximized:false,theme:"dark"}); await tick();
+    expect(visibleStates(maximize)).toEqual(["normal"]);
+    expect(maximize.getAttribute("aria-pressed")).toBe("false");
+    expect(maximize.getAttribute("aria-label")).toBe("最大化");
+    expect(visibleStates(theme)).toEqual(["dark"]);
+    expect(root.querySelectorAll('[data-titlebar-action="maximize"]')).toHaveLength(1);
+  });
   it("任意HTML/CSSを隔離し、履歴・最大化・テーマを更新してもボタンを重複させない", async () => {
     component = new GeneratedTitlebar({target:document.body,props:{definition:sessionTitlebar,theme:"dark"}});
     await tick();
@@ -20,11 +48,25 @@ describe("生成タイトルバーの標準操作との接続", () => {
     component.$set({definition:{...sessionTitlebar,css:':host{height:64px}button{border-radius:50%}'}}); await tick();
     expect(root.querySelector('style')?.textContent).toContain('height:64px');
     expect((root.querySelector('[data-titlebar-action="back"]') as HTMLButtonElement).disabled).toBe(false);
+    expect(root.querySelector('[data-titlebar-action="maximize"]')?.getAttribute("aria-label")).toBe("元のサイズに戻す");
+    expect(root.querySelector('[data-titlebar-state="maximized"]')?.hasAttribute("hidden")).toBe(false);
     expect(document.querySelector('[data-titlebar-action]')).toBeNull();
   });
   it("不正なタイトルバーは標準バーへ復帰する通知を返す", async () => {
     component = new GeneratedTitlebar({target:document.body,props:{definition:sessionTitlebar,theme:'dark'}});
     const failure = vi.fn(); component.$on("failure", failure); component.$set({definition:{html:"<div>invalid</div>",css:""}}); await tick();
     expect(failure).toHaveBeenCalledOnce();
+  });
+  it("旧保存JSONでも最大化済み起動時から復元アイコンを表示する", async () => {
+    const definition = {...sessionTitlebar,html:sessionTitlebar.html.replace(/<svg data-titlebar-state="normal"[\s\S]*?<\/svg><svg data-titlebar-state="maximized"[\s\S]*?<\/svg>/, '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14"/></svg>')};
+    const saved = JSON.stringify(definition);
+    component = new GeneratedTitlebar({target:document.body,props:{definition,theme:"dark",isMaximized:true}});
+    await tick();
+    const root = document.querySelector<HTMLElement>(".generated-titlebar")!.shadowRoot!;
+    const control = root.querySelector('[data-titlebar-action="maximize"]')!;
+    expect(control.getAttribute("aria-label")).toBe("元のサイズに戻す");
+    expect(control.querySelector('[data-titlebar-state="normal"]')?.hasAttribute("hidden")).toBe(true);
+    expect(control.querySelector('[data-titlebar-state="maximized"]')?.hasAttribute("hidden")).toBe(false);
+    expect(JSON.stringify(definition)).toBe(saved);
   });
 });
