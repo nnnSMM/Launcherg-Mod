@@ -31,13 +31,14 @@
   import DesignPreviewBar from "@/components/UI/DesignPreviewBar.svelte";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import { extensionNativeView } from "@/store/extensionView";
+  import { isExtensionWorkspaceRoute } from "@/lib/extensionNavigation";
   let activeExtension: import("@/lib/designPack").DesignExtension | undefined;
   $: {
     const enabled = shouldRunMainStartup && !isBigPictureRoute;
     customDesign.setRenderingEnabled(enabled);
     activeExtension = enabled ? $effectiveCustomDesign?.extension : undefined;
   }
-  $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" || $location === "/extensions/current");
+  $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location) : $location === "/extensions/current");
   let customVariableNames: string[] = [];
   onDestroy(() => {
     customDesign.setRenderingEnabled(false);
@@ -46,10 +47,10 @@
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
-    const variables = $effectiveCustomDesign ? designPackVariables($effectiveCustomDesign, $theme) : {};
+    const variables = showExtension && $effectiveCustomDesign ? designPackVariables($effectiveCustomDesign, $theme) : {};
     customVariableNames = Object.keys(variables);
     for (const [key, value] of Object.entries(variables)) document.documentElement.style.setProperty(key, value);
-    if ($effectiveCustomDesign) document.documentElement.dataset.aiDesign = "true";
+    if (showExtension && $effectiveCustomDesign) document.documentElement.dataset.aiDesign = "true";
     else delete document.documentElement.dataset.aiDesign;
   }
 

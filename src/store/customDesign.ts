@@ -1,5 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import { parseDesignPack, type DesignPack } from "@/lib/designPack";
+import { parseDesignPack, type DesignPack, type DesignExtension } from "@/lib/designPack";
 import { extensionNativeView } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -19,6 +19,8 @@ const preview = writable<DesignPack | null>(null);
 const renderingEnabled = writable(false);
 export const customDesignState = { subscribe: saved.subscribe };
 export const previewDesign = { subscribe: preview.subscribe };
+export const previewReadiness = writable<"unchecked" | "ready" | "failed">("unchecked");
+export const designStudioDraft = writable<{ request: string; definition: string } | null>(null);
 export const effectiveCustomDesign = derived([saved, preview, renderingEnabled], ([current, draft, enabled]) => enabled ? draft ?? (current.active ? current.pack : null) : null);
 function persist(value: SavedDesign) {
   // Keep the current design and preview intact if the write fails.
@@ -27,8 +29,9 @@ function persist(value: SavedDesign) {
 }
 export const customDesign = {
   setRenderingEnabled: renderingEnabled.set,
-  preview(pack: DesignPack) { preview.set(parseDesignPack(JSON.stringify(pack))); extensionNativeView.set(false); },
-  cancelPreview() { preview.set(null); },
+  preview(pack: DesignPack) { const checked = parseDesignPack(JSON.stringify(pack)); previewReadiness.set("unchecked"); preview.set(checked); extensionNativeView.set(false); },
+  reportPreviewStatus(extension: DesignExtension, status: "ready" | "failed") { if (get(preview)?.extension === extension) previewReadiness.set(status); },
+  cancelPreview() { preview.set(null); previewReadiness.set("unchecked"); },
   savePreview() {
     const pack = get(preview);
     if (!pack) return;

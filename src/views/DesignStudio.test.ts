@@ -28,7 +28,27 @@ describe("外部AIのデザイン取込", () => {
     expect(get(m.effectiveCustomDesign)?.name).toBe("AIから受け取った案");
     component.$destroy();
     component = new Studio({ target: document.body });
-    expect((document.querySelector("#design-definition") as HTMLTextAreaElement).value).toContain("AIから受け取った案");
+    expect((document.querySelector("#design-definition") as HTMLTextAreaElement).value).toBe('{"css":"bad"}');
+    expect(get(m.previewDesign)?.name).toBe("AIから受け取った案");
+  });
+  it("未保存の要望とJSONを、プレビューから戻っても保持する", async () => {
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    component = new Studio({ target: document.body });
+    for (const [id,value] of [["design-request","目標を追加"],["design-definition",JSON.stringify({...exampleDesignPack,name:"未保存の案"})]]) {
+      const input = document.getElementById(id) as HTMLTextAreaElement; input.value = value; input.dispatchEvent(new Event("input"));
+    }
+    await tick(); component.$destroy(); component = new Studio({ target: document.body });
+    expect((document.getElementById("design-request") as HTMLTextAreaElement).value).toBe("目標を追加");
+    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("未保存の案");
+  });
+  it("外部リソースを読むCSSは、画面を切り替える前に編集画面で拒否する", async () => {
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    const m = await import("@/store/customDesign"); component = new Studio({target:document.body});
+    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
+    input.value = JSON.stringify({...exampleDesignPack,extension:{...exampleDesignPack.extension,css:'@import "https://example.com";'}});
+    input.dispatchEvent(new Event("input")); await tick();
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent === "デザインをプレビュー")!.click(); await tick();
+    expect(get(m.previewDesign)).toBeNull(); expect(document.querySelector('[role="alert"]')?.textContent).toContain("CSS"); expect(input.value).toContain("example.com");
   });
   it("JSONファイルを検証して読み込み、保存は明示的な操作まで行わない", async () => {
     const { default: Studio } = await import("./DesignStudio.svelte");

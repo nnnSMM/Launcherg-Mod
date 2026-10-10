@@ -1,6 +1,12 @@
 import type { CollectionElement, CollectionElementDailyPlayTime, PlayStatus } from "./types";
 import type { DesignExtension, ExtensionPermission } from "./designPack";
 
+export function withExtensionApiDeadline<T>(operation: Promise<T>, onTimeout = () => {}): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { onTimeout(); reject(new Error("操作の応答がありません。標準画面で結果を確認し、再度お試しください。")); }, 40000); });
+  return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
+}
+
 export function extensionData(extension: DesignExtension, collection: CollectionElement[], queue: number[], route: string, theme: string, loading: boolean, error: string | null) {
   return { route, theme, loading, error,
     library: extension.permissions.includes("library.read") ? collection.map(({ id, gamename, brandname, sellday, installAt, firstPlayAt, lastPlayAt, likeAt, playStatus, totalPlayTimeSeconds, registeredAt, updatedAt, exePath, lnkPath }) =>

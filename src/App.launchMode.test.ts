@@ -138,7 +138,7 @@ describe("native startup route restoration", () => {
   it("カスタム配色は通常画面だけで有効にし、ビッグピクチャーと画面破棄で解除する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     const { exampleDesignPack } = await import("@/lib/designPack");
-    customDesign.preview(exampleDesignPack);
+    customDesign.preview({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, view: "workspace" } });
     const { default: App } = await import("./App.svelte");
     const { push } = await import("svelte-spa-router");
     const app = new App({ target: document.body });
@@ -149,6 +149,14 @@ describe("native startup route restoration", () => {
     expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
     await push("/");
     await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
+    const { extensionNativeView } = await import("@/store/extensionView");
+    extensionNativeView.set(true);
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
+    expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
+    extensionNativeView.set(false);
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe("true"));
+    await push("/settings/design");
+    await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
     app.$destroy();
     expect(document.documentElement.dataset.aiDesign).toBeUndefined();
     expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("");
@@ -167,6 +175,12 @@ describe("native startup route restoration", () => {
       await push("/big-picture");
       await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull());
       await push("/");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await push("/settings/shortcut");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull());
+      expect(document.querySelector(".route-viewport")).not.toBeNull();
+      expect(document.documentElement.dataset.aiDesign).toBeUndefined();
+      await push("/stats");
       await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
     } finally { app.$destroy(); customDesign.deactivate(); }
   });

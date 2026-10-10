@@ -34,19 +34,24 @@ const app = {
 };
 self.addEventListener('message', async ({data:m}) => {
  try {
-  if (m.type === 'init') { app.data = m.data; app.state = m.state; (() => {\n${extension.javascript}\n})(); self.postMessage({type:'ready', task:m.task}); }
+  if (m.type === 'init') { app.data = m.data; app.state = m.state; await (async () => {\n${extension.javascript}\n})(); self.postMessage({type:'ready', task:m.task}); }
   else if (m.type === 'data') { app.data = m.data; await dataHandler(); self.postMessage({type:'done', task:m.task}); }
   else if (m.type === 'event') { await eventHandler(m.event); self.postMessage({type:'done', task:m.task, token:m.event.token}); }
   else if (m.type === 'result') { const p = pending.get(m.id); if (p) { pending.delete(m.id); m.error ? p.reject(new Error(m.error)) : p.resolve(m.value); } }
  } catch (error) { self.postMessage({type:'error', message:String(error?.message ?? error)}); }
 });`;
   const literal = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
-  const broker = `const channel = ${literal(channel)}; const worker = new Worker(URL.createObjectURL(new Blob([${literal(worker)}], {type:'text/javascript'}))); const timers = new Map(); let sequence = 0;
+  const broker = `const channel = ${literal(channel)}; const worker = new Worker(URL.createObjectURL(new Blob([${literal(worker)}], {type:'text/javascript'}))); const timers = new Map(); const pending = new Set(); let sequence = 0; let stopped = false;
 const send = payload => parent.postMessage({channel, payload}, '*');
-const stop = () => { timers.forEach(clearTimeout); timers.clear(); worker.terminate(); };
+const stop = () => { stopped = true; timers.forEach(clearTimeout); timers.clear(); pending.clear(); worker.terminate(); };
+const arm = task => { timers.set(task, setTimeout(() => { stop(); send({type:'error', message:'拡張の処理が時間内に完了しませんでした。'}); }, 5000)); };
 worker.onmessage = ({data}) => { if ((data.type === 'ready' || data.type === 'done') && timers.has(data.task)) { clearTimeout(timers.get(data.task)); timers.delete(data.task); } send(data); };
-worker.onerror = () => { stop(); send({type:'error', message:'拡張JavaScriptを開始できませんでした。'}); };
-addEventListener('message', ({source, data}) => { if (source !== parent || data?.channel !== channel) return; const payload = data.payload; if (['init','data','event'].includes(payload?.type)) { payload.task = ++sequence; timers.set(payload.task, setTimeout(() => { stop(); send({type:'error', message:'拡張の処理が時間内に完了しませんでした。'}); }, 5000)); } worker.postMessage(payload); });
+worker.onerror = event => { stop(); send({type:'error', message:'拡張JavaScriptを開始できませんでした。'+(event.message || '')}); };
+addEventListener('message', ({source, data}) => { if (stopped || source !== parent || data?.channel !== channel) return; const payload = data.payload;
+ if (payload?.type === 'api-pending') { pending.add(payload.id); timers.forEach((timer, task) => { clearTimeout(timer); timers.set(task, null); }); return; }
+ if (payload?.type === 'result') { pending.delete(payload.id); if (!pending.size) timers.forEach((timer, task) => { if (timer === null) arm(task); }); }
+ if (['init','data','event'].includes(payload?.type)) { payload.task = ++sequence; pending.size ? timers.set(payload.task, null) : arm(payload.task); }
+ worker.postMessage(payload); });
 send({type:'broker-ready'});`;
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"><script>${broker}</script>`;
 }

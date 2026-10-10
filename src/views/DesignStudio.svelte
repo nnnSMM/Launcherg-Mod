@@ -2,13 +2,17 @@
   import { onDestroy } from "svelte";
   import { link } from "svelte-spa-router";
   import { get } from "svelte/store";
-  import { customDesign, customDesignState, previewDesign } from "@/store/customDesign";
+  import { customDesign, customDesignState, previewDesign, designStudioDraft } from "@/store/customDesign";
   import { designRequestPrompt, exampleDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
   import { exampleExtensionPack } from "@/lib/extensionExample";
   import { extensionNativeView } from "@/store/extensionView";
+  import { extensionCss } from "@/lib/extensionRuntime";
+  import { push } from "svelte-spa-router";
+  const draft = get(designStudioDraft);
   let request = "作品画像を大きく、落ち着いた配色に。ナビゲーションは左、次に遊ぶリストは右へ。プレイ記録と状態編集も一からデザインし、作品ごとの楽しみたいことメモとプレイ時間の目標を追加してください。";
   const current = get(previewDesign) ?? get(customDesignState).pack;
-  let definition = current ? JSON.stringify(current, null, 2) : "";
+  let definition = draft?.definition ?? (current ? JSON.stringify(current, null, 2) : "");
+  request = draft?.request ?? request;
   let message = "";
   let error = "";
   let reading = false;
@@ -20,7 +24,13 @@
   $: { try { inspected = parseDesignPack(definition).extension; hasDefinition = true; } catch { hasDefinition = false; } }
   $: prompt = designRequestPrompt(request, reference);
   const home = __PUBLIC_DEMO_BUILD__ ? "/demo" : "/";
-  onDestroy(() => { disposed = true; });
+  onDestroy(() => { disposed = true; designStudioDraft.set({ request, definition }); });
+  function preview() {
+    const pack = parseDesignPack(definition);
+    extensionCss(pack.extension.css);
+    customDesign.preview(pack);
+    void push("/extensions/current");
+  }
   const attempt = (action: () => void, success: string) => {
     error = ""; message = "";
     try { action(); message = success; } catch (cause) { error = cause instanceof Error ? cause.message : "操作を完了できませんでした。"; }
@@ -65,7 +75,7 @@
       <label for="design-definition">デザインのJSON</label>
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />
       {#if hasDefinition}<details class="extension-inspection"><summary>拡張コード・利用する情報と操作を確認</summary><p>{inspected.id} · {inspected.view === "workspace" ? "ワークスペース全体" : "専用画面"}</p><ul>{#each inspected.permissions as permission}<li>{permission}</li>{/each}</ul><textarea aria-label="拡張HTML" readonly value={inspected.html} /><textarea aria-label="拡張CSS" readonly value={inspected.css} /><textarea aria-label="拡張JavaScript" readonly value={inspected.javascript} /></details>{/if}
-      <div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(() => customDesign.preview(parseDesignPack(definition)), "プレビューを開始しました。上のバーから保存・終了できます。")}>デザインをプレビュー</button><button disabled={!definition.trim() || reading} on:click={() => void copy(definition, "デザインJSONをコピーしました。ファイルに保存して共有・再編集できます。")}>デザインJSONをコピー</button></div>
+      <div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(preview, "プレビューを開始しました。上のバーから保存・終了できます。")}>デザインをプレビュー</button><button disabled={!definition.trim() || reading} on:click={() => void copy(definition, "デザインJSONをコピーしました。ファイルに保存して共有・再編集できます。")}>デザインJSONをコピー</button></div>
       <p class="studio-note">プレビューで拡張コードを実行します。状態編集・「次に遊ぶ」・独自データの保存は実データに反映され、プレビュー終了では戻りません。画面のプレビューは再起動すると終了します。</p>
     </section>
   </div>

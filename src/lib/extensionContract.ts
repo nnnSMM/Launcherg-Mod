@@ -1,16 +1,17 @@
 export const extensionAuthoringContract = `
 extension={id:英小文字始まりの3〜40字の英小文字/数字/ハイフン,view:"workspace"|"page",permissions:必要権限だけの配列,html:初期HTML,css:CSS,javascript:JavaScript}。
-workspaceはナビ・一覧・詳細・記録・状態編集を含む通常ワークスペース全体を置き換えます。pageはAI拡張画面のみ。タイトルバー・プレビュー・標準画面への復帰はアプリ側に残ります。部品やレイアウトを既定の選択肢から選ぶ必要はありません。
+workspaceはナビ・一覧(/と/demo)・作品詳細(/works/:id)・記録(/stats)・状態編集(/settings/play-status)・専用拡張画面(/extensions/current)を置き換えます。ショートカット等の設定・既存メモ・その他の画面は標準機能を表示します。pageはAI拡張画面のみ。タイトルバー・プレビュー・標準画面への復帰はアプリ側に残ります。部品やレイアウトを既定の選択肢から選ぶ必要はありません。
 これまでの構成を参考にできます: Glass=半透明の大型カード、Gallery=大型画像の展示、Atelier=読書机と棚、Orbit=縦ナビ/写真ステージ/線形リスト、Index=選択机/二列目録/下部ナビ、Session=順序付き次に遊ぶ/表紙一覧/常設起動バー。これらや独自のUIをコードで実装してください。
-JavaScriptはDOMのない隔離Workerで動きます。document/window/localStorage/Tauri/ネットワーク/import/外部ライブラリは使えません。以下のapp APIを使います。独自の計算・絞込・UI・目標・タグ・保存リスト等を実装できます。
+JavaScriptはDOMのない隔離Workerで動きます。初期コードでawaitを使用できます。document/window/localStorage/Tauri/ネットワーク/import/外部ライブラリは使えません。以下のapp APIを使います。独自の計算・絞込・UI・目標・タグ・保存リスト等を実装できます。
 app.data={route,theme:"dark"|"light",loading,error,library,queue}。起動時に利用できます。
 library.read権限:libraryに全登録作品の{id,title,brand,releaseDate,installedAt,firstPlayedAt,lastPlayedAt,liked:boolean,status:0未プレイ/1プレイ中/2クリア/3中断/4旧中断,playSeconds,registeredAt,updatedAt,launchable:boolean}。権限なしは空配列。ファイルパス・既存メモは渡しません。
 queue.read権限:queueに順序付き作品ID。権限なしは空配列。
 app.stateはこの拡張id固有の保存済みJSON（初回null）。独自リスト/目標/タグ/メモ等に使えます。既存DBは変えません。
 app.escape(value)で作品名・入力をHTMLエスケープ。
 app.render(html,optionalCss)でHTML全体を描画。任意の安全なHTML・inline SVG・CSS grid/flex/メディアクエリ/動的CSSに対応。HTMLはサニタイズ、style属性/script/form/外部URLは除去。CSSは@media/@supports/@container/@keyframes/@layer対応、@import/url()/image-set()/エスケープは不可。画像は<img data-work-id="作品ID" alt="...">。ホストが登録画像を表示します。HTML64KB、CSS合計20KB以内。
+作品一覧・状態編集・保存リストなどはページ分割し、作品数が多くても描画上限を超えないようにします。一括状態編集の選択は100件以内に制限するか、超過時は理由を表示して適用を無効にします。
 操作部品にdata-event="自由なイベント名"と必要ならdata-id="値"を付けます。
-app.onEvent(async e=>{...})に{type:"click"|"change",name,id:string,value:string,checked:boolean,token}が来ます。input/select/textareaはchangeのみ。onclickやDOMイベント登録は使いません。
+app.onEvent(async e=>{...})に{type:"click"|"change"|"input",name,id:string,value:string,checked:boolean,token}が来ます。input/select/textareaはchange、input/textareaにdata-liveを付けた場合のみ入力中のinputも届きます。日本語の変換中はinputを送らず、確定後に送ります。onclickやDOMイベント登録は使いません。
 app.onData(()=>{...})でroute/theme/library/queue/loadingの更新時に再描画。初回描画は自分で実行。入力値をJS変数に保持し、不要な再描画を避けます。
 await app.call(method,args,e.token)で操作。書込/起動/移動はユーザー操作1回につき1API、5秒以内（同じtokenを再利用しない）。読み取りはtoken不要。APIエラーをcatchし画面へ表示。自動起動・自動状態編集は不可。
 API（括弧内は必要権限）:

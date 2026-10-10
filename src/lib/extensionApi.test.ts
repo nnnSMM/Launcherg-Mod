@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "./types";
-import { callExtensionApi, extensionData, loadExtensionState } from "./extensionApi";
+import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "./extensionApi";
 import { exampleExtensionPack } from "./extensionExample";
 const work = { id: 7, gamename: "作品", brandname: "ブランド", exePath: "E:/private/game.exe", thumbnail: "E:/private/cover.png", playStatus: 0, totalPlayTimeSeconds: 3600, likeAt: null } as CollectionElement;
 function context() {
@@ -8,7 +8,15 @@ function context() {
   return { collection: () => [work], consumeGesture: (token: unknown) => { if (token !== "click" || used) return false; used = true; return true; }, history: vi.fn().mockResolvedValue([{collectionElementId:7,playDate:"2026-10-10",playTimeSeconds:3600},{collectionElementId:8,playDate:"2026-10-10",playTimeSeconds:10}]), toggleQueue: vi.fn(), moveQueue: vi.fn(), openWork: vi.fn(), openRoute: vi.fn(), launch: vi.fn(), update: vi.fn() };
 }
 describe("拡張が利用するデータと操作API", () => {
-  afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
+  afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers(); });
+  it("5秒より長いネイティブ応答を待ち、40秒経過時は停止を通知する", async () => {
+    vi.useFakeTimers(); const onTimeout = vi.fn();
+    const slow = withExtensionApiDeadline(new Promise(resolve => setTimeout(() => resolve("保存済み"), 10000)), onTimeout);
+    await vi.advanceTimersByTimeAsync(10000); await expect(slow).resolves.toBe("保存済み"); expect(onTimeout).not.toHaveBeenCalled();
+    const pending = withExtensionApiDeadline(new Promise(() => {}), onTimeout);
+    const failed = expect(pending).rejects.toThrow("応答がありません");
+    await vi.advanceTimersByTimeAsync(40000); await failed; expect(onTimeout).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0);
+  });
   it("許可された作品情報だけを渡し、パスと未許可データを渡さない", () => {
     const data = extensionData(exampleExtensionPack.extension, [work], [7,8], "/stats", "dark", false, null);
     expect(data.library[0]).toMatchObject({id:7,title:"作品",launchable:true});
