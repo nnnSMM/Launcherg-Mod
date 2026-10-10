@@ -4,9 +4,8 @@
   import { customDesign, customDesignState, designStudioDraft } from "@/store/customDesign";
   import { designRequestPrompt, exampleDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
   import { exampleExtensionPack } from "@/lib/extensionExample";
-  import { extensionNativeView } from "@/store/extensionView";
+  import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { push } from "svelte-spa-router";
-  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
   const draft = get(designStudioDraft);
   let request = "Sessionのサンプルを参考に、作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。必要に応じて標準画面部品を使うか、公開APIで独自の画面を実装してください。";
   const current = get(customDesignState).pack;
@@ -24,7 +23,8 @@
   let inspectedTitlebar: import("@/lib/designPack").DesignTitlebar | undefined;
   let inspectedName = "";
   let hasDefinition = false;
-  $: { try { const pack = parseDesignPack(definition); inspected = pack.extension; inspectedTitlebar = pack.titlebar; inspectedName = pack.name; hasDefinition = true; } catch { hasDefinition = false; inspectedTitlebar = undefined; } }
+  let isApplied = false;
+  $: { try { const pack = parseDesignPack(definition); inspected = pack.extension; inspectedTitlebar = pack.titlebar; inspectedName = pack.name; hasDefinition = true; isApplied = $customDesignState.active && JSON.stringify(pack) === JSON.stringify($customDesignState.pack); } catch { hasDefinition = false; inspectedTitlebar = undefined; isApplied = false; } }
   $: prompt = showPrompt ? designRequestPrompt(request, reference) : "";
   onDestroy(() => { disposed = true; designStudioDraft.set({ request, definition }); });
   function apply() {
@@ -58,9 +58,7 @@
   <div class="studio-content">
     <header>
       <div><h1>AIデザイン</h1><p>JSONを読み込み、「このデザインを適用」で保存して使えます。</p></div>
-      {#if $customDesignState.active && $customDesignState.pack}
-        <button on:click={() => { extensionNativeView.set(false); void push("/extensions/current"); }}>使用中の画面を開く →</button>
-      {/if}
+      <button on:click={() => void leaveDesignStudio()}>ライブラリを開く</button>
     </header>
     <nav class="studio-steps" aria-label="デザインの操作">
       <button aria-current={step === "import" ? "page" : undefined} on:click={() => step = "import"}>デザインを適用</button>
@@ -83,13 +81,13 @@
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />
       <input hidden tabindex="-1" type="file" accept=".json,application/json" bind:this={fileInput} on:change={readFile} aria-label="デザインJSONファイル" disabled={reading} />
       {#if hasDefinition}<p>読み込んだデザイン：<strong>{inspectedName}</strong></p>{/if}
-      <div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(apply, "")}>このデザインを適用</button></div>
+      {#if !isApplied}<div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(apply, "")}>このデザインを適用</button></div>{/if}
       <p>適用すると保存され、そのまま画面が開きます。Sessionも自作のJSONも同じ手順で使えます。前のデザインは下から戻せます。</p>
       <details><summary>コード・権限を確認</summary>{#if hasDefinition}<p>{inspected.id} · {inspected.view === "workspace" ? "ワークスペース全体" : "専用画面"}</p><ul>{#each inspected.permissions as permission}<li>{permission}</li>{/each}</ul><textarea aria-label="拡張HTML" readonly value={inspected.html} /><textarea aria-label="拡張CSS" readonly value={inspected.css} /><textarea aria-label="拡張JavaScript" readonly value={inspected.javascript} />{#if inspectedTitlebar}<p>タイトルバー</p><textarea aria-label="タイトルバーHTML" readonly value={inspectedTitlebar.html} /><textarea aria-label="タイトルバーCSS" readonly value={inspectedTitlebar.css} />{/if}{/if}<button disabled={!definition.trim() || reading} on:click={() => void copy(definition, "デザインJSONをコピーしました。")}>デザインJSONをコピー</button></details>
     </div>
     {#if error}<div class="studio-error" role="alert">{error}</div>{/if}
     {#if message}<div class="studio-message" role="status">{message}</div>{/if}
-    <details class="studio-saved"><summary>デザインを戻す・再適用<span>{$customDesignState.pack?.name ?? "未適用"}</span></summary><div class="studio-buttons"><button disabled={!$customDesignState.pack || $customDesignState.active} on:click={() => attempt(customDesign.activate, "保存したデザインを有効にしました。")}>保存したデザインを使う</button><button disabled={!$customDesignState.previous} on:click={() => attempt(customDesign.restorePrevious, "前のデザインに戻しました。")}>前のデザインに戻す</button><button disabled={!$customDesignState.active} on:click={() => attempt(customDesign.deactivate, "標準デザインに戻しました。")}>標準デザインに戻す</button><button on:click={() => void push(isDemoBuild ? "/demo" : "/")}>ライブラリを開く</button></div></details>
+    <details class="studio-saved"><summary>デザインを戻す<span>{$customDesignState.pack?.name ?? "未適用"}</span></summary><div class="studio-buttons">{#if $customDesignState.pack && !$customDesignState.active}<button on:click={() => attempt(customDesign.activate, "保存したデザインを有効にしました。")}>保存したデザインを使う</button>{/if}<button disabled={!$customDesignState.previous} on:click={() => attempt(customDesign.restorePrevious, "前のデザインに戻しました。")}>前のデザインに戻す</button><button disabled={!$customDesignState.active} on:click={() => attempt(customDesign.deactivate, "標準デザインに戻しました。")}>標準デザインに戻す</button></div></details>
   </div>
 </div>
 

@@ -35,14 +35,29 @@ describe("tabs", () => {
         expect(push).toHaveBeenCalledWith("/settings/design");
         routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
         expect(get(tabs)).toHaveLength(1);
+        vi.mocked(push).mockClear();
         syncSelectedToLocation("/"); expect(get(selected)).toBe(-1);
         await openDesignSettingsTab();
-        expect(replace).toHaveBeenCalledWith("/settings/design");
+        expect(push).toHaveBeenCalledWith("/settings/design");
+        expect(replace).not.toHaveBeenCalledWith("/settings/design");
         expect(get(selected)).toBe(0);
         deleteTab(-103);
         expect(get(tabs)).toHaveLength(0); expect(replace).toHaveBeenLastCalledWith("/");
         routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
         expect(get(selected)).toBe(0); expect(get(tabs)).toHaveLength(1);
+    });
+
+    it("既存の他の固定タブは従来どおり履歴を置き換える", async () => {
+        const { openShortcutSettingsTab } = await import("./tabs");
+        await openShortcutSettingsTab();
+        vi.mocked(push).mockClear();
+        vi.mocked(replace).mockClear();
+
+        await openShortcutSettingsTab();
+
+        expect(replace).toHaveBeenCalledWith("/settings/shortcut");
+        expect(push).not.toHaveBeenCalled();
+        expect(get(tabs)).toHaveLength(1);
     });
 
     it.each([false, true])("開発サーバーのBASE_URLでもビルド種別で最後のタブの復帰先を選ぶ（デモ=%s）", async demo => {

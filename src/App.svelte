@@ -85,9 +85,6 @@
   let importDropFilesComponentPromise: Promise<ComponentModule> | null = null;
   let screenshotNotificationComponentPromise: Promise<ComponentModule> | null = null;
   let didStartDetailRegistration = false;
-  let setDetailPromise: Promise<void> = Promise.resolve();
-  const editorReady = Promise.resolve();
-  $: contentReady = $location === "/settings/design" ? editorReady : setDetailPromise;
   const isCompanionDocument =
     typeof window !== "undefined" &&
     window.location.pathname.endsWith("/companion.html");
@@ -186,15 +183,15 @@
       "component.importDropFiles",
     );
   }
-  $: if (!shouldRunMainStartup) {
-    setDetailPromise = Promise.resolve();
-  } else if (!didStartDetailRegistration) {
+  $: if (shouldRunMainStartup && !didStartDetailRegistration) {
     didStartDetailRegistration = true;
-    setDetailPromise = loadComponentWithDeadline(async () => {
+    void loadComponentWithDeadline(async () => {
       const { registerCollectionElementDetailsForStartup } = await import(
         "@/lib/registerCollectionElementDetails"
       );
       await registerCollectionElementDetailsForStartup();
+      const { sidebarCollectionElements } = await import("@/store/sidebarCollectionElements");
+      await sidebarCollectionElements.refetch();
     }, "startup.collectionElementDetails").catch((error) => {
       reportError("startup.collectionElementDetails", error);
     });
@@ -420,7 +417,6 @@
       {/key}
     {/if}
     <div class="relative flex-1 w-full z-10 min-h-0">
-      {#await contentReady then _}
         {#if !isLaunchModeReady}
           <RouteLoading />
         {:else if showExtension && activeExtension}
@@ -438,7 +434,6 @@
             <LoadFailure {error} scope="component.layout" />
           {/await}
         {/if}
-      {/await}
       {#if importDropFilesComponentPromise}
         {#await importDropFilesComponentPromise then module}
           <svelte:component this={module.default} />

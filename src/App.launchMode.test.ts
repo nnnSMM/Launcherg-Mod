@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   initializeAllGameCache: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
+  getAllElements: vi.fn().mockResolvedValue([]),
   initializeAppUpdate: vi.fn(),
   reportError: vi.fn(),
   setupGlobalTooltips: vi.fn(() => () => {}),
@@ -66,6 +67,7 @@ vi.mock("@/lib/registerCollectionElementDetails", () => ({
 
 vi.mock("@/lib/errors", () => ({
   reportError: mocks.reportError,
+  getFriendlyErrorMessage: (_error: unknown, fallback: string) => fallback,
   setupGlobalErrorLogging: () => () => {},
 }));
 
@@ -83,7 +85,7 @@ vi.mock("@/lib/pwa", () => ({
 
 vi.mock("@/lib/command", () => ({
   commandGetLaunchRequest: mocks.getLaunchRequest,
-  commandGetAllElements: vi.fn().mockResolvedValue([]),
+  commandGetAllElements: mocks.getAllElements,
   commandGetAppSetting: vi.fn().mockResolvedValue(null),
   commandHideTrayMenu: vi.fn(),
   commandLaunchShortcutGame: vi.fn(),
@@ -134,6 +136,12 @@ describe("native startup route restoration", () => {
       click("ホーム"); await vi.waitFor(() => expect(window.location.hash).toBe("#/"));
       click("AIデザイン・機能を作成・読み込み");
       await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
+      window.history.back();
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/'));
+      expect(document.getElementById('design-request')).toBeNull();
+      window.history.forward();
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/settings/design'));
+      await vi.waitFor(() => expect(document.getElementById('design-request')).not.toBeNull());
       expect(JSON.parse(localStorage.getItem("tabs")!).filter((t:any) => t.path === "/settings/design")).toHaveLength(1);
       click('タブ「AIデザイン」を閉じる');
       await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
@@ -167,6 +175,7 @@ describe("native startup route restoration", () => {
     const { get } = await import("svelte/store");
     const { customDesign, customDesignState, designStudioDraft } = await import("@/store/customDesign");
     const { exampleExtensionPack } = await import("@/lib/extensionExample");
+    const { exampleDesignPack } = await import("@/lib/designPack");
     const { editExtension, showStandardWorkspace } = await import("@/lib/extensionNavigation");
     const { push } = await import("svelte-spa-router");
     const { extensionNativeView } = await import("@/store/extensionView");
@@ -183,7 +192,7 @@ describe("native startup route restoration", () => {
     const editorRoot = () => document.querySelector('.design-editor-frame')?.shadowRoot?.querySelector('main')?.shadowRoot;
     try {
       await editExtension();
-      await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).not.toBeNull());
+      await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).toBeTruthy());
       const root = editorRoot()!;
       expect(root.querySelectorAll('style')[1].textContent).toContain('.design-studio{border-top:3px solid red}');
       expect(document.querySelector('.h-10[data-design="true"]')).not.toBeNull();
@@ -202,20 +211,31 @@ describe("native startup route restoration", () => {
       expect(document.querySelector('.h-10[data-design="false"]')).not.toBeNull();
       expect(document.documentElement.dataset.aiDesign).toBeUndefined();
       expect(get(customDesignState).active).toBe(true);
-      finishSync(); await push('/stats');
+      await push('/stats');
       await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe('true'));
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      expect(editorRoot()).toBeUndefined();
       expect(get(extensionNativeView)).toBe(false);
       await editExtension();
       await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
       const definition = editorRoot()!.getElementById('design-definition') as HTMLTextAreaElement;
-      const appliedPack = {...exampleExtensionPack, name:'直接適用したデザイン'};
+      const appliedPack = {...exampleDesignPack, name:'直接適用したデザイン', titlebar:exampleExtensionPack.titlebar, extension:{...exampleDesignPack.extension, view:'workspace' as const}};
       definition.value = JSON.stringify(appliedPack); definition.dispatchEvent(new Event('input')); await tick();
       [...editorRoot()!.querySelectorAll('button')].find(button => button.textContent === 'このデザインを適用')!.click();
       await vi.waitFor(() => expect(window.location.hash).toBe('#/extensions/current'));
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')?.textContent).toBe('lavender-studio'));
       expect(get(customDesignState).pack).toEqual(appliedPack);
+      expect(document.querySelector('.h-10[data-design-name="直接適用したデザイン"]')).not.toBeNull();
+      expect(document.documentElement.style.getPropertyValue('--color-bg-primary')).toBe('250, 247, 255');
       expect(document.querySelector('.design-preview-bar')).toBeNull();
       await editExtension();
       await vi.waitFor(() => expect(JSON.parse((editorRoot()?.getElementById('design-definition') as HTMLTextAreaElement)?.value || '{}').name).toBe('直接適用したデザイン'));
+      expect([...editorRoot()!.querySelectorAll('button')].find(button => button.textContent === 'このデザインを適用')).toBeUndefined();
+      [...editorRoot()!.querySelectorAll('button')].find(button => button.textContent === 'ライブラリを開く')!.click();
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/'));
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')?.textContent).toBe('lavender-studio'));
+      await editExtension();
+      await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).toBeTruthy());
       await showStandardWorkspace();
       await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
       expect(window.location.hash).toBe('#/');
@@ -225,6 +245,33 @@ describe("native startup route restoration", () => {
       await editExtension();
       await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
     } finally { finishSync(); app.$destroy(); customDesign.deactivate(); designStudioDraft.set(null); await theme.set('dark'); await tick(); HTMLElement.prototype.scrollIntoView = originalScroll; }
+  });
+
+  it("同期前に一覧読込が失敗しても、背景同期の完了後に一覧とエラー表示が復旧する", async () => {
+    const { get } = await import("svelte/store");
+    const { sidebarCollectionElements } = await import("@/store/sidebarCollectionElements");
+    const { customDesign } = await import("@/store/customDesign");
+    const { push } = await import("svelte-spa-router");
+    const { default: App } = await import("./App.svelte");
+    customDesign.deactivate();
+    await push("/");
+    let finishSync!: () => void;
+    const sync = new Promise<void>(resolve => finishSync = resolve);
+    mocks.registerCollectionElementDetails.mockReturnValueOnce(sync);
+    const initialCalls = mocks.registerCollectionElementDetails.mock.calls.length;
+    const app = new App({target:document.body});
+    try {
+      await vi.waitFor(() => expect(mocks.registerCollectionElementDetails).toHaveBeenCalledTimes(initialCalls + 1));
+      mocks.getAllElements.mockRejectedValueOnce(new Error("unexpected null in metadata"));
+      await expect(sidebarCollectionElements.load()).rejects.toThrow("unexpected null");
+      expect(get(sidebarCollectionElements.error)).toContain("ゲーム一覧");
+      const recovered = [{id:7, gamename:"同期済み作品"}];
+      mocks.getAllElements.mockResolvedValueOnce(recovered);
+      finishSync();
+      await vi.waitFor(() => expect(get(sidebarCollectionElements)).toEqual(recovered));
+      expect(get(sidebarCollectionElements.error)).toBeNull();
+      expect(get(sidebarCollectionElements.loading)).toBe(false);
+    } finally { finishSync(); app.$destroy(); }
   });
 
   it("preserves the previous normal page while native startup mode is pending", async () => {

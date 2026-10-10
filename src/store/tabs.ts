@@ -409,6 +409,9 @@ const createTabs = () => {
 
     if (existingTabIndex !== -1) {
       selected.set(existingTabIndex);
+      if (tabId === DESIGN_SETTINGS_TAB_ID) {
+        return push(tabPath);
+      }
       return replace(tabPath);
     }
 

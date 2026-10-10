@@ -121,4 +121,23 @@ describe("外部AIのデザイン取込", () => {
     expect(input.value).toContain("保存できない案");
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("保存容量");
   });
+  it("使用中のJSONには適用ボタンを出さず、新しいJSONだけ適用できる", async () => {
+    const m = await import("@/store/customDesign");
+    m.customDesign.apply(exampleDesignPack);
+    const { default: Studio } = await import("./DesignStudio.svelte");
+    component = new Studio({target:document.body});
+    const button = (text:string) => [...document.querySelectorAll('button')].find(element => element.textContent === text);
+    expect(button('このデザインを適用')).toBeUndefined();
+    expect(button('保存したデザインを使う')).toBeUndefined();
+    expect(document.body.textContent).not.toContain('使用中の画面を開く');
+    expect(button('ライブラリを開く')).toBeTruthy();
+    const input = document.getElementById('design-definition') as HTMLTextAreaElement;
+    input.value = JSON.stringify({...exampleDesignPack, name:'変更したデザイン'}); input.dispatchEvent(new Event('input')); await tick();
+    expect(button('このデザインを適用')).toBeTruthy();
+    input.value = JSON.stringify(exampleDesignPack); input.dispatchEvent(new Event('input')); await tick();
+    expect(button('このデザインを適用')).toBeUndefined();
+    m.customDesign.deactivate(); await tick();
+    expect(button('このデザインを適用')).toBeTruthy();
+    expect(button('保存したデザインを使う')).toBeTruthy();
+  });
 });
