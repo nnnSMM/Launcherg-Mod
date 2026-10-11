@@ -95,6 +95,15 @@
 
 <style>
   .design-studio { height: 100%; overflow-y: auto; background: rgb(var(--color-bg-primary)); color: rgb(var(--color-text-primary)); font: 14px/1.7 system-ui, sans-serif; }
+  .design-studio::-webkit-scrollbar, textarea::-webkit-scrollbar { width: .55rem; height: .3rem; }
+  .design-studio::-webkit-scrollbar-track, textarea::-webkit-scrollbar-track { background: transparent; }
+  .design-studio::-webkit-scrollbar-thumb, textarea::-webkit-scrollbar-thumb { background-color: rgb(var(--color-scrollbar-thumb)); border: 1px solid transparent; background-clip: padding-box; border-radius: 999px; }
+  .design-studio::-webkit-scrollbar-thumb:hover, textarea::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--color-scrollbar-thumb-hover)); }
+  .design-studio::-webkit-scrollbar-button, textarea::-webkit-scrollbar-button { display: none; }
+  .design-studio::-webkit-scrollbar-corner, textarea::-webkit-scrollbar-corner { background: transparent; }
+  @supports not selector(::-webkit-scrollbar) {
+    .design-studio, textarea { scrollbar-width: thin; scrollbar-color: rgb(var(--color-scrollbar-thumb)) transparent; }
+  }
   .studio-content { max-width: 880px; margin: auto; padding: 36px 32px 48px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
   h1 { font-size: 26px; font-weight: 600; letter-spacing: -.03em; }
