@@ -22,7 +22,7 @@ const mountView: MountView = async (name, target, id, signal, route, layout) => 
   if (route !== "/extensions/current") routeLoaded(new CustomEvent("routeLoaded", {detail:{location:route, querystring:get(querystring) ?? "", component:View, name:name, route:route, params:name === "work" ? {id:String(id)} : null}}));
   const props = name === "library" ? restored ? {layout:desktopLayout, folio:layout === "folio"} : {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:sessioned, presentation:layout === "folio" ? "session" : layout} : name === "shortcuts" || name === "design" ? {} : {sectioned:sessioned, journal:layout === "folio"};
   const context = new Map([[NATIVE_PRESENTATION_CONTEXT, target]]);
-  if (workspace) return new workspace.default({target, context, props:{layout:desktopLayout!, component:View, viewProps:props}});
+  if (workspace) return new workspace.default({target, context, props:{layout:desktopLayout!, folio:layout === "folio", component:View, viewProps:props}});
   const frame = document.createElement("div"), tabTarget = document.createElement("div"), viewTarget = document.createElement("div");
   frame.className = "session-layout native-frame"; tabTarget.className = "desktop-tabs"; viewTarget.className = "desktop-content"; frame.append(tabTarget, viewTarget); target.append(frame);
   const tabs = new Tabs({target:tabTarget});
