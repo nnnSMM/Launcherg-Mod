@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 import { push } from "svelte-spa-router";
-import { tabs, selected, reorderTabs, deleteTab } from "@/store/tabs";
+import { tabs, selected, reorderTabs, deleteTab, tabStripScrollLeft } from "@/store/tabs";
 import ATabList from "./ATabList.svelte";
 
 vi.mock("svelte-spa-router", () => ({ push: vi.fn(), location: writable("/works/1") }));
 vi.mock("@/store/tabs", () => {
   const tabs = writable([]), selected = writable(0);
-  return { tabs, selected, reorderTabs: vi.fn(), deleteTab: vi.fn(), getSelectedTab: () => get(tabs)[get(selected)] };
+  return { tabs, selected, tabStripScrollLeft: writable(0), reorderTabs: vi.fn(), deleteTab: vi.fn(), getSelectedTab: () => get(tabs)[get(selected)] };
 });
 vi.mock("simplebar", () => ({ default: class {
   constructor(private node: HTMLElement) {}
@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.mocked(push).mockClear(); vi.mocked(reorderTabs).mockClear(); vi.mocked(deleteTab).mockClear();
   tabs.set([1, 2, 3].map(id => ({ id, workId: id, type: "works", scrollTo: 0, title: `作品${id}`, path: `/works/${id}` })));
   selected.set(0);
+  tabStripScrollLeft.set(0);
   window.history.replaceState({}, "", "#/works/1");
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
@@ -77,6 +78,28 @@ function scrollViewport(width: number) {
 }
 
 describe.each([false, true])("上部タブのクリックと並べ替え（Shadow DOM=%s）", shadow => {
+  it("全体が見えるタブはクリックと画面再生成の後も同じ位置を維持する", async () => {
+    const controls = await mount(shadow);
+    const scroller = scrollViewport(500); await flushFrames(); scroller.scrollLeft = 200;
+    scroller.dispatchEvent(new Event("scroll"));
+    selected.set(1); await flushFrames();
+    mouse(controls[2], "click"); selected.set(2); await flushFrames();
+    expect(scroller.scrollLeft).toBe(200);
+    component.$destroy(); document.body.replaceChildren();
+    await mount(shadow); const nextScroller = scrollViewport(500); await flushFrames();
+    expect(nextScroller.scrollLeft).toBe(200);
+  });
+  it("再生成でも元の横位置を引き継ぎ、切れた側へだけ補正する", async () => {
+    await mount(shadow); const scroller = scrollViewport(300);
+    selected.set(1); await flushFrames();
+    expect(scroller.scrollLeft).toBe(80);
+    component.$destroy(); document.body.replaceChildren();
+    selected.set(2); await mount(shadow); const nextScroller = scrollViewport(300); await flushFrames();
+    expect(nextScroller.scrollLeft).toBe(280);
+    component.$destroy(); document.body.replaceChildren();
+    selected.set(1); await mount(shadow); const leftScroller = scrollViewport(300); await flushFrames();
+    expect(leftScroller.scrollLeft).toBe(200);
+  });
   it("右・左で切れた選択タブを端に全表示し、縦スクロールは動かさない", async () => {
     await mount(shadow);
     const scroller = scrollViewport(300); scroller.scrollTop = 77;

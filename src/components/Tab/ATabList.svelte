@@ -5,6 +5,7 @@
     selected,
     tabs,
     reorderTabs,
+    tabStripScrollLeft,
     type Tab as TabType,
   } from "@/store/tabs";
   import { tick } from "svelte";
@@ -17,6 +18,7 @@
   let tabElements: HTMLElement[] = [];
   let tabScrollElement: HTMLElement | undefined;
   let revealFrame: number | undefined;
+  let scrollRestored = false;
   let draggingTabId: number | null = null;
   let draggingTabIndex: number | null = null;
   let originalTabRect: DOMRect | null = null;
@@ -164,11 +166,18 @@
       event.preventDefault();
       return;
     }
+    rememberTabScroll();
     scheduleSelectedTabReveal();
   };
 
   const handleMouseDownCapture = (event: MouseEvent) => {
     if (event.button === 0) ignoreClickAfterDrag = false;
+  };
+
+  const rememberTabScroll = () => {
+    if (scrollRestored && tabScrollElement?.isConnected && tabScrollElement.clientWidth) {
+      tabStripScrollLeft.set(tabScrollElement.scrollLeft);
+    }
   };
 
   const scheduleSelectedTabReveal = () => {
@@ -177,7 +186,12 @@
       revealFrame = undefined;
       const scroller = tabScrollElement;
       const tab = tabElements[$selected];
-      if (!scroller?.isConnected || !tab?.isConnected || !scroller.clientWidth) return;
+      if (!scroller?.isConnected || !scroller.clientWidth) { scrollRestored = false; return; }
+      if (!scrollRestored) {
+        scroller.scrollLeft = $tabStripScrollLeft;
+        scrollRestored = true;
+      }
+      if (!tab?.isConnected) return;
       // Scroll only SimpleBar's viewport, after its layout is measurable.
       const tabRect = tab.getBoundingClientRect();
       const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
@@ -186,6 +200,7 @@
         ? tabRect.left - left
         : tabRect.right > right ? tabRect.right - right : 0;
       if (delta) scroller.scrollLeft += delta;
+      rememberTabScroll();
     });
   };
 
@@ -202,6 +217,7 @@
     return {
       update: observe,
       destroy: () => {
+        rememberTabScroll();
         observer?.disconnect();
         if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
         resetDragState();
@@ -212,7 +228,7 @@
   $: if (tabScrollElement && $selected !== -1 && $tabs.length) scheduleSelectedTabReveal();
 </script>
 
-<ScrollableHorizontal bind:scrollElement={tabScrollElement}>
+<ScrollableHorizontal bind:scrollElement={tabScrollElement} on:scroll={rememberTabScroll}>
   <div class="grid grid-cols-[min-content_1fr] items-center">
     <div use:observeTabSize={tabScrollElement} class="flex items-center h-10 relative" style="min-height: 2.5rem;">
       {#each $tabs as tab, i (tab.id)}
