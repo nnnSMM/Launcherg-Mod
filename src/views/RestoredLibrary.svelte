@@ -177,16 +177,17 @@
   let:setVirtualHeight
 >
   <div class="home-sections" slot="header">
+    {#if layout !== "atelier"}
     <header class="home-intro">
       <div>
-        <h1>{layout === "atelier" ? "物語のある日々。" : layout === "orbit" ? "ホーム" : layout === "index" ? "ライブラリ" : "ゲームライブラリ"}</h1>
-        {#if layout !== "orbit" && layout !== "index"}<p>{layout === "atelier" ? "あなたのライブラリから、今日の一作を。" : "遊びたい作品を、いつでもここから。"}</p>{/if}
+        <h1>{layout === "orbit" ? "ホーム" : layout === "index" ? "ライブラリ" : "ゲームライブラリ"}</h1>
+        {#if layout !== "orbit" && layout !== "index"}<p>遊びたい作品を、いつでもここから。</p>{/if}
       </div>
       <div class="home-summary">
         {#if !$loading && !$collectionError}
           <span class="home-count">{$flattenShown.length} / {$sidebarCollectionElements.length} 作品</span>
         {/if}
-        {#if isDemoBuild && (layout === "atelier" || layout === "orbit" || layout === "index")}
+        {#if isDemoBuild && (layout === "orbit" || layout === "index")}
           <details class="home-demo-trial">
             <summary>フォルダ紐づけを試す</summary>
             <DemoMatchingTrial />
@@ -194,6 +195,7 @@
         {/if}
       </div>
     </header>
+    {/if}
     {#if layout === "index" && !$showSidebar}
       <div class="index-search-workspace">
         <Search compact bind:query={$query} bind:order={$currentSortOrder} playStatusAttributes={$currentAttributes.filter(attribute => PLAY_STATUS_KEYS.includes(attribute.key))} otherAttributes={$currentAttributes.filter(attribute => !PLAY_STATUS_KEYS.includes(attribute.key))} on:toggleAttributeEnabled={(event) => toggleAttribute(event.detail.key)} />
@@ -259,7 +261,9 @@
       </div>
       {/if}
     {:else if layout === "atelier"}
-      <AtelierFeature featured={featuredGame} recent={folio ? [] : $recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
+      {#if !folio}
+      <AtelierFeature featured={featuredGame} recent={$recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
+      {/if}
     {:else if layout === "orbit"}
       <OrbitStage featured={featuredGame} recent={$recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
     {:else if layout === "index"}
@@ -406,7 +410,13 @@
 
     <div class="home-section-heading flex items-center gap-4 flex-wrap">
       <h2 class="text-text-primary text-h3 font-medium mr-auto">登録したゲーム</h2>
-      <span class="text-sm text-text-tertiary">{$flattenShown.length} 作品</span>
+      <span class="text-sm text-text-tertiary">{$flattenShown.length}{#if layout === "atelier"} / {$sidebarCollectionElements.length}{/if} 作品</span>
+      {#if layout === "atelier" && isDemoBuild}
+        <details class="home-demo-trial">
+          <summary>フォルダ紐づけを試す</summary>
+          <DemoMatchingTrial />
+        </details>
+      {/if}
     </div>
     <div class="home-quick-filters" role="group" aria-label="ライブラリの絞り込み">
       {#each quickFilters as filter}
