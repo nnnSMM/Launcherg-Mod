@@ -51,6 +51,11 @@
     const tabElement = tabElements[index];
     if (!tabElement) return;
 
+    // Keep the pre-click viewport; browser focus scrolling must not compete
+    // with the nearest-edge reveal after activation.
+    event.preventDefault();
+    tabElement.querySelector<HTMLElement>(".tab-container")?.focus({ preventScroll: true });
+
     draggingTabId = tabData.id;
     draggingTabIndex = index;
     dragStartX = event.clientX;

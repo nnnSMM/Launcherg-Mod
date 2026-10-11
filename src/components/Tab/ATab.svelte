@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { deleteTab, type Tab } from "@/store/tabs";
+  import { deleteTab, tabs, selected as selectedIndex, type Tab } from "@/store/tabs";
   import { push, location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
 
@@ -31,6 +31,10 @@
 
   const handleClick = () => {
     if (isDragging || isPlaceholder || isAnyTabDragging) return;
+    // Route loading is asynchronous. Reveal the activated tab immediately,
+    // instead of letting a pending frame reveal the previous selection.
+    const index = $tabs.findIndex(current => current.id === tab.id);
+    if (index !== -1) selectedIndex.set(index);
     
     // 現在のパス（クエリも含めて比較）
     const currentPathWithQuery = window.location.hash.replace(/^#/, "");

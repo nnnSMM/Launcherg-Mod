@@ -78,6 +78,33 @@ function scrollViewport(width: number) {
 }
 
 describe.each([false, true])("上部タブのクリックと並べ替え（Shadow DOM=%s）", shadow => {
+  it("見切れた選択タブを押しても既定のフォーカス移動で中央へ寄せない", async () => {
+    selected.set(1);
+    const controls = await mount(shadow);
+    const scroller = scrollViewport(300); await flushFrames();
+    scroller.scrollLeft = 60; scroller.dispatchEvent(new Event("scroll"));
+    const focus = vi.spyOn(controls[1], "focus").mockImplementation(options => {
+      if (!options?.preventScroll) scroller.scrollLeft = 140;
+    });
+    const press = new MouseEvent("mousedown", { bubbles:true, composed:true, cancelable:true, button:0 });
+    controls[1].dispatchEvent(press);
+    // Model the browser's default focus scroll, which jsdom does not perform.
+    if (!press.defaultPrevented) controls[1].focus();
+    mouse(window, "mouseup"); mouse(controls[1], "click"); await flushFrames();
+    expect(scroller.scrollLeft).toBe(80);
+    expect(focus).toHaveBeenCalledWith({preventScroll:true});
+  });
+  it("遷移完了を待つ間も古い選択タブではなくクリックしたタブを端へ表示する", async () => {
+    selected.set(2);
+    const controls = await mount(shadow);
+    const scroller = scrollViewport(300); await flushFrames();
+    scroller.scrollLeft = 60; scroller.dispatchEvent(new Event("scroll"));
+    mouse(controls[1], "click"); await flushFrames();
+    expect(scroller.scrollLeft).toBe(80);
+    expect(get(selected)).toBe(1);
+    expect(push).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledWith("/works/2");
+  });
   it("全体が見えるタブはクリックと画面再生成の後も同じ位置を維持する", async () => {
     const controls = await mount(shadow);
     const scroller = scrollViewport(500); await flushFrames(); scroller.scrollLeft = 200;
