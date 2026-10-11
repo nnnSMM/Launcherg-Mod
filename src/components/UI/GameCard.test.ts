@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollectionElement } from "@/lib/types";
 import GameCard from "./GameCard.svelte";
+import { tick } from "svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
@@ -98,5 +99,25 @@ describe("GameCard", () => {
     });
 
     expect(document.querySelector("button")).toBeNull();
+  });
+
+  it("表示するプレイ記録がなければホバー背景の枠を作らず、記録更新にも追従する", async () => {
+    component = new GameCard({ target: document.body, props: { collectionElement: element } });
+    expect(document.querySelector(".game-card-meta")).toBeNull();
+    expect(document.querySelector(".game-card-title")?.textContent).toContain(element.gamename);
+
+    component.$set({ collectionElement: { ...element, lastPlayAt: "2026-10-01T12:00:00Z" } });
+    await tick();
+    expect(document.querySelector(".game-card-meta")?.textContent).toContain("最終プレイ:");
+    expect(document.querySelector(".game-card-meta")?.textContent).not.toContain("プレイ時間:");
+
+    component.$set({ collectionElement: { ...element, totalPlayTimeSeconds: 3600 } });
+    await tick();
+    expect(document.querySelector(".game-card-meta")?.textContent).toContain("プレイ時間:");
+    expect(document.querySelector(".game-card-meta")?.textContent).not.toContain("最終プレイ:");
+
+    component.$set({ collectionElement: element });
+    await tick();
+    expect(document.querySelector(".game-card-meta")).toBeNull();
   });
 });

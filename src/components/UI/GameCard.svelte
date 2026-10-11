@@ -62,18 +62,20 @@
       </div>
       <div class="game-card-brand hidden">{collectionElement.brandname}</div>
 
-      <div
-        class="game-card-meta flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 delay-100"
-      >
-        {#if collectionElement.lastPlayAt}
-          <div>最終プレイ: {formatLastPlayed(collectionElement.lastPlayAt)}</div>
-        {/if}
-        {#if collectionElement.totalPlayTimeSeconds > 0}
-          <div>
-            プレイ時間: {formatPlayTime(collectionElement.totalPlayTimeSeconds)}
-          </div>
-        {/if}
-      </div>
+      {#if collectionElement.lastPlayAt || collectionElement.totalPlayTimeSeconds > 0}
+        <div
+          class="game-card-meta flex flex-col gap-0.5 text-xs text-gray-300 font-medium drop-shadow-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 delay-100"
+        >
+          {#if collectionElement.lastPlayAt}
+            <div>最終プレイ: {formatLastPlayed(collectionElement.lastPlayAt)}</div>
+          {/if}
+          {#if collectionElement.totalPlayTimeSeconds > 0}
+            <div>
+              プレイ時間: {formatPlayTime(collectionElement.totalPlayTimeSeconds)}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     {#if collectionElement.playStatus === 2}
