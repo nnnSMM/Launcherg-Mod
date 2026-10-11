@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import type { DesignTitlebar } from "@/lib/designPack";
   import { titlebarMarkup, type TitlebarAction } from "@/lib/designTitlebar";
+  import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
   import Icon from "/icon.png";
   export let definition: DesignTitlebar;
   export let theme: "dark" | "light";
@@ -18,12 +19,11 @@
       if (event.isTrusted && control && shadow?.contains(control) && !control.disabled) dispatch("action", control.dataset.titlebarAction as TitlebarAction);
     };
     const drag = (event: MouseEvent) => {
-      const target = event.target as Element;
-      if (event.isTrusted && event.button === 0 && target.closest("[data-titlebar-drag]") && !target.closest("button,input,a,select,textarea")) dispatch("drag");
+      if (shouldStartTitlebarDrag(event, node)) dispatch("drag");
     };
     shadow.addEventListener("click", click);
-    shadow.addEventListener("mousedown", drag as EventListener);
-    return { destroy() { shadow?.removeEventListener("click", click); shadow?.removeEventListener("mousedown", drag as EventListener); shadow = undefined; } };
+    node.addEventListener("mousedown", drag);
+    return { destroy() { shadow?.removeEventListener("click", click); node.removeEventListener("mousedown", drag); shadow = undefined; } };
   }
   $: if (shadow && installed !== definition) {
     installed = definition;

@@ -41,6 +41,7 @@
   import GeneratedTitlebar from "@/components/UI/GeneratedTitlebar.svelte";
   import type { DesignPack } from "@/lib/designPack";
   import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
+  import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -191,7 +192,7 @@
   }
 
   function startDragging(e: MouseEvent) {
-    if (e.buttons === 1) {
+    if (!generated && shouldStartTitlebarDrag(e, titlebarElement)) {
       appWindow.startDragging().catch(console.error);
     }
   }
@@ -248,15 +249,15 @@
   }
 </script>
 
-<div class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:generated bind:this={titlebarElement}>
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div on:mousedown={startDragging} class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:generated bind:this={titlebarElement}>
   {#if generated && design?.titlebar}
     <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
   {:else}
   <div class="flex h-full min-w-0 flex-1 items-center pr-[132px]">
     {#each sides as side}
       {#if side === "right"}
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
-        <div on:mousedown={startDragging} class="flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative"><slot name="center" /></div>
+        <div class="flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative"><slot name="center" /></div>
       {/if}
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
@@ -271,7 +272,7 @@
             {:else if action === "help"}
               <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
-              <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30 disabled:pointer-events-none`} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
+              <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30`} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 <div class="{actionIcon(action)} text-[18px]" />
               </button>
             {/if}
