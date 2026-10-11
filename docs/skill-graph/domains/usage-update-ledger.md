@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-10
+updated: 2026-10-11
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -28,9 +28,9 @@ links:
 
 - status: pending
 - target sections: 設定 / AIデザイン・機能
-- summary: 外部AIが実装したHTML/CSS/JavaScript入りJSONを貼付・ファイル・Sessionから読み込み、「このデザインを適用」で保存して使う。プレビュー操作は設けない。
-- details: パレットから適用画面を開き、AIへの依頼文もコピーできる。Sessionも自作と同じJSON適用で使う。作品情報と日別記録から独自画面を実装でき、拡張固有の目標・タグ・メモ等を保存できる。以前のデザインと標準画面へ戻せる。作品編集やデータ保存はデザインを戻しても巻き戻らない。
-- screenshot needed: 適用画面、Session一覧/詳細/記録/状態編集、独自目標と保存後の復元。
+- summary: Default・7サンプル・保存した自作デザインの一覧から選んで切り替える。「デザインを追加」でJSONを貼付・ファイルから読み、一覧に保存する。プレビューや標準復帰・前デザイン・再有効化の専用操作は設けない。
+- details: パレットから一覧を開き、選択で保存・適用して同じタブに留まる。サンプルも自作も同じ切り替え操作を使う。「AIに作成を依頼」で依頼文をコピーできる。旧保存の現在・直前と新たに取り込んだ複数のデザインを保持し、Default選択でも失わない。作品情報と日別記録から独自画面を実装でき、拡張固有の目標・タグ・メモ等を保存できる。作品編集やデータ保存はデザイン切り替えで巻き戻らない。
+- screenshot needed: デザイン一覧・追加・AI依頼画面、Session一覧/詳細/記録/状態編集、独自目標と保存後の復元。
 - Links: [[ai-design-customization]]
 
 ### 累計時間と日別ヒートマップの独立管理

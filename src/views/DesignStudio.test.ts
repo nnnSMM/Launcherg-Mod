@@ -4,182 +4,172 @@ import { get } from "svelte/store";
 import { exampleDesignPack, MAX_DESIGN_LENGTH } from "@/lib/designPack";
 const router = vi.hoisted(() => ({ push: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("svelte-spa-router", async importOriginal => ({ ...await importOriginal<typeof import("svelte-spa-router")>(), push: router.push }));
-describe("外部AIのデザイン取込", () => {
+const button = (label:string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(el => el.getAttribute('aria-label') === label || el.textContent?.trim() === label)!;
+const click = async (label:string) => { button(label).click(); await tick(); };
+const input = async (id:string, value:string) => {
+  const el = document.getElementById(id) as HTMLTextAreaElement;
+  el.value = value; el.dispatchEvent(new Event('input')); await tick(); return el;
+};
+
+describe("デザイン一覧と外部AIの取込", () => {
   let component: { $destroy(): void } | undefined;
   beforeEach(() => { vi.resetModules(); router.push.mockClear(); localStorage.clear(); document.body.innerHTML = ""; vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
-  afterEach(() => { component?.$destroy(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-  it("依頼文をコピーし、JSONを1回の操作で保存・適用する。不正な更新は現在のデザインを壊さない", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign");
-    m.customDesign.setRenderingEnabled(true);
-    component = new Studio({ target: document.body });
-    const click = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text)!.click();
-    click("AIに作成を依頼"); await tick();
-    click("AIへの依頼文をコピー"); await tick();
-    expect(writeText.mock.calls[0][0]).toContain("JSON Schema:");
-    click("デザインを適用"); await tick();
-    const input = document.querySelector<HTMLTextAreaElement>("#design-definition")!;
-    input.value = JSON.stringify({ ...exampleDesignPack, name: "AIから受け取った案" }); input.dispatchEvent(new Event("input")); await tick();
-    click("このデザインを適用"); await tick();
-    expect(get(m.effectiveCustomDesign)?.name).toBe("AIから受け取った案");
-    expect(JSON.parse(localStorage.getItem(m.CUSTOM_DESIGN_KEY)!).pack.name).toBe("AIから受け取った案");
-    expect(router.push).toHaveBeenCalledWith("/extensions/current");
-    expect(document.body.textContent).not.toContain("プレビュー");
-    click("デザインJSONをコピー"); await tick();
-    expect(JSON.parse(writeText.mock.calls[1][0]).name).toBe("AIから受け取った案");
-    const saved = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
-    router.push.mockClear();
-    input.value = '{"css":"bad"}'; input.dispatchEvent(new Event("input")); await tick(); click("このデザインを適用"); await tick();
-    expect(document.querySelector('[role="alert"]')).not.toBeNull();
-    expect(get(m.effectiveCustomDesign)?.name).toBe("AIから受け取った案");
-    expect(router.push).not.toHaveBeenCalled();
-    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(saved);
-    component.$destroy();
-    component = new Studio({ target: document.body });
-    expect((document.querySelector("#design-definition") as HTMLTextAreaElement).value).toBe('{"css":"bad"}');
-    expect(get(m.customDesignState).pack?.name).toBe("AIから受け取った案");
-  });
-  it("未適用の要望とJSONを、別画面から戻っても保持する", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    component = new Studio({ target: document.body });
-    for (const [id,value] of [["design-request","目標を追加"],["design-definition",JSON.stringify({...exampleDesignPack,name:"未保存の案"})]]) {
-      const input = document.getElementById(id) as HTMLTextAreaElement; input.value = value; input.dispatchEvent(new Event("input"));
-    }
-    await tick(); component.$destroy(); component = new Studio({ target: document.body });
-    expect((document.getElementById("design-request") as HTMLTextAreaElement).value).toBe("目標を追加");
-    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("未保存の案");
-  });
-  it("工程は切り替えて表示し、下書きを保持する", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    component = new Studio({ target: document.body });
-    const panels = document.querySelectorAll<HTMLDivElement>(".studio-panel");
-    expect(panels[0].hidden).toBe(true); expect(panels[1].hidden).toBe(false);
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "AIに作成を依頼")!.click(); await tick();
-    expect(panels[0].hidden).toBe(false); expect(panels[1].hidden).toBe(true);
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "デザインを適用")!.click(); await tick();
-    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
-    input.value = "編集中のJSON"; input.dispatchEvent(new Event("input")); await tick();
-    component.$destroy(); component = new Studio({ target: document.body });
-    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toBe("編集中のJSON");
-    expect(document.querySelectorAll<HTMLDivElement>(".studio-panel")[1].hidden).toBe(false);
-  });
-  it("SessionもJSONの読込だけでは適用せず、自作と同じボタンで保存・適用する", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign");
-    m.customDesign.setRenderingEnabled(true);
-    component = new Studio({ target: document.body });
-    expect([...document.querySelectorAll<HTMLDetailsElement>("details")].every(detail => !detail.open)).toBe(true);
-    const sample = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "SessionのJSONを読み込む")!;
-    sample.click(); await tick();
-    expect((document.getElementById("design-definition") as HTMLTextAreaElement).value).toContain("Session · 完全再現サンプル");
-    expect(get(m.customDesignState).pack).toBeNull(); expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBeNull();
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "このデザインを適用")!.click(); await tick();
-    expect(get(m.customDesignState).pack?.extension.id).toBe("session");
-    expect(JSON.parse(localStorage.getItem(m.CUSTOM_DESIGN_KEY)!).pack.extension.id).toBe("session");
-    expect(router.push).toHaveBeenCalledWith("/extensions/current");
-  });
-  it("7案を選んでJSONを読み込み、読み込んだだけでは現在のデザインを変えない", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const { designSamples } = await import("@/lib/designSamples");
-    const m = await import("@/store/customDesign");
-    component = new Studio({target:document.body});
-    const select = document.querySelector<HTMLSelectElement>('[aria-label="読み込むサンプル"]')!;
-    expect([...select.options].map(option => option.text)).toEqual(["Glass","Gallery","Atelier","Orbit","Index","Session","Folio"]);
-    for (let index = 0; index < designSamples.length; index++) {
-      select.value = String(index); select.dispatchEvent(new Event("change")); await tick();
-      [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === select.options[index].text + "のJSONを読み込む")!.click(); await tick();
-      const definition = (document.getElementById("design-definition") as HTMLTextAreaElement).value;
-      expect(JSON.parse(definition)).toEqual(designSamples[index]);
-      expect(get(m.customDesignState).pack).toBeNull();
-    }
-  });
-  it("外部リソースを読むCSSは、画面を切り替える前に編集画面で拒否する", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign"); component = new Studio({target:document.body});
-    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
-    input.value = JSON.stringify({...exampleDesignPack,extension:{...exampleDesignPack.extension,css:'@import "https://example.com";'}});
-    input.dispatchEvent(new Event("input")); await tick();
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent === "このデザインを適用")!.click(); await tick();
-    expect(get(m.customDesignState).pack).toBeNull(); expect(document.querySelector('[role="alert"]')?.textContent).toContain("CSS"); expect(input.value).toContain("example.com");
-  });
-  it("JSONファイルを検証して読み込み、保存は明示的な操作まで行わない", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign");
-    component = new Studio({ target: document.body });
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "design.json", size: 1024, text: () => Promise.resolve(JSON.stringify(exampleDesignPack)) }] });
-    input.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect((document.querySelector("#design-definition") as HTMLTextAreaElement).value).toContain("Lavender Studio"));
-    expect(get(m.customDesignState).pack).toBeNull();
-    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBeNull();
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "このデザインを適用")!.click(); await tick();
-    expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
-    expect(router.push).toHaveBeenCalledWith("/extensions/current");
-    Object.defineProperty(input, "files", { value: [{ name: "bad.json", size: 100, text: () => Promise.resolve("broken") }] });
-    input.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("JSON"));
-    expect((document.querySelector("#design-definition") as HTMLTextAreaElement).value).toContain("Lavender Studio");
-  });
-  it("保存が失敗したら移動せず、現在のデザインと入力を維持する", async () => {
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    const m = await import("@/store/customDesign");
-    m.customDesign.apply(exampleDesignPack);
-    component = new Studio({target:document.body});
-    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
-    input.value = JSON.stringify({...exampleDesignPack, name:"保存できない案"}); input.dispatchEvent(new Event("input")); await tick();
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("保存容量が不足しています。"); });
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "このデザインを適用")!.click(); await tick();
-    expect(router.push).not.toHaveBeenCalled();
-    expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
-    expect(input.value).toContain("保存できない案");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("保存容量");
-  });
-  it("使用中のJSONには適用ボタンを出さず、新しいJSONだけ適用できる", async () => {
-    const m = await import("@/store/customDesign");
-    m.customDesign.apply(exampleDesignPack);
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    component = new Studio({target:document.body});
-    const button = (text:string) => [...document.querySelectorAll('button')].find(element => element.textContent === text);
-    expect(button('このデザインを適用')).toBeUndefined();
-    expect(button('保存したデザインを使う')).toBeUndefined();
-    expect(document.body.textContent).not.toContain('使用中の画面を開く');
+  afterEach(() => { component?.$destroy(); component = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  async function mount() {
+    const {default:Studio} = await import('./DesignStudio.svelte');
+    component = new Studio({target:document.body}); await tick();
+    return Studio;
+  }
+  it("Defaultと7案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
+    await mount();
+    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Glass','Gallery','Atelier','Orbit','Index','Session','Folio']);
+    expect(button('Default').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
+    expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
+    for (const label of ['標準デザインに戻す','前のデザインに戻す','保存したデザインを使う','このデザインを適用','プレビュー']) expect(document.body.textContent).not.toContain(label);
     expect(button('ライブラリを開く')).toBeTruthy();
-    const input = document.getElementById('design-definition') as HTMLTextAreaElement;
-    input.value = JSON.stringify({...exampleDesignPack, name:'変更したデザイン'}); input.dispatchEvent(new Event('input')); await tick();
-    expect(button('このデザインを適用')).toBeTruthy();
-    input.value = JSON.stringify(exampleDesignPack); input.dispatchEvent(new Event('input')); await tick();
-    expect(button('このデザインを適用')).toBeUndefined();
-    m.customDesign.deactivate(); await tick();
-    expect(button('このデザインを適用')).toBeTruthy();
-    expect(button('保存したデザインを使う')).toBeTruthy();
   });
-  it("上限近くの現在パックを再編集して再適用できる", async () => {
-    const m = await import("@/store/customDesign");
+  it("一覧の選択だけで7案を保存・適用し、Defaultも同じ操作で選べる", async () => {
+    const {designSamples} = await import('@/lib/designSamples');
+    const m = await import('@/store/customDesign');
+    m.customDesign.setRenderingEnabled(true); await mount();
+    for (const sample of designSamples) {
+      await click(sample.name.split(' · ')[0]);
+      expect(get(m.effectiveCustomDesign)).toEqual(sample);
+      expect(button(sample.name.split(' · ')[0]).getAttribute('aria-pressed')).toBe('true');
+    }
+    await click('Default');
+    expect(get(m.effectiveCustomDesign)).toBeNull();
+    expect(button('Default').getAttribute('aria-pressed')).toBe('true');
+    expect(get(m.savedDesigns)).toHaveLength(7);
+    await click('Session');
+    expect(get(m.customDesignState).pack?.extension.id).toBe('session');
+    expect(document.querySelectorAll('.design-card')).toHaveLength(8);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+  it("CSSだけで配色を定義したデザインも明暗ごとの色を一覧に表示する", async () => {
+    await mount();
+    const background = (name:string) => button(name).querySelector<HTMLElement>('.design-palette span')!.style.backgroundColor;
+    expect(background('Atelier')).toBe('rgb(34, 32, 29)');
+    expect(background('Folio')).toBe('rgb(18, 26, 35)');
+    expect(background('Session')).toBe('rgb(18, 31, 35)');
+    const {theme} = await import('@/store/theme');
+    // Updating the store precedes optional native persistence in the browser.
+    await theme.set('light').catch(() => {}); await tick();
+    expect(background('Atelier')).toBe('rgb(246, 242, 233)');
+    expect(background('Folio')).not.toBe('rgb(18, 26, 35)');
+    expect(background('Session')).toBe('rgb(247, 250, 247)');
+  });
+  it("自作JSONを一覧へ保存し、選んだときに適用する。同じJSONを二重登録しない", async () => {
+    const m = await import('@/store/customDesign'); await mount();
+    const pack = {...exampleDesignPack,name:'自作の案'};
+    await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
+    expect(get(m.customDesignState).active).toBe(false);
+    expect(get(m.savedDesigns)).toEqual([pack]);
+    expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
+    expect(button(pack.name).getAttribute('aria-pressed')).toBe('false');
+    await click(pack.name);
+    expect(get(m.customDesignState).pack).toEqual(pack);
+    await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
+    expect(document.querySelectorAll('.design-card')).toHaveLength(9);
+    expect(get(m.savedDesigns)).toHaveLength(1);
+  });
+  it("外部AIへの依頼文をコピーし、コピー失敗でも依頼文を表示できる", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+    await mount(); await click('AIに作成を依頼');
+    await input('design-request','寒色のライブラリと新しい記録画面');
+    await click('AIへの依頼文をコピー');
+    expect(writeText.mock.calls[0][0]).toContain('JSON Schema:');
+    expect(writeText.mock.calls[0][0]).toContain('寒色のライブラリ');
+    await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toContain('デザインを追加'));
+    writeText.mockRejectedValueOnce(new Error('clipboard'));
+    await click('AIへの依頼文をコピー'); await tick();
+    await vi.waitFor(() => expect(document.querySelector<HTMLDetailsElement>('details')!.open).toBe(true));
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('JSON Schema:');
+  });
+  it("未保存のJSON・要望は一覧への移動や編集画面の再生成でも保持する", async () => {
+    const Studio = await mount();
+    await click('デザインを追加'); await input('design-definition','編集中のJSON');
+    await click('AIに作成を依頼'); await input('design-request','目標を追加');
+    await click('デザイン一覧');
+    component!.$destroy(); component = new Studio({target:document.body}); await tick();
+    expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
+    await click('デザインを追加');
+    expect((document.getElementById('design-definition') as HTMLTextAreaElement).value).toBe('編集中のJSON');
+    await click('AIに作成を依頼');
+    expect((document.getElementById('design-request') as HTMLTextAreaElement).value).toBe('目標を追加');
+  });
+  it("不正なJSON・CSS・タイトルバーは追加せず、現在のデザインを保持する", async () => {
+    const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount(); await click('デザインを追加');
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    for (const text of [
+      '{"css":"bad"}',
+      JSON.stringify({...exampleDesignPack,extension:{...exampleDesignPack.extension,css:'@import "https://example.com";'}}),
+      JSON.stringify({...exampleDesignPack,titlebar:{html:'<script>bad()</script>',css:''}}),
+    ]) {
+      await input('design-definition',text); await click('一覧に追加');
+      expect(document.querySelector('[role="alert"]')).not.toBeNull();
+      expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
+      expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
+      expect((document.getElementById('design-definition') as HTMLTextAreaElement).value).toBe(text);
+    }
+  });
+  it("ファイル読み込みだけでは保存せず、追加操作後に一覧から使える", async () => {
+    const m = await import('@/store/customDesign'); await mount(); await click('デザインを追加');
+    const file = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(file,'files',{configurable:true,value:[{name:'design.json',size:1024,text:()=>Promise.resolve(JSON.stringify(exampleDesignPack))}]});
+    file.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect((document.getElementById('design-definition') as HTMLTextAreaElement).value).toContain('Lavender Studio'));
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBeNull();
+    await click('一覧に追加');
+    expect(get(m.savedDesigns)).toEqual([exampleDesignPack]);
+    expect(get(m.customDesignState).active).toBe(false);
+    await click('Lavender Studio');
+    expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
+    await click('デザインを追加');
+    Object.defineProperty(file,'files',{value:[{name:'bad.json',size:100,text:()=>Promise.resolve('broken')}]});
+    file.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('JSON'));
+    expect(get(m.savedDesigns)).toHaveLength(1);
+  });
+  it("追加・一覧選択・Defaultの保存失敗では現在の表示と入力を維持する", async () => {
+    const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount();
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => {throw new Error('保存容量が不足しています。');});
+    for (const label of ['Default','Folio']) {
+      await click(label);
+      expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
+      expect(get(m.customDesignState).active).toBe(true);
+      expect(button('Lavender Studio').getAttribute('aria-pressed')).toBe('true');
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('保存容量');
+    }
+    await click('デザインを追加'); const el = await input('design-definition',JSON.stringify({...exampleDesignPack,name:'保存できない案'})); await click('一覧に追加');
+    expect(el.value).toContain('保存できない案'); expect(get(m.savedDesigns)).toHaveLength(1);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+  it("画面を離れた後に古いファイル読み込みが完了しても新しい下書きを変更しない", async () => {
+    const Studio = await mount(); await click('デザインを追加');
+    let resolve!: (text:string) => void;
+    const file = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(file,'files',{configurable:true,value:[{name:'slow.json',size:1024,text:()=>new Promise<string>(done => resolve = done)}]});
+    await input('design-definition','現在の下書き');
+    file.dispatchEvent(new Event('change')); await tick();
+    component!.$destroy(); component = new Studio({target:document.body}); await tick();
+    resolve(JSON.stringify(exampleDesignPack)); await tick(); await tick();
+    await click('デザインを追加');
+    expect((document.getElementById('design-definition') as HTMLTextAreaElement).value).toBe('現在の下書き');
+  });
+  it("上限近くのコンパクトJSONも追加して一覧から適用できる", async () => {
+    const m = await import('@/store/customDesign');
     const pack = JSON.parse(JSON.stringify(exampleDesignPack));
-    pack.extension.html = " ".repeat(39000);
+    pack.extension.html = ' '.repeat(39000);
     const baseBytes = new TextEncoder().encode(JSON.stringify(pack)).byteLength;
-    pack.extension.javascript = "x".repeat(MAX_DESIGN_LENGTH - baseBytes + pack.extension.javascript.length - 32);
+    pack.extension.javascript = 'x'.repeat(MAX_DESIGN_LENGTH - baseBytes + pack.extension.javascript.length - 32);
     const compact = JSON.stringify(pack);
-    expect(new TextEncoder().encode(compact).byteLength).toBeLessThanOrEqual(MAX_DESIGN_LENGTH);
-    expect(new TextEncoder().encode(JSON.stringify(pack, null, 2)).byteLength).toBeGreaterThan(MAX_DESIGN_LENGTH);
-    m.customDesign.apply(pack);
-
-    const { default: Studio } = await import("./DesignStudio.svelte");
-    component = new Studio({ target: document.body });
-    const input = document.getElementById("design-definition") as HTMLTextAreaElement;
-    expect(JSON.parse(input.value).name).toBe(exampleDesignPack.name);
-    expect(input.value).toBe(compact);
-    const button = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === "このデザインを適用");
-    expect(button()).toBeUndefined();
-
-    const edited = JSON.parse(input.value);
-    edited.name = "軽微な変更";
-    input.value = JSON.stringify(edited); input.dispatchEvent(new Event("input")); await tick();
-    expect(button()).toBeTruthy();
-    button()!.click(); await tick();
-    expect(get(m.customDesignState).pack?.name).toBe("軽微な変更");
-    expect(router.push).toHaveBeenCalledWith("/extensions/current");
+    expect(new TextEncoder().encode(JSON.stringify(pack,null,2)).byteLength).toBeGreaterThan(MAX_DESIGN_LENGTH);
+    await mount(); await click('デザインを追加'); await input('design-definition',compact); await click('一覧に追加'); await click('Lavender Studio');
+    expect(get(m.customDesignState).pack).toEqual(pack);
   });
 });

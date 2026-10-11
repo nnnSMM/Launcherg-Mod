@@ -1,46 +1,65 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
-  import { customDesign, customDesignState, designStudioDraft } from "@/store/customDesign";
-  import { designRequestPrompt, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "@/lib/designPack";
+  import { customDesign, customDesignState, savedDesigns, designStudioDraft } from "@/store/customDesign";
+  import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
   import { exampleExtensionPack } from "@/lib/extensionExample";
   import { designSamples } from "@/lib/designSamples";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
-  import { push } from "svelte-spa-router";
+  import { theme } from "@/store/theme";
   const draft = get(designStudioDraft);
-  let request = "Sessionのサンプルを参考に、作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。必要に応じて標準画面部品を使うか、公開APIで独自の画面を実装してください。";
-  const current = get(customDesignState).pack;
-  let definition = draft?.definition ?? (current ? formatDesignPack(current) : "");
-  request = draft?.request ?? request;
-  let message = "";
-  let error = "";
-  let reading = false;
-  let disposed = false;
+  let request = draft?.request ?? "作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。";
+  let definition = draft?.definition ?? "";
+  let mode: "list" | "import" | "request" = "list";
+  let message = "", error = "";
+  let reading = false, disposed = false, showPrompt = false;
   let fileInput: HTMLInputElement;
-  let step: "request" | "import" = "import";
-  let showPrompt = false;
-  let sampleIndex = 5;
-  $: reference = $customDesignState.pack ?? exampleExtensionPack;
-  let inspected = exampleDesignPack.extension;
-  let inspectedTitlebar: import("@/lib/designPack").DesignTitlebar | undefined;
-  let inspectedName = "";
-  let hasDefinition = false;
-  let isApplied = false;
-  $: { try { const pack = parseDesignPack(definition); inspected = pack.extension; inspectedTitlebar = pack.titlebar; inspectedName = pack.name; hasDefinition = true; isApplied = $customDesignState.active && JSON.stringify(pack) === JSON.stringify($customDesignState.pack); } catch { hasDefinition = false; inspectedTitlebar = undefined; isApplied = false; } }
+  let inspected: DesignPack | null = null;
+  $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
+  $: reference = $customDesignState.active ? $customDesignState.pack ?? exampleExtensionPack : exampleExtensionPack;
   $: prompt = showPrompt ? designRequestPrompt(request, reference) : "";
-  onDestroy(() => { disposed = true; designStudioDraft.set({ request, definition }); });
-  function apply() {
-    customDesign.apply(parseDesignPack(definition));
-    void push("/extensions/current");
+  $: catalog = [
+    {key:"default", name:"Default", pack:null as DesignPack | null},
+    ...designSamples.map(pack => ({key:"sample:" + pack.extension.id, name:pack.name.split(" · ")[0], pack})),
+    ...$savedDesigns.filter(pack => !designSamples.some(sample => JSON.stringify(sample) === JSON.stringify(pack)))
+      .map((pack, index) => ({key:"saved:" + index, name:pack.name, pack})),
+  ];
+  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition}); });
+  function open(next: typeof mode) { mode = next; error = ""; message = ""; }
+  function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
+    return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
   }
-  const attempt = (action: () => void, success: string) => {
+  function swatches(pack: DesignPack | null, mode: "dark" | "light") {
+    const palette = pack?.palettes?.[mode];
+    const defaults = mode === "dark" ? ["#161b22", "#21262d", "#30363d", "#487af9"] : ["#f6f8fa", "#ffffff", "#eaeef2", "#2f6feb"];
+    if (palette) return [palette.background, palette.surface, palette.raised, palette.accent];
+    const colors: Record<string, string> = {};
+    // CSS-only packs expose their colors in host rules. Read numeric RGB values
+    // without executing the design or inserting its CSS into the catalog.
+    for (const rule of (pack?.extension.css ?? "").matchAll(/:host(?:\(\[data-theme\s*=\s*["']?(dark|light)["']?\]\))?\s*\{([^{}]*)\}/g)) {
+      if (rule[1] && rule[1] !== mode) continue;
+      for (const color of rule[2].matchAll(/--color-(bg-primary|bg-secondary|bg-tertiary|accent-accent)\s*:\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:;|$)/g)) {
+        if (color.slice(2).every(value => Number(value) <= 255)) colors[color[1]] = `rgb(${color[2]}, ${color[3]}, ${color[4]})`;
+      }
+    }
+    return ["bg-primary", "bg-secondary", "bg-tertiary", "accent-accent"].map((key, index) => colors[key] ?? defaults[index]);
+  }
+  function choose(pack: DesignPack | null) {
     error = ""; message = "";
-    try { action(); message = success; } catch (cause) { error = cause instanceof Error ? cause.message : "操作を完了できませんでした。"; }
-  };
-  async function copy(text: string, success: string) {
+    // Applying a different shell recreates this editor; keep its drafts first.
+    designStudioDraft.set({request, definition});
+    try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
+    catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
+  }
+  function add() {
     error = ""; message = "";
-    try { await navigator.clipboard.writeText(text); if (!disposed) message = success; }
-    catch { if (!disposed) error = "コピーできませんでした。下のテキスト欄を選択してコピーしてください。"; }
+    try { customDesign.add(parseDesignPack(definition)); definition = ""; mode = "list"; }
+    catch (cause) { error = cause instanceof Error ? cause.message : "デザインを追加できませんでした。"; }
+  }
+  async function copyPrompt() {
+    error = ""; message = "";
+    try { await navigator.clipboard.writeText(designRequestPrompt(request, reference)); if (!disposed) message = "依頼文をコピーしました。外部AIへ渡し、返ってきたJSONを「デザインを追加」から取り込んでください。"; }
+    catch { if (!disposed) { showPrompt = true; error = "コピーできませんでした。依頼文の欄からコピーしてください。"; } }
   }
   async function readFile(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
@@ -48,9 +67,8 @@
     error = ""; message = ""; reading = true;
     try {
       if (file.size > MAX_DESIGN_LENGTH) throw new Error("デザインファイルは64KB以内で指定してください。");
-      const text = await file.text();
-      parseDesignPack(text);
-      if (!disposed) { definition = text; message = `${file.name}を読み込みました。「このデザインを適用」で使えます。`; }
+      const text = await file.text(); parseDesignPack(text);
+      if (!disposed) definition = text;
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "ファイルを読み込めませんでした。"; }
     finally { if (!disposed) { reading = false; fileInput.value = ""; } }
   }
@@ -59,37 +77,49 @@
 <div class="design-studio">
   <div class="studio-content">
     <header>
-      <div><h1>AIデザイン</h1><p>JSONを読み込み、「このデザインを適用」で保存して使えます。</p></div>
-      <button on:click={() => void leaveDesignStudio()}>ライブラリを開く</button>
+      <div><h1>AIデザイン</h1><p>一覧から選んで、好みのデザインに。</p></div>
+      <div class="studio-actions">
+        <button class="studio-primary" aria-current={mode === "import" ? "page" : undefined} on:click={() => open("import")}>デザインを追加</button>
+        <button aria-current={mode === "request" ? "page" : undefined} on:click={() => open("request")}>AIに作成を依頼</button>
+        <button class="studio-home" aria-label="ライブラリを開く" title="ライブラリを開く" on:click={() => void leaveDesignStudio()}><span class="i-material-symbols-home-outline-rounded" aria-hidden="true" /></button>
+      </div>
     </header>
-    <nav class="studio-steps" aria-label="デザインの操作">
-      <button aria-current={step === "import" ? "page" : undefined} on:click={() => step = "import"}>デザインを適用</button>
-      <button aria-current={step === "request" ? "page" : undefined} on:click={() => step = "request"}>AIに作成を依頼</button>
-    </nav>
-    <div class="studio-panel" hidden={step !== "request"}>
-      <label for="design-request">どんなUIにしたいですか？</label>
-      <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
-      <div class="studio-buttons"><button class="studio-primary" on:click={() => void copy(designRequestPrompt(request, reference), "依頼文をコピーしました。外部AIへ渡して、返ってきたJSONを取り込んでください。")}>AIへの依頼文をコピー</button></div>
-      <p>依頼文には要望・実装仕様・参考サンプルを含めます。作品情報やメモは自動で含めません。</p>
-      <details on:toggle={event => showPrompt = event.currentTarget.open}>
-        <summary>依頼文と対応する機能</summary>
-        {#if showPrompt}<textarea aria-label="AIへの依頼文" readonly value={prompt} />{/if}
-        <p>一覧・詳細・プレイ記録・状態編集の画面、タイトルバー、記録を使った分析・目標・リストなどを実装できます。</p>
-      </details>
-    </div>
-    <div class="studio-panel" hidden={step !== "import"}>
-      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button><select aria-label="読み込むサンプル" bind:value={sampleIndex} disabled={reading}>{#each designSamples as sample, index}<option value={index}>{sample.name.split(" · ")[0]}</option>{/each}</select><button disabled={reading} on:click={() => { const sample = designSamples[sampleIndex]; definition = formatDesignPack(sample); error = ""; message = `${sample.name.split(" · ")[0]}のJSONを読み込みました。「このデザインを適用」で使えます。`; }}>{designSamples[sampleIndex].name.split(" · ")[0]}のJSONを読み込む</button></div>
+    {#if mode !== "list"}<button class="studio-back" aria-label="デザイン一覧" on:click={() => open("list")}><span aria-hidden="true">←</span> デザイン一覧</button>{/if}
+    <section class="design-list" aria-label="デザイン一覧" hidden={mode !== "list"}>
+      {#each catalog as item (item.key)}
+        {@const colors = swatches(item.pack, $theme)}
+        <button class="design-card" aria-label={item.name} aria-pressed={selected(item.pack, $customDesignState.active, $customDesignState.pack)} disabled={reading} on:click={() => choose(item.pack)}>
+          <span class="design-palette" aria-hidden="true">
+            {#each colors as color}<span style:background-color={color} />{/each}
+          </span>
+          <span class="design-card-label"><span>{item.name}</span>{#if selected(item.pack, $customDesignState.active, $customDesignState.pack)}<span class="design-check" aria-hidden="true">✓</span>{/if}</span>
+        </button>
+      {/each}
+    </section>
+    <section class="studio-panel" aria-label="デザインを追加" hidden={mode !== "import"}>
+      <h2>デザインを追加</h2>
+      <p>JSONを取り込むと一覧に保存されます。選んだときに適用されます。</p>
+      <div class="studio-buttons"><button disabled={reading} on:click={() => fileInput.click()}>{reading ? "読み込み中…" : "JSONファイルを読み込む"}</button></div>
       <label for="design-definition">デザインのJSONを貼り付ける</label>
       <textarea id="design-definition" class="definition-input" bind:value={definition} disabled={reading} maxlength={MAX_DESIGN_LENGTH} spellcheck="false" placeholder={'{ "format": "launcherg-extension", ... }'} />
       <input hidden tabindex="-1" type="file" accept=".json,application/json" bind:this={fileInput} on:change={readFile} aria-label="デザインJSONファイル" disabled={reading} />
-      {#if hasDefinition}<p>読み込んだデザイン：<strong>{inspectedName}</strong></p>{/if}
-      {#if !isApplied}<div class="studio-buttons"><button class="studio-primary" disabled={!definition.trim() || reading} on:click={() => attempt(apply, "")}>このデザインを適用</button></div>{/if}
-      <p>適用すると保存され、そのまま画面が開きます。サンプルも自作のJSONも同じ手順で使えます。前のデザインは下から戻せます。</p>
-      <details><summary>コード・権限を確認</summary>{#if hasDefinition}<p>{inspected.id} · {inspected.view === "workspace" ? "ワークスペース全体" : "専用画面"}</p><ul>{#each inspected.permissions as permission}<li>{permission}</li>{/each}</ul><textarea aria-label="拡張HTML" readonly value={inspected.html} /><textarea aria-label="拡張CSS" readonly value={inspected.css} /><textarea aria-label="拡張JavaScript" readonly value={inspected.javascript} />{#if inspectedTitlebar}<p>タイトルバー</p><textarea aria-label="タイトルバーHTML" readonly value={inspectedTitlebar.html} /><textarea aria-label="タイトルバーCSS" readonly value={inspectedTitlebar.css} />{/if}{/if}<button disabled={!definition.trim() || reading} on:click={() => void copy(definition, "デザインJSONをコピーしました。")}>デザインJSONをコピー</button></details>
-    </div>
+      {#if inspected}<p class="import-name">{inspected.name}</p>{/if}
+      <button class="studio-primary" disabled={!definition.trim() || reading} on:click={add}>一覧に追加</button>
+    </section>
+    <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
+      <h2>AIに作成を依頼</h2>
+      <p>依頼文をChatGPTやCodexへ渡し、受け取ったJSONを「デザインを追加」から取り込んでください。</p>
+      <label for="design-request">どんなUIにしたいですか？</label>
+      <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
+      <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
+      <p>作品情報やメモは依頼文に自動で含めません。</p>
+      <details open={showPrompt} on:toggle={event => showPrompt = event.currentTarget.open}>
+        <summary>依頼文を表示</summary>
+        {#if showPrompt}<textarea aria-label="AIへの依頼文" readonly value={prompt} />{/if}
+      </details>
+    </section>
     {#if error}<div class="studio-error" role="alert">{error}</div>{/if}
     {#if message}<div class="studio-message" role="status">{message}</div>{/if}
-    <details class="studio-saved"><summary>デザインを戻す<span>{$customDesignState.pack?.name ?? "未適用"}</span></summary><div class="studio-buttons">{#if $customDesignState.pack && !$customDesignState.active}<button on:click={() => attempt(customDesign.activate, "保存したデザインを有効にしました。")}>保存したデザインを使う</button>{/if}<button disabled={!$customDesignState.previous} on:click={() => attempt(customDesign.restorePrevious, "前のデザインに戻しました。")}>前のデザインに戻す</button><button disabled={!$customDesignState.active} on:click={() => attempt(customDesign.deactivate, "標準デザインに戻しました。")}>標準デザインに戻す</button></div></details>
   </div>
 </div>
 
@@ -104,31 +134,43 @@
   @supports not selector(::-webkit-scrollbar) {
     .design-studio, textarea { scrollbar-width: thin; scrollbar-color: rgb(var(--color-scrollbar-thumb)) transparent; }
   }
-  .studio-content { max-width: 880px; margin: auto; padding: 36px 32px 48px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
-  h1 { font-size: 26px; font-weight: 600; letter-spacing: -.03em; }
+  .studio-content { max-width: 1080px; margin: auto; padding: 36px 32px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 32px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.03em; }
+  h2 { margin: 0; font-size: 18px; font-weight: 600; }
   p { color: rgb(var(--color-text-secondary)); font-size: 12px; margin: 8px 0 16px; }
-  .studio-steps { display: flex; gap: 12px; padding-bottom: 20px; }
-  .studio-steps button { display: flex; align-items: center; gap: 8px; flex: 1; text-align: left; background: transparent; }
-  .studio-steps [aria-current] { border-color: rgb(var(--color-accent-accent)); color: rgb(var(--color-accent-accent)); }
+  header p { margin-bottom: 0; }
+  .studio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .design-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .design-list[hidden], .studio-panel[hidden] { display: none; }
+  .design-card { min-width: 0; padding: 18px; text-align: left; background: rgb(var(--color-bg-secondary)); transition: border-color .15s, background-color .15s; }
+  .design-card:hover { border-color: rgb(var(--color-accent-accent)); background: rgb(var(--color-bg-tertiary)); }
+  .design-card[aria-pressed="true"] { border-color: rgb(var(--color-accent-accent)); box-shadow: inset 0 0 0 1px rgb(var(--color-accent-accent)); }
+  .design-palette { display: flex; height: 64px; overflow: hidden; border-radius: 6px; border: 1px solid var(--color-border-primary); }
+  .design-palette span { flex: 1; }
+  .design-palette span:last-child { flex: .5; }
+  .design-card-label { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; font-size: 14px; font-weight: 500; }
+  .design-card-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .design-check { color: rgb(var(--color-accent-accent)); flex-shrink: 0; }
+  .studio-back { padding: 4px 0; margin-bottom: 20px; border: 0; background: transparent; }
+  .studio-home { padding: 10px; }
+  .studio-home span { display: block; width: 18px; height: 18px; }
   .studio-panel { padding: 24px; border: 1px solid var(--color-border-primary); border-radius: 12px; }
-  label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 12px; }
-  textarea { display: block; width: 100%; padding: 14px; resize: vertical; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; margin-bottom: 16px; line-height: 1.8; font-size: 13px; }
+  label { display: block; font-size: 13px; font-weight: 500; margin: 20px 0 12px; }
+  textarea { display: block; width: 100%; box-sizing: border-box; padding: 14px; resize: vertical; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; margin-bottom: 16px; line-height: 1.8; font-size: 13px; }
   .request-input { min-height: 180px; }
   .definition-input { min-height: 240px; font: 12px/1.7 Consolas, monospace; }
   button { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-tertiary)); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-  select { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; font: inherit; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .studio-primary { background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
-  .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
   textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 3px; }
   details { margin-top: 20px; border-top: 1px solid var(--color-border-primary); padding-top: 16px; }
   summary { cursor: pointer; font-size: 12px; margin-bottom: 12px; }
   details textarea { height: 220px; font: 11px/1.7 Consolas, monospace; }
-  ul { margin: 12px 0; padding-left: 18px; font-size: 12px; list-style: disc; }
+  .import-name { font-weight: 600; color: rgb(var(--color-text-primary)); }
   .studio-error, .studio-message { padding: 14px; margin-top: 16px; border: 1px solid var(--color-border-primary); border-radius: 8px; font-size: 12px; }
   .studio-error { border-color: rgb(var(--color-accent-error)); }
-  .studio-saved { margin-top: 28px; }
-  .studio-saved summary span { margin-left: 16px; color: rgb(var(--color-text-secondary)); }
-  @media (max-width: 650px) { .studio-content { padding: 24px 16px; } .studio-panel { padding: 16px; } }
+  @media (max-width: 760px) { .design-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 500px) { .studio-content { padding: 24px 16px; } .studio-panel { padding: 16px; } .design-list { grid-template-columns: minmax(0, 1fr); } }
 </style>

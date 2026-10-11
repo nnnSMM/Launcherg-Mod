@@ -6,34 +6,51 @@ import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
 type SavedDesign = { active: boolean; pack: DesignPack | null; previous: DesignPack | null };
-const empty: SavedDesign = { active: false, pack: null, previous: null };
+type DesignStorage = SavedDesign & { designs: DesignPack[] };
+const MAX_STORAGE_LENGTH = 4 * 1024 * 1024;
+const empty: DesignStorage = { active: false, pack: null, previous: null, designs: [] };
 function validate(pack: unknown): DesignPack {
   const checked = parseDesignPack(JSON.stringify(pack));
   extensionCss(checked.extension.css);
   if (checked.titlebar) titlebarMarkup(checked.titlebar);
   return checked;
 }
-function restore(): SavedDesign {
+function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPack[] {
+  if (!pack || designs.some(design => JSON.stringify(design) === JSON.stringify(pack))) return designs;
+  return [...designs, pack];
+}
+function restore(): DesignStorage {
   try {
     const text = localStorage.getItem(CUSTOM_DESIGN_KEY);
-    if (!text || text.length > 150000) return empty;
+    if (!text || text.length > MAX_STORAGE_LENGTH) return empty;
     const value = JSON.parse(text);
     if (typeof value?.active !== "boolean") return empty;
-    const pack = value.pack === null ? null : validate(value.pack);
+    let pack: DesignPack | null = null;
+    try { if (value.pack !== null) pack = validate(value.pack); } catch { /* Keep the catalog available when the selected design is damaged. */ }
     let previous: DesignPack | null = null;
     if (value.previous !== null) {
       try { previous = validate(value.previous); } catch { /* Keep a valid current design when only its history is damaged. */ }
     }
-    return { active: value.active, pack, previous };
+    let designs: DesignPack[] = [];
+    if (Array.isArray(value.designs)) {
+      for (const design of value.designs) {
+        try { designs = appendDesign(designs, validate(design)); } catch { /* One damaged entry must not hide other saved designs. */ }
+      }
+    }
+    designs = appendDesign(appendDesign(designs, pack), previous);
+    return { active: value.active && pack !== null, pack, previous, designs };
   } catch { return empty; }
 }
-const saved = writable<SavedDesign>(restore());
+const saved = writable<DesignStorage>(restore());
 const renderingEnabled = writable(false);
-export const customDesignState = { subscribe: saved.subscribe };
+export const customDesignState = derived(saved, ({ active, pack, previous }): SavedDesign => ({ active, pack, previous }));
+export const savedDesigns = derived(saved, current => current.designs);
 export const designStudioDraft = writable<{ request: string; definition: string } | null>(null);
 export const effectiveCustomDesign = derived([saved, renderingEnabled], ([current, enabled]) => enabled && current.active ? current.pack : null);
-function persist(value: SavedDesign) {
-  localStorage.setItem(CUSTOM_DESIGN_KEY, JSON.stringify(value));
+function persist(value: DesignStorage) {
+  const text = JSON.stringify(value);
+  if (text.length > MAX_STORAGE_LENGTH) throw new Error("デザインの保存容量が不足しています。");
+  localStorage.setItem(CUSTOM_DESIGN_KEY, text);
   saved.set(value);
 }
 function resumeRendering() {
@@ -42,11 +59,20 @@ function resumeRendering() {
 }
 export const customDesign = {
   setRenderingEnabled: renderingEnabled.set,
+  add(pack: DesignPack) {
+    const checked = validate(pack), current = get(saved);
+    persist({ ...current, designs: appendDesign(current.designs, checked) });
+  },
+  useDefault() {
+    const current = get(saved);
+    persist({ ...current, active: false });
+    resumeRendering();
+  },
   apply(pack: DesignPack) {
     const checked = validate(pack);
     const current = get(saved);
     const previous = current.pack && JSON.stringify(checked) === JSON.stringify(current.pack) ? current.previous : current.pack;
-    persist({ active: true, pack: checked, previous });
+    persist({ ...current, active: true, pack: checked, previous, designs: appendDesign(current.designs, checked) });
     resumeRendering();
   },
   activate() {
@@ -62,7 +88,7 @@ export const customDesign = {
   restorePrevious() {
     const current = get(saved);
     if (!current.previous) return;
-    persist({ active: true, pack: current.previous, previous: current.pack });
+    persist({ ...current, active: true, pack: current.previous, previous: current.pack });
     resumeRendering();
   },
 };
