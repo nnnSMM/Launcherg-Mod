@@ -116,4 +116,20 @@ describe("標準画面部品の隔離と寿命", () => {
       expect(mount).toHaveBeenCalledOnce();
     } finally { views.destroy(); }
   });
+  it("標準部品に土台を適用し、通常の生成CSSとimportantの優先順位を保持する", async () => {
+    const source = document.createElement("style");
+    source.textContent = ".session-bulk{display:flex!important}";
+    document.head.append(source);
+    const views = createNativeViews(extension, async()=>({$destroy:vi.fn()}));
+    try {
+      const output = fragment();
+      views.prepare(output, ".session-bulk{display:grid!important}", "/demo", "dark", []);
+      document.body.append(output);
+      const styles = document.body.querySelector("main")!.shadowRoot!.querySelectorAll("style");
+      expect(styles[0].textContent).toContain("@layer launcherg-utilities,launcherg-native-foundation;");
+      expect(styles[0].textContent).toContain("@layer launcherg-utilities{");
+      expect(styles[0].textContent).toContain(".session-queue-controls button");
+      expect(styles[1].textContent).toBe(".session-bulk{display:grid!important}");
+    } finally {views.destroy(); source.remove();}
+  });
 });

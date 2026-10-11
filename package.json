@@ -17,7 +17,8 @@
     "test:stability": "vitest run --sequence.shuffle --pool=forks --maxWorkers=4 --minWorkers=1",
     "build-demo": "vite build -c vite.demo.config.ts",
     "build-demo:refresh": "npx vitest run src/lib/fetch-demo-descriptions.test.ts && vite build -c vite.demo.config.ts",
-    "graph:check": "node script/validate-skill-graph.mjs"
+    "graph:check": "node script/validate-skill-graph.mjs",
+    "design:assets": "node script/build-design-samples.mjs"
   },
   "dependencies": {
     "@skyway-sdk/room": "^1.5.4",

@@ -20,7 +20,7 @@ export default defineConfig({
         include: ['src/**/*.{test,spec}.{js,ts}'],
         setupFiles: ['./src/test/setup.ts'],
         clearMocks: true,
-        css: { include: [/sessionExtension\.css/, /designSamples[\\/].*\.css/] },
+        css: { include: [/sessionExtension\.css/, /designSamples[\\/].*\.css/, /designAuthoringAssets[\\/].*\.css/] },
         unstubEnvs: true,
         unstubGlobals: true,
         poolOptions: {

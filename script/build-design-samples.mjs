@@ -70,3 +70,5 @@ palette.walkRules(rule => {
 folio.append(palette.nodes);
 folio.append(compile('folio-detail.css').nodes);
 writeFileSync(directory + 'folio.css', folio.toString());
+// Keep native foundations and AI anatomy in sync with the same source snapshot.
+await import('./build-design-authoring.mjs');

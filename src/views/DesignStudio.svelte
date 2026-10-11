@@ -6,6 +6,7 @@
   import { designSamples } from "@/lib/designSamples";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { theme } from "@/store/theme";
+  import { designAuthoringKit, saveDesignAuthoringKit } from "@/lib/designAuthoringKit";
   const draft = get(designStudioDraft);
   let request = draft?.request ?? "作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。";
   let definition = draft?.definition ?? "";
@@ -79,6 +80,13 @@
     try { await navigator.clipboard.writeText(designRequestPrompt(request, reference)); if (!disposed) message = "依頼文をコピーしました。外部AIへ渡し、返ってきたJSONを「デザインを追加」から取り込んでください。"; }
     catch { if (!disposed) { showPrompt = true; error = "コピーできませんでした。依頼文の欄からコピーしてください。"; } }
   }
+  async function saveMaterials() {
+    error = ""; message = "";
+    try {
+      const saved = await saveDesignAuthoringKit(designAuthoringKit(request, reference));
+      if (saved && !disposed) message = "制作資料を保存しました。依頼文と一緒に外部AIへ添付してください。";
+    } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "制作資料を保存できませんでした。"; }
+  }
   async function readFile(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -137,7 +145,7 @@
     </section>
     <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
       <h2>AIに作成を依頼</h2>
-      <p>依頼文には、デザインスキル・各画面と細部の仕上げ項目・動作する実装例も含まれます。ChatGPTやCodexへ渡し、受け取ったJSONを「デザインを追加」から取り込んでください。</p>
+      <p>依頼文と制作資料をChatGPTやCodexへ渡してください。資料には実際の部品構造とスタイルが入っています。受け取ったJSONは「デザインを追加」から取り込めます。</p>
       <label for="design-request">どんなUIにしたいですか？</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
       <label for="design-reference">参考デザイン</label>
@@ -148,6 +156,7 @@
       <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
       <div class="copy-actions">
         <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
+        <button on:click={() => void saveMaterials()}>制作資料を保存</button>
         {#if message}<div class="studio-message" role="status">{message}</div>{/if}
       </div>
       <p>作品情報やメモは依頼文に自動で含めません。</p>

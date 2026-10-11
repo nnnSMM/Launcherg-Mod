@@ -170,7 +170,7 @@
             <!-- 右側: 浮遊するカバー画像 -->
             <div
                 class="work-hero-cover relative z-50 shrink-0 hidden lg:block pointer-events-auto"
-                style="width: {floatingImageWidth}px; transform: translate({floatingImageOffsetX}px, {floatingImageOffsetY}px);"
+                style={sessioned ? undefined : `width: ${floatingImageWidth}px; transform: translate(${floatingImageOffsetX}px, ${floatingImageOffsetY}px);`}
                 on:contextmenu={handleContextMenu}
             >
                 <div
@@ -194,7 +194,7 @@
         <!-- Bottom: Title Section -->
         <div
             class="work-hero-heading pointer-events-none transition-transform duration-300 ease-out"
-            style="transform: translateY(-{offset}px);"
+            style={sessioned ? undefined : `transform: translateY(-${offset}px);`}
         >
             {#if element.playStatus === 2}
                 <div

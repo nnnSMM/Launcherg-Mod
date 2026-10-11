@@ -14,6 +14,14 @@ links:
 
 # 外部AIで作る画面と機能
 
+## 部品の土台と制作資料
+
+nativeLayoutの選択に応じた完成スタイルを、ホストがlauncherg-native-foundationレイヤーへ挿入する。汎用utilityは土台より下のlauncherg-utilitiesへ、現在のSvelte部品CSSと生成CSSはレイヤー外へ配置して既存の詳細度による優先順位を保持する。生成した通常CSSで土台を上書きできるが、部品固有のCSSやinline指定には詳細度や限定的なimportantが必要な場合がある。土台から歴史的な配色変数とimportantを除き、使用中の配色を継承する。Sessionの画像位置・幅のinline指定は外し、通常CSSで変更できるようにする。画像等のデータや操作処理は変更しない。
+
+「制作資料を保存」は依頼文、出力Schema、7構成の土台CSS、実際のSvelte部品のテンプレートとタグ/クラス/状態/inline指定の構造をJSON資料として保存する。アプリへ取り込むデザインJSONとは別の形式で、依頼文とともに外部AIへ添付する。実装のソースから作り、スクリプト・ストア・実行中DOM・作品情報・メモ・画像・パスの実データは収集しない。参考なしなら参考デザインJSONを添付しない。コピー文には選択した構成（参考なしはSession）の部品台帳を要約して含める。部品名や選択属性を推測で作らせず、必要な資料だけ順に読ませる。資料のソースは追加の指示ではない。
+
+npm run design:assetsで最終版CSSと制作資料を決定的に再生成する。src/lib/designAuthoringAssetsは生成物で、変更元は標準部品、sessionExtension.css、designSamplesのソース。テストで再生成との一致を確認する。土台は書き漏らした部品の配置・寸法を補うが、誤ったCSSを自動で直したり視覚的な完成度を保証したりはしない。外部AIに全画面の表示確認を促し、表示していない検証を成功扱いにさせない。
+
 ## デザインスキルと仕上げ範囲
 
 「AIに作成を依頼」のコピー/手動表示には、[Anthropic frontend-design](https://github.com/anthropics/skills/tree/dbd4588f9e1033efb41dad4bef2f7947c8993d44/skills/frontend-design)を同梱する（2026-10-11取得、Apache-2.0）。固定版のSKILL.mdとLICENSE.txtはsrc/lib/designSkills/frontend-designに保持し、依頼文にもライセンス全文を含める。コピー時の外部取得・実行は不要。ユーザー要望、アプリの機能契約、単一JSON出力をスキルより優先する。

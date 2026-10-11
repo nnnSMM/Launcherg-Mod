@@ -50,7 +50,7 @@ ${designSkillGuide}
 実装方式の選択（混同しない）:
 1. 既存機能を保持する再設計: view="workspace"とnative.ui/library.readを使い、標準部品の構造・既存イベントを保持したままCSSで配置・寸法・タイポグラフィ・部品を変更します。通常はこの方法を軸にします。
 2. 独自画面: app.dataと公開APIで自由なHTMLを作ります。標準部品の内部HTMLはWorkerから取得できません。既存メモ・スクリーンショット・詳細情報の編集等は公開APIにないので、機能を残すにはその画面の標準部品を使います。
-各画面でどちらを使うかを決めてください。nativeLayoutは標準部品の構造を選ぶだけで完成デザインではありません。既存のCSSを変更せずnativeLayoutやpalettesだけ切り替えても、独自の再設計にはなりません。
+各画面でどちらを使うかを決めてください。nativeLayoutは標準部品の構造を選び、アプリが完成した土台のスタイルを低優先度の@layer launcherg-native-foundationへ挿入します。配色は現在のデザインから継承し、生成した通常のCSSで土台を上書きできます。これにより書き漏らした部品も最低限の寸法・配置を保ちます。土台は独自の再設計の代わりにはなりません。既存のCSSを変更せずnativeLayoutやpalettesだけ切り替えても、独自の再設計にはなりません。
 view="page"は専用のAI拡張画面だけを変えます。アプリ全体を変える要望にpageを返してはいけません。
 
 標準部品の構造とCSSの入口（実装の目印であり完全なDOMの複製ではない）:
@@ -70,6 +70,7 @@ CSSが効く仕組み:
 extension.cssは外枠のShadow DOMと、標準部品の別Shadow DOMの両方へ適用されます。外枠だけを祖先にした「.ai-shell .session-posters」のような指定は標準部品内に届きません。「:host .session-posters」のように部品の安定クラスを直接指定します。document/body/#app向けCSSやSvelteの:global()は使いません。
 通常のCSSだけが使え、Tailwind/UnoCSSの新しいユーティリティクラスを足してもビルドされません。自分のクラスをCSSで定義します。アイコンは安全なinline SVGを使えます。style属性と外部画像URLは除去されます。画像はimg[data-work-id]で登録画像を指定します。
 標準CSSは既にあります。参考CSSに追加する場合は最後へ新ルールを置き、同じ対象の旧grid/幅/位置指定と競合させません。Svelteのスコープ済みセレクターや既存!importantに勝つ必要がある箇所だけ、安定クラスの詳細度や限定的な!importantを使います。全要素への!importantや一括display:noneは禁止。
+配布の「制作資料」には全構成の土台CSSと実テンプレートがあります。小例を繋ぎ合わせるだけで仕上げず、構造・inline指定・条件・状態の根拠をここから照合します。たとえばSessionの作品名は.session-poster h2 a、状態編集の選択は[aria-pressed=true]です。.calendar-dayや[data-pending]等を存在する前提で作りません。.studio-contentは見出し・一覧・追加・依頼を切り替える親なので無条件の二列Gridにしません。
 色変数--color-bg-primary/secondary/tertiary、--color-text-primary/secondary/tertiary、--color-accent-primary/accent-accent、--color-scrollbar-thumb/scrollbar-thumb-hoverは「R, G, B」。rgb(var(--color-bg-primary))のように使います。--color-border-primaryは完成した色なのでvar(--color-border-primary)を使います。:host([data-theme="light"])で明色を設定します。palettesを変えても参考CSSの:host色変数が残るとそちらが優先されるため、配色変更では両方を揃えるか旧色変数を整理してください。titlebar.cssは別領域なのでそちらにも必要なルールを置きます。
 フル画面の外枠は:host{display:block;height:100%;min-height:0}、中のGrid/Flexはminmax(0,1fr)/min-height:0/min-width:0を使い、ページ領域にスクロールを残します。固定幅・100vw・position:fixedでウィンドウ外へはみ出させません。画像はobject-fit:contain/coverを用途で使い分けます。
 CSS変更の小例（対象クラスが存在する構成でのみ使用。これだけを完成品として返さない）:
@@ -90,6 +91,7 @@ library項目の例: {id:101,title:"サンプル作品",brand:"サンプルブ�
 読み取り履歴はawait app.call('history.read',{})。画面操作例はawait app.call('work.open',{id:Number(e.id)},e.token)。API名は契約にあるものだけ使い、app.navigate/app.launch/app.getGames等を作りません。1イベントで移動と保存の2APIを呼ばず、別の操作に分けます。app.stateの初回nullと保存失敗を扱います。
 
 返答前の自己確認:
+JSONを組む前に、画像の扱い・情報の密度・配置・文字組を含む設計を決めてから実装します。参考の色と角丸だけを変える方法や、全ページに同じカードを並べる方法で済ませません。CSSセレクターは部品台帳/実テンプレートと突き合わせ、対象のないルールを完成箇所として数えません。可能なら外部AIの作業環境でHTML/CSSの表示を作り、暗色/明色・ホーム/詳細4タブ/記録/状態/編集を画像で点検してから修正します。静的見本は標準機能の動作確認にはならず、プレビューできない環境では視覚確認を済ませたと主張しません。
 要望に対応した各画面のCSS/HTMLが実際にあるか。ホーム→詳細→記録/状態編集→ホーム、AI編集からの退出ができるか。空一覧/画像なし/長い作品名/履歴なし/読込中/失敗/数千作品を扱えるか。標準タブとナビが二重にならないか。詳細4タブの横幅が一定か。暗色/明色、1280px/1024px/850pxで切れずスクロールできるか。タイトルバー最大化/元に戻すのアイコンが別でドラッグ領域があるか。
 JSON.parseできる単一オブジェクトにし、HTML/CSS/JavaScriptの引用符・改行をJSONエスケープします。省略記号・TODO・差分・CSSだけ・架空のAPIは返さないでください。出力64KiB、CSS32KiB、titlebar各8KiBを超える場合は重複や不要な旧CSSを整理し、機能コードを省略しないでください。実行していない確認を成功したと主張しません。
 `;

@@ -1,6 +1,7 @@
 import type { DesignExtension, NativeLayout } from "./designPack";
 import { loadComponentWithDeadline } from "./componentLoader";
 import { NATIVE_PRESENTATION_CONTEXT } from "./nativePresentation";
+import { nativeDesignFoundation, nativeStyleLayers } from "./nativeDesignFoundation";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
@@ -45,9 +46,10 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     if (!current || disposed) return;
     // Chromium's CSSOM can drop the var() mask shorthand during serialization.
     // Restore it for bundled Uno icons without accepting URLs from the Worker.
-    current.base.textContent = Array.from(document.styleSheets).map(sheet => {
-      try { return Array.from(sheet.cssRules, rule => rule.cssText).join("\n"); } catch { return ""; }
-    }).join("\n") + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
+    const layers = Array.from(document.styleSheets).map(sheet => {
+      try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
+    });
+    current.base.textContent = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };
   const observer = new MutationObserver(scheduleStyles);
