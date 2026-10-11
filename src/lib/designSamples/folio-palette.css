@@ -13,6 +13,10 @@
   --color-text-primary: 231, 239, 246;
   --color-text-secondary: 188, 205, 220;
   --color-text-tertiary: 145, 168, 188;
+  --color-text-placeholder: 145, 168, 188;
+  --color-text-disabled: 145, 168, 188;
+  --color-scrollbar-thumb: 66, 89, 110;
+  --color-scrollbar-thumb-hover: 145, 168, 188;
   --color-text-link: 156, 205, 232;
   --color-tooltip-bg: 35, 49, 63;
   --color-tooltip-text: 231, 239, 246;
@@ -40,6 +44,10 @@
   --color-text-primary: 30, 48, 65;
   --color-text-secondary: 56, 78, 98;
   --color-text-tertiary: 78, 100, 119;
+  --color-text-placeholder: 78, 100, 119;
+  --color-text-disabled: 78, 100, 119;
+  --color-scrollbar-thumb: 167, 188, 207;
+  --color-scrollbar-thumb-hover: 78, 100, 119;
   --color-text-link: 36, 87, 124;
   --color-tooltip-bg: 30, 48, 65;
   --color-tooltip-text: 239, 244, 249;

@@ -68,4 +68,5 @@ palette.walkRules(rule => {
   });
 });
 folio.append(palette.nodes);
+folio.append(compile('folio-detail.css').nodes);
 writeFileSync(directory + 'folio.css', folio.toString());

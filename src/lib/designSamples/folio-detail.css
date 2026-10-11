@@ -1,0 +1,51 @@
+/* Folio's Session geometry uses the cool palette in both themes. */
+:host .session-work .session-work-hero {
+  background: rgb(var(--color-bg-primary));
+}
+:host .session-work .work-hero-heading {
+  background: linear-gradient(transparent, rgba(var(--color-bg-primary), .96));
+}
+:host .session-work h1 {
+  color: rgb(var(--color-text-primary));
+  text-shadow: none;
+  filter: none;
+}
+:host .session-work-brand {
+  color: rgb(var(--color-text-secondary));
+}
+:host .session-work .work-hero-heading > .rounded-full {
+  background: rgb(var(--color-bg-tertiary));
+  color: rgb(var(--color-accent-accent));
+  border-color: var(--color-border-primary);
+}
+/* A pale artwork wash, rather than the dark mode's opaque dimmed image. */
+:host([data-theme=light]) .session-art-backdrop img {
+  filter: blur(28px) brightness(1.12) saturate(.65);
+  opacity: .28;
+}
+/* Match the home/detail scrollbar on Folio's other scrollable surfaces. */
+:host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls)::-webkit-scrollbar {
+  width: .55rem;
+  height: .3rem;
+}
+:host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls)::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--color-scrollbar-thumb));
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+:host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls)::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--color-scrollbar-thumb-hover));
+}
+:host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls)::-webkit-scrollbar-button {
+  display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+  :host :is(.folio-workspace .overflow-y-auto, .folio-bulk, .folio-bulk-controls) {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-scrollbar-thumb)) transparent;
+  }
+}
