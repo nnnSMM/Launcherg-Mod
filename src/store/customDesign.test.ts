@@ -85,4 +85,37 @@ describe("カスタムデザインの適用と復元", () => {
     expect(get(m.effectiveCustomDesign)).toBeNull();
     expect(get(m.customDesignState)).toEqual({ active: false, pack: null, previous: null });
   });
+  it.each([
+    { ...exampleDesignPack, extension: { ...exampleDesignPack.extension, css: '@import "https://example.com";' } },
+    { ...exampleDesignPack, titlebar: { html: '<script>bad()</script>', css: '' } },
+  ])("保存済みのCSS・タイトルバーも適用時と同じ検証で復元する (%#)", async damaged => {
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:exampleDesignPack,previous:damaged}));
+    const valid = await import("./customDesign");
+    valid.customDesign.setRenderingEnabled(true);
+    expect(get(valid.effectiveCustomDesign)).toEqual(exampleDesignPack);
+    expect(get(valid.customDesignState).previous).toBeNull();
+    vi.resetModules();
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:damaged,previous:exampleDesignPack}));
+    const invalid = await import("./customDesign");
+    invalid.customDesign.setRenderingEnabled(true);
+    expect(get(invalid.effectiveCustomDesign)).toBeNull();
+  });
+  it.each(['activate','restorePrevious'] as const)("%sも編集の復旧モードを解除して画面全体を有効化する", async action => {
+    const m = await import("./customDesign");
+    const view = await import("./extensionView");
+    m.customDesign.apply(exampleDesignPack);
+    m.customDesign.apply({...exampleDesignPack,name:'second'});
+    m.customDesign.deactivate();
+    view.extensionNativeView.set(true); view.extensionEditorRecovery.set(true);
+    m.customDesign[action]();
+    expect(get(view.extensionNativeView)).toBe(false);
+    expect(get(view.extensionEditorRecovery)).toBe(false);
+    view.extensionNativeView.set(true); view.extensionEditorRecovery.set(true);
+    const before = get(m.customDesignState);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {throw new Error('quota');});
+    expect(() => m.customDesign[action]()).toThrow('quota');
+    expect(get(m.customDesignState)).toEqual(before);
+    expect(get(view.extensionNativeView)).toBe(true);
+    expect(get(view.extensionEditorRecovery)).toBe(true);
+  });
 });

@@ -59,6 +59,16 @@ describe("標準画面部品の隔離と寿命", () => {
       expect(() => views.prepare(two, "", "/demo", "dark", [7])).toThrow("1つ");
     } finally { views.destroy(); noPermission.destroy(); }
   });
+  it("一覧待ちでも権限・部品数・現在ルートの検証は省略しない", () => {
+    const noPermission = createNativeViews({...extension,permissions:["library.read"]}, vi.fn());
+    const views = createNativeViews(extension, vi.fn());
+    try {
+      expect(() => noPermission.prepare(fragment("work"), "", "/works/7", "dark", [], true)).toThrow("許可");
+      expect(() => views.prepare(fragment("library"), "", "/works/7", "dark", [], true)).toThrow("対応");
+      const two = fragment("work"); two.append(fragment("work"));
+      expect(() => views.prepare(two, "", "/works/7", "dark", [], true)).toThrow("1つ");
+    } finally { views.destroy(); noPermission.destroy(); }
+  });
   it("生成された子要素を除去し、更新でも入力・フォーカス・部品を保持する", async () => {
     const destroy = vi.fn();
     const mount = vi.fn(async (_name, target:HTMLElement) => { const input=document.createElement("input");input.value="標準メモ";target.append(input);return {$destroy:destroy}; });

@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { exampleExtensionPack } from "@/lib/extensionExample";
+import type { CollectionElement } from "@/lib/types";
 // @ts-expect-error Vitest runtime global used by the Vite build.
 globalThis.__PUBLIC_DEMO_BUILD__ = false;
-const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,nativeMount:vi.fn(async (_name: string, _target: HTMLElement): Promise<{$destroy:()=>void}> => ({$destroy:vi.fn()}))}));
+const mocks=vi.hoisted(()=>({mounts:[] as Array<()=>void|(()=>void)>,nativeMount:vi.fn(async (_name: string, _target: HTMLElement, _id: number, _signal: AbortSignal): Promise<{$destroy:()=>void}> => ({$destroy:vi.fn()}))}));
 vi.mock("svelte",async()=>({...await vi.importActual("svelte"),onMount:(callback:()=>void|(()=>void))=>{mocks.mounts.push(callback);}}));
 vi.mock("svelte-spa-router",()=>({location:writable("/demo"),push:vi.fn()}));
 vi.mock("@/store/sidebarCollectionElements",()=>{const store=writable([]);return {sidebarCollectionElements:{...store,loading:writable(false),error:writable(null),load:vi.fn(),refetch:vi.fn()}};});
@@ -18,8 +19,105 @@ vi.mock("@/lib/extensionNativeViews",async()=>{
 });
 import ExtensionWorkspace from "./ExtensionWorkspace.svelte";
 import { location } from "svelte-spa-router";
+import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+const collection = sidebarCollectionElements as unknown as {set: (works: CollectionElement[]) => void; loading: ReturnType<typeof writable<boolean>>; error: ReturnType<typeof writable<string | null>>; load: ReturnType<typeof vi.fn>};
+const registeredWork = {id:7,gamename:"作品",brandname:"ブランド",playStatus:0,totalPlayTimeSeconds:0,likeAt:null} as CollectionElement;
 let component:ExtensionWorkspace|undefined, cleanup:(()=>void)|undefined;
-afterEach(async()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();const {theme}=await import("@/store/theme");theme.set("dark");});
+afterEach(async()=>{cleanup?.();cleanup=undefined;component?.$destroy();component=undefined;mocks.mounts.length=0;vi.useRealTimers();vi.clearAllMocks();const {theme}=await import("@/store/theme");theme.set("dark");collection.set([]);collection.loading.set(false);collection.error.set(null);});
+
+async function mountWorkspace(route: string) {
+  (location as ReturnType<typeof writable<string>>).set(route);
+  component = new ExtensionWorkspace({target:document.body,props:{extension:exampleExtensionPack.extension}});
+  await tick(); cleanup = mocks.mounts.shift()!() as () => void;
+  const shadow = document.querySelector('.extension-output')!.shadowRoot!;
+  const frame = document.querySelector('iframe')!, channel = JSON.parse(frame.srcdoc.match(/const channel = ("[^"]+")/)![1]);
+  const send = (payload:unknown) => window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data:{channel,payload}}));
+  send({type:'ready'}); await tick();
+  return {shadow, frame, send};
+}
+
+describe("デザイン適用後のデータ読み込み", () => {
+  it("一覧が未確定の作品画面を停止せず、Workerの再描画なしで最新の表示を再開する", async () => {
+    collection.loading.set(true); collection.load.mockResolvedValueOnce([]);
+    const {shadow, frame, send} = await mountWorkspace('/works/7');
+    send({type:'view',route:'/works/7',html:'<header>最初</header><main data-native-view="work"></main>'}); await tick();
+    send({type:'view',route:'/works/7',html:'<header>最新</header><main data-native-view="work"></main>'}); await tick();
+    expect(mocks.nativeMount).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.isConnected).toBe(true);
+    expect(shadow.querySelector('[role="status"]')?.textContent).toContain('読み込んでいます');
+    collection.set([registeredWork]); collection.loading.set(false); await tick();
+    expect(mocks.nativeMount).toHaveBeenCalledOnce();
+    expect(mocks.nativeMount.mock.calls[0][0]).toBe('work');
+    expect(shadow.querySelector('header')?.textContent).toBe('最新');
+    expect(shadow.querySelector('[role="status"]')).toBeNull();
+    expect(document.querySelector('.extension-controls')).toBeNull();
+  });
+  it("一覧の取得失敗は生成コードを停止せず、再読み込み成功後に復旧する", async () => {
+    collection.loading.set(true); collection.load.mockResolvedValueOnce([]);
+    const {shadow, frame, send} = await mountWorkspace('/works/7');
+    send({type:'view',route:'/works/7',html:'<main data-native-view="work"></main>'}); await tick();
+    collection.error.set('ゲーム一覧を読み込めませんでした'); collection.loading.set(false); await tick();
+    expect(frame.isConnected).toBe(true);
+    expect(shadow.querySelector('[role="alert"]')?.textContent).toContain('ゲーム一覧');
+    collection.load.mockResolvedValueOnce([]);
+    shadow.querySelector<HTMLButtonElement>('button')!.click();
+    expect(collection.load).toHaveBeenCalledTimes(2);
+    collection.loading.set(true); collection.error.set(null); await tick();
+    collection.set([registeredWork]); collection.loading.set(false); await tick();
+    expect(mocks.nativeMount).toHaveBeenCalledOnce();
+    expect(shadow.querySelector('[role="alert"]')).toBeNull();
+  });
+  it("IME中に一覧が取得できても最新の生成表示を古い保留表示で上書きしない", async () => {
+    collection.loading.set(true); collection.load.mockResolvedValueOnce([]);
+    const {shadow, send} = await mountWorkspace('/works/7');
+    const html = (label:string) => `<header>${label}</header><main data-native-view="work"></main>`;
+    send({type:'view',route:'/works/7',html:html('古い外枠')}); await tick();
+    shadow.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,composed:true}));
+    send({type:'view',route:'/works/7',html:html('最新の外枠')}); await tick();
+    collection.set([registeredWork]); collection.loading.set(false); await tick();
+    expect(mocks.nativeMount).not.toHaveBeenCalled();
+    shadow.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true})); await tick();
+    expect(shadow.querySelector('header')?.textContent).toBe('最新の外枠');
+    expect(mocks.nativeMount).toHaveBeenCalledOnce();
+  });
+  it("取得完了後も未登録の作品なら検証を省略せず拒否する", async () => {
+    collection.loading.set(true); collection.load.mockResolvedValueOnce([]);
+    const {send} = await mountWorkspace('/works/7');
+    send({type:'view',route:'/works/7',html:'<main data-native-view="work"></main>'}); await tick();
+    collection.loading.set(false); await tick();
+    expect(mocks.nativeMount).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('登録済み');
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+  it.each(['route', 'stop', 'destroy'])("保留中の表示は%s後の一覧更新で復活しない", async reason => {
+    collection.loading.set(true); collection.load.mockResolvedValueOnce([]);
+    const {send} = await mountWorkspace('/works/7');
+    send({type:'view',route:'/works/7',html:'<main data-native-view="work"></main>'}); await tick();
+    if (reason === 'route') (location as ReturnType<typeof writable<string>>).set('/stats');
+    if (reason === 'stop') send({type:'error',message:'Worker停止'});
+    if (reason === 'destroy') { cleanup?.(); cleanup = undefined; component!.$destroy(); component = undefined; }
+    collection.set([registeredWork]); collection.loading.set(false); await tick();
+    expect(mocks.nativeMount).not.toHaveBeenCalled();
+    if (reason === 'route') {
+      send({type:'view',route:'/stats',html:'<main data-native-view="stats"></main>'}); await tick();
+      expect(mocks.nativeMount.mock.calls[0][0]).toBe('stats');
+    }
+  });
+  it("Workerの新しいviewが届く前に、画面移動で遅いマウントを中断する", async () => {
+    let rejectMount!: (error:Error) => void;
+    mocks.nativeMount.mockImplementationOnce(() => new Promise((_resolve, reject) => rejectMount = reject));
+    const {send} = await mountWorkspace('/demo');
+    send({type:'view',route:'/demo',html:'<main data-native-view="library"></main>'}); await tick();
+    const signal = mocks.nativeMount.mock.calls[0][3];
+    (location as ReturnType<typeof writable<string>>).set('/stats');
+    expect(signal.aborted).toBe(true);
+    rejectMount(new Error('古いマウントの失敗')); await tick(); await tick();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    send({type:'view',route:'/stats',html:'<main data-native-view="stats"></main>'}); await tick();
+    expect(mocks.nativeMount).toHaveBeenCalledTimes(2);
+  });
+});
 describe("Worker描画の画面移動との競合",()=>{
   it("IME中の最新Worker viewをテーマ更新で古いviewに戻さない", async () => {
     (location as ReturnType<typeof writable<string>>).set('/settings/design');

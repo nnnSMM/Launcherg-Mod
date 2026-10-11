@@ -36,7 +36,7 @@ const mountView: MountView = async (name, target, id, signal, route, layout) => 
 // Native components own their events and data. Only their presentation is exposed
 // to the extension; paths, memo contents, settings and IPC never enter the Worker.
 export function createNativeViews(extension: DesignExtension, mount: MountView = mountView, onError: (message:string)=>void = () => {}, trustedEditor = false) {
-  let current: {key:string; host:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
+  let current: {key:string; route:string; host:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
   let scrollPositions: {element:HTMLElement; left:number; top:number}[] = [];
@@ -54,7 +54,10 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
   observer.observe(document.head, {childList:true, subtree:true, characterData:true});
   document.addEventListener("load", scheduleStyles, true);
   return {
-    prepare(fragment: DocumentFragment, css: string, route: string, theme: string, registeredIds: number[]) {
+    setRoute(route: string) {
+      if (current && current.route !== route) disposeCurrent();
+    },
+    prepare(fragment: DocumentFragment, css: string, route: string, theme: string, registeredIds: number[], collectionPending = false) {
       focus = current?.host.shadowRoot?.activeElement as HTMLElement | null;
       // Reusing the host moves it through a detached fragment. Chromium can
       // reset SimpleBar's scroll offsets even when the viewport size is unchanged.
@@ -63,13 +66,17 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       const slots = Array.from(fragment.querySelectorAll<HTMLElement>("[data-native-view]"));
       if (slots.length > 1) throw new Error("標準画面部品は1画面につき1つ配置してください。");
       const slot = slots[0];
-      if (!slot) { disposeCurrent(); return; }
+      if (!slot) { disposeCurrent(); return true; }
       if (!trustedEditor && (!extension.permissions.includes("native.ui") || !extension.permissions.includes("library.read"))) throw new Error("標準画面部品にはnative.uiとlibrary.readの許可が必要です。");
       const name = nativeViewForRoute(route);
       if (trustedEditor ? name !== "design" : name === "design") throw new Error("AIデザイン編集はアプリが表示します。");
       if (!name || slot.dataset.nativeView !== name) throw new Error("標準画面部品は現在のアプリ画面に対応する種類を指定してください。");
       const id = name === "work" ? Number(route.split("/works/")[1].split("?")[0]) : 0;
-      if (name === "work" && !registeredIds.includes(id)) throw new Error("登録済み作品だけを標準部品で開けます。");
+      if (name === "work" && !registeredIds.includes(id)) {
+        if (!collectionPending) throw new Error("登録済み作品だけを標準部品で開けます。");
+        disposeCurrent(); slot.replaceChildren(); slot.removeAttribute("data-event");
+        return false;
+      }
       const key = `${name}:${id}`;
       if (current?.key === key) { current.host.className = slot.className; slot.replaceWith(current.host); }
       else {
@@ -77,7 +84,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         const root = slot.attachShadow({mode:"open"});
         const base = document.createElement("style"), custom = document.createElement("style"), target = document.createElement("div"); target.className = "native-content";
         root.append(base, custom, target);
-        const entry = {abort:new AbortController(), key, host:slot, base, custom, disposed:false, view:undefined as MountedView | undefined};
+        const entry = {abort:new AbortController(), key, route, host:slot, base, custom, disposed:false, view:undefined as MountedView | undefined};
         current = entry;
         void mount(name, target, id, entry.abort.signal, route, extension.nativeLayout).then(view => {
           if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); }
@@ -86,6 +93,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       current!.host.dataset.theme = theme;
       current!.custom.textContent = css;
       syncStyles();
+      return true;
     },
     restoreFocus() {
       for (const {element, left, top} of scrollPositions) {

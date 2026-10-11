@@ -62,6 +62,8 @@ ai-extension-pack-v1に有効状態・パック・直前のパックを保存す
 
 任意の標準画面部品はnative.uiとlibrary.readを要求する。data-native-viewで現在ルートに合うlibrary/work/stats/play-status/shortcutsを1つ配置し、登録済み作品だけを開く。標準Svelte部品を別のShadow DOMへマウントし、アプリCSSと検証済み生成CSSを適用する。位置・サイズ・安定クラスによる見た目は外部AIが変更できるが、内部HTML・処理を変更することはできない。自由なHTML/公開APIによる独自UIも引き続き使える。
 
+作品IDが一覧で未確認のとき、一覧の読み込み・取得失敗中は部品のマウントだけ保留し、生成コードを停止しない。権限・ルート・部品数の検証は省略しない。最新の保留表示を取得後に再開し、取得失敗は同じ外枠で再読み込みできる。取得成功後も未登録なら拒否する。Workerの次の描画を待たず、ルート変更時に古いマウントと保留表示を中断する。停止・画面終了後は保留を破棄する。保存済みパックのCSS・タイトルバーも適用時と同じ検証を通し、再有効化・前のデザインへの復帰で編集の復旧モードを解除する。
+
 標準部品の入力・メモ・パス・設定・イベントはWorkerへ送らない。native.uiは部品内の通常操作（メモ・ファイル・設定を含む）を利用する許可であり、Workerの直接APIには権限を追加しない。再描画は同じ部品を再利用して入力とフォーカスを保持し、ルート変更・終了は遅いマウントも中断する。Workerの描画には表示ルートを添付し、古いルートからの描画を破棄する。部品のHTMLはホスト生成なので生成HTML64KiBの制限を消費しない。埋め込み一覧はSidebarに依存せず共有検索・フィルター・ソートを購読する。
 
 参照: [DOMPurify](https://github.com/cure53/DOMPurify)、[WorkerのCSP継承](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers)、[JSON Schema](https://json-schema.org/understanding-json-schema/reference/object)。実装仕様と既定サンプルはsrc/lib/extensionContract.ts、extensionExample.ts。以前のSession LabはextensionLabExample.tsに保持し、公開APIだけで目標時間・独自メモ等を作る参考と大量作品の回帰検証に使う。

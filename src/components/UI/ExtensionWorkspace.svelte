@@ -34,6 +34,7 @@
   const gestures = new Map<string, number>();
   let composing = false;
   let pendingView: { html: string; css: string; route: string } | null = null;
+  let loadingView: { html: string; css: string; route: string } | null = null;
   let editorView: { html: string; css: string; route: string } | undefined;
   const nativeViews = createNativeViews(extension, undefined, message => {
     if (editor) dispatch("failure"); else fail(message);
@@ -46,6 +47,14 @@
   $: snapshot = extensionData(extension, $sidebarCollectionElements, $playNext, $location, $theme, $loading, $collectionError);
   $: if (ready && !stopped) send({ type: "data", data: snapshot });
   $: if (editor && shadow) refreshEditorTheme(snapshot.theme);
+  $: if (shadow && !stopped) refreshLoadingView(snapshot);
+  function refreshLoadingView(_snapshot: typeof snapshot) {
+    const view = loadingView && (pendingView ?? loadingView);
+    if (view) {
+      try { render(view.html, view.css, view.route); }
+      catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を表示できませんでした。"); }
+    }
+  }
   function refreshEditorTheme(_theme: string) {
     const view = pendingView ?? editorView;
     if (view) render(view.html, view.css, view.route);
@@ -54,6 +63,7 @@
     if (disposed || stopped) return;
     composing = false;
     pendingView = null;
+    loadingView = null;
     error = message.slice(0, 500); stopped = true; ready = false; status = "";
     if (editor) {
       // Keep the host editor and its draft usable when generated code fails.
@@ -62,7 +72,7 @@
     frame?.remove(); clearTimeout(startTimer); gestures.clear();
   };
   function render(html: string, css = "", route = snapshot.route) {
-    if (route !== snapshot.route) return;
+    if (route !== get(location)) return;
     if (composing) { pendingView = { html, css, route }; return; }
     const fragment = extensionMarkup(html);
     if (editor) {
@@ -80,7 +90,22 @@
     }
     const style = document.createElement("style");
     style.textContent = `:host{display:block;min-width:0;color:inherit;font:14px/1.6 system-ui}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}img{max-width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:3px}` + extensionCss(extension.css + css);
-    nativeViews.prepare(fragment, style.textContent, snapshot.route, snapshot.theme, get(sidebarCollectionElements).map(work => work.id));
+    const mounted = nativeViews.prepare(fragment, style.textContent, route, snapshot.theme, get(sidebarCollectionElements).map(work => work.id), get(loading) || get(collectionError) !== null);
+    loadingView = mounted ? null : { html, css, route };
+    if (!mounted) {
+      const slot = fragment.querySelector<HTMLElement>("[data-native-view]")!;
+      const notice = document.createElement("p");
+      const loadError = get(collectionError);
+      notice.setAttribute("role", loadError ? "alert" : "status");
+      notice.textContent = loadError ?? "ゲーム情報を読み込んでいます…";
+      slot.append(notice);
+      if (loadError) {
+        const retry = document.createElement("button");
+        retry.textContent = "再読み込み";
+        retry.addEventListener("click", () => { void sidebarCollectionElements.load().catch(() => {}); });
+        slot.append(retry);
+      }
+    }
     replaceExtensionView(shadow, style, fragment);
     nativeViews.restoreFocus();
     if (editor) editorView = { html, css, route };
@@ -131,6 +156,12 @@
   };
   onMount(() => {
     shadow = hostElement.attachShadow({ mode: "open" });
+    const unsubscribeRoute = location.subscribe(route => {
+      nativeViews.setRoute(route);
+      loadingView = null;
+      pendingView = null;
+      composing = false;
+    });
     for (const type of ["click", "change", "input"]) shadow.addEventListener(type, handleEvent);
     shadow.addEventListener("compositionstart", composition as EventListener);
     shadow.addEventListener("compositionend", composition as EventListener);
@@ -166,7 +197,8 @@
       if (get(loading)) void sidebarCollectionElements.load().catch(() => {});
     } catch (cause) { fail(cause instanceof Error ? cause.message : "拡張を開始できませんでした。"); }
     return () => {
-      disposed = true; stopped = true; ready = false; clearTimeout(startTimer); gestures.clear(); pendingView = null;
+      disposed = true; stopped = true; ready = false; clearTimeout(startTimer); gestures.clear(); pendingView = null; loadingView = null;
+      unsubscribeRoute();
       window.removeEventListener("message", receive); frame?.remove(); nativeViews.destroy();
       for (const type of ["click", "change", "input"]) shadow.removeEventListener(type, handleEvent);
       shadow.removeEventListener("compositionstart", composition as EventListener);

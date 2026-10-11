@@ -7,16 +7,22 @@ import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
 type SavedDesign = { active: boolean; pack: DesignPack | null; previous: DesignPack | null };
 const empty: SavedDesign = { active: false, pack: null, previous: null };
+function validate(pack: unknown): DesignPack {
+  const checked = parseDesignPack(JSON.stringify(pack));
+  extensionCss(checked.extension.css);
+  if (checked.titlebar) titlebarMarkup(checked.titlebar);
+  return checked;
+}
 function restore(): SavedDesign {
   try {
     const text = localStorage.getItem(CUSTOM_DESIGN_KEY);
     if (!text || text.length > 150000) return empty;
     const value = JSON.parse(text);
     if (typeof value?.active !== "boolean") return empty;
-    const pack = value.pack === null ? null : parseDesignPack(JSON.stringify(value.pack));
+    const pack = value.pack === null ? null : validate(value.pack);
     let previous: DesignPack | null = null;
     if (value.previous !== null) {
-      try { previous = parseDesignPack(JSON.stringify(value.previous)); } catch { /* Keep a valid current design when only its history is damaged. */ }
+      try { previous = validate(value.previous); } catch { /* Keep a valid current design when only its history is damaged. */ }
     }
     return { active: value.active, pack, previous };
   } catch { return empty; }
@@ -30,23 +36,24 @@ function persist(value: SavedDesign) {
   localStorage.setItem(CUSTOM_DESIGN_KEY, JSON.stringify(value));
   saved.set(value);
 }
+function resumeRendering() {
+  extensionNativeView.set(false);
+  extensionEditorRecovery.set(false);
+}
 export const customDesign = {
   setRenderingEnabled: renderingEnabled.set,
   apply(pack: DesignPack) {
-    const checked = parseDesignPack(JSON.stringify(pack));
-    extensionCss(checked.extension.css);
-    if (checked.titlebar) titlebarMarkup(checked.titlebar);
+    const checked = validate(pack);
     const current = get(saved);
     const previous = current.pack && JSON.stringify(checked) === JSON.stringify(current.pack) ? current.previous : current.pack;
     persist({ active: true, pack: checked, previous });
-    extensionNativeView.set(false);
-    extensionEditorRecovery.set(false);
+    resumeRendering();
   },
   activate() {
     const current = get(saved);
     if (!current.pack) return;
     persist({ ...current, active: true });
-    extensionNativeView.set(false);
+    resumeRendering();
   },
   deactivate() {
     const current = get(saved);
@@ -56,6 +63,6 @@ export const customDesign = {
     const current = get(saved);
     if (!current.previous) return;
     persist({ active: true, pack: current.previous, previous: current.pack });
-    extensionNativeView.set(false);
+    resumeRendering();
   },
 };
