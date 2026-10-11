@@ -14,7 +14,6 @@
   } from "@/components/Work/workLayoutCanvas";
   import type { Work, CollectionElement } from "@/lib/types";
 
-  import { playNext } from "@/store/playNext";
   export let sectioned = false;
   export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let work: Work;
@@ -243,9 +242,7 @@
 {:else if sectioned}
   <div class="session-work w-full min-w-0">
     <Hero {element} sessioned />
-    <GlassInfo {work} {element}>
-      <button slot="secondary-actions" type="button" class="session-work-queue" aria-pressed={$playNext.includes(element.id)} on:click={() => playNext.toggle(element.id)}><span class={$playNext.includes(element.id) ? "i-material-symbols-check-rounded" : "i-material-symbols-add-rounded"} aria-hidden="true" />{$playNext.includes(element.id) ? "次に遊ぶから外す" : "次に遊ぶに追加"}</button>
-    </GlassInfo>
+    <GlassInfo {work} {element} />
   </div>
 {:else}
 
