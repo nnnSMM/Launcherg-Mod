@@ -44,6 +44,14 @@
   .folio-home-workspace .desktop-content,.folio-home-workspace .desktop-content > .relative,.folio-home-workspace :global(.folio-home){display:contents}
   .folio-home-workspace .desktop-tabs{grid-column:2;grid-row:2}
   .folio-home-workspace :global(.library-home){grid-column:2;grid-row:3;min-height:0}
+  .folio-home-workspace :global(.library-home::-webkit-scrollbar){width:.55rem;height:.3rem}
+  .folio-home-workspace :global(.library-home::-webkit-scrollbar-track){background:transparent}
+  .folio-home-workspace :global(.library-home::-webkit-scrollbar-thumb){background-color:rgb(var(--color-scrollbar-thumb));border:1px solid transparent;background-clip:padding-box;border-radius:999px}
+  .folio-home-workspace :global(.library-home::-webkit-scrollbar-thumb:hover){background-color:rgb(var(--color-scrollbar-thumb-hover))}
+  .folio-home-workspace :global(.library-home::-webkit-scrollbar-button){display:none}
+  @supports not selector(::-webkit-scrollbar){
+    .folio-home-workspace :global(.library-home){scrollbar-width:thin;scrollbar-color:rgb(var(--color-scrollbar-thumb)) transparent}
+  }
   .folio-home-workspace :global(.resume-player){grid-column:1 / -1;grid-row:4}
   @media(max-width:850px){
     .folio-workspace .desktop-catalog{grid-column:1 / -1;left:0;right:auto;top:0;bottom:0;height:100%;box-shadow:16px 0 32px rgba(0,0,0,.12)}
