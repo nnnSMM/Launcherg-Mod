@@ -11,6 +11,15 @@ let component:PlayJournal;
 afterEach(()=>{component?.$destroy();document.body.innerHTML="";});
 
 describe("プレイ記録のカレンダー操作",()=>{
+  it("読み込み中に選んだ日を取得後も保ち、取得中は時間の強弱を表示しない",async()=>{
+    component = new PlayJournal({target:document.body,props:{elements,rows,busy:true}});
+    const day = document.querySelector<HTMLButtonElement>('button.journal-day');
+    const label = day!.getAttribute('aria-label')!.split(' ')[0];
+    day!.click();await tick();
+    expect(document.querySelectorAll('.journal-day-meter')).toHaveLength(0);
+    component.$set({busy:false});await tick();
+    expect(document.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toContain(label);
+  });
   it("最後の記録を開き、日付の選択から該当作品へ進める。再取得しても選択を保つ",async()=>{
     component = new PlayJournal({target:document.body,props:{elements,rows}});
     const detail = ()=>document.querySelector('.journal-day-detail')!;

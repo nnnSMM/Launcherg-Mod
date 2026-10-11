@@ -11,6 +11,7 @@
   import { query } from "@/store/query";
   import { currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
   import { PLAY_STATUS_KEYS } from "@/components/Sidebar/searchAttributes";
+  import SessionPlayer from "./SessionPlayer.svelte";
 
 
   export let collection: CollectionElement[];
@@ -122,13 +123,5 @@
     {/if}
   </section>
 
-  <section class="session-player" aria-label="選択した作品の操作">
-    {#if selected && !loading && !error}
-      {#key selected.id}
-        <img src={cover(selected)} alt="" on:error={fallback} />
-        <div class="session-player-copy"><h2><a href={workPath(selected.id, selected.gamename)} use:link>{selected.gamename}</a></h2><p>{selected.brandname} <span>累計 {formatPlayTime(selected.totalPlayTimeSeconds)}</span></p>{#if !(selected.exePath || selected.lnkPath)}<p>詳細画面で実行ファイルを登録してください。</p>{/if}</div>
-        <div class="session-player-actions"><a href={workPath(selected.id, selected.gamename)} use:link>詳細を開く</a><button type="button" class="session-primary-play" disabled={startingIds.has(selected.id) || !(selected.exePath || selected.lnkPath)} on:click={() => selected && dispatch("play", { id: selected.id })}><span class="i-material-symbols-play-arrow-rounded" aria-hidden="true" />{startingIds.has(selected.id) ? "起動中…" : "プレイする"}</button></div>
-      {/key}
-    {:else}<p>作品を選ぶと、ここから起動できます。</p>{/if}
-  </section>
+  <SessionPlayer selected={selected} {loading} {error} {startingIds} on:play={(event) => dispatch("play", event.detail)} />
 </div>

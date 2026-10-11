@@ -1,0 +1,53 @@
+:host {
+  --color-bg-primary: 18, 26, 35;
+  --color-bg-secondary: 25, 35, 46;
+  --color-bg-tertiary: 35, 49, 63;
+  --color-bg-disabled: 20, 29, 39;
+  --color-bg-button: 35, 49, 63;
+  --color-bg-button-hover: 45, 62, 79;
+  --color-bg-backdrop: 12, 20, 29;
+  --color-accent-primary: 42, 99, 139;
+  --color-accent-primary-hover: 48, 113, 157;
+  --color-accent-accent: 156, 205, 232;
+  --color-border-primary: rgba(170, 201, 223, .18);
+  --color-text-primary: 231, 239, 246;
+  --color-text-secondary: 188, 205, 220;
+  --color-text-tertiary: 145, 168, 188;
+  --color-text-link: 156, 205, 232;
+  --color-tooltip-bg: 35, 49, 63;
+  --color-tooltip-text: 231, 239, 246;
+  --color-editor-bg: 25, 35, 46;
+  --color-editor-border: 66, 89, 110;
+  --color-editor-active: 35, 49, 63;
+  --color-toast-bg: 25, 35, 46;
+  --color-toast-text: 231, 239, 246;
+  --atelier-art-ground: 14, 22, 31;
+  --session-action-text: 255, 255, 255;
+  --folio-record-ink: 156, 205, 232;
+}
+:host([data-theme=light]) {
+  --color-bg-primary: 239, 244, 249;
+  --color-bg-secondary: 229, 237, 245;
+  --color-bg-tertiary: 214, 226, 237;
+  --color-bg-disabled: 231, 238, 245;
+  --color-bg-button: 214, 226, 237;
+  --color-bg-button-hover: 200, 216, 231;
+  --color-bg-backdrop: 239, 244, 249;
+  --color-accent-primary: 36, 87, 124;
+  --color-accent-primary-hover: 27, 70, 103;
+  --color-accent-accent: 36, 87, 124;
+  --color-border-primary: rgba(41, 70, 94, .22);
+  --color-text-primary: 30, 48, 65;
+  --color-text-secondary: 56, 78, 98;
+  --color-text-tertiary: 78, 100, 119;
+  --color-text-link: 36, 87, 124;
+  --color-tooltip-bg: 30, 48, 65;
+  --color-tooltip-text: 239, 244, 249;
+  --color-editor-bg: 239, 244, 249;
+  --color-editor-border: 167, 188, 207;
+  --color-editor-active: 229, 237, 245;
+  --color-toast-bg: 239, 244, 249;
+  --color-toast-text: 30, 48, 65;
+  --atelier-art-ground: 214, 226, 237;
+  --folio-record-ink: 36, 87, 124;
+}

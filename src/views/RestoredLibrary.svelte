@@ -26,6 +26,7 @@
   import type { AttributeKey } from "@/components/Sidebar/searchAttributes";
   import type { NativeLayout } from "@/lib/designPack";
   export let layout: NativeLayout = "glass";
+  export let folio = false;
   import { collectionElementsToOptions, useFilter } from "@/lib/filter";
   import { search } from "@/components/Sidebar/search";
   import AtelierFeature from "@/components/Home/AtelierFeature.svelte";
@@ -39,6 +40,8 @@
   import { currentSortOrder } from "@/store/viewSettings";
   import { showSidebar } from "@/store/showSidebar";
   import SessionLibrary from "@/components/Home/SessionLibrary.svelte";
+  import SessionPlayer from "@/components/Home/SessionPlayer.svelte";
+  import type { CollectionElement } from "@/lib/types";
 
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
@@ -138,7 +141,10 @@
     }
   };
 
-  $: featuredGame = shortcutGame ?? $recentlyPlayed[0] ?? null;
+  $: featuredGame = folio ? shortcutGame : shortcutGame ?? $recentlyPlayed[0] ?? null;
+  $: folioResumeGame = $sidebarCollectionElements
+    .filter((element) => element.lastPlayAt && Number.isFinite(new Date(element.lastPlayAt).getTime()))
+    .reduce((latest, element) => !latest || new Date(element.lastPlayAt!).getTime() > new Date(latest.lastPlayAt!).getTime() ? element : latest, null as CollectionElement | null);
   $: featuredGameIsLaunching =
     featuredGame !== null && $startingGameIds.has(featuredGame.id);
 
@@ -161,6 +167,7 @@
 {#if layout === "session"}
   <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} featured={featuredGame} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
 {:else}
+<div class="restored-home" class:folio-home={folio}>
 <VirtualScroller
   className="library-home"
   scrollToTopOnMount
@@ -234,6 +241,7 @@
 
     <!-- Recently Played Section -->
     {#if $loading}
+      {#if !folio}
       <div class="space-y-2">
         <div class="flex items-center">
           <Skeleton width="150px" height="1.5rem" />
@@ -249,8 +257,9 @@
           {/each}
         </div>
       </div>
+      {/if}
     {:else if layout === "atelier"}
-      <AtelierFeature featured={featuredGame} recent={$recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
+      <AtelierFeature featured={featuredGame} recent={folio ? [] : $recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
     {:else if layout === "orbit"}
       <OrbitStage featured={featuredGame} recent={$recentlyPlayed} shortcut={!!shortcutGame} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
     {:else if layout === "index"}
@@ -442,4 +451,14 @@
     />
   {/if}
 </VirtualScroller>
+  {#if folio}
+    <SessionPlayer resume selected={folioResumeGame} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} />
+  {/if}
+</div>
 {/if}
+
+<style>
+  .restored-home{height:100%;min-height:0}
+  .folio-home{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:0}
+  .folio-home :global(.library-home){min-height:0}
+</style>

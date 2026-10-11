@@ -20,7 +20,7 @@ const mountView: MountView = async (name, target, id, signal, route, layout) => 
   const [{default:View}, {default:Tabs}, {routeLoaded}, {get}, {querystring}, workspace] = await loadComponentWithDeadline(() => Promise.all([module, import("@/components/Tab/ATabList.svelte"), import("@/store/tabs"), import("svelte/store"), import("svelte-spa-router"), restored ? import("@/components/UI/NativeWorkspace.svelte") : Promise.resolve(null)]), `extension.native.${name}`);
   if (signal.aborted) throw new Error("標準部品の表示を終了しました。");
   if (route !== "/extensions/current") routeLoaded(new CustomEvent("routeLoaded", {detail:{location:route, querystring:get(querystring) ?? "", component:View, name:name, route:route, params:name === "work" ? {id:String(id)} : null}}));
-  const props = name === "library" ? restored ? {layout:desktopLayout} : {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:sessioned, presentation:layout === "folio" ? "session" : layout} : name === "shortcuts" || name === "design" ? {} : {sectioned:sessioned, journal:layout === "folio"};
+  const props = name === "library" ? restored ? {layout:desktopLayout, folio:layout === "folio"} : {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:sessioned, presentation:layout === "folio" ? "session" : layout} : name === "shortcuts" || name === "design" ? {} : {sectioned:sessioned, journal:layout === "folio"};
   const context = new Map([[NATIVE_PRESENTATION_CONTEXT, target]]);
   if (workspace) return new workspace.default({target, context, props:{layout:desktopLayout!, component:View, viewProps:props}});
   const frame = document.createElement("div"), tabTarget = document.createElement("div"), viewTarget = document.createElement("div");

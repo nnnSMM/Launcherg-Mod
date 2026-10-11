@@ -22,6 +22,7 @@
 
     export let element: CollectionElement | null = null;
     export let isTotalHeatmap = false;
+    export let journal = false;
     export let totalPlayTimes: CollectionElementDailyPlayTime[] = [];
     export let dailyDataUnavailable = false;
     export let baseColor: RgbColor = fallbackHeatmapColor;
@@ -175,6 +176,7 @@
 </script>
 
 <section
+    class:journal-heatmap={journal}
     class="mt-8 border-t border-black/10 dark:border-white/10 pt-8"
     aria-labelledby="work-play-heatmap-title"
     style="--heatmap-rgb: {baseColorText};"
@@ -325,6 +327,19 @@
 </section>
 
 <style>
+    .journal-heatmap{margin-top:0;padding-top:24px;border-color:var(--color-border-primary)}
+    .journal-heatmap .heatmap-title-icon{display:none}
+    .journal-heatmap h3{font-size:16px;font-weight:500;filter:none}
+    .journal-heatmap select{padding:6px 10px;border-radius:2px;border:1px solid var(--color-border-primary);font-weight:400}
+    .journal-heatmap .stat-card,.journal-heatmap .stat-card:hover{border:0;border-left:1px solid var(--color-border-primary);border-radius:0;background:transparent;padding:4px 16px;backdrop-filter:none;box-shadow:none;transform:none}
+    .journal-heatmap .stat-card-icon{display:none}
+    .journal-heatmap .stat-card-label{font-size:11px;letter-spacing:0;line-height:1.5}
+    .journal-heatmap .stat-card-value{font-size:16px;font-weight:400;line-height:1.5;font-variant-numeric:tabular-nums}
+    .journal-heatmap .heatmap-container,.journal-heatmap .heatmap-container:hover{width:100%;padding:24px 20px 16px;border:1px solid var(--color-border-primary);border-radius:3px;background:rgb(var(--color-bg-secondary));box-shadow:none;backdrop-filter:none}
+    .journal-heatmap .heatmap-shell{--heatmap-cell:12px;--heatmap-gap:4px}
+    .journal-heatmap .heatmap-cell,.journal-heatmap .legend-cell{border-radius:1px}
+    .journal-heatmap .heatmap-cell.active:hover,.journal-heatmap .heatmap-cell:not(.active):not(.future):not(.outside):hover{transform:none;box-shadow:none;filter:brightness(1.15)}
+    .journal-heatmap .month-label,.journal-heatmap .weekday-labels,.journal-heatmap .legend-text{color:rgb(var(--color-text-tertiary));opacity:1}
     /* タイトルアイコン */
     .heatmap-title-icon {
         display: flex;

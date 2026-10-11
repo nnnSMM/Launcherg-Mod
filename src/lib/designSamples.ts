@@ -7,6 +7,7 @@ import atelier from "./designSamples/atelier.css?raw";
 import orbit from "./designSamples/orbit.css?raw";
 import index from "./designSamples/index.css?raw";
 import folio from "./designSamples/folio.css?raw";
+import folioPalette from "./designSamples/folio-palette.css?raw";
 import glassTitlebar from "./designSamples/glass-titlebar.css?raw";
 import galleryTitlebar from "./designSamples/gallery-titlebar.css?raw";
 import atelierTitlebar from "./designSamples/atelier-titlebar.css?raw";
@@ -35,5 +36,5 @@ export const designSamples: readonly DesignPack[] = [
   snapshot("glass",glass,glassTitlebar), snapshot("gallery",gallery,galleryTitlebar),
   snapshot("atelier",atelier,atelierTitlebar), snapshot("orbit",orbit,orbitTitlebar),
   snapshot("index",index,indexTitlebar), exampleExtensionPack,
-  {...snapshot("folio",folio,atelierTitlebar),name:"Folio · AtelierとSession"},
+  {...snapshot("folio",folio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"},
 ];

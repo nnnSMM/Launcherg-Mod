@@ -68,7 +68,9 @@
     latestDate: string | null;
   };
 
-  $: totalHeatmapColor = sectioned
+  $: totalHeatmapColor = journal
+    ? $theme === "light" ? { r: 36, g: 87, b: 124 } : { r: 156, g: 205, b: 232 }
+    : sectioned
     ? $theme === "light" ? { r: 24, g: 99, b: 79 } : { r: 151, g: 224, b: 201 }
     : { r: 72, g: 122, b: 249 };
   const now = new Date();
@@ -575,6 +577,7 @@
           {totalPlayTimes}
           dailyDataUnavailable={hasDailyStatsError}
           baseColor={totalHeatmapColor}
+          journal={journal}
         />
       {/if}
 
@@ -597,9 +600,9 @@
           </div>
           <div class="space-y-4">
             {#each statusStats as stat (stat.status)}
-              <div class="rounded-lg px-2 py-2 transition-colors hover:bg-bg-primary/45">
+              <div class="stats-status-row rounded-lg px-2 py-2 transition-colors hover:bg-bg-primary/45">
                 <div class="mb-1.5 flex items-center gap-2">
-                  <div class="flex h-7 w-7 items-center justify-center rounded-md {stat.softClass}">
+                  <div class="stats-status-icon flex h-7 w-7 items-center justify-center rounded-md {stat.softClass}">
                     <div class="{stat.icon} h-4 w-4" />
                   </div>
                   <div class="min-w-0 flex-1 text-sm font-semibold">
@@ -612,7 +615,7 @@
                     {stat.percent}%
                   </div>
                 </div>
-                <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
+                <div class="stats-measure h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
                   <div
                     class="h-full rounded-full {stat.barClass}"
                     style="width: {stat.percent}%;"
@@ -635,11 +638,11 @@
           </div>
           <div class="space-y-3">
             {#each weekdayStats as stat (stat.label)}
-              <div class="grid grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
+              <div class="stats-rhythm-row grid grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
                 <div class="text-sm font-semibold text-text-secondary">
                   {stat.label}
                 </div>
-                <div class="h-2.5 overflow-hidden rounded-full bg-bg-primary">
+                <div class="stats-measure h-2.5 overflow-hidden rounded-full bg-bg-primary">
                   <div
                     class="weekday-bar h-full rounded-full bg-accent-primary"
                     class:muted={activeWeekday?.label !== stat.label && stat.value > 0}
@@ -675,13 +678,13 @@
               {#each topPlayedGames as game, index (game.id)}
                 <button
                   type="button"
-                  class="stats-panel--interactive group grid w-full grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-bg-primary/60 p-2.5 text-left transition-colors sm:grid-cols-[2rem_3.25rem_minmax(0,1fr)_auto]"
+                  class="stats-game-row stats-panel--interactive group grid w-full grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-bg-primary/60 p-2.5 text-left transition-colors sm:grid-cols-[2rem_3.25rem_minmax(0,1fr)_auto]"
                   on:click={() => push(workPath(game.id, game.gamename))}
                 >
                   <div class="text-center text-sm font-bold text-text-tertiary">
                     {index + 1}
                   </div>
-                  <div class="h-11 w-11 overflow-hidden rounded-lg bg-bg-tertiary ring-1 ring-white/5 sm:h-12 sm:w-12">
+                  <div class="stats-game-art h-11 w-11 overflow-hidden rounded-lg bg-bg-tertiary ring-1 ring-white/5 sm:h-12 sm:w-12">
                     <img
                       src={game.thumbnail
                         ? `${convertFileSrc(game.thumbnail)}?v=${game.updatedAt}`
@@ -737,11 +740,11 @@
             {:else}
               <div class="space-y-2">
                 {#each registeredYearStats as stat (stat.label)}
-                  <div class="grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
+                  <div class="stats-bucket-row grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
                     <div class="truncate text-caption text-text-tertiary">
                       {stat.label}
                     </div>
-                    <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
+                    <div class="stats-measure h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
                       <div
                         class="h-full rounded-full bg-accent-success"
                         style="width: {stat.percent}%;"
@@ -773,11 +776,11 @@
             {:else}
               <div class="space-y-2">
                 {#each releaseDecadeStats as stat (stat.label)}
-                  <div class="grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
+                  <div class="stats-bucket-row grid grid-cols-[5rem_minmax(0,1fr)_3.5rem] items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-bg-primary/45">
                     <div class="truncate text-caption text-text-tertiary">
                       {stat.label}
                     </div>
-                    <div class="h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
+                    <div class="stats-measure h-2 overflow-hidden rounded-full border border-border-primary/50 bg-bg-primary">
                       <div
                         class="h-full rounded-full bg-accent-warning"
                         style="width: {stat.percent}%;"
@@ -809,7 +812,7 @@
             {#each recentlyRegistered as game (game.id)}
               <button
                 type="button"
-                class="stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
+                class="stats-added-row stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
                   on:click={() => push(workPath(game.id, game.gamename))}
               >
                 <div class="min-w-0">
@@ -834,6 +837,28 @@
 </div>
 
 <style>
+  .stats-page.folio-records{background:rgb(var(--color-bg-primary))}
+  .folio-records .stats-shell{min-height:0}
+  .folio-records .session-stats-navigation{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:20px;border-bottom:1px solid var(--color-border-primary)}
+  .folio-records .session-stats-navigation button{padding:9px 14px;border:1px solid var(--color-border-primary);border-radius:3px;font-size:12px;color:rgb(var(--color-text-secondary));background:rgb(var(--color-bg-secondary))}
+  .folio-records .session-stats-navigation button:hover{border-color:rgb(var(--folio-record-ink));color:rgb(var(--folio-record-ink))}
+  .folio-records .session-stats-summary>div{padding:12px 18px;border-left:2px solid var(--color-border-primary)}
+  .folio-records .session-stats-summary p{font-size:11px;color:rgb(var(--color-text-tertiary));margin-top:6px}
+  .folio-records .stats-panel{border-radius:3px;border:1px solid var(--color-border-primary);padding:24px;background:rgb(var(--color-bg-secondary));box-shadow:none}
+  .folio-records .stats-panel--interactive:hover{transform:none;box-shadow:none}
+  .folio-records .stats-panel h2{font-size:16px;font-weight:500;letter-spacing:-.02em}
+  .folio-records .stats-panel :global(h2+div){font-size:11px;margin-top:7px}
+  .folio-records .stats-status-row{border-radius:0;padding:10px 0;border-top:1px solid var(--color-border-primary)}
+  .folio-records .stats-status-icon{border-radius:2px;background:transparent;color:rgb(var(--folio-record-ink))}
+  .folio-records .stats-measure{height:5px;border:0;border-radius:1px;background:rgb(var(--color-bg-tertiary))}
+  .folio-records .stats-measure>div{border-radius:1px;background:rgb(var(--folio-record-ink));opacity:.8}
+  .folio-records .stats-rhythm-row,.folio-records .stats-bucket-row{border-radius:0;padding:8px 0;font-variant-numeric:tabular-nums}
+  .folio-records .stats-game-row{grid-template-columns:24px 80px minmax(0,1fr) auto;border:0;border-top:1px solid var(--color-border-primary);border-radius:0;background:transparent;padding:14px 0;gap:14px}
+  .folio-records .stats-game-art{height:56px;width:80px;border-radius:2px;box-shadow:none}
+  .folio-records .stats-game-art img{object-fit:contain;transform:none}
+  .folio-records .stats-game-row:hover,.folio-records .stats-added-row:hover{background:rgba(var(--folio-record-ink),.05)}
+  .folio-records .stats-added-row{border-radius:0;border:0;border-top:1px solid var(--color-border-primary);padding:14px 8px;background:transparent}
+  @media(max-width:700px){.folio-records .stats-panel{padding:18px}.folio-records .stats-game-row{grid-template-columns:20px 60px minmax(0,1fr) auto;gap:8px}.folio-records .stats-game-art{width:60px;height:48px}.folio-records .session-stats-summary>div{padding:10px}}
   .stats-page {
     background:
       radial-gradient(
