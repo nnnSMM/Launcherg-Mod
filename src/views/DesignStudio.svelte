@@ -146,7 +146,10 @@
         {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
       </select>
       <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
-      <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
+      <div class="copy-actions">
+        <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
+        {#if message}<div class="studio-message" role="status">{message}</div>{/if}
+      </div>
       <p>作品情報やメモは依頼文に自動で含めません。</p>
       <details open={showPrompt} on:toggle={event => showPrompt = event.currentTarget.open}>
         <summary>依頼文を表示</summary>
@@ -154,7 +157,6 @@
       </details>
     </section>
     {#if error}<div class="studio-error" role="alert">{error}</div>{/if}
-    {#if message}<div class="studio-message" role="status">{message}</div>{/if}
   </div>
 </div>
 
@@ -214,8 +216,10 @@
   summary { cursor: pointer; font-size: 12px; margin-bottom: 12px; }
   details textarea { height: 220px; font: 11px/1.7 Consolas, monospace; }
   .import-name { font-weight: 600; color: rgb(var(--color-text-primary)); }
-  .studio-error, .studio-message { padding: 14px; margin-top: 16px; border: 1px solid var(--color-border-primary); border-radius: 8px; font-size: 12px; }
-  .studio-error { border-color: rgb(var(--color-accent-error)); }
+  .copy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .copy-actions button { flex-shrink: 0; }
+  .studio-message { flex: 1 1 240px; color: rgb(var(--color-text-secondary)); font-size: 12px; }
+  .studio-error { padding: 14px; margin-top: 16px; border: 1px solid rgb(var(--color-accent-error)); border-radius: 8px; font-size: 12px; }
   @media (max-width: 760px) { .design-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 500px) { .studio-content { padding: 24px 16px; } .studio-panel { padding: 16px; } .design-list { grid-template-columns: minmax(0, 1fr); } }
 </style>
