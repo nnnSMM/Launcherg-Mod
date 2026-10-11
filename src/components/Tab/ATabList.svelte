@@ -6,10 +6,9 @@
     tabs,
     reorderTabs,
     type Tab as TabType,
-    getSelectedTab,
   } from "@/store/tabs";
-  import { onDestroy, onMount, tick } from "svelte";
-  import { push, location } from "svelte-spa-router";
+  import { onMount, tick } from "svelte";
+  import { location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
@@ -21,6 +20,9 @@
   let originalTabRect: DOMRect | null = null;
   let placeholderIndex: number | null = null;
   let isActuallyDragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let ignoreClickAfterDrag = false;
 
   let showGhostTab = false;
   let ghostTabContent: TabType | null = null;
@@ -38,23 +40,17 @@
     tabData: TabType,
     index: number,
   ) => {
-    isActuallyDragging = false;
-
-    const currentSelectedTab = getSelectedTab();
-    if (!currentSelectedTab || currentSelectedTab.id !== tabData.id) {
-      const targetPath = tabData.path || `/${tabData.type}/${tabData.workId}`;
-      const currentPathWithQuery = window.location.hash.replace(/^#/, "");
-      if (currentPathWithQuery !== targetPath) {
-        push(targetPath);
-      }
-    }
-
-    draggingTabId = tabData.id;
-    draggingTabIndex = index;
+    if (event.button !== 0) return;
+    resetDragState();
+    ignoreClickAfterDrag = false;
 
     const tabElement = tabElements[index];
     if (!tabElement) return;
 
+    draggingTabId = tabData.id;
+    draggingTabIndex = index;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
     originalTabRect = tabElement.getBoundingClientRect();
 
     ghostTabContent = { ...tabData };
@@ -76,8 +72,8 @@
     event.preventDefault();
 
     if (!isActuallyDragging) {
-      const deltaXFromInitialRect = event.clientX - originalTabRect.left;
-      const deltaYFromInitialRect = event.clientY - originalTabRect.top;
+      const deltaXFromInitialRect = event.clientX - dragStartX;
+      const deltaYFromInitialRect = event.clientY - dragStartY;
       if (
         Math.sqrt(deltaXFromInitialRect ** 2 + deltaYFromInitialRect ** 2) >
         DRAG_START_THRESHOLD
@@ -146,6 +142,7 @@
       return;
     }
 
+    ignoreClickAfterDrag = isActuallyDragging;
     if (isActuallyDragging && placeholderIndex !== null) {
       let finalNewIndex = placeholderIndex;
       if (draggingTabIndex < finalNewIndex) {
@@ -158,6 +155,18 @@
     resetDragState();
   };
 
+  const handleClickCapture = (event: MouseEvent) => {
+    if (ignoreClickAfterDrag && event.detail > 0) {
+      ignoreClickAfterDrag = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  };
+
+  const handleMouseDownCapture = (event: MouseEvent) => {
+    if (event.button === 0) ignoreClickAfterDrag = false;
+  };
+
   onMount(() => {
     return () => {
       resetDragState();
@@ -168,7 +177,7 @@
     tick().then(() => {
       const el = tabElements[$selected] as HTMLElement & { scrollIntoView: (options: any) => void };
       if (el) {
-        el.scrollIntoView({ behavior: "instant", inline: "nearest" });
+        el.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
       }
     });
   }
@@ -178,6 +187,8 @@
   <div class="grid grid-cols-[min-content_1fr] items-center">
     <div class="flex items-center h-10 relative" style="min-height: 2.5rem;">
       {#each $tabs as tab, i (tab.id)}
+        <!-- Keyboard activation is handled by ATab; capture only suppresses drag-generated mouse clicks. -->
+        <!-- svelte-ignore a11y-click-events-have-key-events -->
         <div
           bind:this={tabElements[i]}
           class="tab-wrapper"
@@ -185,6 +196,8 @@
             isActuallyDragging}
           style="order: {i};"
           on:mousedown={(e) => handleMouseDown(e, tab, i)}
+          on:mousedown|capture={handleMouseDownCapture}
+          on:click|capture={handleClickCapture}
         >
           <ATab
             {tab}

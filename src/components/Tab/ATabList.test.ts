@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { get, writable } from "svelte/store";
+import { push } from "svelte-spa-router";
+import { tabs, selected, reorderTabs, deleteTab } from "@/store/tabs";
+import ATabList from "./ATabList.svelte";
+
+vi.mock("svelte-spa-router", () => ({ push: vi.fn(), location: writable("/works/1") }));
+vi.mock("@/store/tabs", () => {
+  const tabs = writable([]), selected = writable(0);
+  return { tabs, selected, reorderTabs: vi.fn(), deleteTab: vi.fn(), getSelectedTab: () => get(tabs)[get(selected)] };
+});
+vi.mock("simplebar", () => ({ default: class {
+  constructor(private node: HTMLElement) {}
+  getScrollElement() { return this.node; }
+  unMount() {}
+} }));
+
+let component: ATabList;
+let target: HTMLElement;
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+beforeEach(() => {
+  vi.mocked(push).mockClear(); vi.mocked(reorderTabs).mockClear(); vi.mocked(deleteTab).mockClear();
+  tabs.set([1, 2, 3].map(id => ({ id, workId: id, type: "works", scrollTo: 0, title: `作品${id}`, path: `/works/${id}` })));
+  selected.set(0);
+  window.history.replaceState({}, "", "#/works/1");
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  component?.$destroy(); document.body.replaceChildren(); vi.restoreAllMocks();
+  if (originalScrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScrollIntoView);
+  else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+});
+
+async function mount(shadow: boolean) {
+  const host = document.createElement("div"); document.body.append(host);
+  target = document.createElement("div");
+  (shadow ? host.attachShadow({ mode: "open" }) : host).append(target);
+  component = new ATabList({ target }); await tick();
+  const wrappers = [...target.querySelectorAll<HTMLElement>(".tab-wrapper")];
+  wrappers.forEach((node, index) => vi.spyOn(node, "getBoundingClientRect").mockReturnValue({ left: 100 + index * 200, top: 50, width: 180, height: 40 } as DOMRect));
+  return wrappers.map(node => node.querySelector<HTMLElement>('.tab-container')!);
+}
+function mouse(node: EventTarget, type: string, x = 350, y = 70, button = 0) {
+  node.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: y, button, detail: type === "click" ? 1 : 0 }));
+}
+
+describe.each([false, true])("上部タブのクリックと並べ替え（Shadow DOM=%s）", shadow => {
+  it("押しただけでは遷移せず、微小な動きの後もクリックで一度だけ遷移する", async () => {
+    const controls = await mount(shadow);
+    mouse(controls[1], "mousedown"); await tick();
+    expect(push).not.toHaveBeenCalled();
+    mouse(window, "mousemove", 352, 71); await tick();
+    expect(target.querySelector('.ghost-tab')).toBeNull();
+    mouse(window, "mouseup"); mouse(controls[1], "click"); await tick();
+    expect(push).toHaveBeenCalledTimes(1); expect(push).toHaveBeenCalledWith("/works/2");
+    expect(reorderTabs).not.toHaveBeenCalled();
+  });
+  it("並べ替えを終えた後のclickで遷移せず、次の通常クリックは使える", async () => {
+    const controls = await mount(shadow);
+    mouse(controls[1], "mousedown"); mouse(window, "mousemove", 650, 70); await tick();
+    expect(target.querySelector('.ghost-tab')).not.toBeNull();
+    mouse(window, "mouseup", 650, 70); await tick(); mouse(controls[1], "click", 650, 70); await tick();
+    expect(reorderTabs).toHaveBeenCalledWith(1, 2);
+    expect(push).not.toHaveBeenCalled();
+    mouse(controls[1], "mousedown"); mouse(window, "mouseup"); mouse(controls[1], "click");
+    expect(push).toHaveBeenCalledTimes(1); expect(push).toHaveBeenCalledWith("/works/2");
+  });
+  it("中クリックは閉じるだけで、右クリックは遷移・ドラッグを始めない", async () => {
+    const controls = await mount(shadow);
+    mouse(controls[1], "mousedown", 350, 70, 1); mouse(window, "mousemove", 650, 70); await tick();
+    expect(deleteTab).toHaveBeenCalledWith(2);
+    expect(target.querySelector('.ghost-tab')).toBeNull(); expect(push).not.toHaveBeenCalled();
+    mouse(controls[1], "mousedown", 350, 70, 2); mouse(window, "mousemove", 650, 70); await tick();
+    expect(target.querySelector('.ghost-tab')).toBeNull(); expect(push).not.toHaveBeenCalled();
+  });
+  it("タブ外でドラッグを終えた後も閉じるボタンが一度で反応する", async () => {
+    const controls = await mount(shadow);
+    mouse(controls[1], "mousedown"); mouse(window, "mousemove", 650, 70); await tick();
+    mouse(window, "mouseup", 650, 70); await tick();
+    const close = controls[1].querySelector('button')!;
+    mouse(close, "mousedown"); mouse(close, "click");
+    expect(deleteTab).toHaveBeenCalledTimes(1); expect(deleteTab).toHaveBeenCalledWith(2);
+    expect(push).not.toHaveBeenCalled();
+  });
+  it("Spaceはページをスクロールせず遷移し、閉じるボタンは遷移しない", async () => {
+    const controls = await mount(shadow);
+    const key = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    controls[1].dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(true); expect(push).toHaveBeenCalledTimes(1); expect(push).toHaveBeenCalledWith("/works/2");
+    vi.mocked(push).mockClear();
+    const close = controls[1].querySelector('button')!;
+    mouse(close, "mousedown"); mouse(close, "click");
+    expect(deleteTab).toHaveBeenCalledWith(2); expect(push).not.toHaveBeenCalled();
+  });
+});

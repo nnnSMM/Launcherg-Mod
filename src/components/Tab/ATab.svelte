@@ -41,6 +41,7 @@
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
       handleClick();
     }
   };
