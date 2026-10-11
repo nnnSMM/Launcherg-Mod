@@ -18,8 +18,21 @@ vi.mock("simplebar", () => ({ default: class {
 
 let component: ATabList;
 let target: HTMLElement;
+let animationFrames: Map<number, FrameRequestCallback>;
+let frameId = 0;
+let resizeCallbacks: ResizeObserverCallback[];
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 beforeEach(() => {
+  animationFrames = new Map(); resizeCallbacks = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+    const id = ++frameId; animationFrames.set(id, callback); return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(id => { animationFrames.delete(id); });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
   vi.mocked(push).mockClear(); vi.mocked(reorderTabs).mockClear(); vi.mocked(deleteTab).mockClear();
   tabs.set([1, 2, 3].map(id => ({ id, workId: id, type: "works", scrollTo: 0, title: `作品${id}`, path: `/works/${id}` })));
   selected.set(0);
@@ -44,8 +57,54 @@ async function mount(shadow: boolean) {
 function mouse(node: EventTarget, type: string, x = 350, y = 70, button = 0) {
   node.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: y, button, detail: type === "click" ? 1 : 0 }));
 }
+async function flushFrames() {
+  await tick();
+  const callbacks = [...animationFrames.values()]; animationFrames.clear();
+  callbacks.forEach(callback => callback(performance.now()));
+  await tick();
+}
+function scrollViewport(width: number) {
+  const scroller = target.querySelector<HTMLElement>('.overflow-x-auto')!;
+  Object.defineProperty(scroller, "clientWidth", { configurable: true, value: width });
+  vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ left: 100, right: 100 + width, width, top: 50, height: 40 } as DOMRect);
+  [...target.querySelectorAll<HTMLElement>('.tab-wrapper')].forEach((node, index) => {
+    vi.mocked(node.getBoundingClientRect).mockImplementation(() => {
+      const left = 100 + index * 200 - scroller.scrollLeft;
+      return { left, right: left + 180, top: 50, width: 180, height: 40 } as DOMRect;
+    });
+  });
+  return scroller;
+}
 
 describe.each([false, true])("上部タブのクリックと並べ替え（Shadow DOM=%s）", shadow => {
+  it("右・左で切れた選択タブを端に全表示し、縦スクロールは動かさない", async () => {
+    await mount(shadow);
+    const scroller = scrollViewport(300); scroller.scrollTop = 77;
+    selected.set(1); await flushFrames();
+    expect(scroller.scrollLeft).toBe(80);
+    selected.set(2); await flushFrames();
+    expect(scroller.scrollLeft).toBe(280);
+    selected.set(0); await flushFrames();
+    expect(scroller.scrollLeft).toBe(0);
+    expect(scroller.scrollTop).toBe(77);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+  it("初期マウントで幅が未確定でも、サイズ確定後に選択タブ全体を表示する", async () => {
+    selected.set(2); await mount(shadow);
+    const scroller = scrollViewport(0); await flushFrames();
+    expect(scroller.scrollLeft).toBe(0);
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 300 });
+    resizeCallbacks.forEach(callback => callback([], {} as ResizeObserver));
+    await flushFrames();
+    expect(scroller.scrollLeft).toBe(280);
+  });
+  it("選択中のタブを手で隠した後に再クリックしても全体を表示する", async () => {
+    const controls = await mount(shadow);
+    const scroller = scrollViewport(300); await flushFrames();
+    scroller.scrollLeft = 120;
+    mouse(controls[0], "click", 150, 70); await flushFrames();
+    expect(scroller.scrollLeft).toBe(0);
+  });
   it("押しただけでは遷移せず、微小な動きの後もクリックで一度だけ遷移する", async () => {
     const controls = await mount(shadow);
     mouse(controls[1], "mousedown"); await tick();

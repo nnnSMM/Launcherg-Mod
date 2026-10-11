@@ -39,7 +39,8 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
   let current: {key:string; host:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
-  const disposeCurrent = () => { if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current = null; } };
+  let scrollPositions: {element:HTMLElement; left:number; top:number}[] = [];
+  const disposeCurrent = () => { scrollPositions = []; if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current = null; } };
   const syncStyles = () => {
     if (!current || disposed) return;
     // Chromium's CSSOM can drop the var() mask shorthand during serialization.
@@ -55,6 +56,10 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
   return {
     prepare(fragment: DocumentFragment, css: string, route: string, theme: string, registeredIds: number[]) {
       focus = current?.host.shadowRoot?.activeElement as HTMLElement | null;
+      // Reusing the host moves it through a detached fragment. Chromium can
+      // reset SimpleBar's scroll offsets even when the viewport size is unchanged.
+      scrollPositions = Array.from(current?.host.shadowRoot?.querySelectorAll<HTMLElement>(".simplebar-content-wrapper") ?? [])
+        .map(element => ({element, left:element.scrollLeft, top:element.scrollTop}));
       const slots = Array.from(fragment.querySelectorAll<HTMLElement>("[data-native-view]"));
       if (slots.length > 1) throw new Error("標準画面部品は1画面につき1つ配置してください。");
       const slot = slots[0];
@@ -82,7 +87,13 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       current!.custom.textContent = css;
       syncStyles();
     },
-    restoreFocus() { if (focus?.isConnected) focus.focus({preventScroll:true}); focus = null; },
+    restoreFocus() {
+      for (const {element, left, top} of scrollPositions) {
+        if (element.isConnected) { element.scrollLeft = left; element.scrollTop = top; }
+      }
+      scrollPositions = [];
+      if (focus?.isConnected) focus.focus({preventScroll:true}); focus = null;
+    },
     destroy() { disposed = true; disposeCurrent(); observer.disconnect(); document.removeEventListener("load", scheduleStyles, true); focus = null; },
   };
 }

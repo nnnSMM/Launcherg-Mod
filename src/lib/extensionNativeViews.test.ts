@@ -11,6 +11,26 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
+  it("同じ標準画面を再描画してもタブ列と目録のスクロール位置を維持する", async () => {
+    const mount = vi.fn(async (_name, target:HTMLElement) => {
+      const scroller = document.createElement("div"); scroller.className = "simplebar-content-wrapper";
+      target.append(scroller); return {$destroy:vi.fn()};
+    });
+    const views = createNativeViews(extension, mount);
+    try {
+      const initial = fragment(); views.prepare(initial, "", "/demo", "dark", []); document.body.append(initial);
+      await mount.mock.results[0].value;
+      const host = document.body.querySelector("main")!;
+      const scroller = host.shadowRoot!.querySelector<HTMLElement>(".simplebar-content-wrapper")!;
+      scroller.scrollLeft = 476; scroller.scrollTop = 32;
+      const next = fragment(); views.prepare(next, "", "/demo", "dark", []);
+      // Model Chromium resetting offsets while the reused host is detached.
+      scroller.scrollLeft = 0; scroller.scrollTop = 0;
+      document.body.replaceChildren(next); views.restoreFocus();
+      expect(scroller.scrollLeft).toBe(476); expect(scroller.scrollTop).toBe(32);
+      expect(mount).toHaveBeenCalledOnce();
+    } finally { views.destroy(); }
+  });
   it("既存メモや未対応ルートを標準部品で横取りしない", () => {
     expect(nativeViewForRoute("/memos/7")).toBeNull();
     expect(nativeViewForRoute("/settings/design")).toBe("design");

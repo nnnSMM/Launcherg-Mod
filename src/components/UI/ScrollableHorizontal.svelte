@@ -7,6 +7,7 @@
   const dispatcher = createEventDispatcher<{ scroll: { event: Event } }>();
 
   let isHover = false;
+  export let scrollElement: HTMLElement | undefined = undefined;
 
   const simplebar = (node: HTMLElement) => {
     const instance = new SimpleBar(node, {
@@ -29,6 +30,7 @@
     window.addEventListener("wheel", onWheel, { passive: false });
 
     const element = instance.getScrollElement();
+    scrollElement = element ?? undefined;
     if (element) {
       scrollBy = (options?: ScrollToOptions | undefined) => {
         element.scrollBy(options);
@@ -39,6 +41,7 @@
         window.removeEventListener("wheel", onWheel);
         instance.getScrollElement()?.removeEventListener("scroll", onScroll);
         instance.unMount();
+        scrollElement = undefined;
         scrollBy = () => undefined;
       },
     };
