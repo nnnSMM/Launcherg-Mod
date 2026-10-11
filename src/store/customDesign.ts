@@ -6,9 +6,9 @@ import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
 type SavedDesign = { active: boolean; pack: DesignPack | null; previous: DesignPack | null };
-type DesignStorage = SavedDesign & { designs: DesignPack[] };
+type DesignStorage = SavedDesign & { designs: DesignPack[]; hiddenSamples: string[] };
 const MAX_STORAGE_LENGTH = 4 * 1024 * 1024;
-const empty: DesignStorage = { active: false, pack: null, previous: null, designs: [] };
+const empty: DesignStorage = { active: false, pack: null, previous: null, designs: [], hiddenSamples: [] };
 function validate(pack: unknown): DesignPack {
   const checked = parseDesignPack(JSON.stringify(pack));
   extensionCss(checked.extension.css);
@@ -38,13 +38,16 @@ function restore(): DesignStorage {
       }
     }
     designs = appendDesign(appendDesign(designs, pack), previous);
-    return { active: value.active && pack !== null, pack, previous, designs };
+    const hiddenSamples = Array.isArray(value.hiddenSamples)
+      ? [...new Set<string>(value.hiddenSamples.filter((id: unknown) => typeof id === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(id)))] : [];
+    return { active: value.active && pack !== null, pack, previous, designs, hiddenSamples };
   } catch { return empty; }
 }
 const saved = writable<DesignStorage>(restore());
 const renderingEnabled = writable(false);
 export const customDesignState = derived(saved, ({ active, pack, previous }): SavedDesign => ({ active, pack, previous }));
 export const savedDesigns = derived(saved, current => current.designs);
+export const hiddenDesignSamples = derived(saved, current => current.hiddenSamples);
 export const designStudioDraft = writable<{ request: string; definition: string; reference?: string } | null>(null);
 export const effectiveCustomDesign = derived([saved, renderingEnabled], ([current, enabled]) => enabled && current.active ? current.pack : null);
 function persist(value: DesignStorage) {
@@ -59,9 +62,22 @@ function resumeRendering() {
 }
 export const customDesign = {
   setRenderingEnabled: renderingEnabled.set,
-  add(pack: DesignPack) {
+  add(pack: DesignPack, sampleId?: string) {
     const checked = validate(pack), current = get(saved);
-    persist({ ...current, designs: appendDesign(current.designs, checked) });
+    persist({ ...current, designs: appendDesign(current.designs, checked), hiddenSamples: current.hiddenSamples.filter(id => id !== sampleId) });
+  },
+  remove(pack: DesignPack, sampleId?: string) {
+    const current = get(saved), json = JSON.stringify(pack);
+    const matches = (candidate: DesignPack | null) => candidate !== null && JSON.stringify(candidate) === json;
+    const removingCurrent = matches(current.pack);
+    persist({ ...current,
+      active: removingCurrent ? false : current.active,
+      pack: removingCurrent ? null : current.pack,
+      previous: matches(current.previous) ? null : current.previous,
+      designs: current.designs.filter(design => !matches(design)),
+      hiddenSamples: sampleId ? [...new Set([...current.hiddenSamples, sampleId])] : current.hiddenSamples,
+    });
+    if (removingCurrent && current.active) resumeRendering();
   },
   useDefault() {
     const current = get(saved);

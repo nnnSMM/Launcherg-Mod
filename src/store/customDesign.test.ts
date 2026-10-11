@@ -149,6 +149,50 @@ describe("カスタムデザインの適用と復元", () => {
     expect(get(m.customDesignState).active).toBe(false);
     expect(get(m.savedDesigns)).toEqual([first,second]);
   });
+  it("使用中の削除でDefaultへ切り替え、同じIDの別案と固有データを残す", async () => {
+    const m = await import('./customDesign');
+    const other = {...exampleDesignPack,name:'同じIDの別案'};
+    m.customDesign.apply(other); m.customDesign.apply(exampleDesignPack);
+    localStorage.setItem('ai-extension-state:' + exampleDesignPack.extension.id, '{"goal":3}');
+    const view = await import('./extensionView');
+    view.extensionNativeView.set(true); view.extensionEditorRecovery.set(true);
+    m.customDesign.remove(exampleDesignPack);
+    expect(get(m.customDesignState)).toEqual({active:false,pack:null,previous:other});
+    expect(get(m.savedDesigns)).toEqual([other]);
+    expect(get(view.extensionNativeView)).toBe(false); expect(get(view.extensionEditorRecovery)).toBe(false);
+    expect(localStorage.getItem('ai-extension-state:' + exampleDesignPack.extension.id)).toBe('{"goal":3}');
+    vi.resetModules();
+    const restored = await import('./customDesign');
+    expect(get(restored.savedDesigns)).toEqual([other]); expect(get(restored.customDesignState).pack).toBeNull();
+  });
+  it("直前の削除でも使用中を維持し、再起動や履歴から復活しない", async () => {
+    const m = await import('./customDesign'); const other = {...exampleDesignPack,name:'別案'};
+    m.customDesign.apply(exampleDesignPack); m.customDesign.apply(other); m.customDesign.remove(exampleDesignPack);
+    expect(get(m.customDesignState)).toEqual({active:true,pack:other,previous:null});
+    m.customDesign.restorePrevious(); expect(get(m.customDesignState).pack).toEqual(other);
+    vi.resetModules(); const restored = await import('./customDesign');
+    expect(get(restored.savedDesigns)).toEqual([other]); expect(get(restored.customDesignState).previous).toBeNull();
+  });
+  it("サンプルの削除を保存し、JSONの再追加で一覧へ戻せる", async () => {
+    const m = await import('./customDesign'); m.customDesign.remove(exampleDesignPack, 'sample');
+    expect(get(m.hiddenDesignSamples)).toEqual(['sample']);
+    vi.resetModules(); const restored = await import('./customDesign');
+    expect(get(restored.hiddenDesignSamples)).toEqual(['sample']);
+    restored.customDesign.add(exampleDesignPack, 'sample');
+    expect(get(restored.hiddenDesignSamples)).toEqual([]); expect(get(restored.savedDesigns)).toEqual([exampleDesignPack]);
+    expect(get(restored.customDesignState).active).toBe(false);
+  });
+  it("削除の保存失敗ではパック・一覧・サンプル・復旧モードを変えない", async () => {
+    const m = await import('./customDesign'); m.customDesign.apply(exampleDesignPack);
+    const view = await import('./extensionView'); view.extensionNativeView.set(true); view.extensionEditorRecovery.set(true);
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => {throw new Error('quota');});
+    expect(() => m.customDesign.remove(exampleDesignPack, 'sample')).toThrow('quota');
+    expect(get(m.customDesignState)).toEqual({active:true,pack:exampleDesignPack,previous:null});
+    expect(get(m.savedDesigns)).toEqual([exampleDesignPack]); expect(get(m.hiddenDesignSamples)).toEqual([]);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
+    expect(get(view.extensionNativeView)).toBe(true); expect(get(view.extensionEditorRecovery)).toBe(true);
+  });
   it.each(['add','useDefault'] as const)("%sの保存失敗でも一覧と適用状態を保持する", async action => {
     const m = await import('./customDesign');
     const view = await import('./extensionView');

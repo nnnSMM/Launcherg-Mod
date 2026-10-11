@@ -263,6 +263,16 @@ describe("native startup route restoration", () => {
       expect(get(customDesignState).active).toBe(true);
       await editExtension();
       await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
+      editorRoot()!.querySelector<HTMLButtonElement>('[aria-label="デザイン「直接適用したデザイン」を削除"]')!.click();
+      await tick();
+      expect(get(customDesignState).active).toBe(true);
+      [...editorRoot()!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '削除する')!.click();
+      await vi.waitFor(() => expect(document.querySelector('.route-viewport [aria-label="Default"][aria-pressed="true"]')).not.toBeNull());
+      expect(window.location.hash).toBe('#/settings/design');
+      expect(document.querySelector('.design-editor-frame')).toBeNull();
+      expect(document.querySelector('.h-10[data-design="false"]')).not.toBeNull();
+      expect(get(customDesignState)).toEqual({active:false,pack:null,previous:expect.anything()});
+      expect((document.getElementById('design-request') as HTMLTextAreaElement).value).toBe('全画面で同じデザイン');
     } finally { finishSync(); app.$destroy(); customDesign.deactivate(); designStudioDraft.set(null); await theme.set('dark'); await tick(); HTMLElement.prototype.scrollIntoView = originalScroll; }
   });
 

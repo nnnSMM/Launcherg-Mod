@@ -143,6 +143,43 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click('AIに作成を依頼');
     expect((document.getElementById('design-request') as HTMLTextAreaElement).value).toBe('目標を追加');
   });
+  it("削除は確認後に行い、キャンセルでは保存と適用を変えない。Defaultは削除しない", async () => {
+    const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount();
+    expect(button('デザイン「Default」を削除')).toBeUndefined();
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    await click('デザイン「Lavender Studio」を削除');
+    expect(document.querySelector('[aria-label="Lavender Studioの削除確認"]')?.textContent).toContain('Defaultに切り替わります');
+    expect(get(m.customDesignState).active).toBe(true); await click('キャンセル');
+    expect(document.querySelector('.delete-confirmation')).toBeNull(); expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
+    await click('デザイン「Lavender Studio」を削除'); await click('削除する');
+    expect(button('Lavender Studio')).toBeUndefined(); expect(get(m.customDesignState).active).toBe(false);
+    expect(button('Default').getAttribute('aria-pressed')).toBe('true'); expect(router.push).not.toHaveBeenCalled();
+  });
+  it("参考に選んだサンプルを削除すると候補から外れ、再追加・再選択できる", async () => {
+    const {designSamples} = await import('@/lib/designSamples'); const m = await import('@/store/customDesign');
+    const session = designSamples.find(pack=>pack.extension.id === 'session')!; m.customDesign.apply(session);
+    const Studio = await mount(); await click('AIに作成を依頼');
+    expect((document.getElementById('design-reference') as HTMLSelectElement).value).toBe(JSON.stringify(session));
+    await click('デザイン一覧'); await click('デザイン「Session」を削除'); await click('削除する');
+    expect(button('Session')).toBeUndefined(); expect(get(m.hiddenDesignSamples)).toEqual(['session']);
+    await click('AIに作成を依頼'); const select = document.getElementById('design-reference') as HTMLSelectElement;
+    expect(select.value).toBe(''); expect([...select.options].some(option=>option.text === 'Session')).toBe(false);
+    component!.$destroy(); component = new Studio({target:document.body}); await tick(); expect(button('Session')).toBeUndefined();
+    await click('デザインを追加'); await input('design-definition',JSON.stringify(session)); await click('一覧に追加');
+    expect(button('Session')).toBeTruthy(); expect(document.querySelectorAll('.design-card')).toHaveLength(8);
+    await click('Session'); expect(get(m.customDesignState).pack).toEqual(session);
+  });
+  it("未使用の削除は使用中を保持し、失敗時は確認を残して再試行できる", async () => {
+    const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount();
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    const setItem = vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => {throw new Error('quota');});
+    await click('デザイン「Glass」を削除'); await click('削除する');
+    expect(button('Glass')).toBeTruthy(); expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
+    expect(document.querySelector('.delete-confirmation')).not.toBeNull(); expect(document.querySelector('[role="alert"]')?.textContent).toBe('quota');
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before); setItem.mockRestore(); await click('削除する');
+    expect(button('Glass')).toBeUndefined(); expect(document.querySelector('.delete-confirmation')).toBeNull();
+    expect(button('Lavender Studio').getAttribute('aria-pressed')).toBe('true');
+  });
   it("不正なJSON・CSS・タイトルバーは追加せず、現在のデザインを保持する", async () => {
     const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount(); await click('デザインを追加');
     const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);

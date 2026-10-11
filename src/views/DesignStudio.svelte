@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
-  import { customDesign, customDesignState, savedDesigns, designStudioDraft } from "@/store/customDesign";
+  import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
   import { designSamples } from "@/lib/designSamples";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
@@ -16,19 +16,20 @@
   let reading = false, disposed = false, showPrompt = false;
   let fileInput: HTMLInputElement;
   let inspected: DesignPack | null = null;
+  let pendingRemoval: {key:string; name:string; pack:DesignPack; sampleId?:string} | null = null;
   $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
   $: prompt = showPrompt ? designRequestPrompt(request, reference) : "";
   $: catalog = [
     {key:"default", name:"Default", pack:null as DesignPack | null},
-    ...designSamples.map(pack => ({key:"sample:" + pack.extension.id, name:pack.name.split(" · ")[0], pack})),
+    ...designSamples.filter(pack => !$hiddenDesignSamples.includes(pack.extension.id)).map(pack => ({key:"sample:" + pack.extension.id, name:pack.name.split(" · ")[0], pack})),
     ...$savedDesigns.filter(pack => !designSamples.some(sample => JSON.stringify(sample) === JSON.stringify(pack)))
       .map((pack, index) => ({key:"saved:" + index, name:pack.name, pack})),
   ];
   $: referenceOptions = catalog.filter(item => item.pack !== null).map(item => ({name:item.name, pack:item.pack!, value:JSON.stringify(item.pack)}));
   $: if (referenceValue && !referenceOptions.some(option => option.value === referenceValue)) referenceValue = "";
   onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue}); });
-  function open(next: typeof mode) { mode = next; error = ""; message = ""; }
+  function open(next: typeof mode) { mode = next; error = ""; message = ""; pendingRemoval = null; }
   function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
   }
@@ -48,7 +49,7 @@
     return ["bg-primary", "bg-secondary", "bg-tertiary", "accent-accent"].map((key, index) => colors[key] ?? defaults[index]);
   }
   function choose(pack: DesignPack | null) {
-    error = ""; message = "";
+    error = ""; message = ""; pendingRemoval = null;
     // Applying a different shell recreates this editor; keep its drafts first.
     designStudioDraft.set({request, definition, reference:referenceValue});
     try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
@@ -56,8 +57,22 @@
   }
   function add() {
     error = ""; message = "";
-    try { customDesign.add(parseDesignPack(definition)); definition = ""; mode = "list"; }
+    try {
+      const pack = parseDesignPack(definition);
+      const sample = designSamples.find(candidate => JSON.stringify(candidate) === JSON.stringify(pack));
+      customDesign.add(pack, sample?.extension.id); definition = ""; mode = "list";
+    }
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを追加できませんでした。"; }
+  }
+  function requestRemoval(key: string, name: string, pack: DesignPack | null) {
+    error = ""; message = "";
+    if (pack) pendingRemoval = {key, name, pack, sampleId:key.startsWith("sample:") ? pack.extension.id : undefined};
+  }
+  function remove() {
+    if (!pendingRemoval) return;
+    error = ""; message = "";
+    try { customDesign.remove(pendingRemoval.pack, pendingRemoval.sampleId); pendingRemoval = null; }
+    catch (cause) { error = cause instanceof Error ? cause.message : "デザインを削除できませんでした。"; }
   }
   async function copyPrompt() {
     error = ""; message = "";
@@ -91,12 +106,23 @@
     <section class="design-list" aria-label="デザイン一覧" hidden={mode !== "list"}>
       {#each catalog as item (item.key)}
         {@const colors = swatches(item.pack, $theme)}
+        <div class="design-entry">
         <button class="design-card" aria-label={item.name} aria-pressed={selected(item.pack, $customDesignState.active, $customDesignState.pack)} disabled={reading} on:click={() => choose(item.pack)}>
           <span class="design-palette" aria-hidden="true">
             {#each colors as color}<span style:background-color={color} />{/each}
           </span>
           <span class="design-card-label"><span>{item.name}</span>{#if selected(item.pack, $customDesignState.active, $customDesignState.pack)}<span class="design-check" aria-hidden="true">✓</span>{/if}</span>
         </button>
+        {#if item.pack}
+          <button class="design-remove" aria-label={'デザイン「' + item.name + '」を削除'} title="削除" disabled={reading} on:click={() => requestRemoval(item.key, item.name, item.pack)}><span class="i-material-symbols-delete-outline-rounded" aria-hidden="true" /></button>
+          {#if pendingRemoval?.key === item.key}
+            <div class="delete-confirmation" role="group" aria-label={item.name + 'の削除確認'}>
+              <p>「{item.name}」を一覧から削除します。{#if selected(item.pack, $customDesignState.active, $customDesignState.pack)}Defaultに切り替わります。{/if}</p>
+              <div><button on:click={() => pendingRemoval = null}>キャンセル</button><button class="delete-confirm" on:click={remove}>削除する</button></div>
+            </div>
+          {/if}
+        {/if}
+        </div>
       {/each}
     </section>
     <section class="studio-panel" aria-label="デザインを追加" hidden={mode !== "import"}>
@@ -152,13 +178,22 @@
   .studio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .design-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   .design-list[hidden], .studio-panel[hidden] { display: none; }
-  .design-card { min-width: 0; padding: 18px; text-align: left; background: rgb(var(--color-bg-secondary)); transition: border-color .15s, background-color .15s; }
+  .design-entry { display: grid; min-width: 0; align-self: start; }
+  .design-card { grid-area: 1 / 1; width: 100%; min-width: 0; padding: 18px; text-align: left; background: rgb(var(--color-bg-secondary)); transition: border-color .15s, background-color .15s; }
+  .design-remove { grid-area: 1 / 1; z-index: 1; align-self: end; justify-self: end; margin: 0 12px 14px 0; padding: 5px; border: 0; background: transparent; color: rgb(var(--color-text-tertiary)); }
+  .design-remove span { display: block; width: 18px; height: 18px; }
+  .design-remove:hover { color: rgb(var(--color-accent-error)); background: rgb(var(--color-bg-tertiary)); }
+  .delete-confirmation { padding: 14px; margin-top: 8px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
+  .delete-confirmation p { margin: 0 0 12px; }
+  .delete-confirmation > div { display: flex; justify-content: flex-end; gap: 8px; }
+  .delete-confirm { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-secondary)); border-color: rgb(var(--color-accent-error)); }
+  .delete-confirm:hover { background: rgb(var(--color-bg-tertiary)); }
   .design-card:hover { border-color: rgb(var(--color-accent-accent)); background: rgb(var(--color-bg-tertiary)); }
   .design-card[aria-pressed="true"] { border-color: rgb(var(--color-accent-accent)); box-shadow: inset 0 0 0 1px rgb(var(--color-accent-accent)); }
   .design-palette { display: flex; height: 64px; overflow: hidden; border-radius: 6px; border: 1px solid var(--color-border-primary); }
   .design-palette span { flex: 1; }
   .design-palette span:last-child { flex: .5; }
-  .design-card-label { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; font-size: 14px; font-weight: 500; }
+  .design-card-label { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; padding-right: 26px; font-size: 14px; font-weight: 500; }
   .design-card-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .design-check { color: rgb(var(--color-accent-accent)); flex-shrink: 0; }
   .studio-back { padding: 4px 0; margin-bottom: 20px; border: 0; background: transparent; }

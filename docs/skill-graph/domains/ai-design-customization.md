@@ -28,6 +28,8 @@ links:
 
 AI依頼の参考JSONは「なし」・7サンプル・保存した自作デザインから選ぶ。初回は使用中のパック、Defaultでは「なし」を選ぶ。標準デザイン自体の参考JSONはない。「なし」は参考セクションを省略し、要望・機能仕様・JSON Schemaを残す。コピーと手動表示は同じ選択を使い、画面移動やシェル再生成では要望・JSONと一緒に参考の選択をメモリに保持する。参考選択だけではデザインの適用・保存を変更しない。
 
+Default以外のカードには削除ボタンを置き、カード下の確認欄で「削除する」を押すと保存する。未使用の削除は現在の画面を維持し、使用中ならDefaultに切り替えて同じAIデザインタブに留まる。現在・直前の参照からも削除対象を外して、再起動や旧履歴からの復活を防ぐ。サンプルはhiddenSamplesに削除状態を保存し、同じサンプルJSONを「デザインを追加」で再追加すると一覧へ戻る。削除した参考は「なし」に戻し、作品データ・拡張固有の保存データは消さない。保存失敗時は一覧・適用・削除確認を保持する。
+
 パック直下のtitlebar={html,css}でタイトルバー全体を任意HTML/SVG/CSSから組める。左右ボタン配列・プリセットに制限しない。隔離したShadow DOMで描画し、data-titlebar-action付きbuttonを既存のアプリ操作へ接続する。ウィンドウ移動はdata-titlebar-drag。最大化ボタン内のdata-titlebar-state=normal/maximized、テーマボタン内のdark/lightは実状態に合わせて表示を切り替える。SVGや要素の内容はデザイン側で指定でき、操作名・最大化aria-pressedとホストのdata-window-stateも同期する。旧サンプルの固定SVGだけは描画時に互換補完し、保存JSONや独自アイコンを変更しない。design/minimize/maximize/closeと移動領域を必須とし、不正なHTML/CSSは適用前に拒否、復元時は標準バーへ戻す。HTML/CSS各8KiB、表示枠36〜120px。CSSは描画領域の外に出さず、外部URL・script・イベント属性は通常拡張と同様に除去する。Ctrl+Shift+Dで生成バーに依存せず標準編集へ戻れる。未指定の旧workspaceは重複ナビを省いた標準バーを使う。SessionサンプルもこのHTML/CSSでブランド表示・登録・デスクトップ操作・ウィンドウ操作を再現し、ホームは画面内のナビにまとめる。
 
 format: launcherg-extension、version: 1、UTF-8最大64KiB、拡張CSSは32KiB、タイトルバーHTML/CSSは各8KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。キー設定はnativeRoutesに/settings/shortcutを明示した場合だけ差し替える。既存メモ・その他のルートは標準機能へ渡す。タイトルバーは任意の生成HTML/CSSへ置換でき、適用・保存と標準編集への復帰はアプリが処理する。Big Picture、補助ウィンドウ、ランディング、スマホ画面は対象外。
