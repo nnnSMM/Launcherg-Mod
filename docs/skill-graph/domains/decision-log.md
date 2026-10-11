@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-11: AI依頼の参考JSONを任意選択にする
+
+- Context: 依頼文へ使用中パック（DefaultではSession）のJSON全文が自動で含まれ、ユーザーは別案と参考なしを選びたい。
+- Decision: AI依頼に「参考デザイン」の選択欄を追加し、なし・7サンプル・保存済み自作から選ぶ。初回は使用中、Defaultではなし。なしの場合は参考セクション全体を省略する。
+- Rationale: 要望・公開機能仕様・JSON Schemaは共通で保ち、参考だけを変更できる。標準デザインに参考JSONはないためDefault名でSessionを代用しない。
+- Consequence: コピーと依頼文表示は同じ選択を使い、メモリ下書きで選択を保持する。参考選択は実デザインや保存カタログを変更しない。
+- Links: [[ai-design-customization]], [[quality-gates]], [[review-and-commit]]
+
 ## 2026-10-11: デザインの切り替えをDefaultを含む一覧へ統一する
 
 - Context: JSON入力中心の画面と標準復帰・前のデザイン・再有効化の専用操作が多く、ユーザーは一覧から選ぶ簡単な切り替えを求めた。

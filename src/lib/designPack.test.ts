@@ -46,6 +46,16 @@ describe("AIデザインの検証", () => {
     expect(prompt).toContain("workspaceはナビ");
     expect(prompt).toContain("state.save");
     expect(prompt).not.toContain("exePath");
+    expect(prompt).toContain(JSON.stringify(exampleDesignPack, null, 2));
+  });
+  it("参考なしでも要望・機能仕様・JSON Schemaを残し、参考JSONを付けない", () => {
+    for (const prompt of [designRequestPrompt("ゼロから作る", null), designRequestPrompt("ゼロから作る")]) {
+      expect(prompt).toContain("ゼロから作る");
+      expect(prompt).toContain("state.save");
+      expect(prompt).toContain("JSON Schema:");
+      expect(prompt).not.toContain("参考の実装");
+      expect(prompt).not.toContain(exampleDesignPack.name);
+    }
   });
   it.each(["html", "css"])("タイトルバーの%sを文字数ではなくUTF-8の8KBで制限する", field => {
     const pack = sample();

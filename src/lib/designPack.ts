@@ -143,6 +143,7 @@ export function designPackVariables(pack: DesignPack, mode: "dark" | "light"): R
     "--color-accent-success": value(p.accent) };
 }
 
-export function designRequestPrompt(request: string, current: DesignPack): string {
-  return `Launcherg-Modの新しいUIと機能を実装してください。要望: ${request.trim() || "独創的で読みやすく、作品画像を魅力的に見せるUI"}\n返答はJSONオブジェクト1つだけ。説明やコード囲みは不要です。extensionのHTML/CSS/JavaScriptを実装し、動く画面を返してください。palettesは省略可能。指定する場合、色は#RRGGBB、text/muted/accentはbackground/surface/raisedすべてに対してコントラスト4.5以上、actionTextはaccentに対して4.5以上。ファイル全体はUTF-8で64KB以内。\n${extensionAuthoringContract}\nJSON Schema:\n${JSON.stringify(designPackSchema, null, 2)}\n参考の実装（作品名・履歴・メモは自動収集していません）:\n${JSON.stringify(current, null, 2)}`;
+export function designRequestPrompt(request: string, reference: DesignPack | null = null): string {
+  const example = reference ? `\n参考の実装（作品名・履歴・メモは自動収集していません）:\n${JSON.stringify(reference, null, 2)}` : "";
+  return `Launcherg-Modの新しいUIと機能を実装してください。要望: ${request.trim() || "独創的で読みやすく、作品画像を魅力的に見せるUI"}\n返答はJSONオブジェクト1つだけ。説明やコード囲みは不要です。extensionのHTML/CSS/JavaScriptを実装し、動く画面を返してください。palettesは省略可能。指定する場合、色は#RRGGBB、text/muted/accentはbackground/surface/raisedすべてに対してコントラスト4.5以上、actionTextはaccentに対して4.5以上。ファイル全体はUTF-8で64KB以内。\n${extensionAuthoringContract}\nJSON Schema:\n${JSON.stringify(designPackSchema, null, 2)}${example}`;
 }

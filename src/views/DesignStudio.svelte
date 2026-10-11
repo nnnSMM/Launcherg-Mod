@@ -3,20 +3,21 @@
   import { get } from "svelte/store";
   import { customDesign, customDesignState, savedDesigns, designStudioDraft } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
-  import { exampleExtensionPack } from "@/lib/extensionExample";
   import { designSamples } from "@/lib/designSamples";
   import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { theme } from "@/store/theme";
   const draft = get(designStudioDraft);
   let request = draft?.request ?? "作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。";
   let definition = draft?.definition ?? "";
+  const current = get(customDesignState);
+  let referenceValue = draft?.reference ?? (current.active && current.pack ? JSON.stringify(current.pack) : "");
   let mode: "list" | "import" | "request" = "list";
   let message = "", error = "";
   let reading = false, disposed = false, showPrompt = false;
   let fileInput: HTMLInputElement;
   let inspected: DesignPack | null = null;
   $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
-  $: reference = $customDesignState.active ? $customDesignState.pack ?? exampleExtensionPack : exampleExtensionPack;
+  $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
   $: prompt = showPrompt ? designRequestPrompt(request, reference) : "";
   $: catalog = [
     {key:"default", name:"Default", pack:null as DesignPack | null},
@@ -24,7 +25,9 @@
     ...$savedDesigns.filter(pack => !designSamples.some(sample => JSON.stringify(sample) === JSON.stringify(pack)))
       .map((pack, index) => ({key:"saved:" + index, name:pack.name, pack})),
   ];
-  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition}); });
+  $: referenceOptions = catalog.filter(item => item.pack !== null).map(item => ({name:item.name, pack:item.pack!, value:JSON.stringify(item.pack)}));
+  $: if (referenceValue && !referenceOptions.some(option => option.value === referenceValue)) referenceValue = "";
+  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue}); });
   function open(next: typeof mode) { mode = next; error = ""; message = ""; }
   function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
@@ -47,7 +50,7 @@
   function choose(pack: DesignPack | null) {
     error = ""; message = "";
     // Applying a different shell recreates this editor; keep its drafts first.
-    designStudioDraft.set({request, definition});
+    designStudioDraft.set({request, definition, reference:referenceValue});
     try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
   }
@@ -111,6 +114,12 @@
       <p>依頼文をChatGPTやCodexへ渡し、受け取ったJSONを「デザインを追加」から取り込んでください。</p>
       <label for="design-request">どんなUIにしたいですか？</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
+      <label for="design-reference">参考デザイン</label>
+      <select id="design-reference" bind:value={referenceValue}>
+        <option value="">なし</option>
+        {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
+      </select>
+      <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
       <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
       <p>作品情報やメモは依頼文に自動で含めません。</p>
       <details open={showPrompt} on:toggle={event => showPrompt = event.currentTarget.open}>
@@ -161,10 +170,11 @@
   .request-input { min-height: 180px; }
   .definition-input { min-height: 240px; font: 12px/1.7 Consolas, monospace; }
   button { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-tertiary)); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+  select { display: block; width: 100%; min-width: 0; padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; font: inherit; font-size: 13px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .studio-primary { background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
-  textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 3px; }
+  textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 3px; }
   details { margin-top: 20px; border-top: 1px solid var(--color-border-primary); padding-top: 16px; }
   summary { cursor: pointer; font-size: 12px; margin-bottom: 12px; }
   details textarea { height: 220px; font: 11px/1.7 Consolas, monospace; }

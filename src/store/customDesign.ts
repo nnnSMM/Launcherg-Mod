@@ -45,7 +45,7 @@ const saved = writable<DesignStorage>(restore());
 const renderingEnabled = writable(false);
 export const customDesignState = derived(saved, ({ active, pack, previous }): SavedDesign => ({ active, pack, previous }));
 export const savedDesigns = derived(saved, current => current.designs);
-export const designStudioDraft = writable<{ request: string; definition: string } | null>(null);
+export const designStudioDraft = writable<{ request: string; definition: string; reference?: string } | null>(null);
 export const effectiveCustomDesign = derived([saved, renderingEnabled], ([current, enabled]) => enabled && current.active ? current.pack : null);
 function persist(value: DesignStorage) {
   const text = JSON.stringify(value);

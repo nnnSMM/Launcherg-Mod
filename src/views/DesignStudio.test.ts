@@ -88,6 +88,49 @@ describe("デザイン一覧と外部AIの取込", () => {
     await vi.waitFor(() => expect(document.querySelector<HTMLDetailsElement>('details')!.open).toBe(true));
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('JSON Schema:');
   });
+  it("参考なし・各サンプル・自作を選んでコピーでき、使用中のデザインは変更しない", async () => {
+    const {designSamples} = await import('@/lib/designSamples');
+    const m = await import('@/store/customDesign');
+    const custom = {...exampleDesignPack,name:'依頼用の自作'};
+    m.customDesign.apply(custom);
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+    await mount(); await click('AIに作成を依頼');
+    const select = document.getElementById('design-reference') as HTMLSelectElement;
+    expect([...select.options].map(option => option.text)).toEqual(['なし','Glass','Gallery','Atelier','Orbit','Index','Session','Folio',custom.name]);
+    expect(select.value).toBe(JSON.stringify(custom));
+    for (const pack of [null,...designSamples,custom]) {
+      select.value = pack ? JSON.stringify(pack) : '';
+      select.dispatchEvent(new Event('change')); await tick();
+      await click('AIへの依頼文をコピー');
+      const copied = writeText.mock.calls.at(-1)![0];
+      if (pack) expect(copied.slice(copied.indexOf('参考の実装'))).toContain(JSON.stringify(pack,null,2));
+      else expect(copied).not.toContain('参考の実装');
+      expect(get(m.customDesignState).pack).toEqual(custom);
+      expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
+    }
+  });
+  it("Defaultの初期値は参考なしで、選択を手動依頼文と画面の再生成に引き継ぐ", async () => {
+    const {designSamples} = await import('@/lib/designSamples');
+    const m = await import('@/store/customDesign');
+    const Studio = await mount(); await click('AIに作成を依頼');
+    const select = document.getElementById('design-reference') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    const session = designSamples.find(pack=>pack.extension.id === 'session')!;
+    select.value = JSON.stringify(session); select.dispatchEvent(new Event('change')); await tick();
+    const details = document.querySelector('details')!;
+    details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain(JSON.stringify(session,null,2));
+    component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
+    const remounted = document.getElementById('design-reference') as HTMLSelectElement;
+    expect(remounted.value).toBe(JSON.stringify(session));
+    remounted.value = ''; remounted.dispatchEvent(new Event('change')); await tick();
+    await click('デザイン一覧'); await click('Folio');
+    component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
+    expect((document.getElementById('design-reference') as HTMLSelectElement).value).toBe('');
+    expect(get(m.customDesignState).pack?.extension.id).toBe('folio');
+  });
   it("未保存のJSON・要望は一覧への移動や編集画面の再生成でも保持する", async () => {
     const Studio = await mount();
     await click('デザインを追加'); await input('design-definition','編集中のJSON');
