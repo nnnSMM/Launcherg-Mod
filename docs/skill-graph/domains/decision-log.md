@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-11: 外部デザインスキルを依頼文へ同梱する
+
+- Context: 全体刷新でも一部画面と小さな部品の作り込みが残り、Folioでは暗い背景画像がライトモードにも残っていた。
+- Decision: Apache-2.0のAnthropic frontend-designを固定版・原文・ライセンス付きでアプリへ同梱し、ユーザー要望と実行契約を優先する枠で依頼文へ加える。全画面/状態/明暗を制作台帳として点検させる。Folioの画像フィルターと見出し色は別の末尾CSSで修正する。
+- Rationale: 外部CLIやその場の通信へ依存せず、コピー先AIにも設計・批評の手順を渡す。既存案の完全再現ソースを変えずFolioだけを調整する。
+- Consequence: コピーと手動表示が同じ指針・許諾を含む。画面追加や品質の自動保証はしない。別ルート/portalの制約を明記し、自作JSONは自動更新しない。
+- Links: [[ai-design-customization]], [[external-research]], [[quality-gates]]
+
 ## 2026-10-11: AI依頼に画面構造と実行例を含める
 
 - Context: 参考JSONの標準部品slotは内部HTMLを含まないため、外部AIが変更箇所や実行方式を推測し、配色や外枠だけの変更になりやすい。

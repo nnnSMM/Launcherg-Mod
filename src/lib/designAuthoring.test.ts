@@ -3,6 +3,8 @@ import { designReferenceGuide, designWorkspaceHtml, designWorkspaceScript } from
 import { designRequestPrompt, exampleDesignPack, parseDesignPack } from "./designPack";
 import { createNativeViews, nativeViewForRoute } from "./extensionNativeViews";
 import { extensionMarkup } from "./extensionRuntime";
+import frontendDesign from "./designSkills/frontend-design/SKILL.md?raw";
+import frontendDesignLicense from "./designSkills/frontend-design/LICENSE.txt?raw";
 
 describe("外部AIへ渡す制作ガイド", () => {
   function run(route: string) {
@@ -70,5 +72,16 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).not.toContain('参考の実装');
     expect(prompt).not.toContain(exampleDesignPack.name);
     expect(prompt).not.toContain('exePath');
+  });
+  it.each([null, exampleDesignPack])("参考の有無によらず同梱スキルと許諾、全画面・両テーマの点検を渡す", reference => {
+    const prompt = designRequestPrompt('機能を保って全画面を刷新する', reference);
+    expect(prompt).toContain(frontendDesign.replace(/^---[\s\S]*?---\s*/, '').trim());
+    expect(prompt).toContain(frontendDesignLicense.trim());
+    expect(prompt).toContain('dbd4588f9e1033efb41dad4bef2f7947c8993d44');
+    for (const surface of ['外枠:', 'ホーム:', '個別ゲームの概要:', '個別ゲームの記録:', '個別ゲームのメモ:', '個別ゲームのスクリーンショット:', 'プレイ記録ページ:', '状態編集ページ:', 'キー設定ページ:', 'AIデザインページ:', '共通の細部:']) expect(prompt).toContain(surface);
+    expect(prompt).toContain('ライト/ダークは背景色だけでなく画像フィルター');
+    expect(prompt).toContain('対象内の未着手行を埋めてから');
+    expect(prompt).toContain('bodyへ移るメニューはextension.cssの対象外');
+    expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
   });
 });
