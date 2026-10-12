@@ -3,6 +3,7 @@ import "@unocss/reset/tailwind-compat.css";
 import "./index.scss";
 import "tippy.js/dist/tippy.css";
 import "simplebar/dist/simplebar.css";
+import "./scrollbars.css";
 import "./toast.scss";
 import App from "./App.svelte";
 import { registerPwaServiceWorker } from "@/lib/pwa";

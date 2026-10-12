@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNativeViews, nativeViewForRoute, type NativeViewName } from "./extensionNativeViews";
 import { exampleExtensionPack } from "./extensionExample";
+import scrollbarStyles from "@/scrollbars.css?raw";
 
 const extension = exampleExtensionPack.extension;
 const fragment = (name = "library") => {
@@ -11,6 +12,29 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
+  it.each(["session", "folio"] as const)("%sは日別データ読込後に追加されるヒートマップのセルCSSを補う", async layout => {
+    const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([] as unknown as StyleSheetList);
+    let content!: HTMLElement;
+    const views = createNativeViews({...extension, nativeLayout:layout}, async (_name, target) => {
+      content = target;
+      target.innerHTML = '<div class="stats-page s-Stats"></div>';
+      return {$destroy:vi.fn()};
+    });
+    try {
+      const output = fragment("stats"); views.prepare(output, "", "/stats", "dark", []); document.body.append(output);
+      const styles = document.querySelector("main")!.shadowRoot!.querySelectorAll("style");
+      await vi.waitFor(() => expect(styles[0].textContent).toContain(".stats-panel.s-Stats"));
+      // Model IPC finishing after mount, with no stylesheet load or head change.
+      content.querySelector(".stats-page")!.innerHTML = '<section class="play-heatmap s-Heatmap"><div class="heatmap-grid s-Heatmap"></div></section>';
+      await vi.waitFor(() => expect(styles[0].textContent).toContain(".heatmap-cell.s-Heatmap"));
+      const heatmap = content.querySelector(".play-heatmap")!;
+      heatmap.className = "play-heatmap s-Reloaded";
+      await vi.waitFor(() => expect(styles[0].textContent).toContain(".heatmap-cell.s-Reloaded"));
+      heatmap.remove();
+      await vi.waitFor(() => expect(styles[0].textContent).not.toContain(".heatmap-cell.s-Reloaded"));
+      expect(styles[1].textContent).toContain(scrollbarStyles);
+    } finally { views.destroy(); stylesheets.mockRestore(); }
+  });
   it.each(["session", "folio"] as const)("%sは外側のCSSが未読込・参照不可でもプレイ記録と状態編集の装飾を維持する", async layout => {
     const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([] as unknown as StyleSheetList);
     const mount = vi.fn(async (name: NativeViewName, target: HTMLElement) => {
@@ -101,7 +125,7 @@ describe("標準画面部品の隔離と寿命", () => {
       const next = fragment(); views.prepare(next, "input{color:blue}", "/demo", "light", []); document.body.replaceChildren(next);views.restoreFocus();
       expect(mount).toHaveBeenCalledOnce(); expect(destroy).not.toHaveBeenCalled();
       expect(host.dataset.theme).toBe("light");expect(input.value).toBe("標準メモ");expect(host.shadowRoot!.activeElement).toBe(input);
-      expect(host.shadowRoot!.querySelectorAll("style")[1].textContent).toBe("input{color:blue}");
+      expect(host.shadowRoot!.querySelectorAll("style")[1].textContent).toBe("input{color:blue}\n" + scrollbarStyles);
     } finally { views.destroy(); }
     await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
   });
@@ -148,7 +172,7 @@ describe("標準画面部品の隔離と寿命", () => {
       expect(styles[0].textContent).toContain("@layer launcherg-utilities,launcherg-native-foundation;");
       expect(styles[0].textContent).toContain("@layer launcherg-utilities{");
       expect(styles[0].textContent).toContain(".session-posters");
-      expect(styles[1].textContent).toBe(".session-bulk{display:grid!important}");
+      expect(styles[1].textContent).toBe(".session-bulk{display:grid!important}\n" + scrollbarStyles);
     } finally {views.destroy(); source.remove();}
   });
 });

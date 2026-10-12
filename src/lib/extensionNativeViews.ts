@@ -3,6 +3,7 @@ import { loadComponentWithDeadline } from "./componentLoader";
 import { NATIVE_PRESENTATION_CONTEXT } from "./nativePresentation";
 import { nativeDesignFoundation, nativeStyleLayers } from "./nativeDesignFoundation";
 import { nativeComponentStyles } from "./nativeComponentStyles";
+import scrollbarStyles from "@/scrollbars.css?raw";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
@@ -42,7 +43,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
   let scrollPositions: {element:HTMLElement; left:number; top:number}[] = [];
-  const disposeCurrent = () => { scrollPositions = []; if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current = null; } };
+  const disposeCurrent = () => { contentObserver.disconnect(); scrollPositions = []; if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current = null; } };
   const syncStyles = () => {
     if (!current || disposed) return;
     // Chromium's CSSOM can drop the var() mask shorthand during serialization.
@@ -50,10 +51,14 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     const layers = Array.from(document.styleSheets).map(sheet => {
       try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
     });
-    current.base.textContent = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
+    const css = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
+    if (current.base.textContent !== css) current.base.textContent = css;
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };
   const observer = new MutationObserver(scheduleStyles);
+  // Conditional children (such as the daily heatmap) arrive after IPC, without
+  // changing document.head. Include their current scoped CSS when they appear.
+  const contentObserver = new MutationObserver(scheduleStyles);
   observer.observe(document.head, {childList:true, subtree:true, characterData:true});
   document.addEventListener("load", scheduleStyles, true);
   return {
@@ -89,12 +94,13 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         root.append(base, custom, target);
         const entry = {abort:new AbortController(), key, route, host:slot, target, base, custom, disposed:false, view:undefined as MountedView | undefined};
         current = entry;
+        contentObserver.observe(target, {childList:true, subtree:true, attributes:true, attributeFilter:["class"]});
         void mount(name, target, id, entry.abort.signal, route, extension.nativeLayout).then(view => {
           if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); }
         }).catch(error => { if (!entry.disposed && !disposed) { const message = `標準画面を読み込めませんでした。${error instanceof Error ? error.message : ""}`; target.textContent = message; target.setAttribute("role", "alert"); onError(message); } });
       }
       current!.host.dataset.theme = theme;
-      current!.custom.textContent = css;
+      current!.custom.textContent = css + "\n" + scrollbarStyles;
       syncStyles();
       return true;
     },

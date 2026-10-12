@@ -177,7 +177,7 @@
 
 <section
     class:journal-heatmap={journal}
-    class="mt-8 border-t border-black/10 dark:border-white/10 pt-8"
+    class="play-heatmap mt-8 border-t border-black/10 dark:border-white/10 pt-8"
     aria-labelledby="work-play-heatmap-title"
     style="--heatmap-rgb: {baseColorText};"
 >
@@ -327,6 +327,10 @@
 </section>
 
 <style>
+    .play-heatmap {
+        min-width: 0;
+    }
+
     .journal-heatmap{margin-top:0;padding-top:24px;border-color:var(--color-border-primary)}
     .journal-heatmap .heatmap-title-icon{display:none}
     .journal-heatmap h3{font-size:16px;font-weight:500;filter:none}

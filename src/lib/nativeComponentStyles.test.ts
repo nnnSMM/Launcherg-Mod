@@ -24,4 +24,15 @@ describe("標準画面に同梱する部品CSS", () => {
     expect(css).not.toContain(".resume-player");
     expect(css).not.toContain("<script");
   });
+  it("年間ヒートマップのセルと曜日の寸法を実部品のscopeで同梱する", () => {
+    const target = document.createElement("div");
+    target.innerHTML = '<section class="play-heatmap s-Heatmap"></section>';
+    const css = nativeComponentStyles(target);
+    expect(css).toContain(".heatmap-grid.s-Heatmap");
+    expect(css).toContain(".heatmap-cell.s-Heatmap");
+    expect(css).toContain(".weekday-labels.s-Heatmap");
+    expect(css).toMatch(/--heatmap-cell:\s*11px/);
+    expect(css).toMatch(/height:\s*var\(--heatmap-cell\)/);
+    expect(css).not.toContain(".stats-panel");
+  });
 });

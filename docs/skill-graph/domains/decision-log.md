@@ -15,6 +15,13 @@ links:
 
 # Decision Log
 
+## 2026-10-12: 後から表示されるヒートマップにも部品CSSを渡す
+
+- Context: 全体のアクティビティで曜日・月だけ表示される報告があった。日付セルの寸法はPlayHeatmapのscoped CSSにあり、直接同梱対象から漏れていた。日別IPC完了後の子部品追加はdocument.headの監視だけでは再同期できない。
+- Decision: ヒートマップに安定したルートクラスを付け、同じソースのCSSを同梱する。標準画面の子要素・classの変化を監視し、遅延表示時にも実scopeへ合わせ直す。画面破棄時には監視を切る。
+- Consequence: 保存済みデザインも修正対象。スクロールバーは共通CSSをdocumentと生成Shadow DOMへ渡し、細い透明トラック・控えめなthumbで統一する。SimpleBarの自動非表示と既存の隠す指定を維持する。
+- Links: [[ai-design-customization]], [[quality-gates]]
+
 ## 2026-10-12: 現行部品の装飾を直接同梱し、Sessionの機能例を拡張内に戻す
 
 - Context: 同梱版と保存版のJSON比較だけでは適用時の欠落を検証できず、再読み込みでホーム下部だけ直る一方、記録・状態編集の装飾が欠ける報告があった。現行部品のCSSは遅延読込されたdocument.styleSheetsの複写に依存していた。専用リストの標準化を撤回した際、Sessionの機能例まで外していた。
