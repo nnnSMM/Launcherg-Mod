@@ -35,4 +35,17 @@ describe("標準画面に同梱する部品CSS", () => {
     expect(css).toMatch(/height:\s*var\(--heatmap-cell\)/);
     expect(css).not.toContain(".stats-panel");
   });
+  it("AI編集・Session一覧・カルーセル・タブも外側のCSSに依存せず装飾する", () => {
+    const target = document.createElement("div");
+    target.innerHTML = '<div class="design-studio s-Studio"></div><div class="session-library s-Library"></div><div class="embla s-Carousel"></div><div class="tab-wrapper s-TabList"><div class="tab-container s-Tab"></div></div>';
+    const css = nativeComponentStyles(target);
+    expect(css).toContain(".design-list.s-Studio");
+    expect(css).toContain(".design-card.s-Studio");
+    expect(css).toContain(".studio-actions.s-Studio");
+    expect(css).toContain(".session-library.s-Library");
+    expect(css).toContain(".embla__container.s-Carousel");
+    expect(css).toContain(".tab-wrapper.s-TabList");
+    expect(css).toContain(".tab-container.s-Tab");
+    expect(css).not.toContain(".heatmap-cell");
+  });
 });

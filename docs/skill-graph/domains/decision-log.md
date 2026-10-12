@@ -15,6 +15,13 @@ links:
 
 # Decision Log
 
+## 2026-10-12: AI編集の装飾欠落・CSS自己複写・通常スクロール復帰を防ぐ
+
+- Context: AIデザインの見た目が欠ける・戻る報告が続いた。編集画面、Session一覧、カルーセル、タブ、詳細スクロールのCSSに外側のsheet依存が残っていた。通常のスクロール位置は保存対象外だった。統合テストでは再挿入したShadow DOMのsheetがdocument.styleSheetsへ混じり、CSSの自己複写で処理が増えてタイムアウトした。
+- Decision: 対象部品の同じソースからCSSを直接同梱する。CSSOM複写はdocument内のstyle/linkに対応するsheetだけを許可し、生成済みCSSや切り離したsheetを複写元から除く。再挿入時は標準部品内でスクロールしている全要素の位置を保持する。
+- Consequence: 保存済みデザインのJSONは変更不要。自己複写、編集の遅延表示、通常スクロールを回帰テストにし、以前タイムアウトした編集・適用・Default・復旧の統合テストも通す。制作資料は現在のヒートマップのルートクラスに合わせて再生成する。CSS自己複写はテスト環境で再現できたが、Windows実症状と同一原因かは別途確認する。
+- Links: [[ai-design-customization]], [[quality-gates]]
+
 ## 2026-10-12: 後から表示されるヒートマップにも部品CSSを渡す
 
 - Context: 全体のアクティビティで曜日・月だけ表示される報告があった。日付セルの寸法はPlayHeatmapのscoped CSSにあり、直接同梱対象から漏れていた。日別IPC完了後の子部品追加はdocument.headの監視だけでは再同期できない。

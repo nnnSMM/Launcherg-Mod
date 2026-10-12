@@ -12,6 +12,62 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
+  it("Shadow DOMのsheetが外側に混じっても自己複写せず、連続更新でCSSが増えない", async () => {
+    const source = document.createElement("style"); source.textContent = ".document-only{color:blue}"; document.head.append(source);
+    const leaked = document.createElement("style"); leaked.textContent = ".leaked-shadow{color:red}"; document.head.append(leaked);
+    const leakedSheet = leaked.sheet!; leaked.remove();
+    const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([source.sheet!, leakedSheet] as unknown as StyleSheetList);
+    const views = createNativeViews(extension, async (_name, target) => {
+      target.innerHTML = '<div class="design-studio s-Studio"></div>';
+      return {$destroy:vi.fn()};
+    });
+    try {
+      const output = fragment(); views.prepare(output, "", "/demo", "dark", []); document.body.append(output);
+      const base = document.querySelector("main")!.shadowRoot!.querySelector("style")!;
+      await vi.waitFor(() => expect(base.textContent).toContain(".design-card.s-Studio"));
+      const expectedCss = base.textContent;
+      expect(expectedCss).toContain(".document-only");
+      expect(expectedCss).not.toContain(".leaked-shadow");
+      for (let index = 0; index < 5; index++) {
+        const next = fragment(); views.prepare(next, "", "/demo", index % 2 ? "light" : "dark", []);
+        document.body.replaceChildren(next); views.restoreFocus();
+        expect(base.textContent).toBe(expectedCss);
+      }
+    } finally { views.destroy(); stylesheets.mockRestore(); source.remove(); }
+  });
+  it("編集画面の遅延マウントでも同梱CSSを使い、生成CSSを後から重ねる", async () => {
+    const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([] as unknown as StyleSheetList);
+    const views = createNativeViews(extension, async (_name, target) => {
+      target.innerHTML = '<div class="design-studio s-Studio"></div>';
+      return {$destroy:vi.fn()};
+    }, undefined, true);
+    try {
+      const output = fragment("design"); views.prepare(output, ".design-card{border-radius:0}", "/settings/design", "light", []); document.body.append(output);
+      const styles = document.querySelector("main")!.shadowRoot!.querySelectorAll("style");
+      await vi.waitFor(() => expect(styles[0].textContent).toContain(".design-card.s-Studio"));
+      expect(styles[1].textContent).toContain(".design-card{border-radius:0}");
+    } finally { views.destroy(); stylesheets.mockRestore(); }
+  });
+  it("同じnative画面の再挿入で編集・本文・テキスト欄の通常スクロールを維持する", async () => {
+    const views = createNativeViews(extension, async (_name, target) => {
+      target.innerHTML = '<div class="library-home"><div class="design-studio"><textarea></textarea></div><div class="heatmap-scroll-area"></div></div>';
+      return {$destroy:vi.fn()};
+    });
+    try {
+      const initial = fragment(); views.prepare(initial, "", "/demo", "dark", []); document.body.append(initial);
+      await vi.waitFor(() => expect(document.querySelector("main")!.shadowRoot!.querySelector("textarea")).not.toBeNull());
+      const root = document.querySelector("main")!.shadowRoot!;
+      const home = root.querySelector<HTMLElement>(".library-home")!;
+      const studio = root.querySelector<HTMLElement>(".design-studio")!;
+      const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+      const heatmap = root.querySelector<HTMLElement>(".heatmap-scroll-area")!;
+      home.scrollTop = 240; studio.scrollTop = 128; textarea.scrollTop = 64; heatmap.scrollLeft = 56;
+      const next = fragment(); views.prepare(next, "", "/demo", "light", []);
+      for (const element of [home, studio, textarea, heatmap]) { element.scrollTop = 0; element.scrollLeft = 0; }
+      document.body.replaceChildren(next); views.restoreFocus();
+      expect([home.scrollTop, studio.scrollTop, textarea.scrollTop, heatmap.scrollLeft]).toEqual([240, 128, 64, 56]);
+    } finally { views.destroy(); }
+  });
   it.each(["session", "folio"] as const)("%sは日別データ読込後に追加されるヒートマップのセルCSSを補う", async layout => {
     const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([] as unknown as StyleSheetList);
     let content!: HTMLElement;

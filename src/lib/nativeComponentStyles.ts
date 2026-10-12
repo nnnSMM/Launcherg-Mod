@@ -5,6 +5,12 @@ import stats from "@/views/Stats.svelte?svelte&raw&type=style";
 import journal from "@/components/Stats/PlayJournal.svelte?svelte&raw&type=style";
 import bulk from "@/views/PlayStatusBulkEditor.svelte?svelte&raw&type=style";
 import heatmap from "@/components/Work/PlayHeatmap.svelte?svelte&raw&type=style";
+import studio from "@/views/DesignStudio.svelte?svelte&raw&type=style";
+import sessionLibrary from "@/components/Home/SessionLibrary.svelte?svelte&raw&type=style";
+import carousel from "@/components/Home/RecentlyPlayedScroller.svelte?svelte&raw&type=style";
+import tab from "@/components/Tab/ATab.svelte?svelte&raw&type=style";
+import tabList from "@/components/Tab/ATabList.svelte?svelte&raw&type=style";
+import work from "@/components/Work/Work.svelte?svelte&raw&type=style";
 
 // Critical presentation travels with the native view, independently of lazy
 // document stylesheets. The raw compiler uses production scopes; HMR uses
@@ -14,6 +20,9 @@ const styles = [
   [".session-player", player], [".stats-page", stats],
   [".play-journal", journal], [".bulk-editor", bulk],
   [".play-heatmap", heatmap],
+  [".design-studio", studio], [".session-library", sessionLibrary],
+  [".embla", carousel], [".tab-container", tab],
+  [".tab-wrapper", tabList], [".work-detail-page", work],
 ] as const;
 
 export function nativeComponentStyles(target: HTMLElement): string {

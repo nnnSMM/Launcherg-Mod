@@ -48,7 +48,10 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     if (!current || disposed) return;
     // Chromium's CSSOM can drop the var() mask shorthand during serialization.
     // Restore it for bundled Uno icons without accepting URLs from the Worker.
-    const layers = Array.from(document.styleSheets).map(sheet => {
+    // Some environments expose sheets from a reinserted Shadow DOM through
+    // document.styleSheets. Never copy our own generated/native styles back in.
+    const documentSheets = new Set(Array.from(document.querySelectorAll<HTMLStyleElement | HTMLLinkElement>("style,link[rel~=stylesheet]")).map(node => node.sheet));
+    const layers = Array.from(document.styleSheets).filter(sheet => documentSheets.has(sheet)).map(sheet => {
       try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
     });
     const css = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
@@ -67,9 +70,10 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     },
     prepare(fragment: DocumentFragment, css: string, route: string, theme: string, registeredIds: number[], collectionPending = false) {
       focus = current?.host.shadowRoot?.activeElement as HTMLElement | null;
-      // Reusing the host moves it through a detached fragment. Chromium can
-      // reset SimpleBar's scroll offsets even when the viewport size is unchanged.
-      scrollPositions = Array.from(current?.host.shadowRoot?.querySelectorAll<HTMLElement>(".simplebar-content-wrapper") ?? [])
+      // Reusing the host moves it through a detached fragment. Preserve native
+      // scrolling (including editor/text fields) as well as SimpleBar offsets.
+      const scrollElements = current ? [current.target, ...current.target.querySelectorAll<HTMLElement>("*")] : [];
+      scrollPositions = scrollElements.filter(element => element.scrollLeft || element.scrollTop)
         .map(element => ({element, left:element.scrollLeft, top:element.scrollTop}));
       const slots = Array.from(fragment.querySelectorAll<HTMLElement>("[data-native-view]"));
       if (slots.length > 1) throw new Error("標準画面部品は1画面につき1つ配置してください。");
