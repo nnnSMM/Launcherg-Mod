@@ -1,0 +1,22 @@
+/* The sample's list and native home share one grid, including the bottom row. */
+.session-design-browser:has(> .session-home-native) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.session-design-browser:has(> .session-home-native) > .session-design-list {
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+:host(.session-home-native),
+:host(.session-home-native) :is(.native-content, .session-layout, .desktop-content, .session-library) {
+  display: contents !important;
+}
+:host(.session-home-native) .desktop-tabs { grid-column: 2; grid-row: 1; }
+:host(.session-home-native) .session-collection { grid-column: 2; grid-row: 2; min-height: 0; }
+:host(.session-home-native) .resume-player { grid-column: 1 / -1; grid-row: 3; width: 100%; min-width: 0; }
+@media(max-width:849px) {
+  .session-design-browser:has(> .session-home-native) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .session-design-browser:has(> .session-home-native) > .session-design-list { grid-row: 1; }
+  :host(.session-home-native) .desktop-tabs { grid-column: 1; grid-row: 2; }
+  :host(.session-home-native) .session-collection { grid-column: 1; grid-row: 3; }
+  :host(.session-home-native) .resume-player { grid-row: 4; }
+}

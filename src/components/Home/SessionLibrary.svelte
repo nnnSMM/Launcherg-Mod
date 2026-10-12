@@ -16,19 +16,18 @@
   export let collection: CollectionElement[];
   export let elements: CollectionElement[];
   export let recent: CollectionElement[];
-  export let featured: CollectionElement | null;
   export let loading = false;
   export let error: string | null = null;
   export let startingIds: Set<number>;
   const dispatch = createEventDispatcher<{ play: { id: number }; retry: void }>();
-  let selectedId: number | null = null;
   let mode: "all" | "recent" = "all";
   let page = 0;
   let previousFilter = "";
   let catalogue: HTMLElement;
   const pageSize = 24;
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
-  $: selected = collection.find(element => element.id === selectedId) ?? featured ?? collection[0] ?? null;
+  $: lastPlayed = collection.filter(element => element.lastPlayAt && Number.isFinite(Date.parse(element.lastPlayAt)))
+    .sort((a, b) => Date.parse(b.lastPlayAt!) - Date.parse(a.lastPlayAt!))[0] ?? null;
   $: visible = mode === "recent" ? recent : elements;
   $: filter = `${mode}:${$query}:${$currentAttributes.map(attribute => attribute.enabled).join()}:${visible.map(element => element.id).join()}`;
   $: if (previousFilter !== filter) { previousFilter = filter; page = 0; }
@@ -71,8 +70,8 @@
     {:else}
       <div class="session-posters">
         {#each pageElements as element (element.id)}
-          <article class="session-poster" class:selected={selected?.id === element.id}>
-            <button type="button" class="session-poster-art" aria-label={`${element.gamename}の操作を表示`} aria-pressed={selected?.id === element.id} on:click={() => selectedId = element.id}><img src={cover(element)} alt="" loading="lazy" on:error={fallback} />{#if selected?.id === element.id}<span class="session-selected-label">選択中</span>{/if}</button>
+          <article class="session-poster">
+            <a class="session-poster-art" href={workPath(element.id, element.gamename)} use:link aria-label={`${element.gamename}の詳細を開く`}><img src={cover(element)} alt="" loading="lazy" on:error={fallback} /></a>
             <p class="session-poster-brand">{element.brandname}</p>
             <h2><a href={workPath(element.id, element.gamename)} use:link>{element.gamename}</a></h2>
             <p class="session-poster-record">{formatPlayTime(element.totalPlayTimeSeconds)}<span>{element.lastPlayAt ? formatLastPlayed(element.lastPlayAt) : "未プレイ"}</span></p>
@@ -86,7 +85,7 @@
     {/if}
   </section>
 
-  <SessionPlayer selected={selected} {loading} {error} {startingIds} on:play={(event) => dispatch("play", event.detail)} />
+  <SessionPlayer resume selected={lastPlayed} {loading} {error} {startingIds} on:play={(event) => dispatch("play", event.detail)} />
 </div>
 
 <style>

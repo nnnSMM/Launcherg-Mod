@@ -12,6 +12,28 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
+  it("独自のラッパーがあるSessionホームは通常の配置を保持する", async () => {
+    const views = createNativeViews(extension,async()=>({$destroy:vi.fn()}));
+    try {
+      const template = document.createElement("template");
+      template.innerHTML = '<div class="session-design-browser"><section><main data-native-view="library"></main></section></div>';
+      views.prepare(template.content,"","/demo","dark",[]); document.body.append(template.content);
+      expect(document.querySelector("main")!.classList.contains("session-home-native")).toBe(false);
+    } finally { views.destroy(); }
+  });
+  it.each(["session", "folio"] as const)("%sのホームだけに必要な全幅プレイヤーの構成を付ける", async layout => {
+    const views = createNativeViews({...extension,nativeLayout:layout},async()=>({$destroy:vi.fn()}));
+    try {
+      const template = document.createElement("template");
+      template.innerHTML = '<div class="session-design-browser"><aside class="session-design-list"></aside><main data-native-view="library"></main></div>';
+      views.prepare(template.content,"","/demo","dark",[]); document.body.append(template.content);
+      expect(document.querySelector("main")!.classList.contains("session-home-native")).toBe(layout === "session");
+      // Other routes retain the normal frame.
+      views.setRoute("/stats");
+      const stats = fragment("stats"); views.prepare(stats,"","/stats","dark",[]); document.body.replaceChildren(stats);
+      expect(document.querySelector("main")!.classList.contains("session-home-native")).toBe(false);
+    } finally { views.destroy(); }
+  });
   it("Shadow DOMのsheetが外側に混じっても自己複写せず、連続更新でCSSが増えない", async () => {
     const source = document.createElement("style"); source.textContent = ".document-only{color:blue}"; document.head.append(source);
     const leaked = document.createElement("style"); leaked.textContent = ".leaked-shadow{color:red}"; document.head.append(leaked);

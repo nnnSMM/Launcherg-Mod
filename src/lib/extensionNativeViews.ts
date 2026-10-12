@@ -4,6 +4,7 @@ import { NATIVE_PRESENTATION_CONTEXT } from "./nativePresentation";
 import { nativeDesignFoundation, nativeStyleLayers } from "./nativeDesignFoundation";
 import { nativeComponentStyles } from "./nativeComponentStyles";
 import scrollbarStyles from "@/scrollbars.css?raw";
+import sessionHomeLayout from "./sessionHomeLayout.css?raw";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
@@ -55,7 +56,8 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
     });
     const css = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
-    if (current.base.textContent !== css) current.base.textContent = css;
+    const styledCss = css + "\n" + sessionHomeLayout;
+    if (current.base.textContent !== styledCss) current.base.textContent = styledCss;
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };
   const observer = new MutationObserver(scheduleStyles);
@@ -81,6 +83,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       if (!slot) { disposeCurrent(); return true; }
       if (!trustedEditor && (!extension.permissions.includes("native.ui") || !extension.permissions.includes("library.read"))) throw new Error("標準画面部品にはnative.uiとlibrary.readの許可が必要です。");
       const name = nativeViewForRoute(route);
+      if (name === "library" && (extension.nativeLayout ?? "session") === "session" && slot.parentElement?.classList.contains("session-design-browser")) slot.classList.add("session-home-native");
       if (trustedEditor ? name !== "design" : name === "design") throw new Error("AIデザイン編集はアプリが表示します。");
       if (!name || slot.dataset.nativeView !== name) throw new Error("標準画面部品は現在のアプリ画面に対応する種類を指定してください。");
       const id = name === "work" ? Number(route.split("/works/")[1].split("?")[0]) : 0;

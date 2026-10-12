@@ -28,7 +28,8 @@ describe("AIの制作資料と標準部品の土台", () => {
     const session = kit.components.find((component: {path:string}) => component.path.endsWith("SessionLibrary.svelte"));
     expect(session.template).toContain('<h2><a href=');
     const guide = designAnatomyGuide();
-    expect(guide).toContain("article.session-poster.selected{dynamic}");
+    expect(guide).toContain("article.session-poster");
+    expect(guide).not.toContain("article.session-poster.selected");
     expect(guide).not.toContain("session-queue");
     expect(guide).toContain("[aria-pressed={dynamic}]");
     expect(guide).not.toContain("exePath");

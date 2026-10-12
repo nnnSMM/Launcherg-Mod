@@ -12,6 +12,7 @@
   import { replaceExtensionView } from "@/lib/extensionRender";
   import { createNativeViews } from "@/lib/extensionNativeViews";
   import scrollbarStyles from "@/scrollbars.css?raw";
+  import sessionHomeLayout from "@/lib/sessionHomeLayout.css?raw";
   import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
   import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "@/lib/extensionApi";
   import type { DesignExtension } from "@/lib/designPack";
@@ -89,7 +90,7 @@
       image.addEventListener("error", () => { image.src = "/images/dummy_thumbnail.svg"; }, { once: true });
     }
     const style = document.createElement("style");
-    style.textContent = `:host{display:block;min-width:0;color:inherit;font:14px/1.6 system-ui}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}img{max-width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:3px}` + extensionCss(extension.css + css) + "\n" + scrollbarStyles;
+    style.textContent = `:host{display:block;min-width:0;color:inherit;font:14px/1.6 system-ui}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}img{max-width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:3px}` + extensionCss(extension.css + css) + "\n" + scrollbarStyles + "\n" + sessionHomeLayout;
     const mounted = nativeViews.prepare(fragment, style.textContent, route, snapshot.theme, get(sidebarCollectionElements).map(work => work.id), get(loading) || get(collectionError) !== null);
     loadingView = mounted ? null : { html, css, route };
     if (!mounted) {

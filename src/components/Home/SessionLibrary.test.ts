@@ -23,26 +23,39 @@ beforeEach(() => {
   for (const attribute of get(currentAttributes)) if (attribute.enabled) toggleAttribute(attribute.key);
 });
 afterEach(() => { component?.$destroy(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
-const click = async (label: string) => { document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click(); await tick(); };
 const mount = (collection: CollectionElement[]) => {
-  component = new SessionLibrary({ target: document.body, props: { collection, elements: collection, recent: [], featured: collection[0], startingIds: new Set() } });
+  component = new SessionLibrary({ target: document.body, props: { collection, elements: collection, recent: [], startingIds: new Set() } });
 };
 
 describe("Sessionの標準作品一覧", () => {
-  it("選択変更後もhashリンク・起動IDを同期し、起動中とパスなしを制限する", async () => {
-    const collection = [game(1), game(2), { ...game(3), exePath: "" }];
+  it("画像は詳細リンクになり、下部は最新のプレイ作品を保持して起動できる", async () => {
+    const collection = [{...game(1), lastPlayAt:"2026-10-10"}, {...game(2), lastPlayAt:"2026-10-12"}, { ...game(3), exePath: "", lastPlayAt:"invalid" }];
     mount(collection);
     const play = vi.fn(); component.$on("play", play);
-    await click("作品2の操作を表示");
+    const cover = document.querySelector<HTMLAnchorElement>('[aria-label="作品1の詳細を開く"]')!;
+    expect(cover.tagName).toBe("A");
+    expect(cover.getAttribute("href")).toMatch(/^#\/works\/1\?/);
+    expect(document.querySelector(".session-selected-label")).toBeNull();
+    cover.click(); await tick();
     expect([...document.querySelectorAll<HTMLAnchorElement>(".session-player a")].every(anchor => anchor.getAttribute("href")?.startsWith("#/works/2?"))).toBe(true);
     document.querySelector<HTMLButtonElement>(".session-primary-play")!.click();
     expect(play.mock.calls[0][0].detail.id).toBe(2);
     component.$set({ startingIds: new Set([2]) }); await tick();
     expect(document.querySelector<HTMLButtonElement>(".session-primary-play")!.disabled).toBe(true);
-    await click("作品3の操作を表示");
+    component.$set({ collection: [...collection.slice(0,2), {...collection[2],lastPlayAt:"2026-10-13"}] }); await tick();
     expect(document.querySelector<HTMLButtonElement>(".session-primary-play")!.disabled).toBe(true);
     expect(document.querySelector(".session-player")?.textContent).toContain("実行ファイルを登録");
     expect(document.querySelector("a button")).toBeNull();
+  });
+  it("絞り込みで最新作が隠れても下部を変えず、履歴がなければ作品を捏造しない", async () => {
+    const collection = [{...game(1), lastPlayAt:"2026-10-10"}, {...game(2), lastPlayAt:"2026-10-12"}];
+    mount(collection);
+    component.$set({elements:[collection[0]],recent:[collection[0]]}); await tick();
+    expect(document.querySelector(".session-poster h2")?.textContent).toBe("作品1");
+    expect(document.querySelector(".session-player h2")?.textContent).toBe("作品2");
+    component.$set({collection:collection.map(element => ({...element,lastPlayAt:null}))}); await tick();
+    expect(document.querySelector(".session-player")?.textContent).toContain("まだプレイ記録がありません");
+    expect(document.querySelector(".session-player h2")).toBeNull();
   });
   it("標準一覧に専用保存リストを持たず、既存の最近遊んだ作品と検索を表示する", async () => {
     const collection = [game(1), game(2)]; mount(collection);

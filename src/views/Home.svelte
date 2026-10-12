@@ -138,7 +138,7 @@
 <svelte:window bind:innerWidth />
 
 {#if collectionLayout}
-  <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} featured={shortcutGame ?? $recentlyPlayed[0] ?? null} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
+  <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
 {:else}
 
 <VirtualScroller
