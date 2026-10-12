@@ -2,6 +2,7 @@ import type { DesignExtension, NativeLayout } from "./designPack";
 import { loadComponentWithDeadline } from "./componentLoader";
 import { NATIVE_PRESENTATION_CONTEXT } from "./nativePresentation";
 import { nativeDesignFoundation, nativeStyleLayers } from "./nativeDesignFoundation";
+import { nativeComponentStyles } from "./nativeComponentStyles";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
@@ -37,7 +38,7 @@ const mountView: MountView = async (name, target, id, signal, route, layout) => 
 // Native components own their events and data. Only their presentation is exposed
 // to the extension; paths, memo contents, settings and IPC never enter the Worker.
 export function createNativeViews(extension: DesignExtension, mount: MountView = mountView, onError: (message:string)=>void = () => {}, trustedEditor = false) {
-  let current: {key:string; route:string; host:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
+  let current: {key:string; route:string; host:HTMLElement; target:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
   let scrollPositions: {element:HTMLElement; left:number; top:number}[] = [];
@@ -49,7 +50,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
     const layers = Array.from(document.styleSheets).map(sheet => {
       try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
     });
-    current.base.textContent = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
+    current.base.textContent = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };
   const observer = new MutationObserver(scheduleStyles);
@@ -86,7 +87,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         const root = slot.attachShadow({mode:"open"});
         const base = document.createElement("style"), custom = document.createElement("style"), target = document.createElement("div"); target.className = "native-content";
         root.append(base, custom, target);
-        const entry = {abort:new AbortController(), key, route, host:slot, base, custom, disposed:false, view:undefined as MountedView | undefined};
+        const entry = {abort:new AbortController(), key, route, host:slot, target, base, custom, disposed:false, view:undefined as MountedView | undefined};
         current = entry;
         void mount(name, target, id, entry.abort.signal, route, extension.nativeLayout).then(view => {
           if (entry.disposed || disposed) view.$destroy(); else { entry.view = view; syncStyles(); }

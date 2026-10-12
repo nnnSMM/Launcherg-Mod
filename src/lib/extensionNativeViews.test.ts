@@ -11,6 +11,25 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
+  it.each(["session", "folio"] as const)("%sは外側のCSSが未読込・参照不可でもプレイ記録と状態編集の装飾を維持する", async layout => {
+    const stylesheets = vi.spyOn(document, "styleSheets", "get").mockReturnValue([] as unknown as StyleSheetList);
+    const mount = vi.fn(async (name: NativeViewName, target: HTMLElement) => {
+      target.innerHTML = name === "stats"
+        ? '<div class="stats-page s-Stats"><section class="play-journal s-Journal"></section></div>'
+        : '<div class="bulk-editor s-Bulk"></div>';
+      return {$destroy:vi.fn()};
+    });
+    const views = createNativeViews({...extension, nativeLayout:layout}, mount);
+    try {
+      const stats = fragment("stats"); views.prepare(stats, "", "/stats", "dark", []); document.body.append(stats);
+      await vi.waitFor(() => expect(document.querySelector("main")!.shadowRoot!.querySelector("style")!.textContent).toContain(".journal-heading.s-Journal"));
+      const unavailable = { get cssRules() { throw new DOMException("stylesheet unavailable", "SecurityError"); } };
+      stylesheets.mockReturnValue([unavailable] as unknown as StyleSheetList);
+      const bulk = fragment("play-status"); views.prepare(bulk, "", "/settings/play-status", "light", []); document.body.replaceChildren(bulk);
+      await vi.waitFor(() => expect(document.querySelector("main")!.shadowRoot!.querySelector("style")!.textContent).toContain(".folio-state-choices.s-Bulk"));
+      expect(document.querySelector("main")!.dataset.theme).toBe("light");
+    } finally { views.destroy(); stylesheets.mockRestore(); }
+  });
   it("同じ標準画面を再描画してもタブ列と目録のスクロール位置を維持する", async () => {
     const mount = vi.fn(async (_name, target:HTMLElement) => {
       const scroller = document.createElement("div"); scroller.className = "simplebar-content-wrapper";

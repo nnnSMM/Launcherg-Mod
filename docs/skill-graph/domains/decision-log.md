@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-12: 現行部品の装飾を直接同梱し、Sessionの機能例を拡張内に戻す
+
+- Context: 同梱版と保存版のJSON比較だけでは適用時の欠落を検証できず、再読み込みでホーム下部だけ直る一方、記録・状態編集の装飾が欠ける報告があった。現行部品のCSSは遅延読込されたdocument.styleSheetsの複写に依存していた。専用リストの標準化を撤回した際、Sessionの機能例まで外していた。
+- Decision: Workspace・ホーム下部・記録・状態編集のCSSを同じSvelteソースからrawコンパイルして標準画面へ直接渡す。実部品のscopeへ合わせ、CSSOMが未準備・参照不可でも装飾を保持する。Sessionのリストはサンプル内のHTMLとlibrary.read/work.open/state.saveのみで作り、他の独自キー・未登録IDを保持する。
+- Rationale: CSS文字列の一致と実表示の一致を分ける。部品のstyle読込順を安定させ、個別機能を公式APIや専用Svelte部品へ追加しない。
+- Consequence: 保存済みデザインは上書きしない。部品CSSは全デザインに適用するが、リストの復元は更新後のSessionサンプルを選ぶ場合に限る。古いsession-play-nextは読み書きせず、機能例の追加・削除・順序・保存失敗とCSSOM不在を回帰検査する。Tauri実表示の再確認は別途必要。
+- Links: [[ai-design-customization]], [[quality-gates]]
+
 ## 2026-10-12: 横スクロールのホイール処理を部品内に限定する
 
 - Context: タブ列や検索フィルターがwindowのwheelをホバー状態で横スクロールへ変換していた。AIデザインの標準部品は再描画時にホストを再挿入するため、mouseleaveなしでホバー状態が残るとゲーム本文などの縦スクロールも止まる。
