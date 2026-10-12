@@ -45,7 +45,7 @@
   .resume-player .session-player-actions>a{padding:10px 0}
   .resume-player .session-primary-play{display:flex;align-items:center;gap:6px;padding:12px 24px;background:rgb(var(--color-accent-primary));color:rgb(var(--session-action-text))!important;font-size:13px!important}
   .resume-player .session-primary-play:not(:disabled):hover{background:rgb(var(--color-accent-primary-hover))}
-  .resume-player .session-primary-play:disabled{color:rgb(var(--color-text-tertiary))!important;background:rgb(var(--color-bg-disabled));cursor:not-allowed}.resume-player :is(a,button):focus-visible{outline:2px solid rgb(var(--folio-record-ink));outline-offset:3px}.resume-player .session-primary-play>span{width:18px;height:18px;flex-shrink:0}
+  .resume-player .session-primary-play:disabled{color:rgb(var(--color-text-tertiary))!important;background:rgb(var(--color-bg-disabled));cursor:not-allowed}.resume-player :is(a,button):focus-visible{outline:2px solid rgb(var(--folio-record-ink,var(--color-accent-accent)));outline-offset:3px}.resume-player .session-primary-play>span{width:18px;height:18px;flex-shrink:0}
   @media(max-width:849px){.resume-player{gap:12px;padding:12px 20px}.resume-player .session-player-actions{gap:12px}.resume-player .session-primary-play{padding:12px 16px}}
   @media(max-width:650px){.resume-player{flex-wrap:wrap;gap:8px 12px;padding:12px 16px}.resume-player>img{width:36px;height:40px}.resume-player h2{font-size:12px}.resume-player .session-player-copy p span{margin-left:8px}.resume-player .session-player-actions{width:100%;justify-content:space-between}.resume-player .session-primary-play{padding:10px 20px}}
 </style>
