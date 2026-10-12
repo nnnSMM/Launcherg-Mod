@@ -6,7 +6,6 @@
 
   const dispatcher = createEventDispatcher<{ scroll: { event: Event } }>();
 
-  let isHover = false;
   export let scrollElement: HTMLElement | undefined = undefined;
 
   const simplebar = (node: HTMLElement) => {
@@ -20,14 +19,14 @@
     instance.getScrollElement()?.addEventListener("scroll", onScroll);
 
     const onWheel = (e: WheelEvent) => {
-      if (isHover) {
-        e.preventDefault();
-        instance
-          .getScrollElement()
-          ?.scrollBy({ left: e.deltaY * 5, behavior: "smooth" });
-      }
+      const element = instance.getScrollElement();
+      if (!element || e.defaultPrevented || e.ctrlKey || e.deltaY === 0 || element.scrollWidth <= element.clientWidth) return;
+      e.preventDefault();
+      element.scrollBy({ left: e.deltaY * 5, behavior: "smooth" });
     };
-    window.addEventListener("wheel", onWheel, { passive: false });
+    // A detached/reused design host can retain hover without mouseleave.
+    // Listen on this strip so it cannot consume wheel input in another page.
+    node.addEventListener("wheel", onWheel, { passive: false });
 
     const element = instance.getScrollElement();
     scrollElement = element ?? undefined;
@@ -38,7 +37,7 @@
     }
     return {
       destroy: () => {
-        window.removeEventListener("wheel", onWheel);
+        node.removeEventListener("wheel", onWheel);
         instance.getScrollElement()?.removeEventListener("scroll", onScroll);
         instance.unMount();
         scrollElement = undefined;
@@ -56,8 +55,6 @@
   <div
     use:simplebar
     class="overflow-x-auto scroll-smooth"
-    on:mouseenter={() => (isHover = true)}
-    on:mouseleave={() => (isHover = false)}
   >
     <slot />
   </div>

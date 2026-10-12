@@ -15,6 +15,14 @@ links:
 
 # Decision Log
 
+## 2026-10-12: 横スクロールのホイール処理を部品内に限定する
+
+- Context: タブ列や検索フィルターがwindowのwheelをホバー状態で横スクロールへ変換していた。AIデザインの標準部品は再描画時にホストを再挿入するため、mouseleaveなしでホバー状態が残るとゲーム本文などの縦スクロールも止まる。
+- Decision: 共有ScrollableHorizontalの非passiveリスナーを列自身へ移し、ホバー状態への依存をなくす。横にはみ出していない列、ズーム、横方向の入力、処理済みイベントはブラウザーへ渡す。
+- Rationale: FolioだけのCSSやホイール転送で補うより、すべてのデザインが使う部品の入力範囲を正す方が小さく、標準画面とShadow DOMの両方で有効になる。
+- Consequence: 保存済みJSONは変更不要。再挿入後の本文入力、複数列の独立性、終了後の入力をLight DOM/Shadow DOMで回帰検査する。実機WebViewでの追加確認は別途必要。
+- Links: [[ai-design-customization]], [[quality-gates]]
+
 ## 2026-10-12: ウィンドウ・タブ不具合を連続操作の回帰テストにする
 
 - Context: 単発操作の既存テストだけでは、Big Picture解除後の手動変更・保存、デザイン交換後の復元、連続クリック後の見切れ補正を捉えにくい。
