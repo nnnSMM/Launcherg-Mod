@@ -9,6 +9,7 @@ import {
     routeLoaded,
     initialize,
     openDesignSettingsTab,
+    reorderTabs,
 } from "./tabs";
 import { push, replace } from "svelte-spa-router";
 import { get } from "svelte/store";
@@ -58,6 +59,45 @@ describe("tabs", () => {
         expect(replace).toHaveBeenCalledWith("/settings/shortcut");
         expect(push).not.toHaveBeenCalled();
         expect(get(tabs)).toHaveLength(1);
+    });
+
+    it("AIデザインを並べ替えた後も同じタブを選択し、閉じると隣のゲームに戻る", async () => {
+        setDemoBuildForTest(false);
+        tabs.set([
+            {id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7?gamename=title",scrollTo:0},
+            {id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0},
+        ]);
+        selected.set(1);
+        await openDesignSettingsTab();
+        routeLoaded({detail:{location:"/settings/design",querystring:""}} as any);
+        reorderTabs(2,1);
+        expect(get(tabs).map(tab=>tab.id)).toEqual([7,-103,-102]);
+        expect(get(tabs)[get(selected)].path).toBe("/settings/design");
+        vi.mocked(push).mockClear();vi.mocked(replace).mockClear();
+        deleteTab(-103);
+        expect(replace).toHaveBeenCalledTimes(1);
+        expect(replace).toHaveBeenCalledWith("/works/7?gamename=title");
+        syncSelectedToLocation("/works/7");
+        expect(get(selected)).toBe(0);
+        expect(push).not.toHaveBeenCalled();
+    });
+
+    it("ホームに戻ってもタブ一覧を保持し、非選択のAIデザインを閉じても表示中の作品から遷移しない", async () => {
+        setDemoBuildForTest(false);
+        tabs.set([
+            {id:-103,type:"settings",title:"AIデザイン",path:"/settings/design",scrollTo:0},
+            {id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0},
+        ]);
+        selected.set(0);
+        routeLoaded({detail:{location:"/",querystring:""}} as any);
+        expect(get(selected)).toBe(-1);expect(get(tabs)).toHaveLength(2);
+        syncSelectedToLocation("/works/7");
+        expect(get(selected)).toBe(1);
+        deleteTab(-103);
+        expect(get(selected)).toBe(0);
+        expect(get(tabs)[0].workId).toBe(7);
+        expect(replace).not.toHaveBeenCalled();expect(push).not.toHaveBeenCalled();
+        expect(JSON.parse(localStorage.getItem("tabs")!)).toEqual(get(tabs));
     });
 
     it.each([false, true])("開発サーバーのBASE_URLでもビルド種別で最後のタブの復帰先を選ぶ（デモ=%s）", async demo => {

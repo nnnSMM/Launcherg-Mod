@@ -174,6 +174,28 @@ describe("big picture touch flow", () => {
     await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/"));
     expect(mocks.restoreFullscreen).toHaveBeenCalledTimes(2);
   });
+  it("復元中に終了ボタンやEscapeを連打しても、元のサイズに戻るまで遷移せず一度だけ復元する", async () => {
+    Object.defineProperty(window,"__TAURI_INTERNALS__",{configurable:true,value:{}});
+    let finishRestore!:()=>void;
+    mocks.restoreFullscreen.mockImplementationOnce(()=>new Promise<void>(resolve=>{finishRestore=resolve;}));
+    component=new BigPicture({target:document.body});
+    await vi.waitFor(()=>expect(mocks.setFullscreen).toHaveBeenCalledWith(true));
+    await click("通常画面へ");
+    await vi.waitFor(()=>expect(mocks.restoreFullscreen).toHaveBeenCalledOnce());
+    const button=document.querySelector<HTMLButtonElement>('.exit-button')!;
+    expect(button.disabled).toBe(true);
+    button.click();
+    window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    await tick();
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.restoreFullscreen).toHaveBeenCalledOnce();
+    finishRestore();
+    await vi.waitFor(()=>expect(mocks.push).toHaveBeenCalledOnce());
+    expect(mocks.push).toHaveBeenCalledWith("/");
+    mocks.cleanups.splice(0).forEach(cleanup=>cleanup());
+    await tick();await tick();
+    expect(mocks.restoreFullscreen).toHaveBeenCalledOnce();
+  });
   it("offers small, standard and large, then saves the choice and closes settings", async () => {
     component = new BigPicture({ target: document.body });
     await tick();

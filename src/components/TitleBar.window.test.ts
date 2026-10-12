@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import TitleBar from "./TitleBar.svelte";
+import { designSamples } from "@/lib/designSamples";
+
+const mocks = vi.hoisted(() => ({
+  maximized:false, resized:null as (()=>void) | null,
+  save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
+  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(),
+}));
+vi.mock("svelte", async () => {
+  const actual = await vi.importActual<typeof import("svelte")>("svelte");
+  return {...actual,onMount:(callback:()=>void | (()=>void))=>{
+    let cleanup:void | (()=>void), disposed=false;
+    actual.onDestroy(()=>{disposed=true;cleanup?.();});
+    queueMicrotask(()=>{if(!disposed)cleanup=callback();});
+  }};
+});
+vi.mock("@tauri-apps/api/window",()=>({getCurrentWindow:()=>({
+  isMaximized:mocks.isMaximized,onResized:mocks.onResized,
+  minimize:mocks.minimize,close:mocks.close,toggleMaximize:mocks.toggle,startDragging:mocks.drag,
+})}));
+vi.mock("tippy.js",()=>({default:()=>({setProps:vi.fn(),destroy:vi.fn()})}));
+vi.mock("svelte-spa-router",async()=>({push:vi.fn(),link:()=>({destroy:vi.fn()}),location:(await import("svelte/store")).writable("/")}));
+vi.mock("@/store/theme",async()=>({theme:(await import("svelte/store")).writable("dark")}));
+vi.mock("@/lib/command",()=>({commandSaveMainWindowState:mocks.save,commandUpsertCollectionElement:vi.fn()}));
+vi.mock("@/lib/errors",()=>({reportError:mocks.report,getFriendlyErrorMessage:()=>"失敗"}));
+vi.mock("@/components/Update/UpdateBadge.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Update/UpdateDialog.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/UI/ExtensionAccess.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Sidebar/ImportAutomatically.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Sidebar/ImportManually.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Work/QRCode.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+
+let component:TitleBar | undefined;
+function recordListeners(prototype:EventTarget) {
+  const handlers=new Map<EventTarget,Map<string,EventListener>>();
+  const add=prototype.addEventListener;
+  vi.spyOn(prototype,"addEventListener").mockImplementation(function(this:EventTarget,type,listener,options){
+    if(typeof listener==="function"){
+      if(!handlers.has(this))handlers.set(this,new Map());
+      handlers.get(this)!.set(type,listener);
+    }
+    add.call(this,type,listener,options);
+  });
+  return (target:EventTarget,type:string)=>handlers.get(target)?.get(type);
+}
+let clickListener:ReturnType<typeof recordListeners>;
+beforeEach(()=>{
+  vi.spyOn(console,"log").mockImplementation(()=>{});
+  clickListener=recordListeners(ShadowRoot.prototype);
+  vi.stubGlobal("__PUBLIC_DEMO_BUILD__",false);
+  mocks.maximized=false;mocks.resized=null;
+  mocks.save.mockReset().mockResolvedValue(undefined);
+  mocks.minimize.mockReset().mockResolvedValue(undefined);
+  mocks.close.mockReset().mockResolvedValue(undefined);
+  mocks.drag.mockReset().mockResolvedValue(undefined);
+  mocks.toggle.mockReset().mockImplementation(async()=>{mocks.maximized=!mocks.maximized;mocks.resized?.();});
+  mocks.isMaximized.mockReset().mockImplementation(async()=>mocks.maximized);
+  mocks.onResized.mockReset().mockImplementation(async(callback:()=>void)=>{mocks.resized=callback;return mocks.unlisten;});
+  mocks.unlisten.mockReset();mocks.report.mockReset();
+});
+afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();});
+
+async function mount(design:typeof designSamples[number] | null) {
+  component=new TitleBar({target:document.body,props:{design}});
+  await vi.waitFor(()=>expect(mocks.onResized).toHaveBeenCalledOnce());
+  await tick();
+  return document.querySelector(".generated-titlebar")?.shadowRoot ?? document.querySelector<HTMLElement>(".titlebar")!;
+}
+function activate(root:HTMLElement | ShadowRoot, label:string) {
+  const button=root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  expect(button).toBeTruthy();
+  if(root instanceof ShadowRoot){
+    // jsdom cannot create trusted input. Exercise the real registered handler
+    // with the trusted flag supplied at the native/browser boundary only.
+    const handler=clickListener(root,"click")!;
+    expect(handler).toBeTypeOf("function");
+    handler({isTrusted:true,target:button.firstElementChild??button} as unknown as Event);
+  }else button.click();
+}
+
+describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it.each([{name:"Default",pack:null},...designSamples.map(pack=>({name:pack.name,pack}))])("$name でも最大化→復元の絵が変わり、最小化・閉じる前に保存を完了する",async({pack})=>{
+    const root=await mount(pack);
+    const initialDrawing=root.querySelector('[aria-label="最大化"]')!.innerHTML;
+    activate(root,"最大化");
+    await vi.waitFor(()=>expect(root.querySelector('[aria-label="元のサイズに戻す"]')).toBeTruthy());
+    expect(root.querySelector('[aria-label="元のサイズに戻す"]')!.innerHTML).not.toBe(initialDrawing);
+    activate(root,"元のサイズに戻す");
+    await vi.waitFor(()=>expect(root.querySelector('[aria-label="最大化"]')).toBeTruthy());
+    expect(mocks.toggle).toHaveBeenCalledTimes(2);
+    expect(root.querySelectorAll('[aria-label="最大化"]')).toHaveLength(1);
+    expect(document.querySelectorAll(".window-controls")).toHaveLength(pack?0:1);
+
+    let finishSave!:()=>void;
+    mocks.save.mockImplementationOnce(()=>new Promise<void>(resolve=>{finishSave=resolve;}));
+    activate(root,"最小化");
+    expect(mocks.save).toHaveBeenCalledOnce();
+    expect(mocks.minimize).not.toHaveBeenCalled();
+    finishSave();
+    await vi.waitFor(()=>expect(mocks.minimize).toHaveBeenCalledOnce());
+    expect(mocks.save.mock.invocationCallOrder[0]).toBeLessThan(mocks.minimize.mock.invocationCallOrder[0]);
+    let finishCloseSave!:()=>void;
+    mocks.save.mockImplementationOnce(()=>new Promise<void>(resolve=>{finishCloseSave=resolve;}));
+    activate(root,"閉じる");
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.close).not.toHaveBeenCalled();
+    finishCloseSave();
+    await vi.waitFor(()=>expect(mocks.close).toHaveBeenCalledOnce());
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.invocationCallOrder[1]).toBeLessThan(mocks.close.mock.invocationCallOrder[0]);
+  });
+
+  it("最大化したままデザインを交換しても復元操作が残り、listenerは増えない",async()=>{
+    let root=await mount(null);
+    activate(root,"最大化");
+    await vi.waitFor(()=>expect(root.querySelector('[aria-label="元のサイズに戻す"]')).toBeTruthy());
+    for(const design of designSamples){
+      component!.$set({design});await tick();
+      root=document.querySelector(".generated-titlebar")!.shadowRoot!;
+      expect(root.querySelector('[aria-label="元のサイズに戻す"]')).toBeTruthy();
+      expect(root.querySelector('[data-titlebar-state="maximized"]')?.hasAttribute("hidden")).toBe(false);
+      expect(root.querySelectorAll('[data-titlebar-action="maximize"]')).toHaveLength(1);
+    }
+    activate(root,"元のサイズに戻す");
+    await vi.waitFor(()=>expect(root.querySelector('[aria-label="最大化"]')).toBeTruthy());
+    expect(mocks.onResized).toHaveBeenCalledOnce();
+    component!.$destroy();component=undefined;
+    expect(mocks.unlisten).toHaveBeenCalledOnce();
+  });
+
+  it.each([{name:"Default",pack:null},...designSamples.map(pack=>({name:pack.name,pack}))])("$name の余白とロゴはウィンドウを移動でき、操作ボタンの子要素は移動しない",async({pack})=>{
+    const listener=recordListeners(HTMLElement.prototype);
+    const root=await mount(pack);
+    const boundary=root instanceof ShadowRoot?root.host as HTMLElement:root;
+    const handler=listener(boundary,"mousedown")!;
+    expect(handler).toBeTypeOf("function");
+    const dragFrom=(target:Element)=>{
+      boundary.addEventListener("mousedown",event=>{
+        handler({isTrusted:true,button:event.button,defaultPrevented:event.defaultPrevented,composedPath:()=>event.composedPath()} as unknown as MouseEvent);
+      },{once:true});
+      target.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,composed:true,button:0}));
+    };
+    dragFrom(boundary);
+    if(root instanceof ShadowRoot)dragFrom(root.querySelector('[data-titlebar-drag]')!);
+    const calls=mocks.drag.mock.calls.length;
+    expect(calls).toBe(pack?2:1);
+    const button=root.querySelector('[aria-label="最大化"]')!;
+    dragFrom(button.firstElementChild??button);
+    expect(mocks.drag).toHaveBeenCalledTimes(calls);
+    expect(mocks.toggle).not.toHaveBeenCalled();
+  });
+
+  it("保存失敗でも閉じる操作を失わず、エラーを記録する",async()=>{
+    const root=await mount(null);
+    mocks.save.mockRejectedValueOnce(new Error("保存失敗"));
+    activate(root,"閉じる");
+    await vi.waitFor(()=>expect(mocks.close).toHaveBeenCalledOnce());
+    expect(mocks.report).toHaveBeenCalledWith("window.saveState",expect.any(Error));
+  });
+  it("サイズ変更listenerの登録完了前に画面が破棄されても、遅れて返る解除処理を一度だけ実行する",async()=>{
+    let finishListen!:(cleanup:()=>void)=>void;
+    mocks.onResized.mockImplementationOnce(()=>new Promise<()=>void>(resolve=>{finishListen=resolve;}));
+    await mount(null);
+    component!.$destroy();component=undefined;
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+    finishListen(mocks.unlisten);
+    await vi.waitFor(()=>expect(mocks.unlisten).toHaveBeenCalledOnce());
+  });
+});

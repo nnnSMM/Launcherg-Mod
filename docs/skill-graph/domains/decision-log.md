@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-11
+updated: 2026-10-12
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -14,6 +14,13 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-12: ウィンドウ・タブ不具合を連続操作の回帰テストにする
+
+- Context: 単発操作の既存テストだけでは、Big Picture解除後の手動変更・保存、デザイン交換後の復元、連続クリック後の見切れ補正を捉えにくい。
+- Decision: 実際のタイトルバー/タブ/Big Picture部品と共有ストアを使い、OS応答・trusted入力・DOM寸法だけを境界で再現する。Rustの通常サイズ保存・復元は最小化保存から再起動まで検査し、限定コマンドtest:window-tabsにまとめる。
+- Consequence: 既存機能やデザインを変えず、Defaultと7サンプル、標準DOMとShadow DOMの双方を回帰確認する。Windows実機のドラッグ/リサイズ/モニター判定と、App/AI編集の全体統合テストは別の確認として保持する。
+- Links: [[quality-gates]], [[architecture-map]], [[review-and-commit]]
 
 ## 2026-10-11: 追加機能を汎用APIの組み合わせへ戻す
 

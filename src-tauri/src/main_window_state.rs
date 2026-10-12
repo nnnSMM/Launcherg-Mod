@@ -413,6 +413,141 @@ mod tests {
     }
 
     #[test]
+    fn fullscreen_exit_resize_minimize_save_and_restart_keep_visible_normal_bounds() {
+        for maximized in [false, true] {
+            let normal = NormalState {
+                width: 1400.,
+                height: 800.,
+                x: 80,
+                y: 100,
+                maximized,
+            };
+            let mut cache = Cache {
+                normal: normal.clone(),
+                restore: Some(FullscreenRestore {
+                    normal: normal.clone(),
+                    fullscreen: false,
+                }),
+                initialized: true,
+            };
+            let window = WindowsFullscreen {
+                fullscreen: Cell::new(true),
+                minimized: Cell::new(false),
+                normal: RefCell::new(NormalState::default()),
+                fail_bounds: Cell::new(false),
+            };
+            // Fullscreen move/resize events, including events during its exit,
+            // must not replace the preceding normal rectangle.
+            cache.observe(
+                false,
+                true,
+                true,
+                NormalState {
+                    width: 1920.,
+                    height: 1080.,
+                    ..NormalState::default()
+                },
+            );
+            cache.observe(false, false, true, NormalState::default());
+            restore_fullscreen(&window, &mut cache).unwrap();
+            assert_eq!(*window.normal.borrow(), normal);
+
+            // The user can restore from maximization and then resize manually.
+            window.unmaximize().unwrap();
+            let resized = NormalState {
+                width: 1150.,
+                height: 650.,
+                x: -1200,
+                y: 60,
+                maximized: false,
+            };
+            window.bounds(&resized).unwrap();
+            cache.observe(false, false, false, window.normal.borrow().clone());
+            cache.observe(
+                true,
+                false,
+                false,
+                NormalState {
+                    x: -32000,
+                    y: -32000,
+                    width: 0.,
+                    height: 0.,
+                    maximized: false,
+                },
+            );
+            let saved = serde_json::to_value(&cache.normal).unwrap();
+            assert!(saved.get("minimized").is_none());
+            assert!(saved.get("visible").is_none());
+            let restored: NormalState = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored, resized);
+
+            window.minimized.set(true);
+            restore_normal(&window, &restored).unwrap();
+            assert!(!window.minimized.get());
+            assert!(!window.normal.borrow().maximized);
+            assert_eq!(*window.normal.borrow(), resized);
+        }
+    }
+
+    #[test]
+    fn repeated_fullscreen_sessions_restore_the_latest_manual_resize() {
+        let mut cache = Cache {
+            initialized: true,
+            ..Cache::default()
+        };
+        let window = WindowsFullscreen {
+            fullscreen: Cell::new(false),
+            minimized: Cell::new(false),
+            normal: RefCell::new(NormalState::default()),
+            fail_bounds: Cell::new(false),
+        };
+        for (width, height, maximized) in [
+            (1280., 720., false),
+            (1500., 900., true),
+            (1100., 600., false),
+        ] {
+            let normal = NormalState {
+                width,
+                height,
+                x: 80,
+                y: 100,
+                maximized: false,
+            };
+            cache.observe(false, false, false, normal);
+            if maximized {
+                cache.observe(
+                    false,
+                    false,
+                    true,
+                    NormalState {
+                        width: 1920.,
+                        height: 1080.,
+                        maximized: true,
+                        ..NormalState::default()
+                    },
+                );
+            }
+            let expected = NormalState {
+                width,
+                height,
+                x: 80,
+                y: 100,
+                maximized,
+            };
+            assert_eq!(cache.normal, expected);
+            cache.restore = Some(FullscreenRestore {
+                normal: expected.clone(),
+                fullscreen: false,
+            });
+            window.fullscreen.set(true);
+            restore_fullscreen(&window, &mut cache).unwrap();
+            assert_eq!(*window.normal.borrow(), expected);
+            assert_eq!(cache.normal, expected);
+            assert!(cache.restore.is_none());
+        }
+    }
+
+    #[test]
     fn minimized_and_fullscreen_geometry_never_overwrite_normal_state() {
         let normal = NormalState {
             x: 80,

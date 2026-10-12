@@ -77,7 +77,70 @@ function scrollViewport(width: number) {
   return scroller;
 }
 
+function variableViewport(width:number, widths:number[], gap:number, border=0) {
+  const scroller=scrollViewport(width);
+  Object.defineProperty(scroller,"clientLeft",{configurable:true,value:border});
+  let offset=0;
+  [...target.querySelectorAll<HTMLElement>(".tab-wrapper")].forEach((node,index)=>{
+    const start=offset;offset+=widths[index]+gap;
+    vi.mocked(node.getBoundingClientRect).mockImplementation(()=>{
+      const left=100+border+start-scroller.scrollLeft;
+      return {left,right:left+widths[index],width:widths[index],top:50,height:40} as DOMRect;
+    });
+  });
+  return scroller;
+}
+
 describe.each([false, true])("上部タブのクリックと並べ替え（Shadow DOM=%s）", shadow => {
+  it("異なる幅・隙間・枠線のタブを往復しても、見切れた側の端だけへ移動する",async()=>{
+    const controls=await mount(shadow);
+    const scroller=variableViewport(300,[121.5,243.25,84.5],9.75,3);
+    scroller.scrollTop=77;await flushFrames();
+    for(const [index,expected] of [[1,74.5],[2,168.75],[1,131.25],[0,0]]){
+      mouse(controls[index],"mousedown");mouse(window,"mouseup");mouse(controls[index],"click");await flushFrames();
+      expect(scroller.scrollLeft).toBeCloseTo(expected);
+      const rect=controls[index].parentElement!.getBoundingClientRect();
+      expect(rect.left).toBeGreaterThanOrEqual(103);
+      expect(rect.right).toBeLessThanOrEqual(403);
+      expect(scroller.scrollTop).toBe(77);
+    }
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+  it("再描画前にタブを連続クリックしても最後のタブだけを端へ表示する",async()=>{
+    const controls=await mount(shadow);
+    const scroller=scrollViewport(300);await flushFrames();
+    scroller.scrollLeft=60;scroller.dispatchEvent(new Event("scroll"));
+    mouse(controls[2],"click");mouse(controls[1],"click");await flushFrames();
+    expect(get(selected)).toBe(1);expect(scroller.scrollLeft).toBe(80);
+    expect(vi.mocked(push).mock.calls).toEqual([["/works/3"],["/works/2"]]);
+    resizeCallbacks.forEach(callback=>callback([],{} as ResizeObserver));await flushFrames();
+    expect(scroller.scrollLeft).toBe(80);
+  });
+  it("AIデザイン・統計・ゲームの混在タブでもクリック直後に選択を更新する",async()=>{
+    tabs.set([
+      {id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0},
+      {id:-103,type:"settings",title:"AIデザイン",path:"/settings/design",scrollTo:0},
+      {id:7,workId:7,type:"works",title:"長いゲームタイトル",path:"/works/7?gamename=title",scrollTo:0},
+    ]);
+    window.history.replaceState({},"","#/stats");
+    const controls=await mount(shadow);const scroller=scrollViewport(300);await flushFrames();
+    for(const [index,offset] of [[1,80],[2,280],[0,0]]){
+      mouse(controls[index],"click");await flushFrames();
+      expect(get(selected)).toBe(index);expect(scroller.scrollLeft).toBe(offset);
+      expect(push).toHaveBeenLastCalledWith(get(tabs)[index].path);
+      window.history.replaceState({},"","#"+get(tabs)[index].path);
+    }
+  });
+  it("完全に見えるタブと既存ページの再クリックはスクロール位置や履歴を増やさない",async()=>{
+    selected.set(1);window.history.replaceState({},"","#/works/2");
+    const controls=await mount(shadow);const scroller=scrollViewport(500);await flushFrames();
+    scroller.scrollLeft=150;scroller.dispatchEvent(new Event("scroll"));
+    for(let repeat=0;repeat<3;repeat++){
+      mouse(controls[1],"mousedown");mouse(window,"mouseup");mouse(controls[1],"click");await flushFrames();
+      expect(scroller.scrollLeft).toBe(150);
+    }
+    expect(push).not.toHaveBeenCalled();
+  });
   it("見切れた選択タブを押しても既定のフォーカス移動で中央へ寄せない", async () => {
     selected.set(1);
     const controls = await mount(shadow);
