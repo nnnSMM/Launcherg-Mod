@@ -57,7 +57,7 @@ view="page"は専用のAI拡張画面だけを変えます。アプリ全体を�
 共通: .native-content の中にワークスペースがあります。.desktop-tabs は既存の上部タブ、.desktop-content はページ領域です。タブの移動・閉じる・見切れスクロールはホストが処理します。自作タブで二重に置き換えたりoverflow:hiddenで操作を塞いだりしないでください。
 sessionまたはnativeLayout省略: .session-layout > .desktop-tabs + .desktop-content。内蔵のメインナビがないので必要な画面へのナビを外枠に実装します。
 glass/gallery/atelier/orbit/index/folio: .desktop-layout > .desktop-catalog + .desktop-content（中に.desktop-tabs）。atelierは.atelier-commandbar、orbitは.orbit-rail、indexは.index-dockに既存ナビがあります。folioはAtelierの外枠を使い、.folio-workspaceで識別できます。既存ナビがある構成へ同じホーム/記録/状態ボタンを重複追加しないでください。
-sessionのホーム: .session-library > .session-queue（順序リスト）+ .session-collection（検索/作品）+ .session-player（起動バー）。作品は.session-posters > .session-poster、画像ボタン.session-poster-art > img、操作.session-poster-actions。
+sessionのホーム: .session-library > .session-collection（検索/作品）+ .session-player（起動バー）。作品は.session-posters > .session-poster、画像ボタン.session-poster-art > img、操作.session-poster-actions。
 復元ホーム: .restored-home、.library-home、.home-sections。atelier/folioは.atelier-reading-desk/.atelier-feature/.atelier-shelf、orbitは.orbit-stage/.orbit-list、indexは.index-desk/.index-catalogue。folioの下部ゲームは.resume-player、ホームの親は.folio-home-workspace。仮想一覧の行高・絶対位置はホストが計算するためCSSだけで無理に高さを変えないでください。
 詳細: .work-detail-page 内の .session-work（session/folio）または .atelier-work/.orbit-work/.index-work。大型画像.work-hero-cover img、見出し.work-hero-heading、本文.work-information、操作.work-actions。概要/記録/メモ/スクリーンショットの切り替えは[role=tablist]・[role=tab]・[aria-selected=true]、内容の入口は#work-overview/#work-record/#work-memo/#work-screenshots。4タブで本文の横幅を統一します。
 プレイ記録: .stats-page > .stats-analysis > .stats-shell、.stats-body、.stats-panel、.session-stats-summary、.session-stats-navigation、.heatmap-container/.heatmap-cell。folioは.folio-recordsの中に.journal-heading/.journal-monthbar/.journal-desk（.journal-calendar + .journal-day-detail）/.journal-month-gamesがあり、.stats-analysisは折り畳み統計です。小さな日付セル、選択日、作品行まで設計してください。
@@ -89,6 +89,7 @@ ${designWorkspaceScript}
 library項目の例: {id:101,title:"サンプル作品",brand:"サンプルブランド",releaseDate:"2024-04-01",installedAt:null,firstPlayedAt:null,lastPlayedAt:null,liked:false,status:0,playSeconds:0,registeredAt:"2024-04-01",updatedAt:"2024-04-01",launchable:false}。
 日別記録の例: [{id:101,date:"2024-04-03",seconds:1800}]。累計playSecondsと日別secondsは異なる情報です。未プレイ/欠損値を0秒・空の日時として扱い、架空の記録を作りません。data-eventのe.idは文字列なので作品APIではNumber(e.id)へ変換します。ユーザー文字列はapp.escapeでHTMLへ入れます。
 読み取り履歴はawait app.call('history.read',{})。画面操作例はawait app.call('work.open',{id:Number(e.id)},e.token)。API名は契約にあるものだけ使い、app.navigate/app.launch/app.getGames等を作りません。1イベントで移動と保存の2APIを呼ばず、別の操作に分けます。app.stateの初回nullと保存失敗を扱います。
+新しい機能は既存データ・HTML/CSS/JavaScript・state.saveを組み合わせて拡張内で作ります。ホストへ専用ストア・部品・APIを追加する前提にしません。保存リスト、タグ、目標等のデータ構造は自分で決め、拡張IDごとに保存します。「次に遊ぶ」の共有APIや専用標準部品はありません。参考の旧queue.read/queue.write・app.data.queue・queue.toggle/moveは新規実装に使わず、state.saveの独自リストへ置き換えます。保存成功後だけ表示状態を更新し、失敗時は元の状態を維持します。
 
 返答前の自己確認:
 JSONを組む前に、画像の扱い・情報の密度・配置・文字組を含む設計を決めてから実装します。参考の色と角丸だけを変える方法や、全ページに同じカードを並べる方法で済ませません。CSSセレクターは部品台帳/実テンプレートと突き合わせ、対象のないルールを完成箇所として数えません。可能なら外部AIの作業環境でHTML/CSSの表示を作り、暗色/明色・ホーム/詳細4タブ/記録/状態/編集を画像で点検してから修正します。静的見本は標準機能の動作確認にはならず、プレビューできない環境では視覚確認を済ませたと主張しません。

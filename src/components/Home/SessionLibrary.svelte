@@ -5,7 +5,6 @@
   import type { CollectionElement } from "@/lib/types";
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import { workPath } from "@/lib/routeHelper";
-  import { playNext, resolvePlayNext } from "@/store/playNext";
   import Search from "@/components/Sidebar/Search.svelte";
   import DemoMatchingTrial from "./DemoMatchingTrial.svelte";
   import { query } from "@/store/query";
@@ -23,19 +22,14 @@
   export let startingIds: Set<number>;
   const dispatch = createEventDispatcher<{ play: { id: number }; retry: void }>();
   let selectedId: number | null = null;
-  let mode: "all" | "recent" | "next" = "all";
+  let mode: "all" | "recent" = "all";
   let page = 0;
   let previousFilter = "";
-  let queueOpen = window.innerWidth >= 850;
   let catalogue: HTMLElement;
   const pageSize = 24;
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
-  $: queued = resolvePlayNext($playNext, collection);
-  $: queuedIds = queued.map(element => element.id);
-  $: shownIds = new Set(elements.map(element => element.id));
-  $: shownQueue = queued.filter(element => shownIds.has(element.id));
   $: selected = collection.find(element => element.id === selectedId) ?? featured ?? collection[0] ?? null;
-  $: visible = mode === "recent" ? recent : mode === "next" ? shownQueue : elements;
+  $: visible = mode === "recent" ? recent : elements;
   $: filter = `${mode}:${$query}:${$currentAttributes.map(attribute => attribute.enabled).join()}:${visible.map(element => element.id).join()}`;
   $: if (previousFilter !== filter) { previousFilter = filter; page = 0; }
   $: pages = Math.max(1, Math.ceil(visible.length / pageSize));
@@ -56,35 +50,6 @@
 </script>
 
 <div class="session-library">
-  <details class="session-queue" bind:open={queueOpen}>
-    <summary>次に遊ぶ <span>{queued.length}</span><span class="i-material-symbols-expand-more-rounded" aria-hidden="true" /></summary>
-    <div class="session-queue-body">
-      <p class="session-queue-note">遊びたい順に並べる、あなたのリスト。</p>
-      {#if queued.length === 0}
-        <p class="session-queue-empty">作品の「次に遊ぶに追加」で、ここに保存できます。</p>
-      {:else}
-        <ol>
-          {#each queued as element, index (element.id)}
-            <li class:chosen={selected?.id === element.id}>
-              <button type="button" class="session-queue-select" aria-label={`${element.gamename}を選択`} aria-pressed={selected?.id === element.id} on:click={() => selectedId = element.id}>
-                <span class="session-position">{index + 1}</span><img src={cover(element)} alt="" loading="lazy" on:error={fallback} /><strong>{element.gamename}</strong>
-              </button>
-              <div class="session-queue-controls">
-                <button type="button" aria-label={`${element.gamename}を前へ移動`} disabled={index === 0} on:click={() => playNext.move(element.id, -1, queuedIds)}><span class="i-material-symbols-arrow-upward-rounded" aria-hidden="true" /></button>
-                <button type="button" aria-label={`${element.gamename}を後へ移動`} disabled={index === queued.length - 1} on:click={() => playNext.move(element.id, 1, queuedIds)}><span class="i-material-symbols-arrow-downward-rounded" aria-hidden="true" /></button>
-                <button type="button" aria-label={`${element.gamename}をリストから外す`} on:click={() => playNext.remove(element.id)}><span class="i-material-symbols-close-rounded" aria-hidden="true" /></button>
-              </div>
-            </li>
-          {/each}
-        </ol>
-      {/if}
-      <p class="session-storage-note">この端末に保存されます。起動してもリストに残ります。</p>
-      {#if featured}
-        <button type="button" class="session-resume" on:click={() => selectedId = featured?.id ?? null}><span class="i-material-symbols-history-rounded" aria-hidden="true" />再開作品を選ぶ</button>
-      {/if}
-    </div>
-  </details>
-
   <section class="session-collection" aria-label="作品を探す" bind:this={catalogue}>
     <header class="session-heading"><div><h1 id="session-collection-heading" tabindex="-1">コレクション</h1><p>{collection.length} 作品から、今日遊ぶ一作を。</p></div>
       {#if isDemoBuild}<details class="session-demo"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>{/if}
@@ -93,7 +58,6 @@
     <div class="session-browse-modes" role="group" aria-label="作品の表示範囲">
       <button type="button" aria-pressed={mode === "all"} on:click={() => mode = "all"}>すべて <span>{elements.length}</span></button>
       <button type="button" aria-pressed={mode === "recent"} on:click={() => mode = "recent"}>最近遊んだ <span>{recent.length}</span></button>
-      <button type="button" aria-pressed={mode === "next"} on:click={() => mode = "next"}>次に遊ぶ <span>{shownQueue.length}</span></button>
     </div>
     {#if $query || $currentAttributes.some(attribute => attribute.enabled)}<button type="button" class="session-clear" on:click={clearFilters}>検索・絞り込みを解除</button>{/if}
     {#if loading}
@@ -103,7 +67,7 @@
     {:else if collection.length === 0}
       <div class="session-empty"><h2>最初の作品を登録しましょう</h2><p>上部の「ゲーム追加」、または実行ファイルのドラッグ＆ドロップで登録できます。</p></div>
     {:else if visible.length === 0}
-      <div class="session-empty"><h2>{mode === "next" && queued.length === 0 ? "次に遊ぶ作品を選びましょう" : mode === "recent" && !$query && !$currentAttributes.some(attribute => attribute.enabled) ? "最近のプレイ履歴はまだありません" : "条件に合う作品がありません"}</h2><p>「すべて」で作品を探すか、検索・絞り込みを変更してください。</p><button type="button" on:click={() => { mode = "all"; clearFilters(); }}>すべての作品を見る</button></div>
+      <div class="session-empty"><h2>{mode === "recent" && !$query && !$currentAttributes.some(attribute => attribute.enabled) ? "最近のプレイ履歴はまだありません" : "条件に合う作品がありません"}</h2><p>「すべて」で作品を探すか、検索・絞り込みを変更してください。</p><button type="button" on:click={() => { mode = "all"; clearFilters(); }}>すべての作品を見る</button></div>
     {:else}
       <div class="session-posters">
         {#each pageElements as element (element.id)}
@@ -113,7 +77,6 @@
             <h2><a href={workPath(element.id, element.gamename)} use:link>{element.gamename}</a></h2>
             <p class="session-poster-record">{formatPlayTime(element.totalPlayTimeSeconds)}<span>{element.lastPlayAt ? formatLastPlayed(element.lastPlayAt) : "未プレイ"}</span></p>
             <div class="session-poster-actions">
-              <button type="button" aria-label={`${element.gamename}を次に遊ぶ${$playNext.includes(element.id) ? "から外す" : "に追加"}`} aria-pressed={$playNext.includes(element.id)} on:click={() => playNext.toggle(element.id)}><span class={$playNext.includes(element.id) ? "i-material-symbols-check-rounded" : "i-material-symbols-add-rounded"} aria-hidden="true" />{$playNext.includes(element.id) ? "追加済み" : "次に遊ぶ"}</button>
               <button type="button" class="session-direct-play" aria-label={`${element.gamename}を起動`} disabled={startingIds.has(element.id) || !(element.exePath || element.lnkPath)} on:click={() => dispatch("play", { id: element.id })}><span class="i-material-symbols-play-arrow-rounded" aria-hidden="true" /></button>
             </div>
           </article>
@@ -125,3 +88,8 @@
 
   <SessionPlayer selected={selected} {loading} {error} {startingIds} on:play={(event) => dispatch("play", event.detail)} />
 </div>
+
+<style>
+  /* Keep imported historical two-column CSS from reserving a removed feature. */
+  .session-library.session-library{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+</style>

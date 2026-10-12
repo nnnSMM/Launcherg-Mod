@@ -4,7 +4,6 @@
   import { location, push } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { playNext } from "@/store/playNext";
   import { theme } from "@/store/theme";
   import { launchGame } from "@/store/startProcessMap";
   import { commandGetAllCollectionElementDailyPlayTimes, commandUpdateElementLike, commandUpdateElementPlayStatus } from "@/lib/command";
@@ -44,7 +43,7 @@
   let rateStart = Date.now();
   let rate = 0;
   const send = (payload: unknown) => { if (!stopped) frame?.contentWindow?.postMessage({ channel, payload }, "*"); };
-  $: snapshot = extensionData(extension, $sidebarCollectionElements, $playNext, $location, $theme, $loading, $collectionError);
+  $: snapshot = extensionData(extension, $sidebarCollectionElements, $location, $theme, $loading, $collectionError);
   $: if (ready && !stopped) send({ type: "data", data: snapshot });
   $: if (editor && shadow) refreshEditorTheme(snapshot.theme);
   $: if (shadow && !stopped) refreshLoadingView(snapshot);
@@ -141,8 +140,6 @@
     collection: () => get(sidebarCollectionElements),
     consumeGesture(token: unknown) { const expires = typeof token === "string" ? gestures.get(token) : undefined; if (!expires || expires < Date.now()) return false; gestures.delete(token as string); return true; },
     history: commandGetAllCollectionElementDailyPlayTimes,
-    toggleQueue: (id: number) => playNext.toggle(id),
-    moveQueue: (id: number, direction: -1 | 1) => playNext.move(id, direction, get(playNext).filter(id => get(sidebarCollectionElements).some(work => work.id === id))),
     openWork: (id: number) => { const work = get(sidebarCollectionElements).find(work => work.id === id)!; void push(workPath(id, work.gamename)); },
     openRoute: (route: string) => { void push(__PUBLIC_DEMO_BUILD__ && route === "/" ? "/demo" : route); },
     launch: (id: number) => launchGame(id, false),

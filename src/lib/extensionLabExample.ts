@@ -1,12 +1,12 @@
 import { exampleDesignPack, type DesignPack } from "./designPack";
 
 // This sample uses exactly the public extension contract, with no private UI
-// components. New goals and personal notes are implemented entirely here.
+// components. Lists, goals and personal notes are implemented entirely here.
 export const labExtensionPack: DesignPack = {
   ...exampleDesignPack, name: "Session Lab · AI拡張",
   extension: {
     id: "session-lab", view: "workspace",
-    permissions: ["library.read", "history.read", "library.write", "queue.read", "queue.write", "work.open", "route.open", "game.launch", "state.write"],
+    permissions: ["library.read", "history.read", "library.write", "work.open", "route.open", "game.launch", "state.write"],
     html: "<p>Session Labを準備しています…</p>",
     css: `
 :host{--ground:rgb(var(--color-bg-primary));--surface:rgb(var(--color-bg-secondary));--line:var(--color-border-primary);--muted:rgb(var(--color-text-secondary));--accent:rgb(var(--color-accent-primary));--action:rgb(var(--session-action-text));}
@@ -15,15 +15,22 @@ button,input,select,textarea{color:inherit;background:var(--surface);border:1px 
 @media(max-width:650px){.shell{grid-template-columns:minmax(0,1fr)}.nav{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);padding:12px}.nav strong{width:100%;margin:0}.content{padding:16px}.hero{grid-template-columns:minmax(0,1fr)}.hero-art{height:360px}.metrics{grid-template-columns:minmax(0,1fr)}.player{flex-wrap:wrap}.heading{flex-wrap:wrap}.art{height:240px}}`,
     javascript: `
 let selected = null, search = '', page = 0, queuePage = 0, checked = new Set(), targetStatus = 1, days = [], notice = '';
-let saved = app.state && typeof app.state === 'object' ? app.state : {goalHours:100, notes:{}};
+let saved = app.state && typeof app.state === 'object' && !Array.isArray(app.state) ? app.state : {goalHours:100, notes:{}};
+let saving = false;
+const queueIds = () => [...new Set((Array.isArray(saved.queue) ? saved.queue : []).filter(id=>Number.isSafeInteger(id)&&id>0))];
+async function save(next, token){
+ if(saving)throw new Error('保存中です。完了してから操作してください。');
+ saving=true;draw();
+ try{await app.call('state.save',next,token);saved=next;}finally{saving=false;}
+}
 const esc = app.escape;
 const hours = seconds => (Math.max(0, Number(seconds) || 0)/3600).toFixed(1)+'時間';
 const statusName = n => ['未プレイ','プレイ中','クリア','中断','中断'][n] || '未プレイ';
-const button = (event,label,id='',extra='') => '<button data-event="'+event+'" data-id="'+esc(id)+'" '+extra+'>'+label+'</button>';
+const button = (event,label,id='',extra='') => '<button data-event="'+event+'" data-id="'+esc(id)+'" '+extra+(saving&&['queue','up','down'].includes(event)?' disabled':'')+'>'+label+'</button>';
 const img = (work,cls='') => '<img data-work-id="'+work.id+'" class="'+cls+'" alt="'+esc(work.title)+'">';
-const choose = () => app.data.library.find(w=>w.id===selected) || app.data.library.find(w=>w.id===app.data.queue[0]) || app.data.library[0];
+const choose = () => app.data.library.find(w=>w.id===selected) || app.data.library.find(w=>w.id===queueIds()[0]) || app.data.library[0];
 function draw(){
- const works = app.data.library, queued = app.data.queue.map(id=>works.find(w=>w.id===id)).filter(Boolean);
+ const works = app.data.library, queued = queueIds().map(id=>works.find(w=>w.id===id)).filter(Boolean);
  const route = app.data.route, detailId = Number(route.split('/works/')[1]?.split('?')[0]);
  const detail = works.find(w=>w.id===detailId), current = choose();
  const total = works.reduce((sum,w)=>sum+w.playSeconds,0), goal = Math.max(1,Number(saved.goalHours)||100), progress = Math.min(100,total/3600/goal*100);
@@ -61,8 +68,18 @@ app.onEvent(async e=>{
    if(e.name==='route'){page=0;await app.call('route.open',{route:e.id},e.token);}
    if(e.name==='detail')await app.call('work.open',{id},e.token);
    if(e.name==='launch')await app.call('game.launch',{id},e.token);
-   if(e.name==='queue')await app.call('queue.toggle',{id},e.token);
-   if(e.name==='up'||e.name==='down')await app.call('queue.move',{id,direction:e.name==='up'?-1:1},e.token);
+   if(['queue','up','down'].includes(e.name)){
+    if(!app.data.library.some(work=>work.id===id))throw new Error('登録済みの作品を選んでください。');
+    const list=queueIds(), index=list.indexOf(id);
+    if(e.name==='queue'){if(index<0)list.push(id);else list.splice(index,1);}
+    else{
+     const visible=list.filter(id=>app.data.library.some(work=>work.id===id));
+     const from=visible.indexOf(id), to=from+(e.name==='up'?-1:1);
+     if(from<0||to<0||to>=visible.length)return;
+     const other=list.indexOf(visible[to]);[list[index],list[other]]=[list[other],list[index]];
+    }
+    await save({...saved,queue:list},e.token);
+   }
    if(e.name==='like'){const work=app.data.library.find(w=>w.id===id);await app.call('library.update',{ids:[id],liked:!work.liked},e.token);}
    if(e.name==='apply'){await app.call('library.update',{ids:[...checked],status:targetStatus},e.token);checked.clear();notice='状態を更新しました。';}
    if(e.name==='refresh')days=await app.call('history.read');
@@ -75,7 +92,7 @@ app.onEvent(async e=>{
     const next={...saved,notes:{...saved.notes}};
     if(e.name==='goal')next.goalHours=Math.max(1,Math.min(10000,Number(e.value)||100));
     else next.notes[id]=e.value.slice(0,2000);
-    await app.call('state.save',next,e.token);saved=next;notice='拡張のデータを保存しました。';
+    await save(next,e.token);notice='拡張のデータを保存しました。';
    }
   }
  }catch(error){notice=error.message;}

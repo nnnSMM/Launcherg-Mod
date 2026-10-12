@@ -29,8 +29,11 @@ const object = (properties: Record<string, Schema>): Schema => ({ type: "object"
 const choice = (values: readonly string[]): Schema => ({ type: "string", enum: values });
 const color: Schema = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" };
 const paletteSchema = object({ background: color, surface: color, raised: color, text: color, muted: color, accent: color, actionText: color, border: color });
-export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.write", "queue.read", "queue.write", "work.open", "route.open", "game.launch", "state.write", "native.ui"] as const;
-export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number];
+export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.write", "work.open", "route.open", "game.launch", "state.write", "native.ui"] as const;
+// Preserve saved pack definitions containing retired labels; they grant no API
+// access and are excluded from the schema given to external authors.
+const RETIRED_PERMISSIONS = ["queue.read", "queue.write"] as const;
+export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number] | typeof RETIRED_PERMISSIONS[number];
 export type DesignTitlebar = { html: string; css: string };
 const titlebarSchema = object({
   html: { type: "string", minLength: 1, maxLength: 8192 },
@@ -114,7 +117,7 @@ export function parseDesignPack(text: string): DesignPack {
   if (text.length > MAX_DESIGN_LENGTH || new TextEncoder().encode(text).byteLength > MAX_DESIGN_LENGTH) throw new Error("デザインは64KB以内で指定してください。");
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new Error("JSONを読み込めません。AIの説明文やコード囲みを除き、JSON全体を貼り付けてください。"); }
-  validate(value, designPackSchema, "design");
+  validate(value, {...designPackSchema, properties:{...designPackSchema.properties, extension:{...extensionSchema, properties:{...extensionSchema.properties, permissions:{...extensionSchema.properties!.permissions, items:choice([...EXTENSION_PERMISSIONS, ...RETIRED_PERMISSIONS])}}}}}, "design");
   const pack = value as DesignPack;
   if (pack.titlebar && [pack.titlebar.html, pack.titlebar.css].some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("タイトルバーのHTMLとCSSはそれぞれ8KB以内にしてください。");
   for (const [mode, palette] of Object.entries(pack.palettes ?? {})) {

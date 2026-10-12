@@ -29,7 +29,7 @@ describe("AIの制作資料と標準部品の土台", () => {
     expect(session.template).toContain('<h2><a href=');
     const guide = designAnatomyGuide();
     expect(guide).toContain("article.session-poster.selected{dynamic}");
-    expect(guide).toContain("button.session-queue-select");
+    expect(guide).not.toContain("session-queue");
     expect(guide).toContain("[aria-pressed={dynamic}]");
     expect(guide).not.toContain("exePath");
     expect(designAnatomyGuide("folio")).toContain("PlayJournal.svelte");
@@ -53,7 +53,7 @@ describe("AIの制作資料と標準部品の土台", () => {
         }
       });
     }
-    expect(nativeDesignFoundations.session).toContain(".session-queue-controls button");
+    expect(nativeDesignFoundations.session).not.toContain(".session-queue");
     expect(nativeDesignFoundations.session).toContain(".session-bulk");
   });
   it("部品の配置を土台より優先し、media条件とkeyframesを保持する", () => {

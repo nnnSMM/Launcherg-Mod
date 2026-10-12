@@ -128,7 +128,7 @@ describe("標準画面部品の隔離と寿命", () => {
       const styles = document.body.querySelector("main")!.shadowRoot!.querySelectorAll("style");
       expect(styles[0].textContent).toContain("@layer launcherg-utilities,launcherg-native-foundation;");
       expect(styles[0].textContent).toContain("@layer launcherg-utilities{");
-      expect(styles[0].textContent).toContain(".session-queue-controls button");
+      expect(styles[0].textContent).toContain(".session-posters");
       expect(styles[1].textContent).toBe(".session-bulk{display:grid!important}");
     } finally {views.destroy(); source.remove();}
   });

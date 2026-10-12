@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { contrastRatio, designPackVariables, designRequestPrompt, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
+import { contrastRatio, designPackVariables, designRequestPrompt, designPackSchema, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
 const sample = () => JSON.parse(JSON.stringify(exampleDesignPack));
 describe("AIデザインの検証", () => {
+  it("引退した専用権限を新規生成向けSchemaに出さず、既存パックの定義は失わない", () => {
+    expect(JSON.stringify(designPackSchema)).not.toContain("queue.");
+    const old = sample(); old.extension.permissions = ["library.read", "queue.read", "queue.write"];
+    expect(parseDesignPack(JSON.stringify(old)).extension.permissions).toEqual(old.extension.permissions);
+  });
   it("明暗のサンプルを検証し、指定された値だけCSS変数にする", () => {
     const pack = parseDesignPack(JSON.stringify(exampleDesignPack));
     expect(designPackVariables(pack, "light")["--color-accent-primary"]).toBe("102, 50, 139");

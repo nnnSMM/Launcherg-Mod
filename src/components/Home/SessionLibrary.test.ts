@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import SessionLibrary from "./SessionLibrary.svelte";
-import { playNext } from "@/store/playNext";
 import { query } from "@/store/query";
 import { currentAttributes, toggleAttribute } from "@/store/viewSettings";
 import type { CollectionElement } from "@/lib/types";
@@ -20,7 +19,6 @@ const game = (id: number): CollectionElement => ({
 let component: SessionLibrary;
 beforeEach(() => {
   vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
-  for (const id of get(playNext)) playNext.remove(id);
   query.set("");
   for (const attribute of get(currentAttributes)) if (attribute.enabled) toggleAttribute(attribute.key);
 });
@@ -30,7 +28,7 @@ const mount = (collection: CollectionElement[]) => {
   component = new SessionLibrary({ target: document.body, props: { collection, elements: collection, recent: [], featured: collection[0], startingIds: new Set() } });
 };
 
-describe("Sessionの選択と次に遊ぶ操作", () => {
+describe("Sessionの標準作品一覧", () => {
   it("選択変更後もhashリンク・起動IDを同期し、起動中とパスなしを制限する", async () => {
     const collection = [game(1), game(2), { ...game(3), exePath: "" }];
     mount(collection);
@@ -46,16 +44,17 @@ describe("Sessionの選択と次に遊ぶ操作", () => {
     expect(document.querySelector(".session-player")?.textContent).toContain("実行ファイルを登録");
     expect(document.querySelector("a button")).toBeNull();
   });
-  it("追加・並び替え・取り外しを反映し、検索でリストを消さない", async () => {
+  it("標準一覧に専用保存リストを持たず、既存の最近遊んだ作品と検索を表示する", async () => {
     const collection = [game(1), game(2)]; mount(collection);
-    await click("作品1を次に遊ぶに追加"); await click("作品2を次に遊ぶに追加");
-    await click("作品2を前へ移動");
-    expect(get(playNext)).toEqual([2, 1]);
+    expect(document.body.textContent).not.toContain("次に遊ぶ");
+    expect(document.querySelector(".session-queue")).toBeNull();
+    component.$set({recent:[collection[1]]}); await tick();
+    [...document.querySelectorAll<HTMLButtonElement>(".session-browse-modes button")][1].click(); await tick();
+    expect(document.querySelector(".session-poster h2")?.textContent).toBe("作品2");
+    [...document.querySelectorAll<HTMLButtonElement>(".session-browse-modes button")][0].click(); await tick();
     component.$set({ elements: [collection[0]] }); await tick();
-    expect(document.querySelectorAll(".session-queue li")).toHaveLength(2);
-    await click("作品2を選択");
-    expect(document.querySelector(".session-player h2")?.textContent).toBe("作品2");
-    await click("作品2をリストから外す"); expect(get(playNext)).toEqual([1]);
+    expect(document.querySelectorAll(".session-poster")).toHaveLength(1);
+    expect(document.querySelector(".session-poster h2")?.textContent).toBe("作品1");
   });
   it("大量一覧を24件に制限し、末尾ページと絞り込み後の先頭を表示する", async () => {
     const collection = Array.from({ length: 50 }, (_, index) => game(index + 1)); mount(collection);
