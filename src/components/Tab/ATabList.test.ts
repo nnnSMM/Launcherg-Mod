@@ -116,6 +116,26 @@ describe.each([false, true])("上部タブのクリックと並べ替え（Shado
     resizeCallbacks.forEach(callback=>callback([],{} as ResizeObserver));await flushFrames();
     expect(scroller.scrollLeft).toBe(80);
   });
+  it("タブ選択後にデザインを再挿入しても本文のホイールを奪わない", async () => {
+    const controls = await mount(shadow);
+    const scroller = scrollViewport(300); await flushFrames();
+    Object.defineProperty(scroller, "scrollWidth", {configurable:true, value:600});
+    Object.defineProperty(scroller, "scrollBy", {configurable:true, value:vi.fn()});
+    const content = document.createElement("article"); target.append(content);
+    scroller.dispatchEvent(new MouseEvent("mouseenter"));
+    mouse(controls[1], "click"); await flushFrames();
+    expect(get(selected)).toBe(1);
+    expect(push).toHaveBeenCalledWith("/works/2");
+    const left = scroller.scrollLeft;
+    const host = shadow ? (target.getRootNode() as ShadowRoot).host : target.parentElement!;
+    const fragment = document.createDocumentFragment(); fragment.append(host); document.body.append(fragment);
+    const event = new WheelEvent("wheel", {deltaY:120, bubbles:true, composed:true, cancelable:true});
+    content.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(scroller.scrollBy).not.toHaveBeenCalled();
+    expect(scroller.scrollLeft).toBe(left);
+    expect(push).toHaveBeenCalledOnce();
+  });
   it("AIデザイン・統計・ゲームの混在タブでもクリック直後に選択を更新する",async()=>{
     tabs.set([
       {id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0},

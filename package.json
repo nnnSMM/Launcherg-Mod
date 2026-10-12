@@ -14,7 +14,7 @@
     "tauri": "tauri",
     "test": "vitest",
     "test:run": "vitest run",
-    "test:window-tabs": "vitest run src/components/TitleBar.window.test.ts src/components/UI/GeneratedTitlebar.test.ts src/lib/titlebarDrag.test.ts src/components/Tab/ATabList.test.ts src/store/tabs.test.ts src/views/BigPicture.test.ts src/lib/fullscreenLease.test.ts src/lib/extensionNavigation.test.ts && cargo test --manifest-path src-tauri/Cargo.toml main_window_state::tests -- --test-threads=1",
+    "test:window-tabs": "vitest run src/components/TitleBar.window.test.ts src/components/UI/GeneratedTitlebar.test.ts src/components/UI/ScrollableHorizontal.test.ts src/lib/titlebarDrag.test.ts src/components/Tab/ATabList.test.ts src/store/tabs.test.ts src/views/BigPicture.test.ts src/lib/fullscreenLease.test.ts src/lib/extensionNavigation.test.ts && cargo test --manifest-path src-tauri/Cargo.toml main_window_state::tests -- --test-threads=1",
     "test:stability": "vitest run --sequence.shuffle --pool=forks --maxWorkers=4 --minWorkers=1",
     "build-demo": "vite build -c vite.demo.config.ts",
     "build-demo:refresh": "npx vitest run src/lib/fetch-demo-descriptions.test.ts && vite build -c vite.demo.config.ts",
