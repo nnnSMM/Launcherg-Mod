@@ -39,7 +39,7 @@ const titlebarSchema = object({
   html: { type: "string", minLength: 1, maxLength: 8192 },
   css: { type: "string", maxLength: 8192 },
 });
-export const NATIVE_LAYOUTS = ["glass", "gallery", "atelier", "orbit", "index", "session", "folio"] as const;
+export const NATIVE_LAYOUTS = ["glass", "gallery", "atelier", "orbit", "index", "session", "folio", "pulse"] as const;
 export type NativeLayout = typeof NATIVE_LAYOUTS[number];
 export type DesignExtension = { id: string; view: "workspace" | "page"; permissions: ExtensionPermission[]; html: string; css: string; javascript: string; nativeRoutes?: "/settings/shortcut"[]; nativeLayout?: NativeLayout };
 const extensionSchema = object({

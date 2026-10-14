@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 
-const prepareDesign = async (nativeLayout: "index" | "session") => {
+const prepareDesign = async (nativeLayout: "index" | "session" | "pulse") => {
   const [{ customDesign }, { exampleDesignPack }] = await Promise.all([
     import("@/store/customDesign"),
     import("@/lib/designPack"),
@@ -22,6 +22,17 @@ describe("custom design sidebar visibility", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.resetModules();
+  });
+  it("Pulseの目録は初期状態で閉じ、他のデザインの表示状態へ影響しない", async () => {
+    const { showSidebar } = await import("./showSidebar");
+    await prepareDesign("pulse");
+    expect(get(showSidebar)).toBe(false);
+    showSidebar.set(true);
+    expect(localStorage.getItem("pulse-show-sidebar")).toBe("true");
+    await prepareDesign("session");
+    expect(get(showSidebar)).toBe(false);
+    await prepareDesign("pulse");
+    expect(get(showSidebar)).toBe(true);
   });
 
   it("Index starts hidden and keeps its visibility separate from the legacy setting", async () => {

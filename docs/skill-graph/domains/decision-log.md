@@ -15,6 +15,13 @@ links:
 
 # Decision Log
 
+## 2026-10-14: Pulseを過去の見た目に依存しない構成へ作り直す
+
+- Context: ユーザーは今回の新デザイン制作で、過去のどのデザインも参考にしないよう指定した。外部AIの依頼文は今回の対象ではないと確認した。
+- Decision: ブランド資料と以前のPulseの外観を参考から外し、一般的なfrontend-designの手順だけを使う。専用のPulseWorkspace・PulseLibrary・タイトルバーを作り、右のページナビ、大きな作品画像、全幅の最終プレイ作品、横幅を固定した詳細、広いカレンダーと下の日別記録、上で変更先を選ぶ状態編集を実装する。pulseのnativeLayoutには過去のCSS foundationやSessionホーム用CSSを注入しない。
+- Consequence: 機能のデータ・保存・操作は既存部品で保持し、過去の7案と保存済みパックは変更しない。新しいPulseは通常のデザイン一覧から選べる。目録の開閉は専用の保存値を持ち、別デザインへ影響させない。同梱内容と一致するパックだけが外側のメニュー等にも共通装飾を適用する。
+- Links: [[ai-design-customization]], [[review-and-commit]]
+
 ## 2026-10-14: VoltAgentの資料から独立したPulseデザインを作る
 
 - Context: ユーザーはVoltAgent/awesome-design-mdを指定し、全画面・細部まで作り込んだ新しいデザインを求めた。

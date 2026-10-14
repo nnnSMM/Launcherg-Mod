@@ -8,6 +8,7 @@ import auxiliary from "./designSamples/pulse-auxiliary.css?raw";
 const scope = 'html[data-builtin-design="pulse"][data-theme]';
 const css = (palette + controls + auxiliary)
   .replaceAll(":host([data-theme=light])", scope + '[data-theme="light"]')
+  .replaceAll(":host([data-theme])", scope)
   .replaceAll(":host", scope);
 const styleId = "launcherg-pulse-portals";
 

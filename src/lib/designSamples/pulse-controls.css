@@ -1,40 +1,31 @@
-/* Shared by the native Shadow DOM and Pulse's body portals. */
-:host :is(button,.ui-button,[role=button],input,select,textarea,a){-webkit-tap-highlight-color:transparent}
-:host :is(button,.ui-button,[role=button],a,input,select,textarea):focus-visible{outline:2px solid rgb(var(--color-accent-accent));outline-offset:3px}
-:host :is(button,.ui-button):disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
-:host .ui-button{border-radius:7px;min-height:34px;box-shadow:none;transition:background-color .15s,border-color .15s}
-:host .ui-button[data-variant=success],:host .ui-button[data-variant=primary]{background:rgb(var(--color-accent-primary));color:rgb(var(--session-action-text));border-color:transparent}
-:host .ui-button[data-variant=success] *, :host .ui-button[data-variant=primary] *{color:inherit}
-:host .ui-button:is([data-variant=success],[data-variant=primary]):hover:not(:disabled){background:rgb(var(--color-accent-primary-hover))}
-:host .ui-field{border:1px solid var(--color-border-primary);border-radius:7px;background:rgb(var(--color-bg-secondary))}
-:host .ui-field:focus-within{border-color:rgb(var(--color-accent-accent));box-shadow:0 0 0 3px rgba(var(--color-accent-accent),.12)}
-:host :is(input:not([type=checkbox]):not([type=radio]),textarea,select){color:rgb(var(--color-text-primary));background:rgb(var(--color-bg-secondary));border-radius:7px;line-height:1.6;accent-color:rgb(var(--color-accent-accent))}
-:host :is(input,textarea)::placeholder{color:rgb(var(--color-text-placeholder));opacity:.8}
-:host :is(input[type=checkbox],input[type=radio]){accent-color:rgb(var(--color-accent-accent));width:16px;height:16px}
-:host :is(.ui-card,.home-notices .glass){border-radius:12px;border:1px solid var(--color-border-primary);background:rgb(var(--color-bg-secondary));box-shadow:none}
-:host .glass-menu-surface{background:rgb(var(--color-bg-secondary))!important;border:1px solid var(--color-border-primary);border-radius:10px;box-shadow:0 16px 48px rgba(0,8,22,.28);backdrop-filter:none}
-:host .glass-menu-surface button{border-radius:6px;line-height:1.6}
-:host .glass-menu-surface button:hover:not(:disabled){background:rgb(var(--color-bg-tertiary))}
-:host .presentation-modal-panel{background:rgb(var(--color-bg-secondary))!important;border:1px solid var(--color-border-primary);border-radius:14px;backdrop-filter:none;box-shadow:0 24px 72px rgba(0,8,22,.34)}
-:host .presentation-modal-panel [role=heading]{font-size:18px;font-weight:600}
-:host .presentation-modal-panel .overflow-y-auto{line-height:1.7}
-:host .CodeMirror{background:rgb(var(--color-editor-bg));color:rgb(var(--color-text-primary));border-color:var(--color-border-primary);border-radius:0 0 10px 10px;font:14px/1.8 "Segoe UI","Yu Gothic UI",sans-serif}
-:host .editor-toolbar{background:rgb(var(--color-bg-secondary));border-color:var(--color-border-primary);border-radius:10px 10px 0 0;opacity:1}
-:host .editor-toolbar button{color:rgb(var(--color-text-secondary));border-radius:5px}
-:host .editor-toolbar button:is(:hover,.active){color:rgb(var(--color-text-primary));background:rgb(var(--color-bg-tertiary));border-color:var(--color-border-primary)}
-:host .editor-preview{background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-primary));padding:24px;font:14px/1.9 "Segoe UI","Yu Gothic UI",sans-serif}
-:host .CodeMirror-cursor{border-left-color:rgb(var(--color-text-primary))}
-:host .CodeMirror-selected{background:rgba(var(--color-accent-accent),.18)!important}
-:host .tippy-box{border:1px solid var(--color-border-primary);border-radius:7px;padding:3px 6px;font-size:12px;background:rgb(var(--color-tooltip-bg));color:rgb(var(--color-tooltip-text));box-shadow:0 8px 24px rgba(0,8,22,.18)}
-:host .toastify{background:rgb(var(--color-toast-bg));color:rgb(var(--color-toast-text));border:1px solid var(--color-border-primary);border-radius:9px;box-shadow:0 8px 32px rgba(0,8,22,.2)}
-:host :is([role=alert],.studio-error,.journal-notice){border-radius:8px;border:1px solid rgba(var(--color-accent-error),.4);background:rgba(var(--color-accent-error),.06);color:rgb(var(--color-accent-error))}
-:host :is(.home-empty,.session-bulk-empty,.journal-empty){color:rgb(var(--color-text-secondary));line-height:1.8}
-:host ::-webkit-scrollbar{width:7px;height:5px}
-:host ::-webkit-scrollbar-track{background:transparent}
-:host ::-webkit-scrollbar-thumb{background:rgba(var(--color-scrollbar-thumb),.6);border:2px solid transparent;background-clip:padding-box;border-radius:99px}
-:host ::-webkit-scrollbar-thumb:hover{background-color:rgb(var(--color-scrollbar-thumb-hover))}
-:host ::-webkit-scrollbar-button{display:none}
-:host .simplebar-scrollbar:before{background:rgb(var(--color-scrollbar-thumb));border-radius:99px;opacity:.45}
-:host .simplebar-track.simplebar-vertical{width:7px}
-@supports not selector(::-webkit-scrollbar){:host *{scrollbar-width:thin;scrollbar-color:rgb(var(--color-scrollbar-thumb)) transparent}}
-@media(prefers-reduced-motion:reduce){:host *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+:host([data-theme]){display:block;background:rgb(var(--p-bg));color:rgb(var(--p-text));font-family:"BIZ UDPGothic","Yu Gothic UI",sans-serif;font-size:14px;line-height:1.6}
+:host([data-theme]) :is(button,input,textarea,select){font:inherit}
+:host([data-theme]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid rgb(var(--p-accent));outline-offset:3px}
+:host([data-theme]) :is(button:disabled,[aria-disabled=true]){opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
+:host([data-theme]) .ui-button{min-height:38px;border-radius:8px;border:1px solid var(--p-border);box-shadow:none;background:rgb(var(--p-raised));color:rgb(var(--p-text));font-weight:500;transition:background .12s ease}
+:host([data-theme]) .ui-button:not(:disabled):hover{background:rgb(var(--color-bg-button-hover));transform:none;box-shadow:none}
+:host([data-theme]) .ui-button[data-variant=primary]{background:rgb(var(--p-accent));border-color:transparent;color:rgb(var(--p-action))}
+:host([data-theme]) .ui-button[data-variant=ghost]{background:transparent;border-color:transparent}
+:host([data-theme]) .ui-button[data-variant=danger]{color:rgb(var(--color-accent-error));background:transparent}
+:host([data-theme]) :is(.ui-field,.ui-input,.ui-select,input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select){border-radius:8px;border:1px solid var(--p-border);background:rgb(var(--p-surface));color:rgb(var(--p-text));box-shadow:none}
+:host([data-theme]) input::placeholder,:host([data-theme]) textarea::placeholder{color:rgb(var(--color-text-placeholder))}
+:host([data-theme]) :is(input[type=checkbox],input[type=radio],input[type=range]){accent-color:rgb(var(--p-accent))}
+:host([data-theme]) .ui-card{background:rgb(var(--p-surface));border:1px solid var(--p-border);border-radius:14px;box-shadow:none;backdrop-filter:none;transform:none}
+:host([data-theme]) .glass-menu-surface{background:rgb(var(--p-surface));border:1px solid var(--p-border);border-radius:12px;padding:6px;box-shadow:0 12px 40px rgb(var(--color-bg-backdrop),.3);backdrop-filter:none;color:rgb(var(--p-text))}
+:host([data-theme]) .glass-menu-surface :is(button,a,[role=option],[role=menuitem]){border-radius:6px;min-height:36px;color:inherit}
+:host([data-theme]) .glass-menu-surface :is(button,a,[role=option],[role=menuitem]):hover{background:rgb(var(--p-raised))}
+:host([data-theme]) .presentation-modal-panel{background:rgb(var(--p-surface));border:1px solid var(--p-border);border-radius:18px;box-shadow:0 20px 80px rgb(var(--color-bg-backdrop),.45);color:rgb(var(--p-text));backdrop-filter:none}
+:host([data-theme]) :is(.CodeMirror,.editor-preview,.editor-preview-side){background:rgb(var(--p-surface));color:rgb(var(--p-text));border-color:var(--p-border);font-size:14px;line-height:1.8}
+:host([data-theme]) .CodeMirror-gutters,:host([data-theme]) .editor-toolbar{background:rgb(var(--p-bg));border-color:var(--p-border);color:rgb(var(--p-muted))}
+:host([data-theme]) .CodeMirror-cursor{border-color:rgb(var(--p-text))}
+:host([data-theme]) .editor-toolbar button{color:rgb(var(--p-text))}
+:host([data-theme]) .editor-toolbar button:hover,:host([data-theme]) .editor-toolbar button.active{background:rgb(var(--p-raised));border-color:var(--p-border)}
+:host([data-theme]) :is(.tippy-box,.toastify){background:rgb(var(--p-surface));color:rgb(var(--p-text));border:1px solid var(--p-border);border-radius:8px;box-shadow:0 8px 24px rgb(var(--color-bg-backdrop),.25);font-family:inherit}
+:host([data-theme]) ::-webkit-scrollbar{width:6px;height:5px}
+:host([data-theme]) ::-webkit-scrollbar-track{background:transparent}
+:host([data-theme]) ::-webkit-scrollbar-thumb{background:rgb(var(--color-scrollbar-thumb));border-radius:20px}
+:host([data-theme]) ::-webkit-scrollbar-thumb:hover{background:rgb(var(--color-scrollbar-thumb-hover))}
+:host([data-theme]) ::-webkit-scrollbar-button{display:none}
+:host([data-theme]) .simplebar-track.simplebar-vertical{width:7px}
+:host([data-theme]) .simplebar-scrollbar:before{background:rgb(var(--color-scrollbar-thumb));border-radius:20px}
+@media(prefers-reduced-motion:reduce){:host([data-theme]) *, :host([data-theme]) *:before, :host([data-theme]) *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

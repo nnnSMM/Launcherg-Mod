@@ -1,20 +1,39 @@
-/* These host-owned routes are outside extension-native slots. */
-:host .big-picture[aria-label]{background:rgb(var(--color-bg-primary));color:rgb(var(--color-text-primary));--accent:rgb(var(--color-accent-accent));--ink:rgb(var(--color-text-primary));--muted:rgb(var(--color-text-secondary))}
-:host .big-picture[aria-label] .mode-header{background:rgb(var(--color-bg-primary));border-bottom:1px solid var(--color-border-primary)}
-:host .big-picture[aria-label] :is(.exit-button,.settings-button,.back-button){border:1px solid var(--color-border-primary);border-radius:9px;background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-primary))}
-:host .big-picture[aria-label] .library-toolbar{background:rgb(var(--color-bg-primary));border-bottom:1px solid var(--color-border-primary)}
-:host .big-picture[aria-label] .library-toolbar nav button{border:1px solid var(--color-border-primary);border-radius:99px;background:transparent;color:rgb(var(--color-text-secondary))}
-:host .big-picture[aria-label] .library-toolbar nav button[aria-pressed=true]{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-color:transparent}
-:host .big-picture[aria-label] :is(.search,.options-panel){background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-primary));border:1px solid var(--color-border-primary);border-radius:12px;box-shadow:none}
-:host .big-picture[aria-label] .tile-cover{border-radius:12px;background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary)}
-:host .big-picture[aria-label] .game-tile{background:transparent;color:rgb(var(--color-text-primary));border-radius:12px;box-shadow:none}
-:host .big-picture[aria-label] .tile-info h2{font-weight:600;letter-spacing:-.01em}
-:host .big-picture[aria-label] .tile-meta{color:rgb(var(--color-text-secondary))}
-:host .big-picture[aria-label] .tile-play{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-radius:99px}
-:host .big-picture[aria-label] .scroll-controls button{background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-secondary));border:1px solid var(--color-border-primary);border-radius:9px}
-:host .big-picture[aria-label] .settings-dialog{color:rgb(var(--color-text-primary));border:1px solid var(--color-border-primary);background:rgb(var(--color-bg-secondary));border-radius:14px}
-:host .big-picture[aria-label] .settings-dialog::backdrop{background:rgba(var(--color-bg-backdrop),.8)}
-:host .big-picture[aria-label] .size-options button.active{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-color:transparent}
-:host .big-picture[aria-label] .empty-state{color:rgb(var(--color-text-secondary))}
-:host .big-picture[aria-label] .play-button{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-radius:9px}
-:host .big-picture[aria-label] .game-stats{background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary);border-radius:12px;padding:16px;box-shadow:none}
+/* Big Picture shares Pulse's tokens while preserving controller hit areas. */
+:host([data-theme]) .big-picture[aria-label]{--ink:rgb(var(--p-text));--muted:rgb(var(--p-muted));--accent:rgb(var(--p-accent));background:rgb(var(--p-bg));color:rgb(var(--p-text));font-family:"BIZ UDPGothic","Yu Gothic UI",sans-serif}
+:host([data-theme]) .big-picture :is(.mode-header,.library-toolbar){background:rgb(var(--p-surface));border-color:var(--p-border)}
+:host([data-theme]) .big-picture :is(.settings-button,.close-settings,.exit-button,.back-button,.scroll-controls button,.empty-state button,.notice button){background:rgb(var(--p-raised));color:rgb(var(--p-text));border-color:var(--p-border);border-radius:10px}
+:host([data-theme]) .big-picture :is(.settings-button,.close-settings,.exit-button,.back-button,.scroll-controls button):hover{background:rgb(var(--color-bg-button-hover));color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .library-toolbar nav button{color:rgb(var(--p-muted));background:transparent;border-radius:8px 8px 0 0}
+:host([data-theme]) .big-picture .library-toolbar nav button.active{color:rgb(var(--p-accent));background:rgb(var(--p-raised));border-bottom-color:rgb(var(--p-accent))}
+:host([data-theme]) .big-picture .library-toolbar nav button:hover{background:rgb(var(--p-raised));color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .search{background:rgb(var(--p-bg));border:1px solid var(--p-border);border-radius:10px}
+:host([data-theme]) .big-picture .search input{background:transparent;border:0;color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .game-tile{background:rgb(var(--p-surface));border-color:var(--p-border);color:rgb(var(--p-text));border-radius:16px;box-shadow:none}
+:host([data-theme]) .big-picture :is(.game-tile:hover,.game-tile:focus-visible){border-color:rgb(var(--p-accent));background:rgb(var(--p-raised));box-shadow:0 0 0 2px rgb(var(--p-accent))}
+:host([data-theme]) .big-picture .tile-cover{background:rgb(var(--p-surface))}
+:host([data-theme]) .big-picture .tile-info{background:rgb(var(--p-surface));color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .tile-meta{color:rgb(var(--p-muted))}
+:host([data-theme]) .big-picture :is(.tile-play,.play-button,.resume-badge){background:rgb(var(--p-accent));color:rgb(var(--p-action));border:0;border-radius:10px}
+:host([data-theme]) .big-picture .unavailable-badge{background:rgb(var(--p-raised));color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .detail-backdrop{filter:blur(30px);opacity:.16}
+:host([data-theme]) .big-picture .game-detail{background:rgb(var(--p-bg))}
+:host([data-theme]) .big-picture .detail-body{background:rgb(var(--p-bg),.9)}
+:host([data-theme]) .big-picture .detail-cover{background:rgb(var(--p-surface));border:1px solid var(--p-border);border-radius:18px;padding:16px}
+:host([data-theme]) .big-picture .detail-info{color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .detail-info h1{color:rgb(var(--p-text))}
+:host([data-theme]) .big-picture .settings-dialog{background:rgb(var(--p-surface));color:rgb(var(--p-text));border-color:var(--p-border);border-radius:18px;box-shadow:0 20px 70px rgb(var(--color-bg-backdrop),.4)}
+:host([data-theme]) .big-picture .options-panel{background:transparent}
+:host([data-theme]) .big-picture .size-options button{background:rgb(var(--p-raised));color:rgb(var(--p-text));border-color:var(--p-border);border-radius:10px}
+:host([data-theme]) .big-picture .size-options button.active{background:rgb(var(--p-accent));color:rgb(var(--p-action));border-color:transparent}
+:host([data-theme]) .big-picture .notice{background:rgb(var(--p-surface));border-color:rgb(var(--p-accent));color:rgb(var(--p-text));border-radius:10px}
+:host([data-theme]) .big-picture .notice.error{color:rgb(var(--color-accent-error));border-color:rgb(var(--color-accent-error))}
+:host([data-theme]) .big-picture :is(button,a,input):focus-visible{outline:3px solid rgb(var(--p-accent));outline-offset:4px}
+:host([data-theme]) .big-picture .game-detail::before{background:linear-gradient(0deg,rgb(var(--p-bg)),rgb(var(--p-bg),.88) 45%,rgb(var(--p-bg),.7))}
+:host([data-theme]) .big-picture .detail-body{background:transparent}
+:host([data-theme]) .big-picture .detail-cover{box-shadow:none}
+:host([data-theme]) .big-picture .detail-cover img{object-fit:contain}
+:host([data-theme]) .big-picture .eyebrow{color:rgb(var(--p-muted))}
+:host([data-theme]) .big-picture :is(.play-button,.tile-play):hover:not(:disabled){background:rgb(var(--color-accent-primary-hover));color:rgb(var(--p-action))}
+:host([data-theme]) .big-picture .settings-dialog::backdrop{background:rgb(var(--color-bg-backdrop),.65)}
+:host([data-theme]) .big-picture .settings-button[aria-expanded=true]{background:rgb(var(--p-raised));color:rgb(var(--p-accent))}
+:host([data-theme]) .big-picture .search input[type=search]{border:0;background:transparent}

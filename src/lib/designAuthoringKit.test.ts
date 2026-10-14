@@ -43,7 +43,8 @@ describe("AIの制作資料と標準部品の土台", () => {
     expect(kit.request).toContain("構成: folio");
   });
   it("土台は全構成で配色を引き継ぎ、importantを持たない", () => {
-    for (const css of Object.values(nativeDesignFoundations)) {
+    for (const [layout, css] of Object.entries(nativeDesignFoundations)) {
+      if (layout === "pulse") { expect(css).toBe(""); continue; }
       const ast = postcss.parse(css);
       expect(ast.first?.type).toBe("atrule");
       ast.walkDecls(declaration => {

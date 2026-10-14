@@ -1,20 +1,8 @@
-:host{height:50px;font:12px/1.5 "Segoe UI","Yu Gothic UI",sans-serif}
-.desktop-titlebar{height:100%;display:flex;align-items:center;border-bottom:1px solid var(--color-border-primary);background:rgb(var(--color-bg-primary));color:rgb(var(--color-text-secondary))}
-.titlebar-brand-area{order:-1;min-width:40px;flex:1;height:100%;display:flex;align-items:center;padding-left:20px}
-.desktop-brand{display:flex;align-items:center;gap:10px;color:rgb(var(--color-text-primary));font-size:14px;font-weight:650;letter-spacing:-.02em}
-.desktop-brand img{width:22px;height:22px}
-nav{display:flex;align-items:center;gap:3px;padding:0 8px}
-.titlebar-history{border-left:1px solid var(--color-border-primary)}
-.titlebar-preferences{padding:0 10px}
-button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:32px;height:32px;border:1px solid transparent;border-radius:7px;color:inherit;background:transparent;padding:0 7px;cursor:pointer}
-button:hover:not(:disabled){background:rgb(var(--color-bg-tertiary));color:rgb(var(--color-text-primary))}
-button:focus-visible{outline:2px solid rgb(var(--color-accent-accent));outline-offset:-3px}
-button:disabled{opacity:.35;cursor:default}
-svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
-[data-titlebar-action=add]{border-color:var(--color-border-primary);background:rgb(var(--color-bg-secondary));padding:0 12px;color:rgb(var(--color-text-primary));margin-left:4px}
-.divider{height:18px;width:1px;background:var(--color-border-primary);margin:0 4px}
-.window-controls{display:flex;height:100%;border-left:1px solid var(--color-border-primary)}
-.window-controls button{width:44px;height:100%;border:0;border-radius:0}
-.window-controls [data-titlebar-action=close]:hover{background:#B02B43;color:#FFFFFF}
-@media(max-width:700px){:host{height:88px}.desktop-titlebar{flex-wrap:wrap;position:relative}.titlebar-brand-area{flex:1 1 calc(100% - 132px);height:44px;padding-left:12px}.titlebar-history{height:44px;flex:1;order:1;border:0}.titlebar-preferences{height:44px;order:2;padding:0 6px}.window-controls{position:absolute;right:0;top:0;height:44px}.window-controls button{width:44px}.titlebar-history [data-titlebar-action=add] span{display:none}.titlebar-history button{padding:0 4px;min-width:28px}.divider{margin:0 2px}}
-@media(prefers-reduced-motion:reduce){button{transition:none}}
+:host{display:block;height:52px;background:rgb(var(--color-bg-primary));color:rgb(var(--color-text-primary));font:12px "BIZ UDPGothic","Yu Gothic UI",sans-serif}
+.pulse-titlebar{display:flex;align-items:center;height:52px;border-bottom:1px solid var(--color-border-primary);padding-left:18px;gap:22px}
+.pulse-app{display:flex;align-items:center;gap:9px;flex-shrink:0}.pulse-app img{width:18px;height:22px;object-fit:contain}.pulse-app strong{font-size:14px;letter-spacing:.01em;font-weight:600}
+.pulse-titlebar nav{display:flex;align-items:center;gap:3px}.pulse-titlebar button{display:flex;align-items:center;justify-content:center;height:32px;min-width:32px;border:0;background:transparent;color:rgb(var(--color-text-secondary));border-radius:6px;cursor:pointer;padding:6px}
+.pulse-titlebar button:hover{color:rgb(var(--color-text-primary));background:rgb(var(--color-bg-tertiary))}.pulse-titlebar button:disabled{opacity:.3;cursor:default}.pulse-titlebar button:focus-visible{outline:2px solid rgb(var(--color-accent-primary));outline-offset:1px}
+.pulse-titlebar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.pulse-titlebar .pulse-add{gap:8px;margin-left:10px;padding:6px 10px;background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary);color:rgb(var(--color-text-primary))}
+.pulse-titlebar-space{flex:1;align-self:stretch;min-width:30px}.pulse-titlebar .pulse-window{gap:0;align-self:stretch;border-left:1px solid var(--color-border-primary)}.pulse-window button{height:100%;width:44px;border-radius:0}.pulse-window button[data-titlebar-action=close]:hover{background:#B82F4F;color:#FFF}
+@media(max-width:760px){.pulse-titlebar{gap:8px;padding-left:8px}.pulse-app strong{display:none}.pulse-titlebar .pulse-add{margin-left:0;padding:6px}.pulse-add span{display:none}.pulse-titlebar-space{min-width:5px}.pulse-window button{width:36px}.pulse-titlebar-tools button[data-titlebar-action=companion]{display:none}}

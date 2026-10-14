@@ -6,8 +6,10 @@ import orbit from "./designAuthoringAssets/orbit.css?raw";
 import index from "./designAuthoringAssets/index.css?raw";
 import session from "./designAuthoringAssets/session.css?raw";
 import folio from "./designAuthoringAssets/folio.css?raw";
+import pulse from "./designAuthoringAssets/pulse.css?raw";
 
-export const nativeDesignFoundations: Record<NativeLayout, string> = {glass, gallery, atelier, orbit, index, session, folio};
+// Pulse owns its structure and styling; no historical snapshot is inserted.
+export const nativeDesignFoundations: Record<NativeLayout, string> = {glass, gallery, atelier, orbit, index, session, folio, pulse};
 export const nativeDesignFoundation = (layout: NativeLayout = "session") => nativeDesignFoundations[layout];
 
 // Preserve current component layouts above the historical foundation, while

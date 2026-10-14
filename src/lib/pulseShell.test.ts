@@ -18,7 +18,7 @@ describe("Pulseの全画面とportalのデザイン", () => {
   it("明暗の配色・容量・タイトルバー契約を満たし、独立して選べる", () => {
     const pulse = designSamples.find(pack => pack.extension.id === "pulse")!;
     expect(pulse.name).toBe("Pulse");
-    expect(pulse.extension.nativeLayout).toBe("folio");
+    expect(pulse.extension.nativeLayout).toBe("pulse");
     expect(pulse.extension.permissions).toEqual(["library.read","native.ui"]);
     expect(parseDesignPack(formatDesignPack(pulse))).toEqual(pulse);
     const {fragment} = titlebarMarkup(pulse.titlebar!);

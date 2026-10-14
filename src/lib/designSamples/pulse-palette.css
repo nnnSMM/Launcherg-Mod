@@ -1,36 +1,4 @@
-:host {
-  --color-bg-primary:12,20,34; --color-bg-secondary:20,31,48; --color-bg-tertiary:32,47,68;
-  --color-bg-disabled:20,31,48; --color-bg-button:32,47,68; --color-bg-button-hover:42,60,83;
-  --color-bg-backdrop:5,11,22; --color-text-primary:237,244,255; --color-text-secondary:173,190,212;
-  --color-text-tertiary:173,190,212; --color-text-placeholder:173,190,212; --color-text-disabled:173,190,212;
-  --color-accent-primary:140,203,255; --color-accent-primary-hover:169,217,255; --color-accent-accent:140,203,255;
-  --color-accent-success:140,203,255; --color-bg-success-hover:169,217,255; --color-accent-error:255,157,174;
-  --color-accent-warning:239,204,135; --color-accent-edit:172,191,255; --color-ui-primary:237,244,255;
-  --color-ui-secondary:173,190,212; --color-ui-tertiary:173,190,212;
-  --color-text-white:12,20,34; --color-text-link:140,203,255;
-  --color-border-primary:rgba(168,197,234,.18); --color-border-button:168,197,234; --color-border-button-hover:140,203,255;
-  --color-scrollbar-thumb:60,78,103; --color-scrollbar-thumb-hover:107,132,163;
-  --color-tooltip-bg:32,47,68; --color-tooltip-text:237,244,255; --color-toast-bg:32,47,68; --color-toast-text:237,244,255;
-  --color-editor-bg:20,31,48; --color-editor-border:60,78,103; --color-editor-active:32,47,68;
-  --session-action-text:12,20,34; --atelier-art-ground:5,11,22; --folio-record-ink:140,203,255;
-  --journal-ink:140,203,255;
-  font-family:"Segoe UI","Yu Gothic UI",sans-serif; color:rgb(var(--color-text-primary));
-  background:rgb(var(--color-bg-primary)); color-scheme:dark;
-}
-:host([data-theme=light]) {
-  --color-bg-primary:244,248,253; --color-bg-secondary:255,255,255; --color-bg-tertiary:225,234,246;
-  --color-bg-disabled:234,240,248; --color-bg-button:225,234,246; --color-bg-button-hover:210,223,240;
-  --color-bg-backdrop:28,46,71; --color-text-primary:22,37,61; --color-text-secondary:66,85,111;
-  --color-text-tertiary:66,85,111; --color-text-placeholder:66,85,111; --color-text-disabled:66,85,111;
-  --color-accent-primary:27,81,142; --color-accent-primary-hover:21,64,112; --color-accent-accent:27,81,142;
-  --color-accent-success:27,81,142; --color-bg-success-hover:21,64,112; --color-accent-error:166,41,62;
-  --color-accent-warning:121,82,20; --color-accent-edit:72,70,150; --color-ui-primary:22,37,61;
-  --color-ui-secondary:66,85,111; --color-ui-tertiary:66,85,111;
-  --color-text-white:255,255,255; --color-text-link:27,81,142;
-  --color-border-primary:rgba(44,71,110,.2); --color-border-button:44,71,110; --color-border-button-hover:27,81,142;
-  --color-scrollbar-thumb:175,190,211; --color-scrollbar-thumb-hover:109,132,162;
-  --color-tooltip-bg:22,37,61; --color-tooltip-text:244,248,253; --color-toast-bg:255,255,255; --color-toast-text:22,37,61;
-  --color-editor-bg:255,255,255; --color-editor-border:175,190,211; --color-editor-active:225,234,246;
-  --session-action-text:255,255,255; --atelier-art-ground:225,234,246; --folio-record-ink:27,81,142;
-  --journal-ink:27,81,142; color-scheme:light;
-}
+:host{--color-bg-primary:19,23,32;--color-bg-secondary:30,36,48;--color-bg-tertiary:43,51,66;--color-bg-button:43,51,66;--color-bg-button-hover:58,67,84;--color-bg-disabled:30,36,48;--color-bg-backdrop:19,23,32;--color-text-primary:241,244,250;--color-text-secondary:189,200,216;--color-text-tertiary:189,200,216;--color-text-placeholder:189,200,216;--color-accent-primary:197,190,255;--color-accent-primary-hover:211,206,255;--color-accent-accent:197,190,255;--color-accent-success:160,217,206;--color-accent-warning:236,204,160;--color-accent-error:255,174,191;--color-text-link:197,190,255;--color-border-primary:#424D62;--color-tooltip-bg:30,36,48;--color-tooltip-text:241,244,250;--color-editor-bg:30,36,48;--color-editor-active:43,51,66;--color-editor-border:66,77,98;--color-toast-bg:30,36,48;--color-toast-text:241,244,250;--color-scrollbar-thumb:69,78,96;--color-scrollbar-thumb-hover:111,121,142;--pulse-action-text:19,23,32;--session-action-text:19,23,32;--index-action-text:19,23,32;--folio-record-ink:197,190,255}
+:host([data-theme=light]){--color-bg-primary:245,246,252;--color-bg-secondary:255,255,255;--color-bg-tertiary:229,233,243;--color-bg-button:229,233,243;--color-bg-button-hover:213,219,233;--color-bg-disabled:229,233,243;--color-bg-backdrop:33,40,57;--color-text-primary:33,40,57;--color-text-secondary:71,85,108;--color-text-tertiary:71,85,108;--color-text-placeholder:71,85,108;--color-accent-primary:81,70,168;--color-accent-primary-hover:66,54,149;--color-accent-accent:81,70,168;--color-accent-success:30,107,92;--color-accent-warning:125,80,20;--color-accent-error:168,40,65;--color-text-link:81,70,168;--color-border-primary:#B7C0D4;--color-tooltip-bg:255,255,255;--color-tooltip-text:33,40,57;--color-editor-bg:255,255,255;--color-editor-active:229,233,243;--color-editor-border:183,192,212;--color-toast-bg:255,255,255;--color-toast-text:33,40,57;--color-scrollbar-thumb:185,193,210;--color-scrollbar-thumb-hover:131,142,165;--pulse-action-text:255,255,255;--session-action-text:255,255,255;--index-action-text:255,255,255;--folio-record-ink:81,70,168}
+
+:host{--p-bg:var(--color-bg-primary);--p-surface:var(--color-bg-secondary);--p-raised:var(--color-bg-tertiary);--p-text:var(--color-text-primary);--p-muted:var(--color-text-secondary);--p-accent:var(--color-accent-primary);--p-border:var(--color-border-primary);--p-action:var(--pulse-action-text)}
