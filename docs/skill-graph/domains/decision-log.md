@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-12
+updated: 2026-10-14
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -14,6 +14,13 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-14: VoltAgentの資料から独立したPulseデザインを作る
+
+- Context: ユーザーはVoltAgent/awesome-design-mdを指定し、全画面・細部まで作り込んだ新しいデザインを求めた。
+- Decision: 固定版のLinear/PlayStation資料とMITライセンスをdocs/designs/pulse/referencesに保存し、紹介されているfrontend-designスキルの計画・自己レビュー・視覚確認手順を使う。Pulseを8つ目の通常パックとして追加する。Folio構成の既存部品・操作・保存データを再利用し、本文とタイトルバーに独立した寒色のCSS・明暗パレットを作る。
+- Consequence: 既存7案とDefaultは保持する。メニュー・モーダル等のbody portalやメモ編集・Big Pictureには、同梱版とJSON内容が一致するPulse使用中のメイン画面だけ共通CSSを適用し、切り替え・破棄で解除する。キー順だけの違いは許容する。外部の同IDや編集版へ固定の装飾を混ぜず、読み込んだ拡張CSSをdocumentへ公開しない。補助ウィンドウ・スマホ連携や他デザインへ適用しない。本文CSSは32KB、JSON全体は64KBの既存契約を満たす。作品の追加・削除や機能の公式化は行わない。
+- Links: [[ai-design-customization]], [[quality-gates]], [[usage-update-ledger]]
 
 ## 2026-10-12: Sessionホームを詳細への直接移動と最後の作品に揃える
 

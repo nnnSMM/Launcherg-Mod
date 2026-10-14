@@ -32,8 +32,10 @@
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import RouteLoading from "@/components/UI/RouteLoading.svelte";
   import { theme } from "@/store/theme";
-  import { customDesign, effectiveCustomDesign } from "@/store/customDesign";
+  import { customDesign, customDesignState, effectiveCustomDesign } from "@/store/customDesign";
   import { designPackVariables } from "@/lib/designPack";
+  import { applyPulseShell } from "@/lib/pulseShell";
+  import { isBuiltinPulse } from "@/lib/pulseDesign";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
   import { extensionNativeView, extensionEditorRecovery } from "@/store/extensionView";
@@ -45,7 +47,8 @@
     activeExtension = enabled ? $effectiveCustomDesign?.extension : undefined;
   }
   $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location, activeExtension.nativeRoutes) : $location === "/extensions/current");
-  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && $location === "/settings/design") ? $effectiveCustomDesign : null;
+  $: builtinPulseActive = shouldRunMainStartup && !$extensionNativeView && $customDesignState.active && isBuiltinPulse($customDesignState.pack);
+  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && ($location === "/settings/design" || builtinPulseActive)) ? $effectiveCustomDesign : null;
   let editorStyleFailed = false;
   let previousEditorExtension: typeof activeExtension;
   $: if (previousEditorExtension !== activeExtension) { previousEditorExtension = activeExtension; editorStyleFailed = false; }
@@ -54,6 +57,7 @@
     customDesign.setRenderingEnabled(false);
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
     delete document.documentElement.dataset.aiDesign;
+    applyPulseShell(false);
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
@@ -62,6 +66,7 @@
     for (const [key, value] of Object.entries(variables)) document.documentElement.style.setProperty(key, value);
     if (shellDesign) document.documentElement.dataset.aiDesign = "true";
     else delete document.documentElement.dataset.aiDesign;
+    applyPulseShell(builtinPulseActive);
   }
 
 

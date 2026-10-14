@@ -3,7 +3,7 @@ id: quality-gates
 title: Quality Gates
 type: workflow
 status: active
-updated: 2026-10-12
+updated: 2026-10-14
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -36,7 +36,7 @@ links:
 
 ## 手動確認が必要な領域
 
-ウィンドウ・上部タブの過去不具合は `npm run test:window-tabs` で回帰確認する。実TitleBar/GeneratedTitlebar、タブ部品とストア、Big Picture、汎用の全画面所有権、Rustの通常ウィンドウ状態を検証する。Defaultと7サンプル、最大化中のデザイン交換、保存待ちの最小化/閉じる、余白と操作ボタンのドラッグ判定、幅・隙間・枠線が異なるタブの左右補正、連続クリックと画面再生成を含む。
+ウィンドウ・上部タブの過去不具合は `npm run test:window-tabs` で回帰確認する。実TitleBar/GeneratedTitlebar、タブ部品とストア、Big Picture、汎用の全画面所有権、Rustの通常ウィンドウ状態を検証する。Defaultと8サンプル、最大化中のデザイン交換、保存待ちの最小化/閉じる、余白と操作ボタンのドラッグ判定、幅・隙間・枠線が異なるタブの左右補正、連続クリックと画面再生成を含む。
 
 DOM寸法・trusted入力・OS操作はテスト境界で再現する。RustではBig Picture終了→手動サイズ変更→最小化時の状態保存→再起動、および複数回の全画面復元を検査する。実WebView2のリサイズ・フォーカス・マルチモニター到達性は自動テストだけで保証せず、Tauri実機で確認する。この限定コマンドは全体テストやApp/AI編集画面の統合テストを置き換えない。
 

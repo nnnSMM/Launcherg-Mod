@@ -20,16 +20,16 @@ describe("デザイン一覧と外部AIの取込", () => {
     component = new Studio({target:document.body}); await tick();
     return Studio;
   }
-  it("Defaultと7案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
+  it("Defaultと8案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
     await mount();
-    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Glass','Gallery','Atelier','Orbit','Index','Session','Folio']);
+    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Glass','Gallery','Atelier','Orbit','Index','Session','Folio','Pulse']);
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
     for (const label of ['標準デザインに戻す','前のデザインに戻す','保存したデザインを使う','このデザインを適用','プレビュー']) expect(document.body.textContent).not.toContain(label);
     expect(button('ライブラリを開く')).toBeTruthy();
   });
-  it("一覧の選択だけで7案を保存・適用し、Defaultも同じ操作で選べる", async () => {
+  it("一覧の選択だけで8案を保存・適用し、Defaultも同じ操作で選べる", async () => {
     const {designSamples} = await import('@/lib/designSamples');
     const m = await import('@/store/customDesign');
     m.customDesign.setRenderingEnabled(true); await mount();
@@ -41,10 +41,10 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click('Default');
     expect(get(m.effectiveCustomDesign)).toBeNull();
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
-    expect(get(m.savedDesigns)).toHaveLength(7);
+    expect(get(m.savedDesigns)).toHaveLength(8);
     await click('Session');
     expect(get(m.customDesignState).pack?.extension.id).toBe('session');
-    expect(document.querySelectorAll('.design-card')).toHaveLength(8);
+    expect(document.querySelectorAll('.design-card')).toHaveLength(9);
     expect(router.push).not.toHaveBeenCalled();
   });
   it("CSSだけで配色を定義したデザインも明暗ごとの色を一覧に表示する", async () => {
@@ -71,7 +71,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click(pack.name);
     expect(get(m.customDesignState).pack).toEqual(pack);
     await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
-    expect(document.querySelectorAll('.design-card')).toHaveLength(9);
+    expect(document.querySelectorAll('.design-card')).toHaveLength(10);
     expect(get(m.savedDesigns)).toHaveLength(1);
   });
   it("外部AIへの依頼文をコピーし、コピー失敗でも依頼文を表示できる", async () => {
@@ -98,7 +98,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
     await mount(); await click('AIに作成を依頼');
     const select = document.getElementById('design-reference') as HTMLSelectElement;
-    expect([...select.options].map(option => option.text)).toEqual(['なし','Glass','Gallery','Atelier','Orbit','Index','Session','Folio',custom.name]);
+    expect([...select.options].map(option => option.text)).toEqual(['なし','Glass','Gallery','Atelier','Orbit','Index','Session','Folio','Pulse',custom.name]);
     expect(select.value).toBe(JSON.stringify(custom));
     for (const pack of [null,...designSamples,custom]) {
       select.value = pack ? JSON.stringify(pack) : '';
@@ -166,7 +166,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(select.value).toBe(''); expect([...select.options].some(option=>option.text === 'Session')).toBe(false);
     component!.$destroy(); component = new Studio({target:document.body}); await tick(); expect(button('Session')).toBeUndefined();
     await click('デザインを追加'); await input('design-definition',JSON.stringify(session)); await click('一覧に追加');
-    expect(button('Session')).toBeTruthy(); expect(document.querySelectorAll('.design-card')).toHaveLength(8);
+    expect(button('Session')).toBeTruthy(); expect(document.querySelectorAll('.design-card')).toHaveLength(9);
     await click('Session'); expect(get(m.customDesignState).pack).toEqual(session);
   });
   it("未使用の削除は使用中を保持し、失敗時は確認を残して再試行できる", async () => {

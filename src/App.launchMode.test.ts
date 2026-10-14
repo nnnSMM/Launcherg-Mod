@@ -106,6 +106,7 @@ vi.mock("@/components/UI/ExtensionWorkspace.svelte", async () => {
   return { default: class { constructor(options: any) { return new (options.props?.editor ? Actual : Fixture)(options); } } };
 });
 vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/views/MobileCompanion.svelte", async () => import("@/components/UI/RouteLoading.svelte"));
 vi.mock("@/router/route", async () => {
   const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
   const { default: Studio } = await import("@/views/DesignStudio.svelte");
@@ -119,6 +120,48 @@ describe("native startup route restoration", () => {
     document.body.innerHTML = "";
     localStorage.clear();
     window.location.hash = "";
+  });
+
+  it("Pulseのhost装飾はBig Pictureでも保持し、編集した同ID・Default・標準復旧・破棄では解除する", async () => {
+    const { customDesign, effectiveCustomDesign } = await import("@/store/customDesign");
+    const { pulseDesignPack } = await import("@/lib/pulseDesign");
+    const { extensionNativeView } = await import("@/store/extensionView");
+    const { get } = await import("svelte/store");
+    const { push } = await import("svelte-spa-router");
+    const { default: App } = await import("./App.svelte");
+    await push("/");
+    customDesign.apply(pulseDesignPack);
+    const app = new App({target:document.body});
+    const applied = () => document.documentElement.dataset.builtinDesign;
+    try {
+      await vi.waitFor(() => expect(applied()).toBe("pulse"));
+      await push("/big-picture");
+      await vi.waitFor(() => expect(get(effectiveCustomDesign)).toBeNull());
+      expect(applied()).toBe("pulse");
+      expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull();
+      await push("/memos/7");
+      await vi.waitFor(() => expect(document.querySelector('.h-10[data-design="true"]')).toBeTruthy());
+      expect(applied()).toBe("pulse");
+      await push("/companion");
+      await vi.waitFor(() => expect(applied()).toBeUndefined());
+      await push("/memos/7");
+      await vi.waitFor(() => expect(applied()).toBe("pulse"));
+      extensionNativeView.set(true);
+      await vi.waitFor(() => expect(applied()).toBeUndefined());
+      extensionNativeView.set(false);
+      await vi.waitFor(() => expect(applied()).toBe("pulse"));
+      customDesign.apply({...pulseDesignPack,extension:{...pulseDesignPack.extension,css:pulseDesignPack.extension.css.replace("font-family", "font-family ")}});
+      await vi.waitFor(() => expect(applied()).toBeUndefined());
+      expect(document.getElementById("launcherg-pulse-portals")).toBeNull();
+      customDesign.apply(pulseDesignPack);
+      await vi.waitFor(() => expect(applied()).toBe("pulse"));
+      customDesign.useDefault();
+      await vi.waitFor(() => expect(applied()).toBeUndefined());
+      customDesign.apply(pulseDesignPack);
+      await vi.waitFor(() => expect(applied()).toBe("pulse"));
+    } finally { app.$destroy(); customDesign.deactivate(); extensionNativeView.set(false); }
+    expect(applied()).toBeUndefined();
+    expect(document.getElementById("launcherg-pulse-portals")).toBeNull();
   });
 
   it("実ルーターと通常タブで編集→統計→編集→ホーム→再開→閉じるが動き、下書きを保持する", async () => {

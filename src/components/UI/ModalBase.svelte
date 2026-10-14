@@ -37,7 +37,7 @@
             class:h-full={fullmodal}
           >
             <div
-              class="w-full h-full bg-bg-secondary/35 backdrop-blur-3xl border border-border-primary rounded-md shadow-2xl min-h-0 max-h-full"
+              class="presentation-modal-panel w-full h-full bg-bg-secondary/35 backdrop-blur-3xl border border-border-primary rounded-md shadow-2xl min-h-0 max-h-full"
             >
               <slot />
             </div>

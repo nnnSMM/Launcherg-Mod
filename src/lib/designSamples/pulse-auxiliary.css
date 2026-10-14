@@ -1,0 +1,20 @@
+/* These host-owned routes are outside extension-native slots. */
+:host .big-picture[aria-label]{background:rgb(var(--color-bg-primary));color:rgb(var(--color-text-primary));--accent:rgb(var(--color-accent-accent));--ink:rgb(var(--color-text-primary));--muted:rgb(var(--color-text-secondary))}
+:host .big-picture[aria-label] .mode-header{background:rgb(var(--color-bg-primary));border-bottom:1px solid var(--color-border-primary)}
+:host .big-picture[aria-label] :is(.exit-button,.settings-button,.back-button){border:1px solid var(--color-border-primary);border-radius:9px;background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-primary))}
+:host .big-picture[aria-label] .library-toolbar{background:rgb(var(--color-bg-primary));border-bottom:1px solid var(--color-border-primary)}
+:host .big-picture[aria-label] .library-toolbar nav button{border:1px solid var(--color-border-primary);border-radius:99px;background:transparent;color:rgb(var(--color-text-secondary))}
+:host .big-picture[aria-label] .library-toolbar nav button[aria-pressed=true]{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-color:transparent}
+:host .big-picture[aria-label] :is(.search,.options-panel){background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-primary));border:1px solid var(--color-border-primary);border-radius:12px;box-shadow:none}
+:host .big-picture[aria-label] .tile-cover{border-radius:12px;background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary)}
+:host .big-picture[aria-label] .game-tile{background:transparent;color:rgb(var(--color-text-primary));border-radius:12px;box-shadow:none}
+:host .big-picture[aria-label] .tile-info h2{font-weight:600;letter-spacing:-.01em}
+:host .big-picture[aria-label] .tile-meta{color:rgb(var(--color-text-secondary))}
+:host .big-picture[aria-label] .tile-play{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-radius:99px}
+:host .big-picture[aria-label] .scroll-controls button{background:rgb(var(--color-bg-secondary));color:rgb(var(--color-text-secondary));border:1px solid var(--color-border-primary);border-radius:9px}
+:host .big-picture[aria-label] .settings-dialog{color:rgb(var(--color-text-primary));border:1px solid var(--color-border-primary);background:rgb(var(--color-bg-secondary));border-radius:14px}
+:host .big-picture[aria-label] .settings-dialog::backdrop{background:rgba(var(--color-bg-backdrop),.8)}
+:host .big-picture[aria-label] .size-options button.active{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-color:transparent}
+:host .big-picture[aria-label] .empty-state{color:rgb(var(--color-text-secondary))}
+:host .big-picture[aria-label] .play-button{background:rgb(var(--color-accent-accent));color:rgb(var(--session-action-text));border-radius:9px}
+:host .big-picture[aria-label] .game-stats{background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary);border-radius:12px;padding:16px;box-shadow:none}

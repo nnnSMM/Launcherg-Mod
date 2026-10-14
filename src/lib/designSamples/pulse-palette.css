@@ -1,0 +1,36 @@
+:host {
+  --color-bg-primary:12,20,34; --color-bg-secondary:20,31,48; --color-bg-tertiary:32,47,68;
+  --color-bg-disabled:20,31,48; --color-bg-button:32,47,68; --color-bg-button-hover:42,60,83;
+  --color-bg-backdrop:5,11,22; --color-text-primary:237,244,255; --color-text-secondary:173,190,212;
+  --color-text-tertiary:173,190,212; --color-text-placeholder:173,190,212; --color-text-disabled:173,190,212;
+  --color-accent-primary:140,203,255; --color-accent-primary-hover:169,217,255; --color-accent-accent:140,203,255;
+  --color-accent-success:140,203,255; --color-bg-success-hover:169,217,255; --color-accent-error:255,157,174;
+  --color-accent-warning:239,204,135; --color-accent-edit:172,191,255; --color-ui-primary:237,244,255;
+  --color-ui-secondary:173,190,212; --color-ui-tertiary:173,190,212;
+  --color-text-white:12,20,34; --color-text-link:140,203,255;
+  --color-border-primary:rgba(168,197,234,.18); --color-border-button:168,197,234; --color-border-button-hover:140,203,255;
+  --color-scrollbar-thumb:60,78,103; --color-scrollbar-thumb-hover:107,132,163;
+  --color-tooltip-bg:32,47,68; --color-tooltip-text:237,244,255; --color-toast-bg:32,47,68; --color-toast-text:237,244,255;
+  --color-editor-bg:20,31,48; --color-editor-border:60,78,103; --color-editor-active:32,47,68;
+  --session-action-text:12,20,34; --atelier-art-ground:5,11,22; --folio-record-ink:140,203,255;
+  --journal-ink:140,203,255;
+  font-family:"Segoe UI","Yu Gothic UI",sans-serif; color:rgb(var(--color-text-primary));
+  background:rgb(var(--color-bg-primary)); color-scheme:dark;
+}
+:host([data-theme=light]) {
+  --color-bg-primary:244,248,253; --color-bg-secondary:255,255,255; --color-bg-tertiary:225,234,246;
+  --color-bg-disabled:234,240,248; --color-bg-button:225,234,246; --color-bg-button-hover:210,223,240;
+  --color-bg-backdrop:28,46,71; --color-text-primary:22,37,61; --color-text-secondary:66,85,111;
+  --color-text-tertiary:66,85,111; --color-text-placeholder:66,85,111; --color-text-disabled:66,85,111;
+  --color-accent-primary:27,81,142; --color-accent-primary-hover:21,64,112; --color-accent-accent:27,81,142;
+  --color-accent-success:27,81,142; --color-bg-success-hover:21,64,112; --color-accent-error:166,41,62;
+  --color-accent-warning:121,82,20; --color-accent-edit:72,70,150; --color-ui-primary:22,37,61;
+  --color-ui-secondary:66,85,111; --color-ui-tertiary:66,85,111;
+  --color-text-white:255,255,255; --color-text-link:27,81,142;
+  --color-border-primary:rgba(44,71,110,.2); --color-border-button:44,71,110; --color-border-button-hover:27,81,142;
+  --color-scrollbar-thumb:175,190,211; --color-scrollbar-thumb-hover:109,132,162;
+  --color-tooltip-bg:22,37,61; --color-tooltip-text:244,248,253; --color-toast-bg:255,255,255; --color-toast-text:22,37,61;
+  --color-editor-bg:255,255,255; --color-editor-border:175,190,211; --color-editor-active:225,234,246;
+  --session-action-text:255,255,255; --atelier-art-ground:225,234,246; --folio-record-ink:27,81,142;
+  --journal-ink:27,81,142; color-scheme:light;
+}
