@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-14
+updated: 2026-10-17
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -11,9 +11,18 @@ links:
   - stability-black-screen-investigation
   - review-and-commit
   - ai-design-customization
+  - market-feature-research-2026-10
 ---
 
 # Decision Log
+
+## 2026-10-17: 市場調査の候補を既存実装と区別して残す
+
+- Context: ユーザーは市場調査から便利そうな機能を集めるよう依頼した。既存バックログにはVNDB連携、ルートしおり、ネタバレ対策があり、次に遊ぶキューはAI拡張サンプルに実装されている。
+- Decision: 競合の公式資料と利用者報告から12候補を整理する。保存検索と再開カードを最初の試用候補とし、セーブ世代管理、起動プロファイル、移行を上位に置く。今回は調査結果を記録し、機能の実装採用は決定しない。
+- Rationale: 機能数の比較だけでは既存機能の重複提案になる。登録・起動・再開・保全の改善に絞り、競合の提供事実と利用者需要の推測を分ける。
+- Consequence: 後続担当者は調査ノートから出典、最小実験、検証方法、既存実装との差分を確認できる。需要の優先度は試用で検証し、バックアップは復元まで確認してから採用を判断する。
+- Links: [[market-feature-research-2026-10]], [[idea-bank]], [[external-research]]
 
 ## 2026-10-14: Pulseを過去の見た目に依存しない構成へ作り直す
 
