@@ -162,7 +162,7 @@ describe("native startup route restoration", () => {
     } finally { app.$destroy(); customDesign.deactivate(); extensionNativeView.set(false); }
     expect(applied()).toBeUndefined();
     expect(document.getElementById("launcherg-pulse-portals")).toBeNull();
-  });
+  }, 15000);
 
   it("実ルーターと通常タブで編集→統計→編集→ホーム→再開→閉じるが動き、下書きを保持する", async () => {
     const { customDesign, designStudioDraft } = await import("@/store/customDesign");

@@ -143,6 +143,8 @@
   };
 
   onMount(() => {
+    const openImport = () => { if (variant === "main") runAction("add"); };
+    window.addEventListener("launcherg-open-import", openImport);
     const setup = async () => {
       isMaximized = await appWindow.isMaximized();
       return appWindow.onResized(() => {
@@ -155,10 +157,11 @@
       });
     };
 
-    return manageAsyncCleanup(
+    const cleanup = manageAsyncCleanup(
       setup(),
       (error) => reportError("window.resize.listen", error),
     );
+    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
   });
 
   async function saveMainWindowStateIfNeeded() {

@@ -7,7 +7,7 @@ import postcss from 'postcss';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = root + 'src/lib/designAuthoringAssets/';
 mkdirSync(output, { recursive: true });
-const read = path => readFileSync(root + path, 'utf8');
+const read = path => readFileSync(root + path, 'utf8').replace(/\r\n/g, '\n');
 const layouts = ['glass', 'gallery', 'atelier', 'orbit', 'index', 'session', 'folio'];
 for (const layout of layouts) {
   const css = postcss.parse(read(layout === 'session' ? 'src/lib/sessionExtension.css' : `src/lib/designSamples/${layout}.css`));
@@ -30,19 +30,22 @@ for (const layout of layouts) {
   writeFileSync(output + layout + '.css', `@layer launcherg-native-foundation{${css.toString()}}\n`);
 }
 
-const all = [...layouts, 'pulse'];
+const all = [...layouts, 'pulse', 'shiori'];
 // Pulse has no historical CSS foundation. Keep the generated contract explicit.
 writeFileSync(output + 'pulse.css', '');
+writeFileSync(output + 'shiori.css', '@layer launcherg-native-foundation{:host{display:block;height:100%;min-height:0}.native-content{height:100%;min-height:0;min-width:0}}\n');
 const sources = [
   ['src/components/UI/NativeWorkspace.svelte', layouts.filter(id => id !== 'session')],
   ['src/components/UI/PulseWorkspace.svelte', ['pulse']],
   ['src/views/PulseLibrary.svelte', ['pulse']],
+  ['src/components/UI/ShioriWorkspace.svelte', ['shiori']],
+  ['src/views/ShioriLibrary.svelte', ['shiori']],
   ['src/components/Home/SessionLibrary.svelte', ['session']],
   ['src/components/Home/SessionPlayer.svelte', ['session', 'folio']],
   ['src/views/RestoredLibrary.svelte', layouts.filter(id => id !== 'session')],
   ...['AtelierFeature','AtelierShelf','OrbitStage','OrbitList','IndexDesk','IndexCatalogue'].map(name => [`src/components/Home/${name}.svelte`, name.startsWith('Atelier') ? ['atelier','folio'] : name.startsWith('Orbit') ? ['orbit'] : ['index']]),
   ...['Hero','GlassInfo','WorkLayout','Info','Detail','Actions','PlayButton','ScreenshotGallery','PlayHeatmap'].map(name => [`src/components/Work/${name}.svelte`, all]),
-  ['src/views/Stats.svelte', all], ['src/components/Stats/PlayJournal.svelte', ['folio', 'pulse']],
+  ['src/views/Stats.svelte', all], ['src/components/Stats/PlayJournal.svelte', ['folio', 'pulse', 'shiori']],
   ['src/views/PlayStatusBulkEditor.svelte', all],
   ['src/components/PlayStatusBulkEditor/GameListItemSelectable.svelte', all],
   ['src/components/UI/GameTileSelectable.svelte', all],
@@ -53,7 +56,7 @@ const sources = [
   ['src/components/Sidebar/Sidebar.svelte', all.filter(id => id !== 'session')],
   ['src/components/Sidebar/DesktopNavigation.svelte', all.filter(id => id !== 'session')],
 ];
-const semantic = /^(?:pulse|session|desktop|native|work|stats|heatmap|journal|folio|atelier|orbit|index|library|home|resume|bulk|game-card|ui|shortcut|design|studio|copy|delete|tab|simplebar)-|^(?:selected|chosen)$/;
+const semantic = /^(?:shiori|pulse|session|desktop|native|work|stats|heatmap|journal|folio|atelier|orbit|index|library|home|resume|bulk|game-card|ui|shortcut|design|studio|copy|delete|tab|simplebar)-|^(?:selected|chosen)$/;
 const materials = sources.map(([path, supportedLayouts]) => {
   const source = read(path).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '').trim();
   const ast = parse(source);

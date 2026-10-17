@@ -32,10 +32,12 @@
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import RouteLoading from "@/components/UI/RouteLoading.svelte";
   import { theme } from "@/store/theme";
-  import { customDesign, customDesignState, effectiveCustomDesign } from "@/store/customDesign";
+  import { customDesign, customDesignState, effectiveCustomDesign, CUSTOM_DESIGN_KEY } from "@/store/customDesign";
   import { designPackVariables } from "@/lib/designPack";
   import { applyPulseShell } from "@/lib/pulseShell";
   import { isBuiltinPulse } from "@/lib/pulseDesign";
+  import { applyShioriShell } from "@/lib/shioriShell";
+  import { isBuiltinShiori } from "@/lib/shioriDesign";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
   import { extensionNativeView, extensionEditorRecovery } from "@/store/extensionView";
@@ -48,7 +50,8 @@
   }
   $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location, activeExtension.nativeRoutes) : $location === "/extensions/current");
   $: builtinPulseActive = shouldRunMainStartup && !$extensionNativeView && $customDesignState.active && isBuiltinPulse($customDesignState.pack);
-  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && ($location === "/settings/design" || builtinPulseActive)) ? $effectiveCustomDesign : null;
+  $: builtinShioriActive = $customDesignState.active && isBuiltinShiori($customDesignState.pack) && (!shouldRunMainStartup || !$extensionNativeView);
+  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && ($location === "/settings/design" || builtinPulseActive || builtinShioriActive)) ? $effectiveCustomDesign : null;
   let editorStyleFailed = false;
   let previousEditorExtension: typeof activeExtension;
   $: if (previousEditorExtension !== activeExtension) { previousEditorExtension = activeExtension; editorStyleFailed = false; }
@@ -58,6 +61,7 @@
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
     delete document.documentElement.dataset.aiDesign;
     applyPulseShell(false);
+    applyShioriShell(false);
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
@@ -67,6 +71,7 @@
     if (shellDesign) document.documentElement.dataset.aiDesign = "true";
     else delete document.documentElement.dataset.aiDesign;
     applyPulseShell(builtinPulseActive);
+    applyShioriShell(builtinShioriActive, windowLabel);
   }
 
 
@@ -256,6 +261,10 @@
   };
 
   onMount(() => {
+    const syncDesign = (event: StorageEvent) => {
+      if (event.key === CUSTOM_DESIGN_KEY || event.key === null) customDesign.syncFromStorage();
+    };
+    window.addEventListener("storage", syncDesign);
     const openEditor = (event: KeyboardEvent) => {
       if (shouldRunMainStartup && event.ctrlKey && event.shiftKey && event.code === "KeyD") {
         event.preventDefault(); void editExtension(true);
@@ -334,6 +343,7 @@
     return () => {
       didUnmount = true;
       isMounted = false;
+      window.removeEventListener("storage", syncDesign);
       window.removeEventListener("keydown", handleKeydown);
       window.removeEventListener("keydown", openEditor);
       if (!isCompanionRoute) {

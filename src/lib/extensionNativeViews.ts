@@ -18,11 +18,11 @@ export function nativeViewForRoute(route: string): NativeViewName | null {
 
 const mountView: MountView = async (name, target, id, signal, route, layout) => {
   const restored = layout && layout !== "session";
-  const independent = layout === "pulse";
+  const independent = layout === "pulse" || layout === "shiori";
   const desktopLayout = layout === "folio" ? "atelier" : layout;
   const sessioned = !restored || layout === "folio" || independent;
-  const module = name === "library" ? independent ? import("@/views/PulseLibrary.svelte") : restored ? import("@/views/RestoredLibrary.svelte") : import("@/views/Home.svelte") : name === "work" ? import("@/views/Work.svelte") : name === "stats" ? import("@/views/Stats.svelte") : name === "play-status" ? import("@/views/PlayStatusBulkEditor.svelte") : name === "design" ? import("@/views/DesignStudio.svelte") : import("@/views/Settings.svelte");
-  const [{default:View}, {default:Tabs}, {routeLoaded}, {get}, {querystring}, workspace] = await loadComponentWithDeadline(() => Promise.all([module, import("@/components/Tab/ATabList.svelte"), import("@/store/tabs"), import("svelte/store"), import("svelte-spa-router"), independent ? import("@/components/UI/PulseWorkspace.svelte") : restored ? import("@/components/UI/NativeWorkspace.svelte") : Promise.resolve(null)]), `extension.native.${name}`);
+  const module = name === "library" ? layout === "shiori" ? import("@/views/ShioriLibrary.svelte") : independent ? import("@/views/PulseLibrary.svelte") : restored ? import("@/views/RestoredLibrary.svelte") : import("@/views/Home.svelte") : name === "work" ? import("@/views/Work.svelte") : name === "stats" ? import("@/views/Stats.svelte") : name === "play-status" ? import("@/views/PlayStatusBulkEditor.svelte") : name === "design" ? import("@/views/DesignStudio.svelte") : import("@/views/Settings.svelte");
+  const [{default:View}, {default:Tabs}, {routeLoaded}, {get}, {querystring}, workspace] = await loadComponentWithDeadline(() => Promise.all([module, import("@/components/Tab/ATabList.svelte"), import("@/store/tabs"), import("svelte/store"), import("svelte-spa-router"), layout === "shiori" ? import("@/components/UI/ShioriWorkspace.svelte") : independent ? import("@/components/UI/PulseWorkspace.svelte") : restored ? import("@/components/UI/NativeWorkspace.svelte") : Promise.resolve(null)]), `extension.native.${name}`);
   if (signal.aborted) throw new Error("標準部品の表示を終了しました。");
   if (route !== "/extensions/current") routeLoaded(new CustomEvent("routeLoaded", {detail:{location:route, querystring:get(querystring) ?? "", component:View, name:name, route:route, params:name === "work" ? {id:String(id)} : null}}));
   const props = name === "library" ? independent ? {} : restored ? {layout:desktopLayout, folio:layout === "folio"} : {collectionLayout:true} : name === "work" ? {params:{id:String(id)}, sectioned:sessioned, presentation:layout === "folio" ? "session" : layout} : name === "shortcuts" || name === "design" ? {} : {sectioned:sessioned, journal:layout === "folio" || independent};
@@ -60,7 +60,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       try { return nativeStyleLayers(sheet.cssRules); } catch { return {utilities: "", components: ""}; }
     });
     const css = "@layer launcherg-utilities,launcherg-native-foundation;\n@layer launcherg-utilities{" + layers.map(layer => layer.utilities).join("\n") + "}\n" + nativeDesignFoundation(extension.nativeLayout) + "\n" + layers.map(layer => layer.components).join("\n") + "\n" + nativeComponentStyles(current.target) + "\n:host{display:block;height:100%;min-height:0} .native-content,.native-frame{height:100%;min-height:0} .native-frame{display:grid;grid-template-rows:auto minmax(0,1fr)} .desktop-content{height:100%;min-height:0;min-width:0} [class*=i-material-symbols-],[class*=i-iconoir-],[class*=\"i-material-symbols:\"],[class*=\"i-iconoir:\"]{mask:var(--un-icon) no-repeat;mask-size:100% 100%}";
-    const styledCss = css + (extension.nativeLayout === "pulse" ? "" : "\n" + sessionHomeLayout);
+    const styledCss = css + ((extension.nativeLayout === "pulse" || extension.nativeLayout === "shiori") ? "" : "\n" + sessionHomeLayout);
     if (current.base.textContent !== styledCss) current.base.textContent = styledCss;
   };
   const scheduleStyles = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; syncStyles(); }); } };

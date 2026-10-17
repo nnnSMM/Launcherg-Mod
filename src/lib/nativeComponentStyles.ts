@@ -1,6 +1,8 @@
 import workspace from "@/components/UI/NativeWorkspace.svelte?svelte&raw&type=style";
 import pulseWorkspace from "@/components/UI/PulseWorkspace.svelte?svelte&raw&type=style";
 import pulseLibrary from "@/views/PulseLibrary.svelte?svelte&raw&type=style";
+import shioriWorkspace from "@/components/UI/ShioriWorkspace.svelte?svelte&raw&type=style";
+import shioriLibrary from "@/views/ShioriLibrary.svelte?svelte&raw&type=style";
 import library from "@/views/RestoredLibrary.svelte?svelte&raw&type=style";
 import player from "@/components/Home/SessionPlayer.svelte?svelte&raw&type=style";
 import stats from "@/views/Stats.svelte?svelte&raw&type=style";
@@ -18,6 +20,7 @@ import work from "@/components/Work/Work.svelte?svelte&raw&type=style";
 // document stylesheets. The raw compiler uses production scopes; HMR uses
 // filename scopes, so match the scope on the host-owned component's root.
 const styles = [
+  [".shiori-workspace", shioriWorkspace], [".shiori-library", shioriLibrary],
   [".pulse-workspace", pulseWorkspace], [".pulse-library", pulseLibrary],
   [".desktop-layout", workspace], [".restored-home", library],
   [".session-player", player], [".stats-page", stats],

@@ -2,6 +2,7 @@ import type { DesignPack, NativeLayout } from "./designPack";
 import { exampleExtensionPack } from "./extensionExample";
 import { desktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
 import { pulseDesignPack } from "./pulseDesign";
+import { shioriDesignPack } from "./shioriDesign";
 import glass from "./designSamples/glass.css?raw";
 import gallery from "./designSamples/gallery.css?raw";
 import atelier from "./designSamples/atelier.css?raw";
@@ -36,4 +37,5 @@ export const designSamples: readonly DesignPack[] = [
   snapshot("index",index,indexTitlebar), exampleExtensionPack,
   {...snapshot("folio",folio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"},
   pulseDesignPack,
+  shioriDesignPack,
 ];

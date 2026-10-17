@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-14
+updated: 2026-10-17
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,15 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### ShioriデザインとUXの刷新
+
+- status: pending
+- target sections: AIデザイン / デザイン一覧
+- summary: Taste Skillの既存アプリ向けスキルを用いてShiori（栞）を追加する。冒頭の直近作品、常設検索と作品棚、文字付きの現在地ナビ、暖色の明暗パレットを備える。詳細、記録、状態整理、キー設定、AI編集と共通部品、Big Picture、補助窓を同じ方針で整える。既存のDefault・8案と保存データは維持する。
+- design rationale: `docs/designs/shiori/DESIGN.md`
+- screenshot needed: Shioriの作品棚、詳細4タブ、プレイ記録、状態整理、AI編集、明暗と狭幅。確認済み画像と未実施の区別は `docs/designs/shiori/VERIFICATION.md` に記録する。
+- Links: [[ai-design-customization]], [[quality-gates]]
 
 ### Pulseデザインの追加
 

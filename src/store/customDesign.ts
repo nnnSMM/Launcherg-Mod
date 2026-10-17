@@ -61,6 +61,7 @@ function resumeRendering() {
   extensionEditorRecovery.set(false);
 }
 export const customDesign = {
+  syncFromStorage() { saved.set(restore()); },
   setRenderingEnabled: renderingEnabled.set,
   add(pack: DesignPack, sampleId?: string) {
     const checked = validate(pack), current = get(saved);

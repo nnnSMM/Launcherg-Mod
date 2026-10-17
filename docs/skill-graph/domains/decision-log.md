@@ -16,6 +16,14 @@ links:
 
 # Decision Log
 
+## 2026-10-17: Taste SkillでShioriのUIとUXを再設計する
+
+- Context: ユーザーは `leonxlnx/taste-skill` を指定し、全領域の新デザインとUXの言語化を求めた。
+- Decision: 固定コミットの `redesign-existing-projects` とMITライセンスを `docs/designs/shiori/references` に保存して使用する。3モデルの構造案と別の評価からShioriを選び、作品棚、冒頭の再開パネル、常設検索、文字付きナビを持つ9番目の通常パックにする。明暗、詳細4タブ、記録、整理、設定、AI編集、メニュー、モーダル、通知、メモ、Big Picture、補助窓とスマホ連携を同じトークンで設計する。UXの目的、状態と復帰、画面ごとの役割は `docs/designs/shiori/DESIGN.md` に記録する。
+- Rationale: 再開と探索の優先順位を明確にし、表紙を切り抜かず作品を識別できるようにする。ゲーム情報、起動、保存は既存の部品とstoreを利用し、見た目の刷新によって機能とデータの管理元を増やさない。
+- Consequence: Defaultと既存8案を維持する。Shioriの同梱内容と完全一致する場合だけShadow DOM外にも同梱CSSを適用する。OS操作や実機連携の検証はブラウザーによる見た目の検証と分けて記録する。pushや公開は行わない。
+- Links: [[ai-design-customization]], [[quality-gates]], [[usage-update-ledger]], [[review-and-commit]]
+
 ## 2026-10-17: 市場調査の候補を既存実装と区別して残す
 
 - Context: ユーザーは市場調査から便利そうな機能を集めるよう依頼した。既存バックログにはVNDB連携、ルートしおり、ネタバレ対策があり、次に遊ぶキューはAI拡張サンプルに実装されている。

@@ -5,6 +5,23 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("別windowの保存済選択を読み直し、不正値の復元でもstorageへ書き戻さない", async () => {
+    const m = await import("./customDesign");
+    const selected = {...exampleDesignPack,name:"別windowで選んだデザイン"};
+    localStorage.setItem(m.CUSTOM_DESIGN_KEY,JSON.stringify({active:true,pack:selected,previous:null,designs:[selected],hiddenSamples:[]}));
+    const writes = vi.spyOn(Storage.prototype,"setItem");
+    m.customDesign.syncFromStorage();
+    expect(get(m.customDesignState)).toEqual({active:true,pack:selected,previous:null});
+    expect(get(m.savedDesigns)).toEqual([selected]);
+    expect(get(m.effectiveCustomDesign)).toBeNull();
+    expect(writes).not.toHaveBeenCalled();
+    localStorage.setItem(m.CUSTOM_DESIGN_KEY,"{壊れたJSON");writes.mockClear();
+    m.customDesign.syncFromStorage();
+    expect(get(m.customDesignState)).toEqual({active:false,pack:null,previous:null});
+    expect(get(m.savedDesigns)).toEqual([]);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe("{壊れたJSON");
+    expect(writes).not.toHaveBeenCalled();
+  });
   it("適用したJSONを保存し、再読込後に復元する", async () => {
     const m = await import("./customDesign");
     const view = await import("./extensionView");

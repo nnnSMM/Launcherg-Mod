@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-10-14
+updated: 2026-10-17
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -13,6 +13,12 @@ links:
 ---
 
 # 外部AIで作る画面と機能
+
+## ShioriのUIとUX
+
+Shiori（栞）は `leonxlnx/taste-skill` の固定版 `redesign-existing-projects` を用いた9番目の通常パック。専用の一覧とworkspace、暖色の明暗パレット、冒頭の直近作品、常設検索と作品棚、文字付きナビゲーションを持つ。詳細4タブ、記録、一括整理、キー設定、AI編集は既存の機能部品を使う。本文以外の共通部品、Big Picture、補助窓、スマホ連携も同梱版と完全一致する選択中パックに限って同梱CSSで整える。データの保存とゲーム起動は既存の管理元を維持する。
+
+画面の目的、操作順序、空・失敗等の状態と復帰、候補の比較は `docs/designs/shiori/DESIGN.md` に記録する。資料とライセンスは同フォルダの `references/`、実際に確認した画面と未実施の確認は `VERIFICATION.md` を参照する。[[decision-log]] と [[usage-update-ledger]] に導入判断と利用者向け説明の差分を残す。
 
 ## 部品の土台と制作資料
 

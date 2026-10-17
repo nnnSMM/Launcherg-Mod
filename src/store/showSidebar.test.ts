@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 
-const prepareDesign = async (nativeLayout: "index" | "session" | "pulse") => {
+const prepareDesign = async (nativeLayout: "index" | "session" | "pulse" | "shiori") => {
   const [{ customDesign }, { exampleDesignPack }] = await Promise.all([
     import("@/store/customDesign"),
     import("@/lib/designPack"),
@@ -22,6 +22,17 @@ describe("custom design sidebar visibility", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.resetModules();
+  });
+  it("Shioriは専用の閉じた初期状態を持ち、他案の開閉を変更しない", async () => {
+    const {showSidebar} = await import("./showSidebar");
+    await prepareDesign("shiori");
+    expect(get(showSidebar)).toBe(false);
+    showSidebar.set(true);
+    expect(localStorage.getItem("shiori-show-sidebar")).toBe("true");
+    await prepareDesign("pulse");
+    expect(get(showSidebar)).toBe(false);
+    await prepareDesign("shiori");
+    expect(get(showSidebar)).toBe(true);
   });
   it("Pulseの目録は初期状態で閉じ、他のデザインの表示状態へ影響しない", async () => {
     const { showSidebar } = await import("./showSidebar");

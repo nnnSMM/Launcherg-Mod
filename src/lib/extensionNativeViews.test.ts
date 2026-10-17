@@ -12,17 +12,17 @@ const fragment = (name = "library") => {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("標準画面部品の隔離と寿命", () => {
-  it("Pulseは過去の外枠・ホームCSSを土台に混ぜず、専用構造のCSSだけを補う", async () => {
+  it.each(["pulse", "shiori"] as const)("%sは過去の外枠・ホームCSSを土台に混ぜず、専用構造のCSSだけを補う", async layout => {
     const stylesheets = vi.spyOn(document,"styleSheets","get").mockReturnValue([] as unknown as StyleSheetList);
-    const views = createNativeViews({...extension,nativeLayout:"pulse"},async(_name,target) => {
-      target.innerHTML = '<div class="pulse-workspace s-Workspace"><div class="pulse-library s-Library"></div></div>';
+    const views = createNativeViews({...extension,nativeLayout:layout},async(_name,target) => {
+      target.innerHTML = `<div class="${layout}-workspace s-Workspace"><div class="${layout}-library s-Library"></div></div>`;
       return {$destroy:vi.fn()};
     });
     try {
       const output = fragment(); views.prepare(output,".own-pulse{color:blue}","/demo","dark",[]); document.body.append(output);
       const styles = document.querySelector("main")!.shadowRoot!.querySelectorAll("style");
-      await vi.waitFor(() => expect(styles[0].textContent).toContain(".pulse-workspace.s-Workspace"));
-      expect(styles[0].textContent).toContain(".pulse-library.s-Library");
+      await vi.waitFor(() => expect(styles[0].textContent).toContain(`.${layout}-workspace.s-Workspace`));
+      expect(styles[0].textContent).toContain(`.${layout}-library.s-Library`);
       for (const old of [".atelier-layout",".folio-home-workspace",".session-home-native",".session-design-browser"]) expect(styles[0].textContent).not.toContain(old);
       expect(styles[1].textContent).toContain(".own-pulse");
     } finally {views.destroy();stylesheets.mockRestore();}
