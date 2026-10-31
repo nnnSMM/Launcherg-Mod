@@ -81,7 +81,8 @@ describe("外部AIへ渡す制作ガイド", () => {
     for (const surface of ['外枠:', 'ホーム:', '個別ゲームの概要:', '個別ゲームの記録:', '個別ゲームのメモ:', '個別ゲームのスクリーンショット:', 'プレイ記録ページ:', '状態編集ページ:', 'キー設定ページ:', 'AIデザインページ:', '共通の細部:']) expect(prompt).toContain(surface);
     expect(prompt).toContain('ライト/ダークは背景色だけでなく画像フィルター');
     expect(prompt).toContain('対象内の未着手行を埋めてから');
-    expect(prompt).toContain('bodyへ移るメニューはextension.cssの対象外');
+    expect(prompt).toContain('メモ編集やbody上のメニューは対象外');
+    expect(prompt).toContain('surfacesの各CSSでBig Picture');
     expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
   });
 });
