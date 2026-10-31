@@ -286,6 +286,7 @@
                                 class:future={day.isFuture}
                                 class:outside={day.isOutsideRange}
                                 class:active={day.seconds > 0 && !day.isFuture}
+                                data-heatmap-level={day.level}
                                 role="gridcell"
                                 title={getHeatmapDayLabel(day)}
                                 aria-label={getHeatmapDayLabel(day)}
@@ -320,6 +321,7 @@
                         <span
                             class="legend-cell"
                             class:legend-zero={level === 0}
+                            data-heatmap-level={level}
                             style="background-color: {heatmapColorForLevel(displayColor, level)};"
                         />
                     {/each}

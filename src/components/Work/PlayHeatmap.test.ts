@@ -34,6 +34,22 @@ describe("PlayHeatmap daily play time refresh", () => {
     document.body.replaceChildren();
   });
 
+  it("作品別と全体のヒートマップにデザイン用の記録レベルを公開する", async () => {
+    const today = formatLocalDateKey(new Date());
+    const rows = [{collectionElementId:1, playDate:today, playTimeSeconds:600}];
+    mocks.getDailyPlayTimes.mockResolvedValue(rows);
+    const first = document.createElement('div'), second = document.createElement('div'); document.body.append(first, second);
+    const work = new PlayHeatmap({target:first,props:{element:element(600,'2026-08-01')}});
+    const total = new PlayHeatmap({target:second,props:{isTotalHeatmap:true,totalPlayTimes:rows}});
+    try {
+      await vi.waitFor(() => expect(first.querySelector('.heatmap-cell.active')).not.toBeNull());
+      const level = first.querySelector('.heatmap-cell.active')!.getAttribute('data-heatmap-level');
+      expect(Number(level)).toBeGreaterThan(0);
+      expect(second.querySelector('.heatmap-cell.active')!.getAttribute('data-heatmap-level')).toBe(level);
+      for (const target of [first,second]) expect(target.querySelector(`.legend-cell[data-heatmap-level="${level}"]`)).not.toBeNull();
+    } finally { work.$destroy(); total.$destroy(); }
+  });
+
   it("Folioの作品別と全体のヒートマップは明暗テーマで同じ見た目と色を使う", async () => {
     const today = formatLocalDateKey(new Date());
     const rows = [{ collectionElementId: 1, playDate: today, playTimeSeconds: 600 }];

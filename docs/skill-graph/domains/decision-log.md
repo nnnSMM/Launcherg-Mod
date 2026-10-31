@@ -1046,3 +1046,11 @@ Launcherg-Modの継続改善に影響する判断を残す場所です。量が�
 - Rationale: 既存の保存データや編集中の作業を失わず、初期一覧を簡潔にする。
 - Consequence: 以前に保存・適用した旧サンプルは保存済みデザインとして引き続き一覧に現れる場合がある。
 - Links: [[ai-design-customization]], [[review-and-commit]]
+
+## 2026-10-31: Orbitの各画面を統一する
+
+- Context: Orbitのプレイ記録、状態編集、作品詳細のヒートマップには標準画面の色や装飾が残っていた。
+- Decision: 同梱OrbitのCSSで各画面を統一し、ヒートマップには段階を表す属性を公開する。旧同梱版は完全一致の場合だけ更新し、編集済みデザインは維持する。
+- Rationale: 他のデザインを変えず、保存済みの編集を守りながら同梱版を更新できる。
+- Consequence: 独自デザインもヒートマップの段階別の色を指定できる。
+- Links: [[ai-design-customization]], [[review-and-commit]]

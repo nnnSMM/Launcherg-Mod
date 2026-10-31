@@ -1,6 +1,7 @@
 import type { DesignPack, NativeLayout } from "./designPack";
 import { desktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
 import orbit from "./designSamples/orbit.css?raw";
+import previousOrbit from "./designSamples/orbit-before-unification.css?raw";
 import folio from "./designSamples/folio.css?raw";
 import previousFolio from "./designSamples/folio-before-clear-badge.css?raw";
 import folioPalette from "./designSamples/folio-palette.css?raw";
@@ -38,3 +39,5 @@ export const designSamples: readonly DesignPack[] = previousDesignSamples.map(sa
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
+const oldOrbit = snapshot("orbit",previousOrbit,orbitTitlebar);
+export const previousOrbitSamples: readonly DesignPack[] = [oldOrbit, {...oldOrbit,surfaces:{bigPicture:orbitBigPicture}}, {...oldOrbit,surfaces:{bigPicture:orbitBigPicture,tooltip:orbitTooltip}}];

@@ -157,6 +157,38 @@ html[data-design="orbit"] {
   .orbit-work [role="tablist"] { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border-primary); }
   .orbit-work [role="tab"] { width: auto; flex: 1; font-size: 12px; padding: 8px 2px; }
 
+  // Carry the rail's quiet surfaces and lime accents through the other views.
+  .orbit-layout .stats-page, .orbit-layout .bulk-editor, .orbit-layout .shortcut-settings, .orbit-layout .design-studio { background: rgb(var(--color-bg-primary)); color: rgb(var(--color-text-primary)); }
+  .orbit-layout .stats-shell { padding: 32px; }
+  .orbit-layout .stats-shell h1, .orbit-layout .shortcut-settings h1, .orbit-layout .design-studio h1 { letter-spacing: -0.04em; }
+  .orbit-layout .stats-page .stats-panel, .orbit-layout .stats-page .stats-notice, .orbit-work :is(#work-record, #work-memo, #work-screenshots) { background: rgb(var(--color-bg-secondary)); border: 1px solid var(--color-border-primary); border-radius: var(--orbit-radius); box-shadow: none; backdrop-filter: none; }
+  .orbit-layout .stats-panel--interactive:hover { border-color: rgba(var(--orbit-lime), .65); box-shadow: none; transform: none; }
+  .orbit-layout .stats-panel h2, .orbit-layout .stats-overview-card { color: rgb(var(--color-text-primary)); }
+  .orbit-layout .stats-game-row, .orbit-layout .stats-added-row { border-color: var(--color-border-primary); background: rgb(var(--color-bg-tertiary)); border-radius: 8px; box-shadow: none; }
+  .orbit-layout .stats-measure > div { background: rgb(var(--color-accent-accent)); }
+  .orbit-layout .bulk-editor { padding: 28px; gap: 16px; }
+  .orbit-layout .bulk-editor > .sticky { border: 1px solid var(--color-border-primary); border-radius: var(--orbit-radius); box-shadow: none; }
+  .orbit-layout .bulk-editor :is(.bulk-game-row, .bulk-game-tile) { border-radius: var(--orbit-radius); box-shadow: none; }
+  .orbit-layout .bulk-editor :is(.bulk-game-row, .bulk-game-tile) { background: rgb(var(--color-bg-secondary)) !important; border: 1px solid var(--color-border-primary) !important; box-shadow: none !important; transform: none; }
+  .orbit-layout .bulk-editor :is(.bulk-game-row, .bulk-game-tile)[aria-pressed="true"] { box-shadow: 0 0 0 2px rgb(var(--color-accent-accent)) !important; }
+  .orbit-layout .bulk-editor :is(.bulk-game-row, .bulk-game-tile) p { color: rgb(var(--color-text-primary)) !important; }
+  .orbit-layout .bulk-editor :is(.bulk-game-row, .bulk-game-tile) p:last-child { color: rgb(var(--color-text-tertiary)) !important; }
+  .orbit-layout .bulk-editor :is(button, input, select):focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 2px; }
+  .orbit-layout .shortcut-settings :is(.ui-card, fieldset), .orbit-layout .design-studio :is(.design-card, .studio-panel) { border: 1px solid var(--color-border-primary); border-radius: var(--orbit-radius); box-shadow: none; }
+  .orbit-layout :is(.stats-page, .bulk-editor, .work-detail-page, .shortcut-settings, .design-studio) :is(input, select, textarea) { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-secondary)); border-color: var(--color-border-primary); }
+  .orbit-layout .play-heatmap { border-color: var(--color-border-primary); --heatmap-rgb: var(--color-accent-accent) !important; }
+  @for $level from 1 through 5 {
+    .orbit-layout .play-heatmap [data-heatmap-level="#{$level}"] { background-color: rgba(var(--color-accent-accent), nth((.26, .42, .58, .76, .95), $level)) !important; }
+  }
+  .orbit-layout .play-heatmap .heatmap-title-icon { background: rgba(var(--color-accent-accent), .12); border-color: rgba(var(--color-accent-accent), .3); color: rgb(var(--color-accent-accent)); border-radius: 8px; }
+  .orbit-layout .play-heatmap .stat-card, .orbit-layout .play-heatmap .stat-card:hover { background: rgb(var(--color-bg-tertiary)); border-color: var(--color-border-primary); border-radius: 8px; box-shadow: none; transform: none; }
+  .orbit-layout .play-heatmap .heatmap-container, .orbit-layout .play-heatmap .heatmap-container:hover { background: rgb(var(--color-bg-secondary)); border: 1px solid var(--color-border-primary); border-radius: var(--orbit-radius); box-shadow: none; backdrop-filter: none; }
+  .orbit-layout .play-heatmap .heatmap-shell { --heatmap-cell: 12px; --heatmap-gap: 4px; }
+  .orbit-layout .play-heatmap :is(.heatmap-cell, .legend-cell) { border-radius: 3px; }
+  .orbit-layout .play-heatmap :is(.heatmap-cell:not(.active), .legend-zero) { background-color: rgb(var(--color-bg-tertiary)) !important; }
+  .orbit-layout .play-heatmap :is(.month-label, .weekday-labels, .legend-text, .heatmap-footer) { color: rgb(var(--color-text-tertiary)); opacity: 1; }
+  .orbit-layout .play-heatmap .heatmap-cell.active:hover { box-shadow: 0 0 8px rgba(var(--color-accent-accent), .35); }
+
   @media (max-width: 1150px) {
     .orbit-layout .desktop-catalog { position: absolute; left: 80px; top: 0; bottom: 0; z-index: 40; box-shadow: 12px 0 24px rgba(var(--orbit-ink), 0.15); }
     .orbit-layout { grid-template-columns: 80px minmax(0, 1fr); }
@@ -165,6 +197,7 @@ html[data-design="orbit"] {
   }
   @media (max-width: 850px) {
     .orbit-layout .library-home { padding: 20px; }
+    .orbit-layout .stats-shell, .orbit-layout .bulk-editor { padding: 20px; }
     .orbit-work { grid-template-columns: minmax(0, 1fr); padding: 24px; }
     .orbit-work-hero { position: relative; top: auto; }
     .orbit-work-hero .work-hero-content { flex-direction: row-reverse; align-items: center; }
