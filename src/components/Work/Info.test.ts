@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
+vi.mock("@/lib/command", async () => ({
+  ...await vi.importActual<typeof import("@/lib/command")>("@/lib/command"),
+  commandGetCollectionElementDailyPlayTimes: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock("@/store/seiya", () => ({
   seiya: { getUrl: mocks.getSeiyaUrl },
@@ -24,12 +28,37 @@ vi.mock("@/lib/errors", () => ({
 }));
 
 import Info from "./Info.svelte";
+import WorkLayout from "./WorkLayout.svelte";
 
 describe("Work Info optional links", () => {
   afterEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("Folioの作品記録ではプレイ記録と同じヒートマップを使う", async () => {
+    mocks.getSeiyaUrl.mockResolvedValue("");
+    const work = getWorkById(20988)!;
+    const component = new Info({target:document.body,props:{work, page:"record", journal:true, element:{id:work.id, gamename:work.name, brandname:work.brandName, totalPlayTimeSeconds:0, playStatus:0} as any}});
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.journal-heatmap .heatmap-grid')).not.toBeNull());
+      expect(document.querySelector('.play-heatmap')?.textContent).toContain('このゲームの日別記録');
+      component.$set({journal:false});
+      await vi.waitFor(() => expect(document.querySelector('.play-heatmap')?.classList.contains('journal-heatmap')).toBe(false));
+    } finally { component.$destroy(); }
+  });
+
+  it.each([["folio", true], ["orbit", false]] as const)("%sの作品ページから記録タブへ設定が届く", async (presentation, expected) => {
+    mocks.getSeiyaUrl.mockResolvedValue("");
+    const work = getWorkById(20988)!;
+    const component = new WorkLayout({target:document.body,props:{work, presentation, sectioned:presentation === "folio", element:{id:work.id,gamename:work.name,brandname:work.brandName,thumbnail:"",totalPlayTimeSeconds:0,playStatus:0} as any}});
+    try {
+      const record = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.trim() === '記録')!;
+      record.click();
+      await vi.waitFor(() => expect(document.querySelector('.play-heatmap .heatmap-grid')).not.toBeNull());
+      expect(document.querySelector('.play-heatmap')!.classList.contains('journal-heatmap')).toBe(expected);
+    } finally { component.$destroy(); localStorage.removeItem('last_active_detail_page'); }
   });
 
   it.each(["標準画面", "Orbit", "Folio"])("%sの作品詳細から外部リンクを開く", async (layout) => {

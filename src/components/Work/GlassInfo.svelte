@@ -17,6 +17,7 @@
 
     export let work: Work;
     export let element: CollectionElement;
+    export let journal = false;
 
     let stuckWorkId: number | null = null;
     let detailScrollRoot: HTMLElement | null = null;
@@ -463,6 +464,6 @@
             {/each}
         </div>
 
-        <Info {work} {element} page={activePage} />
+        <Info {work} {element} {journal} page={activePage} />
     </div>
 </div>

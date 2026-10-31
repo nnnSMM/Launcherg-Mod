@@ -68,9 +68,7 @@
     latestDate: string | null;
   };
 
-  $: totalHeatmapColor = journal
-    ? $theme === "light" ? { r: 36, g: 87, b: 124 } : { r: 156, g: 205, b: 232 }
-    : sectioned
+  $: totalHeatmapColor = sectioned
     ? $theme === "light" ? { r: 24, g: 99, b: 79 } : { r: 151, g: 224, b: 201 }
     : { r: 72, g: 122, b: 249 };
   const now = new Date();

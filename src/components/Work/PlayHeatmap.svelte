@@ -19,6 +19,7 @@
     import { onDestroy } from "svelte";
     import { withRequestTimeout } from "@/lib/requestTimeout";
     import { loadImageWithTimeout } from "@/lib/imageLoading";
+    import { theme } from "@/store/theme";
 
     export let element: CollectionElement | null = null;
     export let isTotalHeatmap = false;
@@ -44,7 +45,7 @@
     }
 
     $: thumbnailSrc =
-        !isTotalHeatmap && element?.thumbnail && element.thumbnail.trim() !== ""
+        !journal && !isTotalHeatmap && element?.thumbnail && element.thumbnail.trim() !== ""
             ? convertFileSrc(element.thumbnail)
             : "";
 
@@ -74,7 +75,10 @@
     $: availableYears = getPlayHeatmapYears(heatmapSource);
     $: heatmap = buildPlayHeatmapForYear(heatmapSource, selectedYear);
     $: isDailyDataUnavailable = hasLoadError || dailyDataUnavailable;
-    $: baseColorText = `${baseColor.r}, ${baseColor.g}, ${baseColor.b}`;
+    $: displayColor = journal
+        ? $theme === "light" ? { r: 36, g: 87, b: 124 } : { r: 156, g: 205, b: 232 }
+        : baseColor;
+    $: baseColorText = `${displayColor.r}, ${displayColor.g}, ${displayColor.b}`;
     $: latestActiveDay =
         [...heatmap.days].reverse().find((day) => day.seconds > 0) ?? null;
     $: latestActiveDayText = latestActiveDay
@@ -285,7 +289,7 @@
                                 role="gridcell"
                                 title={getHeatmapDayLabel(day)}
                                 aria-label={getHeatmapDayLabel(day)}
-                                style="grid-column: {day.weekIndex + 1}; grid-row: {day.weekday + 1}; background-color: {heatmapColorForLevel(baseColor, day.level)};"
+                                style="grid-column: {day.weekIndex + 1}; grid-row: {day.weekday + 1}; background-color: {heatmapColorForLevel(displayColor, day.level)};"
                             />
                         {/each}
                     </div>
@@ -316,7 +320,7 @@
                         <span
                             class="legend-cell"
                             class:legend-zero={level === 0}
-                            style="background-color: {heatmapColorForLevel(baseColor, level)};"
+                            style="background-color: {heatmapColorForLevel(displayColor, level)};"
                         />
                     {/each}
                 </div>

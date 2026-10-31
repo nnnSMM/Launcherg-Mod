@@ -242,7 +242,7 @@
 {:else if sectioned}
   <div class="session-work w-full min-w-0">
     <Hero {element} sessioned />
-    <GlassInfo {work} {element} />
+    <GlassInfo {work} {element} journal={presentation === "folio"} />
   </div>
 {:else}
 

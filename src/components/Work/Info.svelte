@@ -15,6 +15,7 @@
 
     export let work: Work;
     export let element: CollectionElement;
+    export let journal = false;
     export let page: "overview" | "record" | "memo" | "screenshots" =
         "overview";
     let markdownRequestId = 0;
@@ -289,7 +290,7 @@
                     </div>
                 </div>
             </div>
-            <PlayHeatmap {element} />
+            <PlayHeatmap {element} {journal} />
         </section>
     {:else if page === "memo"}
         <section

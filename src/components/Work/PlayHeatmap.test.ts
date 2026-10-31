@@ -11,9 +11,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@/lib/command", () => ({
   commandGetCollectionElementDailyPlayTimes: mocks.getDailyPlayTimes,
 }));
+vi.mock("@/store/theme", async () => ({ theme: (await import("svelte/store")).writable("dark") }));
 
 import PlayHeatmap from "./PlayHeatmap.svelte";
 import { formatLocalDateKey } from "@/lib/playHeatmap";
+import { theme } from "@/store/theme";
+import { tick } from "svelte";
 
 const element = (totalPlayTimeSeconds: number, updatedAt: string) =>
   ({
@@ -27,7 +30,30 @@ const element = (totalPlayTimeSeconds: number, updatedAt: string) =>
 describe("PlayHeatmap daily play time refresh", () => {
   afterEach(() => {
     vi.clearAllMocks();
+    (theme as unknown as {set: (value: string) => void}).set("dark");
     document.body.replaceChildren();
+  });
+
+  it("Folioの作品別と全体のヒートマップは明暗テーマで同じ見た目と色を使う", async () => {
+    const today = formatLocalDateKey(new Date());
+    const rows = [{ collectionElementId: 1, playDate: today, playTimeSeconds: 600 }];
+    mocks.getDailyPlayTimes.mockResolvedValue(rows);
+    const workTarget = document.createElement("div"), totalTarget = document.createElement("div");
+    document.body.append(workTarget, totalTarget);
+    const work = new PlayHeatmap({target:workTarget,props:{element:element(600,"2026-08-01T00:00:00Z"),journal:true}});
+    const total = new PlayHeatmap({target:totalTarget,props:{isTotalHeatmap:true,totalPlayTimes:rows,journal:true}});
+    try {
+      await vi.waitFor(() => expect(workTarget.querySelector('.heatmap-cell.active')).not.toBeNull());
+      for (const mode of ["dark", "light"]) {
+        (theme as unknown as {set: (value: string) => void}).set(mode); await tick();
+        const workMap = workTarget.querySelector<HTMLElement>('.play-heatmap')!;
+        const totalMap = totalTarget.querySelector<HTMLElement>('.play-heatmap')!;
+        expect(workMap.classList.contains('journal-heatmap')).toBe(true);
+        expect(workMap.style.getPropertyValue('--heatmap-rgb')).toBe(totalMap.style.getPropertyValue('--heatmap-rgb'));
+        expect(workMap.style.getPropertyValue('--heatmap-rgb')).toBe(mode === 'dark' ? '156, 205, 232' : '36, 87, 124');
+        expect(workTarget.querySelector<HTMLElement>('.heatmap-cell.active')!.style.backgroundColor).toBe(totalTarget.querySelector<HTMLElement>('.heatmap-cell.active')!.style.backgroundColor);
+      }
+    } finally { work.$destroy(); total.$destroy(); }
   });
 
   it("reloads daily rows when the same game's recorded time changes", async () => {
