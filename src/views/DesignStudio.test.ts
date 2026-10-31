@@ -20,9 +20,9 @@ describe("デザイン一覧と外部AIの取込", () => {
     component = new Studio({target:document.body}); await tick();
     return Studio;
   }
-  it("Defaultと9案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
+  it("Defaultと2案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
     await mount();
-    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Glass','Gallery','Atelier','Orbit','Index','Session','Folio','Pulse','Shiori']);
+    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Orbit','Folio']);
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
@@ -42,23 +42,19 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(get(m.effectiveCustomDesign)).toBeNull();
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(get(m.savedDesigns)).toHaveLength(designSamples.length);
-    await click('Session');
-    expect(get(m.customDesignState).pack?.extension.id).toBe('session');
+    await click('Orbit');
+    expect(get(m.customDesignState).pack?.extension.id).toBe('orbit');
     expect(document.querySelectorAll('.design-card')).toHaveLength(designSamples.length + 1);
     expect(router.push).not.toHaveBeenCalled();
   });
   it("CSSだけで配色を定義したデザインも明暗ごとの色を一覧に表示する", async () => {
     await mount();
     const background = (name:string) => button(name).querySelector<HTMLElement>('.design-palette span')!.style.backgroundColor;
-    expect(background('Atelier')).toBe('rgb(34, 32, 29)');
     expect(background('Folio')).toBe('rgb(18, 26, 35)');
-    expect(background('Session')).toBe('rgb(18, 31, 35)');
     const {theme} = await import('@/store/theme');
     // Updating the store precedes optional native persistence in the browser.
     await theme.set('light').catch(() => {}); await tick();
-    expect(background('Atelier')).toBe('rgb(246, 242, 233)');
     expect(background('Folio')).not.toBe('rgb(18, 26, 35)');
-    expect(background('Session')).toBe('rgb(247, 250, 247)');
   });
   it("自作JSONを一覧へ保存し、選んだときに適用する。同じJSONを二重登録しない", async () => {
     const m = await import('@/store/customDesign'); await mount();
@@ -71,7 +67,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click(pack.name);
     expect(get(m.customDesignState).pack).toEqual(pack);
     await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
-    expect(document.querySelectorAll('.design-card')).toHaveLength(11);
+    expect(document.querySelectorAll('.design-card')).toHaveLength(4);
     expect(get(m.savedDesigns)).toHaveLength(1);
   });
   it("外部AIへの依頼文をコピーし、コピー失敗でも依頼文を表示できる", async () => {
@@ -98,7 +94,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
     await mount(); await click('AIに作成を依頼');
     const select = document.getElementById('design-reference') as HTMLSelectElement;
-    expect([...select.options].map(option => option.text)).toEqual(['なし','Glass','Gallery','Atelier','Orbit','Index','Session','Folio','Pulse','Shiori',custom.name]);
+    expect([...select.options].map(option => option.text)).toEqual(['なし','Orbit','Folio',custom.name]);
     expect(select.value).toBe(JSON.stringify(custom));
     for (const pack of [null,...designSamples,custom]) {
       select.value = pack ? JSON.stringify(pack) : '';
@@ -117,14 +113,14 @@ describe("デザイン一覧と外部AIの取込", () => {
     const Studio = await mount(); await click('AIに作成を依頼');
     const select = document.getElementById('design-reference') as HTMLSelectElement;
     expect(select.value).toBe('');
-    const session = designSamples.find(pack=>pack.extension.id === 'session')!;
-    select.value = JSON.stringify(session); select.dispatchEvent(new Event('change')); await tick();
+    const orbit = designSamples.find(pack=>pack.extension.id === 'orbit')!;
+    select.value = JSON.stringify(orbit); select.dispatchEvent(new Event('change')); await tick();
     const details = document.querySelector('details')!;
     details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
-    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain(JSON.stringify(session,null,2));
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain(JSON.stringify(orbit,null,2));
     component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
     const remounted = document.getElementById('design-reference') as HTMLSelectElement;
-    expect(remounted.value).toBe(JSON.stringify(session));
+    expect(remounted.value).toBe(JSON.stringify(orbit));
     remounted.value = ''; remounted.dispatchEvent(new Event('change')); await tick();
     await click('デザイン一覧'); await click('Folio');
     component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
@@ -157,27 +153,27 @@ describe("デザイン一覧と外部AIの取込", () => {
   });
   it("参考に選んだサンプルを削除すると候補から外れ、再追加・再選択できる", async () => {
     const {designSamples} = await import('@/lib/designSamples'); const m = await import('@/store/customDesign');
-    const session = designSamples.find(pack=>pack.extension.id === 'session')!; m.customDesign.apply(session);
+    const orbit = designSamples.find(pack=>pack.extension.id === 'orbit')!; m.customDesign.apply(orbit);
     const Studio = await mount(); await click('AIに作成を依頼');
-    expect((document.getElementById('design-reference') as HTMLSelectElement).value).toBe(JSON.stringify(session));
-    await click('デザイン一覧'); await click('デザイン「Session」を削除'); await click('削除する');
-    expect(button('Session')).toBeUndefined(); expect(get(m.hiddenDesignSamples)).toEqual(['session']);
+    expect((document.getElementById('design-reference') as HTMLSelectElement).value).toBe(JSON.stringify(orbit));
+    await click('デザイン一覧'); await click('デザイン「Orbit」を削除'); await click('削除する');
+    expect(button('Orbit')).toBeUndefined(); expect(get(m.hiddenDesignSamples)).toEqual(['orbit']);
     await click('AIに作成を依頼'); const select = document.getElementById('design-reference') as HTMLSelectElement;
-    expect(select.value).toBe(''); expect([...select.options].some(option=>option.text === 'Session')).toBe(false);
-    component!.$destroy(); component = new Studio({target:document.body}); await tick(); expect(button('Session')).toBeUndefined();
-    await click('デザインを追加'); await input('design-definition',JSON.stringify(session)); await click('一覧に追加');
-    expect(button('Session')).toBeTruthy(); expect(document.querySelectorAll('.design-card')).toHaveLength(designSamples.length + 1);
-    await click('Session'); expect(get(m.customDesignState).pack).toEqual(session);
+    expect(select.value).toBe(''); expect([...select.options].some(option=>option.text === 'Orbit')).toBe(false);
+    component!.$destroy(); component = new Studio({target:document.body}); await tick(); expect(button('Orbit')).toBeUndefined();
+    await click('デザインを追加'); await input('design-definition',JSON.stringify(orbit)); await click('一覧に追加');
+    expect(button('Orbit')).toBeTruthy(); expect(document.querySelectorAll('.design-card')).toHaveLength(designSamples.length + 1);
+    await click('Orbit'); expect(get(m.customDesignState).pack).toEqual(orbit);
   });
   it("未使用の削除は使用中を保持し、失敗時は確認を残して再試行できる", async () => {
     const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount();
     const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
     const setItem = vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => {throw new Error('quota');});
-    await click('デザイン「Glass」を削除'); await click('削除する');
-    expect(button('Glass')).toBeTruthy(); expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
+    await click('デザイン「Orbit」を削除'); await click('削除する');
+    expect(button('Orbit')).toBeTruthy(); expect(get(m.customDesignState).pack).toEqual(exampleDesignPack);
     expect(document.querySelector('.delete-confirmation')).not.toBeNull(); expect(document.querySelector('[role="alert"]')?.textContent).toBe('quota');
     expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before); setItem.mockRestore(); await click('削除する');
-    expect(button('Glass')).toBeUndefined(); expect(document.querySelector('.delete-confirmation')).toBeNull();
+    expect(button('Orbit')).toBeUndefined(); expect(document.querySelector('.delete-confirmation')).toBeNull();
     expect(button('Lavender Studio').getAttribute('aria-pressed')).toBe('true');
   });
   it("不正なJSON・CSS・タイトルバーは追加せず、現在のデザインを保持する", async () => {

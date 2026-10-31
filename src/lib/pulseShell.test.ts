@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { applyPulseShell } from "./pulseShell";
-import { designSamples } from "./designSamples";
 import { formatDesignPack, parseDesignPack } from "./designPack";
 import { titlebarMarkup } from "./designTitlebar";
 import { isBuiltinPulse, pulseDesignPack } from "./pulseDesign";
@@ -15,8 +14,8 @@ describe("Pulseの全画面とportalのデザイン", () => {
     expect(isBuiltinPulse({...pack,name:"自分のデザイン"})).toBe(false);
     expect(isBuiltinPulse(null)).toBe(false);
   });
-  it("明暗の配色・容量・タイトルバー契約を満たし、独立して選べる", () => {
-    const pulse = designSamples.find(pack => pack.extension.id === "pulse")!;
+  it("保存済みパックの明暗の配色・容量・タイトルバー契約を維持する", () => {
+    const pulse = pulseDesignPack;
     expect(pulse.name).toBe("Pulse");
     expect(pulse.extension.nativeLayout).toBe("pulse");
     expect(pulse.extension.permissions).toEqual(["library.read","native.ui"]);

@@ -998,3 +998,11 @@ Launcherg-Modの継続改善に影響する判断を残す場所です。量が�
 - Rationale: タグや asset URL の互換性を守りながら、GitHub の Release 一覧で日付タグがそのままタイトルに見える状態を避けられる。
 - Consequence: タグ URL と download URL は従来どおり日付タグを含む。完全な semver タグ移行は別判断として扱う。
 - Links: [[maintenance-routine]], [[quality-gates]]
+
+## 2026-10-31: 同梱デザインをOrbitとFolioに絞る
+
+- Context: AIデザインの同梱候補が増え、選択肢の整理が必要になった。
+- Decision: 新規に表示する同梱候補をOrbitとFolioに絞る。標準デザインとユーザー保存済みJSONは維持し、旧デザインの復元に必要な互換実装も残す。
+- Rationale: 既存の保存データや編集中の作業を失わず、初期一覧を簡潔にする。
+- Consequence: 以前に保存・適用した旧サンプルは保存済みデザインとして引き続き一覧に現れる場合がある。
+- Links: [[ai-design-customization]], [[review-and-commit]]

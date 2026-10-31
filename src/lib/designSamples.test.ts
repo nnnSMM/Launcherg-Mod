@@ -8,6 +8,9 @@ import { extensionCss, extensionMarkup } from "./extensionRuntime";
 import { titlebarMarkup } from "./designTitlebar";
 
 describe("完全再現デザインとFolioのJSON", () => {
+  it("同梱一覧にはOrbitとFolioだけを表示する", () => {
+    expect(designSamples.map(sample => sample.extension.id)).toEqual(["orbit", "folio"]);
+  });
   it("FolioはAtelierのホームとSessionの表紙・背景・詳細の構成を持つ", () => {
     const sample = designSamples.find(sample => sample.extension.id === "folio")!;
     expect(sample.extension.nativeLayout).toBe("folio");
@@ -42,7 +45,7 @@ describe("完全再現デザインとFolioのJSON", () => {
     const before = files.map(file => readFileSync("src/lib/designSamples/" + file,"utf8"));
     execFileSync(process.execPath,["script/build-design-samples.mjs"]);
     expect(files.map(file => readFileSync("src/lib/designSamples/" + file,"utf8"))).toEqual(before);
-    for (const [id, selector, color] of [["glass",".home-feature","22,27,34"],["gallery",".home-feature","20,35,43"],["atelier",".atelier-work","34,32,29"],["orbit",".orbit-stage","20,23,24"],["index",".index-desk","23,22,28"]]) {
+    for (const [id, selector, color] of [["orbit",".orbit-stage","20,23,24"]]) {
       const pack = designSamples.find(sample => sample.extension.id === id)!;
       expect(pack.extension.css).toContain(selector);
       expect(pack.extension.css.replace(/\s/g, "")).toContain("--color-bg-primary:" + color);

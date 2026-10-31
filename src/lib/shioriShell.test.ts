@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { applyShioriShell } from "./shioriShell";
 import { isBuiltinShiori, shioriDesignPack } from "./shioriDesign";
-import { designSamples } from "./designSamples";
 import { MAX_DESIGN_LENGTH, MAX_EXTENSION_CSS, formatDesignPack, parseDesignPack } from "./designPack";
 import { titlebarMarkup } from "./designTitlebar";
 import { extensionCss } from "./extensionRuntime";
@@ -9,9 +8,7 @@ import { extensionCss } from "./extensionRuntime";
 afterEach(() => { applyShioriShell(false); delete document.documentElement.dataset.theme; delete document.documentElement.dataset.builtinDesign; });
 
 describe("Shioriの配布デザインと補助画面", () => {
-  it("9番目の通常JSONとして保存・取込でき、容量と操作契約を満たす", () => {
-    expect(designSamples).toHaveLength(9);
-    expect(designSamples[8]).toEqual(shioriDesignPack);
+  it("保存済みJSONを取込でき、容量と操作契約を満たす", () => {
     const encoded = formatDesignPack(shioriDesignPack);
     expect(parseDesignPack(encoded)).toEqual(shioriDesignPack);
     expect(new TextEncoder().encode(encoded).byteLength).toBeLessThan(MAX_DESIGN_LENGTH);
