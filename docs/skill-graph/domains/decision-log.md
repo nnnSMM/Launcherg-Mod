@@ -16,6 +16,14 @@ links:
 
 # Decision Log
 
+## 2026-10-31: 生成タイトルバーに更新通知を表示する
+
+- Context: 更新通知は標準タイトルバーにしかなく、Orbit・Folioでは更新が分からなかった。
+- Decision: 生成タイトルバーに任意の `update` 操作を追加し、省略時はデザインボタンの直前に補う。更新がある時だけ表示し、既存の更新画面を開く。
+- Rationale: 保存済みデザインでも通知を失わず、外部AIは配置と見た目を変更できる。
+- Consequence: 更新状態と操作はホストが管理し、既存JSONの変更を必要としない。
+- Links: [[ai-design-customization]], [[usage-update-ledger]]
+
 ## 2026-10-31: ツールチップをデザイン対象に含める
 
 - Context: ホバーやフォーカスの説明はbody上やShadow DOM内にあり、デザインのCSSが届かない場合があった。

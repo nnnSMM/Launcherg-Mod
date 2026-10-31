@@ -10,6 +10,7 @@
   export let canGoBack = false;
   export let canGoForward = false;
   export let isMaximized = false;
+  export let updateAvailable = false;
   const dispatch = createEventDispatcher<{ action: TitlebarAction; drag: void; failure: void }>();
   let shadow: ShadowRoot | undefined;
   let installed: DesignTitlebar | undefined;
@@ -44,12 +45,14 @@
       }
       for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-titlebar-icon]")) { image.src = Icon; image.alt = ""; }
       const style = document.createElement("style");
-      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}` + css + '[data-titlebar-state][hidden]{display:none!important}';
+      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}[data-titlebar-action=update]{color:rgb(var(--color-accent-accent));border:1px solid currentColor;border-radius:4px;padding:4px 8px;font-size:11px}` + css + '[data-titlebar-state][hidden],[data-titlebar-action=update][hidden]{display:none!important}';
       shadow.replaceChildren(style, fragment);
     } catch { dispatch("failure"); }
   }
   $: if (shadow && installed === definition) {
     const back = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="back"]');
+    const update = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="update"]');
+    if (update) update.hidden = !updateAvailable;
     const forward = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="forward"]');
     if (back) back.disabled = !canGoBack;
     if (forward) forward.disabled = !canGoForward;

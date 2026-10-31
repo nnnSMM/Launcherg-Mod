@@ -11,9 +11,16 @@ describe("HTML・CSSで作るタイトルバー", () => {
     expect(pack.titlebar).toEqual(titlebar);
     expect(designRequestPrompt("タイトルバーを変える", pack)).toContain('data-titlebar-action');
     const result = titlebarMarkup(titlebar);
-    expect(result.fragment.querySelectorAll('button[type="button"]')).toHaveLength(4);
+    expect(result.fragment.querySelectorAll('button[type="button"]')).toHaveLength(5);
+    expect(result.fragment.querySelector('[data-titlebar-action="update"]')?.textContent).toBe('更新');
     expect(result.css).toContain('grid-template-columns');
     expect(titlebarMarkup(exampleExtensionPack.titlebar!).fragment.querySelector('[data-titlebar-drag]')?.textContent).toContain("Launcherg");
+  });
+  it("作成者が指定した更新ボタンを維持して重複させない", () => {
+    const custom = html.replace('<div data-titlebar-drag>', '<button data-titlebar-action="update">新しい版</button><div data-titlebar-drag>');
+    const fragment = titlebarMarkup({html:custom,css:''}).fragment;
+    expect(fragment.querySelectorAll('[data-titlebar-action="update"]')).toHaveLength(1);
+    expect(fragment.querySelector('[data-titlebar-action="update"]')?.textContent).toBe('新しい版');
   });
   it.each([
     html.replace('data-titlebar-action="close"', 'data-titlebar-action="design"'),

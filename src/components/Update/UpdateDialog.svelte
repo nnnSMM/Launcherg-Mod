@@ -20,7 +20,7 @@
     if (panelElement?.contains(target)) {
       return;
     }
-    if ((target as HTMLElement).closest("[data-update-badge]")) {
+    if (event.composedPath().some(node => node instanceof Element && node.matches('[data-update-badge], [data-titlebar-action="update"]'))) {
       return;
     }
     appUpdate.closeDialog();

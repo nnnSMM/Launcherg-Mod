@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import TitleBar from "./TitleBar.svelte";
 import { designSamples } from "@/lib/designSamples";
+import { appUpdate } from "@/store/update";
 
 const mocks = vi.hoisted(() => ({
   maximized:false, resized:null as (()=>void) | null,
   save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
-  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), open:vi.fn().mockResolvedValue(undefined),
+  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), open:vi.fn().mockResolvedValue(undefined), toggleUpdate:vi.fn(),
 }));
+vi.mock("@/store/update",async()=>{const {writable}=await import("svelte/store");return {appUpdate:{...writable({status:"idle",update:null as object|null}),toggleDialog:mocks.toggleUpdate}};});
 vi.mock("@tauri-apps/plugin-shell",()=>({open:mocks.open}));
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
@@ -62,7 +64,7 @@ beforeEach(()=>{
   mocks.unlisten.mockReset();mocks.report.mockReset();
   mocks.open.mockClear();
 });
-afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();(appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"idle",update:null});mocks.toggleUpdate.mockClear();});
 
 async function mount(design:typeof designSamples[number] | null) {
   component=new TitleBar({target:document.body,props:{design}});
@@ -83,6 +85,13 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it.each(designSamples)("$name の更新通知から更新画面を開く",async pack=>{
+    (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update:{}});
+    const root=await mount(pack);
+    expect(root.querySelector<HTMLButtonElement>('[data-titlebar-action="update"]')?.hidden).toBe(false);
+    activate(root,"更新があります");
+    expect(mocks.toggleUpdate).toHaveBeenCalledOnce();
+  });
   it.each(['標準', '生成'])('%sタイトルバーのヘルプを外部ブラウザーで開く', async kind => {
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     const sample = designSamples[0];

@@ -24,6 +24,14 @@ links:
 
 ## Pending Items
 
+### デザイン適用時の更新通知
+
+- status: pending
+- target sections: デザイン / 更新
+- summary: Orbit・Folioを含む生成タイトルバーでも更新がある時に通知を表示し、既存の更新画面を開ける。自作デザインでは通知の位置と見た目を指定できる。
+- screenshot needed: 更新通知が表示されたタイトルバー。
+- Links: [[ai-design-customization]]
+
 ### ツールチップのデザイン対応
 
 - status: pending

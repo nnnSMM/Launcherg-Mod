@@ -7,6 +7,18 @@ import { designSamples } from "@/lib/designSamples";
 let component: GeneratedTitlebar | undefined;
 afterEach(() => { component?.$destroy(); component = undefined; document.body.innerHTML = ""; });
 describe("生成タイトルバーの標準操作との接続", () => {
+  it.each(designSamples)("$name は更新があるときだけ更新ボタンを表示する", async sample => {
+    component = new GeneratedTitlebar({target:document.body,props:{definition:sample.titlebar!,theme:"dark"}});
+    await tick();
+    const root = document.querySelector<HTMLElement>(".generated-titlebar")!.shadowRoot!;
+    const button = root.querySelector<HTMLButtonElement>('[data-titlebar-action="update"]')!;
+    expect(button.hidden).toBe(true);
+    component.$set({updateAvailable:true}); await tick();
+    expect(button.hidden).toBe(false);
+    expect(button.getAttribute("aria-label")).toBe("更新があります");
+    component.$set({updateAvailable:false}); await tick();
+    expect(button.hidden).toBe(true);
+  });
   it("保存済みの旧名称だけ表示を更新し、独自ラベルとアイコンを保つ", async () => {
     const definition = {...sessionTitlebar,html:sessionTitlebar.html.replace('aria-label="AIデザイン"', 'aria-label="独自のデザイン"').replace(/(<button data-titlebar-action="design"[^>]*>)/, '$1<span>AIデザイン</span><span>独自の補足</span>')};
     component = new GeneratedTitlebar({target:document.body,props:{definition,theme:"dark"}});

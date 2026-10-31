@@ -6,8 +6,8 @@ export const titlebarActions = {
   shortcuts: true, companion: true, "big-picture": true, theme: true,
   stats: true, "play-status": true, help: true,
 } as const;
-export type TitlebarAction = keyof typeof titlebarActions | "design" | "standard" | "minimize" | "maximize" | "close";
-const allowed = new Set<string>([...Object.keys(titlebarActions), "design", "standard", "minimize", "maximize", "close"]);
+export type TitlebarAction = keyof typeof titlebarActions | "update" | "design" | "standard" | "minimize" | "maximize" | "close";
+const allowed = new Set<string>([...Object.keys(titlebarActions), "update", "design", "standard", "minimize", "maximize", "close"]);
 
 const stateIcons = {
   maximize: [
@@ -34,6 +34,15 @@ export function titlebarMarkup(definition: DesignTitlebar): { fragment: Document
   }
   for (const action of ["design", "minimize", "maximize", "close"]) {
     if (!actions.has(action)) throw new Error(`タイトルバーには${action}ボタンが必要です。`);
+  }
+  if (!actions.has("update")) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.titlebarAction = "update";
+    button.setAttribute("aria-label", "更新があります");
+    button.setAttribute("title", "更新があります");
+    button.textContent = "更新";
+    fragment.querySelector('[data-titlebar-action="design"]')!.before(button);
   }
   if (!fragment.querySelector("[data-titlebar-drag]")) throw new Error("タイトルバーにはウィンドウ移動領域が必要です。");
   // Older samples saved only the normal icon. Upgrade that exact SVG without

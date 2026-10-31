@@ -33,6 +33,7 @@
   import { theme, type AppTheme } from "@/store/theme";
   import UpdateBadge from "@/components/Update/UpdateBadge.svelte";
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
+  import { appUpdate } from "@/store/update";
   import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import ExtensionAccess from "@/components/UI/ExtensionAccess.svelte";
@@ -228,7 +229,8 @@
     return ({ sidebar: $showSidebar ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", shortcuts: "i-material-symbols:keyboard-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: $theme === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded", stats: "i-material-symbols-bar-chart-rounded", "play-status": "i-material-symbols:fact-check-outline-rounded", help: "i-material-symbols:help-outline-rounded" })[action];
   }
   function runAction(action: TitlebarAction) {
-    if (action === "design") void editExtension();
+    if (action === "update") appUpdate.toggleDialog();
+    else if (action === "design") void editExtension();
     else if (action === "standard") void showStandardWorkspace();
     else if (action === "minimize") void minimize();
     else if (action === "maximize") void toggleMaximize();
@@ -256,7 +258,7 @@
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div on:mousedown={startDragging} class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:generated bind:this={titlebarElement}>
   {#if generated && design?.titlebar}
-    <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
+    <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} updateAvailable={$appUpdate.status === "available" && !!$appUpdate.update} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
   {:else}
   <div class="flex h-full min-w-0 flex-1 items-center pr-[132px]">
     {#each sides as side}
