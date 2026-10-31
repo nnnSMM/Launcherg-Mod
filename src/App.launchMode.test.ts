@@ -155,7 +155,7 @@ describe("native startup route restoration", () => {
       await push("/big-picture");
       await vi.waitFor(() => expect(get(effectiveCustomDesign)).toBeNull());
       expect(applied()).toBe("pulse");
-      expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull();
+      expect(document.querySelector('[aria-label="デザインワークスペース"]')).toBeNull();
       await push("/memos/7");
       await vi.waitFor(() => expect(document.querySelector('.h-10[data-design="true"]')).toBeTruthy());
       expect(applied()).toBe("pulse");
@@ -191,18 +191,18 @@ describe("native startup route restoration", () => {
     const app = new App({target:document.body});
     const click = (label:string) => document.querySelector<HTMLElement>(`[aria-label='${label}']`)!.click();
     try {
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AIデザイン・機能を作成・読み込み"]')).not.toBeNull());
-      click("AIデザイン・機能を作成・読み込み");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインを変更"]')).not.toBeNull());
+      click("デザインを変更");
       await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
       const request = document.getElementById("design-request") as HTMLTextAreaElement;
       request.value = "タイトルバーも変える"; request.dispatchEvent(new Event("input"));
       [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("統計"))!.click();
       await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
       expect(document.getElementById("design-request")).toBeNull();
-      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("AIデザイン"))!.click();
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("デザイン"))!.click();
       await vi.waitFor(() => expect((document.getElementById("design-request") as HTMLTextAreaElement)?.value).toBe("タイトルバーも変える"));
       click("ホーム"); await vi.waitFor(() => expect(window.location.hash).toBe("#/"));
-      click("AIデザイン・機能を作成・読み込み");
+      click("デザインを変更");
       await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
       window.history.back();
       await vi.waitFor(() => expect(window.location.hash).toBe('#/'));
@@ -211,13 +211,13 @@ describe("native startup route restoration", () => {
       await vi.waitFor(() => expect(window.location.hash).toBe('#/settings/design'));
       await vi.waitFor(() => expect(document.getElementById('design-request')).not.toBeNull());
       expect(JSON.parse(localStorage.getItem("tabs")!).filter((t:any) => t.path === "/settings/design")).toHaveLength(1);
-      click('タブ「AIデザイン」を閉じる');
+      click('タブ「デザイン」を閉じる');
       await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
       expect(document.getElementById("design-request")).toBeNull();
     } finally { app.$destroy(); store.tabs.set([]); designStudioDraft.set(null); }
   });
 
-  it("AIデザイン編集でもホームと通常タブのナビゲーションを維持する", async () => {
+  it("デザイン編集でもホームと通常タブのナビゲーションを維持する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     customDesign.deactivate();
     const { push } = await import("svelte-spa-router");
@@ -281,7 +281,7 @@ describe("native startup route restoration", () => {
       expect(get(customDesignState).active).toBe(true);
       await push('/stats');
       await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBe('true'));
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).not.toBeNull());
       expect(editorRoot()).toBeUndefined();
       expect(get(extensionNativeView)).toBe(false);
       await editExtension();
@@ -312,14 +312,14 @@ describe("native startup route restoration", () => {
       expect(document.querySelectorAll('.design-editor-frame')).toHaveLength(1);
       editorRoot()!.querySelector<HTMLButtonElement>('[aria-label="ライブラリを開く"]')!.click();
       await vi.waitFor(() => expect(window.location.hash).toBe('#/'));
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')?.textContent).toBe('lavender-studio'));
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')?.textContent).toBe('lavender-studio'));
       await editExtension();
       await vi.waitFor(() => expect(editorRoot()?.getElementById('design-request')).toBeTruthy());
       await showStandardWorkspace();
       await vi.waitFor(() => expect(document.documentElement.dataset.aiDesign).toBeUndefined());
       expect(window.location.hash).toBe('#/');
       expect(get(extensionNativeView)).toBe(true);
-      expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull();
+      expect(document.querySelector('[aria-label="デザインワークスペース"]')).toBeNull();
       expect(get(customDesignState).active).toBe(true);
       await editExtension();
       await vi.waitFor(() => expect((editorRoot()?.getElementById('design-request') as HTMLTextAreaElement)?.value).toBe('全画面で同じデザイン'));
@@ -424,17 +424,17 @@ describe("native startup route restoration", () => {
     const { push } = await import("svelte-spa-router");
     const app = new App({ target: document.body });
     try {
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).not.toBeNull());
       await push("/big-picture");
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).toBeNull());
       await push("/");
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).not.toBeNull());
       await push("/settings/shortcut");
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).toBeNull());
       expect(document.querySelector(".route-viewport")).not.toBeNull();
       expect(document.documentElement.dataset.aiDesign).toBeUndefined();
       await push("/stats");
-      await vi.waitFor(() => expect(document.querySelector('[aria-label="AI拡張ワークスペース"]')).not.toBeNull());
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')).not.toBeNull());
     } finally { app.$destroy(); customDesign.deactivate(); }
   });
 });

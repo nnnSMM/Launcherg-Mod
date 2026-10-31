@@ -21,7 +21,7 @@
     <button type="button" aria-label="プレイ状態一括編集" aria-current={$location === "/settings/play-status" ? "page" : undefined} on:click={openSettingsTab}><span class="i-material-symbols-checklist-rounded" aria-hidden="true" />状態編集</button>
     <div class="pulse-navigation-tools">
       <button type="button" aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}><span class="i-material-symbols-keyboard-outline-rounded" aria-hidden="true" />キー設定</button>
-      <button type="button" aria-current={$location === "/settings/design" ? "page" : undefined} on:click={() => void openDesignSettingsTab()}><span class="i-material-symbols-palette-outline" aria-hidden="true" />AIデザイン</button>
+      <button type="button" aria-current={$location === "/settings/design" ? "page" : undefined} on:click={() => void openDesignSettingsTab()}><span class="i-material-symbols-palette-outline" aria-hidden="true" />デザイン</button>
       <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer"><span class="i-material-symbols-help-outline-rounded" aria-hidden="true" />使い方</a>
     </div>
   </nav>

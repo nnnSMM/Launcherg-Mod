@@ -24,6 +24,14 @@ links:
 
 ## Pending Items
 
+### デザイン画面の名称変更
+
+- status: pending
+- target sections: デザイン / AIへの依頼
+- summary: 画面とタブは「デザイン」、タイトルバーの入口は「デザインを変更」。一覧で選択でき、画面内からAIへ作成を依頼できる。
+- screenshot needed: デザイン一覧とAIへの依頼画面の名称更新。
+- Links: [[ai-design-customization]]
+
 ### AIデザインのBig Picture・補助画面対応
 
 - status: pending

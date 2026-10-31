@@ -6,7 +6,7 @@
   const dispatch = createEventDispatcher<{ failure: void }>();
 </script>
 
-<section class="design-editor-frame" aria-label="AIデザイン編集">
+<section class="design-editor-frame" aria-label="デザイン編集">
   <ExtensionWorkspace {extension} editor on:failure={() => dispatch("failure")} />
 </section>
 <style>.design-editor-frame { height: 100%; min-height: 0; }</style>

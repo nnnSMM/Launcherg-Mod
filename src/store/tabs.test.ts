@@ -32,7 +32,7 @@ describe("tabs", () => {
     it("AIデザインは通常の設定タブとして再利用し、直接遷移でも重複しない", async () => {
         setDemoBuildForTest(false);
         await openDesignSettingsTab();
-        expect(get(tabs)).toEqual([{ id: -103, type: "settings", scrollTo: 0, title: "AIデザイン", path: "/settings/design" }]);
+        expect(get(tabs)).toEqual([{ id: -103, type: "settings", scrollTo: 0, title: "デザイン", path: "/settings/design" }]);
         expect(push).toHaveBeenCalledWith("/settings/design");
         routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
         expect(get(tabs)).toHaveLength(1);
@@ -46,6 +46,13 @@ describe("tabs", () => {
         expect(get(tabs)).toHaveLength(0); expect(replace).toHaveBeenLastCalledWith("/");
         routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
         expect(get(selected)).toBe(0); expect(get(tabs)).toHaveLength(1);
+    });
+
+    it("保存済みの旧タブ名をデザインに更新し、他のタブを維持する", async () => {
+        setDemoBuildForTest(false);
+        tabs.set([{id:-103,type:"settings",title:"AIデザイン",path:"/settings/design",scrollTo:0},{id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0}]);
+        await initialize();
+        expect(get(tabs).map(tab => tab.title)).toEqual(["デザイン", "ゲーム"]);
     });
 
     it("既存の他の固定タブは従来どおり履歴を置き換える", async () => {

@@ -207,7 +207,7 @@
   });
 </script>
 
-<section class="extension-workspace" aria-label="AI拡張ワークスペース">
+<section class="extension-workspace" aria-label="デザインワークスペース">
   {#if error && !editor}<div class="extension-controls"><button on:click={() => void showStandardWorkspace()}>標準画面を表示</button><button on:click={() => void editExtension()}>デザインを編集</button></div>{/if}
   {#if status && !editor}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}

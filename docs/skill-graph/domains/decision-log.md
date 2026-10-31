@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-17
+updated: 2026-10-31
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-10-31: デザイン変更を機能名にする
+
+- Context: 「AIデザイン」では、一覧から画面デザインを変更できる機能だと伝わりにくい。
+- Decision: 画面とタブを「デザイン」、入口を「デザインを変更」とし、画面内の「AIに作成を依頼」は維持する。
+- Rationale: デザイン選択を主な機能として示し、AIへの依頼をその中の選択肢とする。
+- Consequence: 保存済みの旧タブ名と生成タイトルバーの旧表示名も画面上で更新し、デザインのJSON自体は変更しない。
+- Links: [[ai-design-customization]], [[usage-update-ledger]]
 
 ## 2026-10-31: Big Pictureの旧配色をFolioの画面別CSSへ移す
 

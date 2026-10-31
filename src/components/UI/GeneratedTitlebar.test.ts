@@ -7,12 +7,24 @@ import { designSamples } from "@/lib/designSamples";
 let component: GeneratedTitlebar | undefined;
 afterEach(() => { component?.$destroy(); component = undefined; document.body.innerHTML = ""; });
 describe("生成タイトルバーの標準操作との接続", () => {
+  it("保存済みの旧名称だけ表示を更新し、独自ラベルとアイコンを保つ", async () => {
+    const definition = {...sessionTitlebar,html:sessionTitlebar.html.replace('aria-label="AIデザイン"', 'aria-label="独自のデザイン"').replace(/(<button data-titlebar-action="design"[^>]*>)/, '$1<span>AIデザイン</span><span>独自の補足</span>')};
+    component = new GeneratedTitlebar({target:document.body,props:{definition,theme:"dark"}});
+    await tick();
+    const button = document.querySelector<HTMLElement>(".generated-titlebar")!.shadowRoot!.querySelector('[data-titlebar-action="design"]')!;
+    expect(button.getAttribute("aria-label")).toBe("独自のデザイン");
+    expect(button.textContent).toContain("デザイン");
+    expect(button.textContent).not.toContain("AIデザイン");
+    expect(button.textContent).toContain("独自の補足");
+    expect(button.querySelector('svg')).not.toBeNull();
+  });
   it.each(designSamples)("$name の最大化・復元・テーマの絵と説明を実状態に合わせる", async sample => {
     component = new GeneratedTitlebar({target:document.body,props:{definition:sample.titlebar!,theme:"dark"}});
     await tick();
     const host = document.querySelector<HTMLElement>(".generated-titlebar")!, root = host.shadowRoot!;
     const maximize = root.querySelector('[data-titlebar-action="maximize"]')!;
     const theme = root.querySelector('[data-titlebar-action="theme"]')!;
+    expect(root.querySelector('[data-titlebar-action="design"]')?.getAttribute("aria-label")).toBe("デザインを変更");
     const visibleStates = (control: Element) => [...control.querySelectorAll('[data-titlebar-state]:not([hidden])')].map(icon => icon.getAttribute("data-titlebar-state"));
     expect(visibleStates(maximize)).toEqual(["normal"]);
     const normalDrawing = maximize.querySelector('[data-titlebar-state="normal"]')!.innerHTML;

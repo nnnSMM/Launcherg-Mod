@@ -78,7 +78,7 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).toContain(frontendDesign.replace(/^---[\s\S]*?---\s*/, '').trim());
     expect(prompt).toContain(frontendDesignLicense.trim());
     expect(prompt).toContain('dbd4588f9e1033efb41dad4bef2f7947c8993d44');
-    for (const surface of ['外枠:', 'ホーム:', '個別ゲームの概要:', '個別ゲームの記録:', '個別ゲームのメモ:', '個別ゲームのスクリーンショット:', 'プレイ記録ページ:', '状態編集ページ:', 'キー設定ページ:', 'AIデザインページ:', '共通の細部:']) expect(prompt).toContain(surface);
+    for (const surface of ['外枠:', 'ホーム:', '個別ゲームの概要:', '個別ゲームの記録:', '個別ゲームのメモ:', '個別ゲームのスクリーンショット:', 'プレイ記録ページ:', '状態編集ページ:', 'キー設定ページ:', 'デザインページ:', '共通の細部:']) expect(prompt).toContain(surface);
     expect(prompt).toContain('ライト/ダークは背景色だけでなく画像フィルター');
     expect(prompt).toContain('対象内の未着手行を埋めてから');
     expect(prompt).toContain('メモ編集やbody上のメニューは対象外');

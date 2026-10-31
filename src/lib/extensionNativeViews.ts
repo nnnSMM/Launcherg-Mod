@@ -88,7 +88,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
       if (!trustedEditor && (!extension.permissions.includes("native.ui") || !extension.permissions.includes("library.read"))) throw new Error("標準画面部品にはnative.uiとlibrary.readの許可が必要です。");
       const name = nativeViewForRoute(route);
       if (name === "library" && (extension.nativeLayout ?? "session") === "session" && slot.parentElement?.classList.contains("session-design-browser")) slot.classList.add("session-home-native");
-      if (trustedEditor ? name !== "design" : name === "design") throw new Error("AIデザイン編集はアプリが表示します。");
+      if (trustedEditor ? name !== "design" : name === "design") throw new Error("デザイン編集はアプリが表示します。");
       if (!name || slot.dataset.nativeView !== name) throw new Error("標準画面部品は現在のアプリ画面に対応する種類を指定してください。");
       const id = name === "work" ? Number(route.split("/works/")[1].split("?")[0]) : 0;
       if (name === "work" && !registeredIds.includes(id)) {

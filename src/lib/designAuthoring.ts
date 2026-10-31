@@ -26,7 +26,7 @@ export const designAuthoringGuide = `
 制作方針と進め方:
 これはWindowsデスクトップのゲームライブラリです。完成画面を見たユーザーが作品を探す・詳細を読む・起動する・記録を辿る・状態を編集する流れを設計してください。
 最初に要望から画面ごとの情報の優先度、画像の大きさ、ナビゲーション、余白、文字サイズ、操作状態を内部で決め、その方針をHTML/CSS/JavaScriptへ反映してください。検討内容は最終出力に含めません。
-全体の刷新なら色・角丸・タイトルバーだけの変更で完了にせず、ホーム・詳細・プレイ記録・状態編集・キー設定・AIデザイン編集・小さな操作部品まで整えます。部分変更の要望なら他の画面と機能を保持してください。ユーザーの要望が参考や制作例より優先です。
+全体の刷新なら色・角丸・タイトルバーだけの変更で完了にせず、ホーム・詳細・プレイ記録・状態編集・キー設定・デザイン編集・小さな操作部品まで整えます。部分変更の要望なら他の画面と機能を保持してください。ユーザーの要望が参考や制作例より優先です。
 作品の画像を主役にし、説明用の標語・架空の履歴・意味のない統計・動かないボタン・未実装機能を表示しません。装飾のために読めない文字色や操作を隠すCSSを使わないでください。
 
 ${designSkillGuide}
@@ -42,7 +42,7 @@ ${designSkillGuide}
 - プレイ記録ページ: 月/年/期間操作、カレンダー/選択日/今日/記録なし、日別作品と時間、月の作品一覧、展開統計、グラフ/凡例/数値、読込/再試行。大きなカードだけで終えず小さなセルと操作まで設計する。
 - 状態編集ページ: 変更先の状態、検索/表示条件/表示形式、作品行とタイル、選択/未選択/変更予定、件数/選択解除、固定フッターの適用/無効/処理中/エラー。保存前と保存後を区別する。
 - キー設定ページ: 項目見出し、説明、キー入力、入力待ち/競合/無効、各操作の表示。nativeRoutesに/settings/shortcutを含める。
-- AIデザインページ: 一覧のDefault/サンプル/自作/選択、追加/JSON入力/検証エラー、参考の選択/なし、依頼文/コピー成功/失敗、削除の確認/キャンセル。ホストの編集を飾り、同じ機能の自作フォームを重ねない。
+- デザインページ: 一覧のDefault/サンプル/自作/選択、追加/JSON入力/検証エラー、参考の選択/なし、依頼文/コピー成功/失敗、削除の確認/キャンセル。ホストの編集を飾り、同じ機能の自作フォームを重ねない。
 - 共通の細部: ボタン/アイコンボタン、入力/セレクト/チェック、見出し/補助文、区切り/バッジ/リンク、フォーカス、hover/active/selected/disabled、スクロール/空/読込/エラー表示。縮小時に文字や操作が切れず、動きを減らす設定にも対応する。
 上記のworkspaceとtitlebarに加え、surfacesの各CSSでBig Picture・一時停止・スクリーンショット窓と通知・トレイ・スマホ連携を装飾できます。各CSSはその画面の#app内に限定され、標準部品の操作を維持します。既存HTMLのクラスを使い、画面全体や子要素の配置、色、文字、選択・無効・フォーカス、狭幅を設計します。実際の画面構造は制作資料のBigPicture/Overlay/ScreenshotWindow/ScreenshotNotification/TrayMenu/MobileCompanionのテンプレートを参照してください。疑似要素とmedia/supports/containerに対応し、keyframesやその他の@規則、URL、import、バックスラッシュは使えません。各CSSはUTF-8で8KiB以内です。スマホへは接続時とPCの選択変更時にCSSだけを送ります。メモ編集やbody上のメニューは対象外です。
 最終点検では制作台帳を実装と照合し、対象内の未着手行を埋めてから返答します。ライト/ダークは背景色だけでなく画像フィルター、グラデーション、文字、枠線、選択状態、入力、スクロール、タイトルバーまで一組として点検します。
@@ -63,7 +63,7 @@ sessionのホーム: .session-library > .session-collection（検索/作品）+ 
 詳細: .work-detail-page 内の .session-work（session/folio）または .atelier-work/.orbit-work/.index-work。大型画像.work-hero-cover img、見出し.work-hero-heading、本文.work-information、操作.work-actions。概要/記録/メモ/スクリーンショットの切り替えは[role=tablist]・[role=tab]・[aria-selected=true]、内容の入口は#work-overview/#work-record/#work-memo/#work-screenshots。4タブで本文の横幅を統一します。
 プレイ記録: .stats-page > .stats-analysis > .stats-shell、.stats-body、.stats-panel、.session-stats-summary、.session-stats-navigation、.heatmap-container/.heatmap-cell。folioは.folio-recordsの中に.journal-heading/.journal-monthbar/.journal-desk（.journal-calendar + .journal-day-detail）/.journal-month-gamesがあり、.stats-analysisは折り畳み統計です。小さな日付セル、選択日、作品行まで設計してください。
 状態編集: .session-bulk、.session-bulk-controls、.session-status-options、.session-bulk-tools、.bulk-results、.bulk-game-tile/.bulk-game-row、.session-bulk-footer/.session-bulk-apply。folioは.folio-bulk/.folio-bulk-controls/.folio-state-choices/.folio-state-filters。選択と保存前の状態を区別し、適用操作はホストに任せます。
-キー設定: .shortcut-settings > .shortcut-settings-fields。AIデザイン: .design-studio > .studio-content、.design-list/.design-entry/.design-card、.studio-panel、.copy-actions/.studio-message、.delete-confirmation。編集はホストが表示するので独自の編集フォームを作りません。
+キー設定: .shortcut-settings > .shortcut-settings-fields。デザイン: .design-studio > .studio-content、.design-list/.design-entry/.design-card、.studio-panel、.copy-actions/.studio-message、.delete-confirmation。編集はホストが表示するので独自の編集フォームを作りません。
 共有部品: .ui-button[data-variant]、.ui-field、.ui-select、.ui-card。hover/focus-visible/disabled/aria-pressed=true/aria-current=pageも必ず整えます。
 ポップオーバー/コンテキストメニューの.glass-menu-surfaceは位置・フォーカス管理のためdocument.bodyへ移る場合があります。その場合extension.cssのセレクターは届かず、形状や余白を直接変更できません。ホストが--color-/--session-/--index-/--atelier-で始まる色変数等を引き継ぎます。外部AI側で標準メニューの内部HTMLやportal処理を再実装しないでください。
 

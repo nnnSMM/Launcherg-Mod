@@ -103,7 +103,7 @@
 <div class="design-studio">
   <div class="studio-content">
     <header>
-      <div><h1>AIデザイン</h1><p>一覧から選んで、好みのデザインに。</p></div>
+      <div><h1>デザイン</h1><p>デザインを選んだり、AIに作成を依頼したりできます。</p></div>
       <div class="studio-actions">
         <button class="studio-primary" aria-current={mode === "import" ? "page" : undefined} on:click={() => open("import")}>デザインを追加</button>
         <button aria-current={mode === "request" ? "page" : undefined} on:click={() => open("request")}>AIに作成を依頼</button>

@@ -29,6 +29,17 @@
     installed = definition;
     try {
       const { fragment, css } = titlebarMarkup(definition);
+      const designButton = fragment.querySelector('[data-titlebar-action="design"]');
+      for (const attribute of ["aria-label", "title"]) {
+        if (designButton?.getAttribute(attribute) === "AIデザイン") designButton.setAttribute(attribute, "デザインを変更");
+      }
+      if (designButton) {
+        const text = document.createTreeWalker(designButton, NodeFilter.SHOW_TEXT);
+        while (text.nextNode()) {
+          const node = text.currentNode;
+          if (node.textContent?.trim() === "AIデザイン") node.textContent = node.textContent.replace("AIデザイン", "デザイン");
+        }
+      }
       for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-titlebar-icon]")) { image.src = Icon; image.alt = ""; }
       const style = document.createElement("style");
       style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}` + css + '[data-titlebar-state][hidden]{display:none!important}';

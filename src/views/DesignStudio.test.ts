@@ -22,6 +22,8 @@ describe("デザイン一覧と外部AIの取込", () => {
   }
   it("Defaultと2案を同じ一覧に表示し、復元・再有効化の専用操作を出さない", async () => {
     await mount();
+    expect(document.querySelector('h1')?.textContent).toBe('デザイン');
+    expect(button('AIに作成を依頼')).toBeTruthy();
     expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Orbit','Folio']);
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);

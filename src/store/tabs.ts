@@ -49,7 +49,7 @@ const STATS_TITLE = "統計";
 
 const DESIGN_SETTINGS_TAB_ID = -103;
 const DESIGN_SETTINGS_PATH = "/settings/design";
-const DESIGN_SETTINGS_TITLE = "AIデザイン";
+const DESIGN_SETTINGS_TITLE = "デザイン";
 
 const LEGACY_DISPLAY_SETTINGS_PATH = "/settings/display";
 const ROOT_PATHS = new Set(["/", "/demo"]);
@@ -309,7 +309,11 @@ const createTabs = () => {
 
   const initialize = async (startInBigPicture = false) => {
     tabs.update((currentTabs) =>
-      currentTabs.filter((tab) => tab.path !== LEGACY_DISPLAY_SETTINGS_PATH),
+      currentTabs.filter((tab) => tab.path !== LEGACY_DISPLAY_SETTINGS_PATH).map((tab) =>
+        tab.id === DESIGN_SETTINGS_TAB_ID && tab.type === "settings" && tab.title === "AIデザイン"
+          ? { ...tab, title: DESIGN_SETTINGS_TITLE }
+          : tab,
+      ),
     );
 
     const lastPath = localStorage.getItem("last-path");
