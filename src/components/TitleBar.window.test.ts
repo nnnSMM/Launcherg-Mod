@@ -21,7 +21,7 @@ vi.mock("@tauri-apps/api/window",()=>({getCurrentWindow:()=>({
   isMaximized:mocks.isMaximized,onResized:mocks.onResized,
   minimize:mocks.minimize,close:mocks.close,toggleMaximize:mocks.toggle,startDragging:mocks.drag,
 })}));
-vi.mock("tippy.js",()=>({default:()=>({setProps:vi.fn(),destroy:vi.fn()})}));
+vi.mock("tippy.js",async()=>({...await vi.importActual<typeof import("tippy.js")>("tippy.js"),default:()=>({setProps:vi.fn(),destroy:vi.fn()})}));
 vi.mock("svelte-spa-router",async()=>({push:vi.fn(),link:()=>({destroy:vi.fn()}),location:(await import("svelte/store")).writable("/")}));
 vi.mock("@/store/theme",async()=>({theme:(await import("svelte/store")).writable("dark")}));
 vi.mock("@/lib/command",()=>({commandSaveMainWindowState:mocks.save,commandUpsertCollectionElement:vi.fn()}));

@@ -4,6 +4,8 @@ import type { DesignSurface } from "./designPack";
 const styleId = "launcherg-ai-surface";
 const recoveryId = "launcherg-ai-surface-recovery";
 const root = ':is(#app, #app *)';
+const tooltipRoot = ':is([data-tippy-root] .tippy-box, [data-tippy-root] .tippy-box *)';
+const tooltipStyleId = "launcherg-design-tooltip";
 
 // Split only selector-list commas, not commas inside :is(), attributes or strings.
 function selectors(text: string): string[] {
@@ -22,6 +24,14 @@ function selectors(text: string): string[] {
 }
 
 export function scopedSurfaceCss(css: string): string {
+  return scopeCss(css, root);
+}
+
+export function scopedTooltipCss(css: string): string {
+  return scopeCss(css, tooltipRoot);
+}
+
+function scopeCss(css: string, scope: string): string {
   const clean = extensionCss(css);
   if (new TextEncoder().encode(clean).byteLength > 8192) throw new Error("各画面のCSSは8KB以内にしてください。");
   if (!clean.trim()) return "";
@@ -39,7 +49,7 @@ export function scopedSurfaceCss(css: string): string {
           const pseudo = selector.match(/(::[a-z-]+(?:\([^()]*\))?)$/i)?.[1] ?? "";
           const subject = pseudo ? selector.slice(0, -pseudo.length) : selector;
           if (!subject.trim()) throw new Error("画面CSSのセレクターを確認してください。");
-          return `${root}:is(${subject})${pseudo}`;
+          return `${scope}:is(${subject})${pseudo}`;
         });
         return `${scoped.join(",")}{${style.style.cssText}}`;
       }
@@ -52,18 +62,28 @@ export function scopedSurfaceCss(css: string): string {
   } finally { parser.remove(); }
 }
 
-export function applySurfaceStyles(surface: DesignSurface | null, css?: string | null, onRecovery?: () => void): void {
+export function applyTooltipStyles(css?: string | null): void {
+  const scoped = css ? scopedTooltipCss(css) : "";
+  let style = document.getElementById(tooltipStyleId);
+  if (!scoped) { style?.remove(); return; }
+  if (!style) { style = document.createElement("style"); style.id = tooltipStyleId; document.head.append(style); }
+  if (style.textContent !== scoped) style.textContent = scoped;
+}
+
+export function applySurfaceStyles(surface: DesignSurface | null, css?: string | null, onRecovery?: () => void, forceRecovery = false): void {
   document.getElementById(styleId)?.remove();
   document.getElementById(recoveryId)?.remove();
   delete document.documentElement.dataset.aiSurface;
-  if (!surface || !css) return;
-  const scoped = scopedSurfaceCss(css);
-  if (!scoped) return;
-  const style = document.createElement("style");
-  style.id = styleId;
-  style.textContent = scoped;
+  if (!surface || (!css && !forceRecovery)) return;
+  const scoped = css ? scopedSurfaceCss(css) : "";
+  if (!scoped && !forceRecovery) return;
   document.documentElement.dataset.aiSurface = surface;
-  document.head.append(style);
+  if (scoped) {
+    const style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = scoped;
+    document.head.append(style);
+  }
   if (surface === "companion" || surface === "overlay") {
     // The generated CSS cannot reach this sibling of #app or its shadow tree.
     const host = document.createElement("div");

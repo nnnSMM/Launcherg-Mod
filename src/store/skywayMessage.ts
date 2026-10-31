@@ -71,8 +71,9 @@ export type LibraryResponseMessage = {
   type: "library_response";
   games: RemoteGameSummary[];
   companionCss?: string | null;
+  tooltipCss?: string | null;
 };
-export type DesignSurfaceMessage = { type: "design_surface"; companionCss: string | null };
+export type DesignSurfaceMessage = { type: "design_surface"; companionCss: string | null; tooltipCss?: string | null };
 export type ImageMetadataMessage = {
   type: "image_metadata";
   path: string;

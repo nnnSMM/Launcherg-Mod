@@ -30,12 +30,12 @@ describe("生成タイトルバーの標準操作との接続", () => {
     const normalDrawing = maximize.querySelector('[data-titlebar-state="normal"]')!.innerHTML;
     expect(maximize.getAttribute("aria-label")).toBe("最大化");
     expect(visibleStates(theme)).toEqual(["dark"]);
-    expect(theme.getAttribute("title")).toBe("ライトモードに切り替える");
+    await vi.waitFor(() => expect(theme.getAttribute("data-tippy-content")).toBe("ライトモードに切り替える"));
     component.$set({isMaximized:true,theme:"light"}); await tick();
     expect(host.dataset.windowState).toBe("maximized");
     expect(visibleStates(maximize)).toEqual(["maximized"]);
     expect(maximize.querySelector('[data-titlebar-state="maximized"]')!.innerHTML).not.toBe(normalDrawing);
-    expect(maximize.getAttribute("title")).toBe("元のサイズに戻す");
+    await vi.waitFor(() => expect(maximize.getAttribute("data-tippy-content")).toBe("元のサイズに戻す"));
     expect(maximize.getAttribute("aria-pressed")).toBe("true");
     expect(visibleStates(theme)).toEqual(["light"]);
     expect(theme.getAttribute("aria-label")).toBe("ダークモードに切り替える");

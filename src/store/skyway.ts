@@ -195,6 +195,7 @@ const createSkyWay = () => {
         type: "library_response",
         games,
         companionCss: get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null,
+        tooltipCss: get(customDesignState).active ? get(customDesignState).pack?.surfaces?.tooltip ?? null : null,
       };
     };
 
@@ -462,7 +463,7 @@ const createSkyWay = () => {
         );
         if (!isActiveConnection(connection)) return;
         const design = get(customDesignState);
-        sendMessage({type:"design_surface", companionCss:design.active ? design.pack?.surfaces?.companion ?? null : null}, connection);
+        sendMessage({type:"design_surface", companionCss:design.active ? design.pack?.surfaces?.companion ?? null : null, tooltipCss:design.active ? design.pack?.surfaces?.tooltip ?? null : null}, connection);
       };
 
       const onPublicateSafely = (
@@ -479,11 +480,14 @@ const createSkyWay = () => {
       myPublication = await me.publish(nextDataStream);
       ensureConnectionIsActive(connection);
       let previousCompanionCss = get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null;
+      let previousTooltipCss = get(customDesignState).active ? get(customDesignState).pack?.surfaces?.tooltip ?? null : null;
       connection.cleanupRegistry.add(customDesignState.subscribe(state => {
         const companionCss = state.active ? state.pack?.surfaces?.companion ?? null : null;
-        if (companionCss === previousCompanionCss) return;
+        const tooltipCss = state.active ? state.pack?.surfaces?.tooltip ?? null : null;
+        if (companionCss === previousCompanionCss && tooltipCss === previousTooltipCss) return;
         previousCompanionCss = companionCss;
-        sendMessage({type:"design_surface", companionCss}, connection);
+        previousTooltipCss = tooltipCss;
+        sendMessage({type:"design_surface", companionCss, tooltipCss}, connection);
       }));
 
       const pingTimer = setInterval(() => {

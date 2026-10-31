@@ -16,6 +16,7 @@
   import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
   import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "@/lib/extensionApi";
   import { handleExternalLink } from "@/lib/utils";
+  import { setupGlobalTooltips } from "@/lib/tooltip";
   import type { DesignExtension } from "@/lib/designPack";
   import type { PlayStatus } from "@/lib/types";
   export let extension: DesignExtension;
@@ -165,6 +166,7 @@
     for (const type of ["click", "change", "input"]) shadow.addEventListener(type, handleEvent);
     shadow.addEventListener("compositionstart", composition as EventListener);
     shadow.addEventListener("compositionend", composition as EventListener);
+    const cleanupTooltips = setupGlobalTooltips(shadow);
     const receive = async (event: MessageEvent) => {
       if (stopped || event.source !== frame?.contentWindow || event.data?.channel !== channel) return;
       if (Date.now() - rateStart >= 1000) { rateStart = Date.now(); rate = 0; }
@@ -199,6 +201,7 @@
     return () => {
       disposed = true; stopped = true; ready = false; clearTimeout(startTimer); gestures.clear(); pendingView = null; loadingView = null;
       unsubscribeRoute();
+      cleanupTooltips();
       window.removeEventListener("message", receive); frame?.remove(); nativeViews.destroy();
       for (const type of ["click", "change", "input"]) shadow.removeEventListener(type, handleEvent);
       shadow.removeEventListener("compositionstart", composition as EventListener);

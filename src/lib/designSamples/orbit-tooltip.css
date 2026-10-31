@@ -1,0 +1,15 @@
+.tippy-box[data-theme~="default"], .tippy-box[data-theme~="titlebar"] {
+  background: #202a27;
+  color: #f2f6ef;
+  border: 1px solid #a8c84b;
+  border-radius: 3px;
+  box-shadow: 0 8px 22px #0008;
+  backdrop-filter: none;
+}
+.tippy-box[data-theme~="image-bg"] { border: 1px solid #a8c84b; border-radius: 3px; }
+:root[data-theme="light"] .tippy-box[data-theme~="default"], :root[data-theme="light"] .tippy-box[data-theme~="titlebar"] {
+  background: #f5f8ee;
+  color: #26351c;
+  border-color: #627e36;
+  box-shadow: 0 8px 22px #19271133;
+}

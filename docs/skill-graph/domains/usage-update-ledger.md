@@ -24,6 +24,14 @@ links:
 
 ## Pending Items
 
+### ツールチップのデザイン対応
+
+- status: pending
+- target sections: デザイン / AIへの依頼
+- summary: Orbit・Folioのホバー説明をデザインに合わせ、外部AIにも `surfaces.tooltip` で説明の見た目を指定できる。Defaultの表示は変わらない。スマホでも同期後に適用し、標準復帰と切断で解除する。
+- screenshot needed: OrbitとFolioでの説明表示。
+- Links: [[ai-design-customization]]
+
 ### デザイン画面の名称変更
 
 - status: pending

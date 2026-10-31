@@ -8,6 +8,8 @@ import atelierTitlebar from "./designSamples/atelier-titlebar.css?raw";
 import orbitTitlebar from "./designSamples/orbit-titlebar.css?raw";
 import orbitBigPicture from "./designSamples/orbit-big-picture.css?raw";
 import folioBigPicture from "./designSamples/folio-big-picture.css?raw";
+import orbitTooltip from "./designSamples/orbit-tooltip.css?raw";
+import folioTooltip from "./designSamples/folio-tooltip.css?raw";
 
 // The included designs are ordinary,
 // editable packs; they use the same import, validation and storage as user JSON.
@@ -28,8 +30,11 @@ export const legacyDesignSamples: readonly DesignPack[] = [
   snapshot("orbit",orbit,orbitTitlebar),
   {...snapshot("folio",folio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"},
 ];
-export const designSamples: readonly DesignPack[] = legacyDesignSamples.map(sample => ({
+export const previousDesignSamples: readonly DesignPack[] = legacyDesignSamples.map(sample => ({
   ...sample, surfaces:{bigPicture:sample.extension.id === "folio" ? folioBigPicture : orbitBigPicture},
+}));
+export const designSamples: readonly DesignPack[] = previousDesignSamples.map(sample => ({
+  ...sample, surfaces:{...sample.surfaces,tooltip:sample.extension.id === "folio" ? folioTooltip : orbitTooltip},
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];

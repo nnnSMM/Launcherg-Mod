@@ -3,6 +3,7 @@
   import type { DesignTitlebar } from "@/lib/designPack";
   import { titlebarMarkup, type TitlebarAction } from "@/lib/designTitlebar";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
+  import { setupGlobalTooltips } from "@/lib/tooltip";
   import Icon from "/icon.png";
   export let definition: DesignTitlebar;
   export let theme: "dark" | "light";
@@ -14,6 +15,7 @@
   let installed: DesignTitlebar | undefined;
   function mount(node: HTMLElement) {
     shadow = node.attachShadow({ mode: "open" });
+    const cleanupTooltips = setupGlobalTooltips(shadow);
     const click = (event: Event) => {
       const control = (event.target as Element).closest<HTMLButtonElement>("button[data-titlebar-action]");
       if (event.isTrusted && control && shadow?.contains(control) && !control.disabled) dispatch("action", control.dataset.titlebarAction as TitlebarAction);
@@ -23,7 +25,7 @@
     };
     shadow.addEventListener("click", click);
     node.addEventListener("mousedown", drag);
-    return { destroy() { shadow?.removeEventListener("click", click); node.removeEventListener("mousedown", drag); shadow = undefined; } };
+    return { destroy() { cleanupTooltips(); shadow?.removeEventListener("click", click); node.removeEventListener("mousedown", drag); shadow = undefined; } };
   }
   $: if (shadow && installed !== definition) {
     installed = definition;

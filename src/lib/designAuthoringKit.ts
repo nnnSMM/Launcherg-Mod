@@ -9,6 +9,7 @@ export function designAuthoringKit(request: string, reference: DesignPack | null
     request: designRequestPrompt(request, reference),
     outputSchema: designPackSchema,
     nativeFoundations: nativeDesignFoundations,
+    tooltipTemplate: '<div data-tippy-root><div class="tippy-box" data-theme="default|titlebar|image-bg"><div class="tippy-content">説明</div></div></div>',
     components: designComponentSources,
   }, null, 2);
 }

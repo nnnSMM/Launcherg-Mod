@@ -19,6 +19,8 @@ describe("AIの制作資料と標準部品の土台", () => {
     expect(kit.request).toContain("要望: 画像を主役に");
     expect(kit.nativeFoundations).toEqual(nativeDesignFoundations);
     expect(kit.components).toEqual(designComponentSources);
+    expect(kit.tooltipTemplate).toContain('data-tippy-root');
+    expect(kit.outputSchema.properties.surfaces.properties.tooltip).toBeDefined();
     expect(kit).not.toHaveProperty("reference");
     expect(kit.request).not.toContain("参考の実装");
     for (const source of kit.components) {

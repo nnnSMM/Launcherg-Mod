@@ -15,6 +15,8 @@ describe("完全再現デザインとFolioのJSON", () => {
   it("OrbitとFolioはBig Picture用の画面スタイルを通常パックに含める", () => {
     for (const sample of designSamples) {
       expect(sample.surfaces?.bigPicture).toContain(".big-picture");
+      expect(sample.surfaces?.tooltip).toContain(".tippy-box");
+      expect(sample.surfaces?.tooltip).toContain('[data-theme="light"]');
       expect(parseDesignPack(formatDesignPack(sample))).toEqual(sample);
     }
   });

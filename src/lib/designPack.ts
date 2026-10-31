@@ -35,7 +35,7 @@ export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.w
 const RETIRED_PERMISSIONS = ["queue.read", "queue.write"] as const;
 export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number] | typeof RETIRED_PERMISSIONS[number];
 export type DesignTitlebar = { html: string; css: string };
-export const DESIGN_SURFACES = ["bigPicture", "overlay", "screenshotWindow", "screenshotNotification", "trayMenu", "companion"] as const;
+export const DESIGN_SURFACES = ["bigPicture", "overlay", "screenshotWindow", "screenshotNotification", "trayMenu", "companion", "tooltip"] as const;
 export type DesignSurface = typeof DESIGN_SURFACES[number];
 export type SurfaceStyles = Partial<Record<DesignSurface, string>>;
 const surfaceStylesSchema: Schema = { type: "object", properties: Object.fromEntries(DESIGN_SURFACES.map(key => [key, { type: "string", maxLength: 8192 }])), required: [], additionalProperties: false };

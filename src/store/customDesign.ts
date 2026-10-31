@@ -2,8 +2,8 @@ import { derived, get, writable } from "svelte/store";
 import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
-import { scopedSurfaceCss } from "@/lib/designSurfaceStyles";
-import { designSamples, legacyDesignSamples, previousFolioSamples } from "@/lib/designSamples";
+import { scopedSurfaceCss, scopedTooltipCss } from "@/lib/designSurfaceStyles";
+import { designSamples, legacyDesignSamples, previousDesignSamples, previousFolioSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -15,7 +15,7 @@ function validate(pack: unknown): DesignPack {
   const checked = parseDesignPack(JSON.stringify(pack));
   extensionCss(checked.extension.css);
   if (checked.titlebar) titlebarMarkup(checked.titlebar);
-  for (const css of Object.values(checked.surfaces ?? {})) scopedSurfaceCss(css);
+  for (const [surface, css] of Object.entries(checked.surfaces ?? {})) (surface === "tooltip" ? scopedTooltipCss : scopedSurfaceCss)(css);
   return checked;
 }
 function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPack[] {
@@ -30,6 +30,8 @@ function canonical(value: unknown): string {
 function upgradeBuiltin(pack: DesignPack): DesignPack {
   const previous = canonical(pack);
   if (previousFolioSamples.some(sample => canonical(sample) === previous)) return designSamples[1];
+  const oldIndex = previousDesignSamples.findIndex(sample => canonical(sample) === previous);
+  if (oldIndex >= 0) return designSamples[oldIndex];
   const index = legacyDesignSamples.findIndex(sample => canonical(sample) === previous);
   return index < 0 ? pack : designSamples[index];
 }

@@ -16,6 +16,14 @@ links:
 
 # Decision Log
 
+## 2026-10-31: ツールチップをデザイン対象に含める
+
+- Context: ホバーやフォーカスの説明はbody上やShadow DOM内にあり、デザインのCSSが届かない場合があった。
+- Decision: 任意の `surfaces.tooltip` を説明用の箱と子要素に限定して適用し、Orbit・Folioに専用の明暗スタイルを用意する。Defaultの見た目は変更しない。
+- Rationale: 作品情報やタイトルバーなどの説明も、画面全体のデザインに合わせられる。
+- Consequence: 完全一致する旧同梱版だけ移行し、説明用CSSはスマホへも同期する。標準復帰・切断・画面破棄で解除する。
+- Links: [[ai-design-customization]], [[usage-update-ledger]], [[quality-gates]]
+
 ## 2026-10-31: デザイン変更を機能名にする
 
 - Context: 「AIデザイン」では、一覧から画面デザインを変更できる機能だと伝わりにくい。

@@ -171,10 +171,12 @@ describe("skyWay connection ownership", () => {
     const {customDesign} = await import("./customDesign");
     const {exampleDesignPack} = await import("@/lib/designPack");
     await skyWay.connect();
-    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}"}});
-    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}"}));
+    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}",tooltip:".tippy-box{color:blue}"}});
+    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}",tooltipCss:".tippy-box{color:blue}"}));
+    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}",tooltip:".tippy-box{color:green}"}});
+    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}",tooltipCss:".tippy-box{color:green}"}));
     customDesign.useDefault();
-    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:null}));
+    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:null,tooltipCss:null}));
     skyWay.cleanup();
   });
 
@@ -191,7 +193,7 @@ describe("skyWay connection ownership", () => {
     const {exampleDesignPack} = await import("@/lib/designPack");
     customDesign.apply({...exampleDesignPack,surfaces:{companion:".mobile-shell{color:green}"}});
     await skyWay.connect();
-    await vi.waitFor(() => expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:green}"})));
+    await vi.waitFor(() => expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:green}",tooltipCss:null})));
     customDesign.useDefault();
     skyWay.cleanup();
   });

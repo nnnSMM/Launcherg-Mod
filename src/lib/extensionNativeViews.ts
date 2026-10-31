@@ -5,6 +5,7 @@ import { nativeDesignFoundation, nativeStyleLayers } from "./nativeDesignFoundat
 import { nativeComponentStyles } from "./nativeComponentStyles";
 import scrollbarStyles from "@/scrollbars.css?raw";
 import sessionHomeLayout from "./sessionHomeLayout.css?raw";
+import { setupGlobalTooltips } from "./tooltip";
 
 export type NativeViewName = "library" | "work" | "stats" | "play-status" | "shortcuts" | "design";
 type MountedView = { $destroy(): void };
@@ -44,11 +45,11 @@ const mountView: MountView = async (name, target, id, signal, route, layout) => 
 // Native components own their events and data. Only their presentation is exposed
 // to the extension; paths, memo contents, settings and IPC never enter the Worker.
 export function createNativeViews(extension: DesignExtension, mount: MountView = mountView, onError: (message:string)=>void = () => {}, trustedEditor = false) {
-  let current: {key:string; route:string; host:HTMLElement; target:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController} | null = null;
+  let current: {key:string; route:string; host:HTMLElement; target:HTMLElement; base:HTMLStyleElement; custom:HTMLStyleElement; view?:MountedView; disposed:boolean; abort:AbortController; cleanupTooltips:()=>void} | null = null;
   let disposed = false, queued = false;
   let focus: HTMLElement | null = null;
   let scrollPositions: {element:HTMLElement; left:number; top:number}[] = [];
-  const disposeCurrent = () => { contentObserver.disconnect(); scrollPositions = []; if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current = null; } };
+  const disposeCurrent = () => { contentObserver.disconnect(); scrollPositions = []; if (current) { current.disposed = true; current.abort.abort(); current.view?.$destroy(); current.cleanupTooltips(); current = null; } };
   const syncStyles = () => {
     if (!current || disposed) return;
     // Chromium's CSSOM can drop the var() mask shorthand during serialization.
@@ -103,7 +104,7 @@ export function createNativeViews(extension: DesignExtension, mount: MountView =
         const root = slot.attachShadow({mode:"open"});
         const base = document.createElement("style"), custom = document.createElement("style"), target = document.createElement("div"); target.className = "native-content";
         root.append(base, custom, target);
-        const entry = {abort:new AbortController(), key, route, host:slot, target, base, custom, disposed:false, view:undefined as MountedView | undefined};
+        const entry = {abort:new AbortController(), key, route, host:slot, target, base, custom, disposed:false, view:undefined as MountedView | undefined, cleanupTooltips:setupGlobalTooltips(root)};
         current = entry;
         contentObserver.observe(target, {childList:true, subtree:true, attributes:true, attributeFilter:["class"]});
         void mount(name, target, id, entry.abort.signal, route, extension.nativeLayout).then(view => {

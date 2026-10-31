@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { applySurfaceStyles, scopedSurfaceCss } from "./designSurfaceStyles";
+import { applySurfaceStyles, applyTooltipStyles, scopedSurfaceCss, scopedTooltipCss } from "./designSurfaceStyles";
 
-afterEach(() => { applySurfaceStyles(null); document.body.replaceChildren(); });
+afterEach(() => { applySurfaceStyles(null); applyTooltipStyles(null); document.body.replaceChildren(); });
 
 describe("補助画面のAIデザイン", () => {
+  it("ツールチップCSSは表示中のツールチップ内部だけに作用し、画面CSSとは独立して解除できる", () => {
+    document.body.innerHTML = '<div id="app"><div class="tippy-box"><span>通常画面</span></div></div><div data-tippy-root><div class="tippy-box"><span>説明</span></div></div>';
+    const css = scopedTooltipCss('span{color:red} .tippy-box::before{content:"!"}');
+    const style = document.createElement("style"); style.textContent = css; document.head.append(style);
+    try {
+      const rule = style.sheet!.cssRules[0] as CSSStyleRule;
+      expect([...document.querySelectorAll(rule.selectorText)].map(element => element.textContent)).toEqual(["説明"]);
+      expect(css).toContain('::before');
+      applySurfaceStyles("bigPicture", ".big-picture{color:blue}");
+      applyTooltipStyles('.tippy-box{color:red}');
+      applyTooltipStyles(null);
+      expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
+      expect(document.getElementById('launcherg-ai-surface')).not.toBeNull();
+    } finally { style.remove(); }
+  });
   it("複雑なセレクターと疑似要素をアプリ内に限定する", () => {
     document.body.innerHTML = '<div id="app"><div class="card"><button class="play">中</button></div></div><button class="play">外</button>';
     const css = scopedSurfaceCss('.card :is(.play, .other) { color: red } .play:hover::before { content: "x" } @media (max-width: 800px) { .play { display: grid } }');
@@ -40,5 +55,12 @@ describe("補助画面のAIデザイン", () => {
     expect(host.parentElement).toBe(document.body);
     host.shadowRoot!.querySelector("button")!.click();
     expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+  });
+  it("説明用CSSだけを使う一時停止画面でも標準表示へ戻せる", () => {
+    applyTooltipStyles('.tippy-box{color:red}');
+    applySurfaceStyles("overlay", null, () => applyTooltipStyles(null), true);
+    document.getElementById("launcherg-ai-surface-recovery")!.shadowRoot!.querySelector("button")!.click();
+    expect(document.getElementById("launcherg-design-tooltip")).toBeNull();
+    expect(document.documentElement.dataset.aiSurface).toBeUndefined();
   });
 });

@@ -38,7 +38,7 @@
   import { isBuiltinPulse } from "@/lib/pulseDesign";
   import { applyShioriShell } from "@/lib/shioriShell";
   import { isBuiltinShiori } from "@/lib/shioriDesign";
-  import { applySurfaceStyles } from "@/lib/designSurfaceStyles";
+  import { applySurfaceStyles, applyTooltipStyles } from "@/lib/designSurfaceStyles";
   import type { DesignSurface } from "@/lib/designPack";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
@@ -65,6 +65,7 @@
     applyPulseShell(false);
     applyShioriShell(false);
     applySurfaceStyles(null);
+    applyTooltipStyles(null);
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
@@ -111,7 +112,9 @@
     $location === "/companion" ||
     shouldOpenCompanionFromStandaloneStart;
   $: surface = (isCompanionRoute ? "companion" : isBigPictureRoute ? "bigPicture" : windowLabel === "overlay" ? "overlay" : windowLabel === "screenshot_window" ? "screenshotWindow" : windowLabel.startsWith("screenshot_notification_") ? "screenshotNotification" : windowLabel === "tray_menu" ? "trayMenu" : null) as DesignSurface | null;
-  $: if (!isCompanionRoute) applySurfaceStyles(surface, surface && $customDesignState.active ? $customDesignState.pack?.surfaces?.[surface] : null);
+  $: tooltipCss = !isCompanionRoute && !isLandingRoute && $customDesignState.active && (windowLabel !== "main" || !$extensionNativeView) ? $customDesignState.pack?.surfaces?.tooltip : null;
+  $: applyTooltipStyles(tooltipCss);
+  $: if (!isCompanionRoute) applySurfaceStyles(surface, surface && $customDesignState.active ? $customDesignState.pack?.surfaces?.[surface] : null, () => applyTooltipStyles(null), surface === "overlay" && !!tooltipCss);
   else if (document.documentElement.dataset.aiSurface !== "companion") applySurfaceStyles(null);
   $: isLandingRoute =
     isPublicDemoBuild &&

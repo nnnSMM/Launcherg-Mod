@@ -4,7 +4,7 @@ const sample = () => JSON.parse(JSON.stringify(exampleDesignPack));
 describe("AIデザインの検証", () => {
   it("補助画面CSSを任意指定でき、未知の画面とUTF-8で8KB超のCSSを拒否する", () => {
     const pack = sample();
-    pack.surfaces = {bigPicture: ".big-picture{color:red}", companion: ".mobile-shell{color:blue}"};
+    pack.surfaces = {bigPicture: ".big-picture{color:red}", companion: ".mobile-shell{color:blue}", tooltip: ".tippy-box{color:red}"};
     expect(parseDesignPack(JSON.stringify(pack)).surfaces).toEqual(pack.surfaces);
     pack.surfaces.unknown = "";
     expect(() => parseDesignPack(JSON.stringify(pack))).toThrow();

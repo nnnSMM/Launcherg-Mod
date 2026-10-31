@@ -83,6 +83,7 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).toContain('対象内の未着手行を埋めてから');
     expect(prompt).toContain('メモ編集やbody上のメニューは対象外');
     expect(prompt).toContain('surfacesの各CSSでBig Picture');
+    expect(prompt).toContain('surfaces.tooltip');
     expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
   });
 });

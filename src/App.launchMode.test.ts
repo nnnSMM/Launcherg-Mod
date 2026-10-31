@@ -181,6 +181,31 @@ describe("native startup route restoration", () => {
     expect(document.getElementById("launcherg-pulse-portals")).toBeNull();
   }, 15000);
 
+  it("Orbit・Folioの説明スタイルを適用し、標準画面へ戻ると解除する", async () => {
+    const { customDesign } = await import("@/store/customDesign");
+    const { designSamples } = await import("@/lib/designSamples");
+    const { extensionNativeView } = await import("@/store/extensionView");
+    const { push } = await import("svelte-spa-router");
+    customDesign.deactivate(); extensionNativeView.set(false); await push('/');
+    const { default: App } = await import("./App.svelte");
+    const app = new App({target:document.body});
+    const style = () => document.getElementById('launcherg-design-tooltip');
+    try {
+      expect(style()).toBeNull();
+      for (const sample of designSamples) {
+        customDesign.apply(sample);
+        await vi.waitFor(() => expect(style()?.textContent).toContain(sample.extension.id === 'folio' ? 'rgb(27, 43, 58)' : 'rgb(32, 42, 39)'));
+      }
+      extensionNativeView.set(true);
+      await vi.waitFor(() => expect(style()).toBeNull());
+      extensionNativeView.set(false);
+      await vi.waitFor(() => expect(style()).not.toBeNull());
+      customDesign.deactivate();
+      await vi.waitFor(() => expect(style()).toBeNull());
+    } finally { app.$destroy(); customDesign.deactivate(); extensionNativeView.set(false); }
+    expect(style()).toBeNull();
+  });
+
   it("実ルーターと通常タブで編集→統計→編集→ホーム→再開→閉じるが動き、下書きを保持する", async () => {
     const { customDesign, designStudioDraft } = await import("@/store/customDesign");
     customDesign.deactivate(); designStudioDraft.set(null);

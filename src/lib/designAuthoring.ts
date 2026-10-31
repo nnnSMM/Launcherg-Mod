@@ -44,7 +44,7 @@ ${designSkillGuide}
 - キー設定ページ: 項目見出し、説明、キー入力、入力待ち/競合/無効、各操作の表示。nativeRoutesに/settings/shortcutを含める。
 - デザインページ: 一覧のDefault/サンプル/自作/選択、追加/JSON入力/検証エラー、参考の選択/なし、依頼文/コピー成功/失敗、削除の確認/キャンセル。ホストの編集を飾り、同じ機能の自作フォームを重ねない。
 - 共通の細部: ボタン/アイコンボタン、入力/セレクト/チェック、見出し/補助文、区切り/バッジ/リンク、フォーカス、hover/active/selected/disabled、スクロール/空/読込/エラー表示。縮小時に文字や操作が切れず、動きを減らす設定にも対応する。
-上記のworkspaceとtitlebarに加え、surfacesの各CSSでBig Picture・一時停止・スクリーンショット窓と通知・トレイ・スマホ連携を装飾できます。各CSSはその画面の#app内に限定され、標準部品の操作を維持します。既存HTMLのクラスを使い、画面全体や子要素の配置、色、文字、選択・無効・フォーカス、狭幅を設計します。実際の画面構造は制作資料のBigPicture/Overlay/ScreenshotWindow/ScreenshotNotification/TrayMenu/MobileCompanionのテンプレートを参照してください。疑似要素とmedia/supports/containerに対応し、keyframesやその他の@規則、URL、import、バックスラッシュは使えません。各CSSはUTF-8で8KiB以内です。スマホへは接続時とPCの選択変更時にCSSだけを送ります。メモ編集やbody上のメニューは対象外です。
+上記のworkspaceとtitlebarに加え、surfacesの各CSSでBig Picture・一時停止・スクリーンショット窓と通知・トレイ・スマホ連携を装飾できます。各CSSはその画面の#app内に限定され、標準部品の操作を維持します。既存HTMLのクラスを使い、画面全体や子要素の配置、色、文字、選択・無効・フォーカス、狭幅を設計します。実際の画面構造は制作資料のBigPicture/Overlay/ScreenshotWindow/ScreenshotNotification/TrayMenu/MobileCompanionのテンプレートを参照してください。surfaces.tooltipは画面外へ表示されるホバー・フォーカス説明を装飾します。.tippy-box[data-theme~="default"]、.tippy-box[data-theme~="titlebar"]、.tippy-box[data-theme~="image-bg"]と.tippy-contentを指定し、明暗は:root[data-theme="light"]で分けます。tooltip CSSは説明の箱とその子要素だけに適用されます。疑似要素とmedia/supports/containerに対応し、keyframesやその他の@規則、URL、import、バックスラッシュは使えません。各CSSはUTF-8で8KiB以内です。スマホへは接続時とPCの選択変更時にCSSだけを送ります。メモ編集やbody上のメニューは対象外です。
 最終点検では制作台帳を実装と照合し、対象内の未着手行を埋めてから返答します。ライト/ダークは背景色だけでなく画像フィルター、グラデーション、文字、枠線、選択状態、入力、スクロール、タイトルバーまで一組として点検します。
 
 実装方式の選択（混同しない）:

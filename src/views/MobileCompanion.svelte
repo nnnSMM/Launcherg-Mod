@@ -28,7 +28,7 @@
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { createCleanupRegistry } from "@/lib/asyncCleanup";
   import { releaseOwnedWakeLock } from "@/lib/wakeLock";
-  import { applySurfaceStyles, clearSurfaceStyles } from "@/lib/designSurfaceStyles";
+  import { applySurfaceStyles, applyTooltipStyles, clearSurfaceStyles } from "@/lib/designSurfaceStyles";
 
   type ConnectionState =
     | "idle"
@@ -62,7 +62,7 @@
     | MemoAckMessage
     | ImageMetadataMessage
     | LibraryResponseMessage
-    | { type: "design_surface"; companionCss: string | null }
+    | { type: "design_surface"; companionCss: string | null; tooltipCss?: string | null }
     | ScreenshotResultMessage
     | ControlStatusMessage
     | {
@@ -472,10 +472,12 @@
         return (
           Array.isArray(value.games) &&
           value.games.every((game) => isRemoteGameSummary(game)) &&
-          (value.companionCss === undefined || value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192)
+          (value.companionCss === undefined || value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
+          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192)
         );
       case "design_surface":
-        return value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192;
+        return (value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
+          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192);
       case "image_metadata":
         return (
           typeof value.path === "string" &&
@@ -626,6 +628,7 @@
   const disconnect = (connection: Connection, text = "PC接続が切れました") => {
     if (!isCurrentConnection(connection)) return;
     clearSurfaceStyles("companion");
+    applyTooltipStyles(null);
     companionRecovery = false;
     currentConnection = null;
     dataStream = undefined;
@@ -873,10 +876,13 @@
   };
 
   const handlePcMessage = (message: PcMessage) => {
-    if (message.type === "design_surface" || message.type === "library_response" && message.companionCss !== undefined) {
+    if (message.type === "design_surface" || message.type === "library_response" && (message.companionCss !== undefined || message.tooltipCss !== undefined)) {
       if (!companionRecovery) {
-        try { applySurfaceStyles("companion", message.companionCss, () => { companionRecovery = true; }); }
-        catch (error) { console.warn("Invalid companion design", error); clearSurfaceStyles("companion"); }
+        try {
+          applyTooltipStyles(message.tooltipCss);
+          applySurfaceStyles("companion", message.companionCss, () => { companionRecovery = true; applyTooltipStyles(null); }, !!message.tooltipCss);
+        }
+        catch (error) { console.warn("Invalid companion design", error); clearSurfaceStyles("companion"); applyTooltipStyles(null); }
       }
       if (message.type === "design_surface") return;
     }
@@ -1225,6 +1231,7 @@
 
   onDestroy(() => {
     clearSurfaceStyles("companion");
+    applyTooltipStyles(null);
     if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;
