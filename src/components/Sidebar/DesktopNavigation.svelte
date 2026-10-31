@@ -1,6 +1,7 @@
 <script lang="ts">
   import { link, location } from "svelte-spa-router";
   import { openStatsTab, openSettingsTab, openShortcutSettingsTab } from "@/store/tabs";
+  import { handleMarkdownClick } from "@/lib/utils";
 
   export let tools = false;
   export let compact = false;
@@ -13,7 +14,7 @@
       <span class="i-material-symbols-keyboard-outline h-4 w-4" aria-hidden="true" />
       {compact ? "キー設定" : "ショートカット設定"}
     </button>
-    <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" target="_blank" rel="noopener noreferrer">
+    <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer">
       <span class="i-material-symbols-help-outline-rounded h-4 w-4" aria-hidden="true" />
       使い方
     </a>

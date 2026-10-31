@@ -42,6 +42,7 @@
   import type { DesignPack } from "@/lib/designPack";
   import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
+  import { handleExternalLink, handleMarkdownClick } from "@/lib/utils";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -239,7 +240,7 @@
       isOpenGeneratedImport = !isOpenGeneratedImport;
     }
     else if (action === "home") void push(isDemoBuild ? "/demo" : "/");
-    else if (action === "help") window.open("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md", "_blank", "noopener,noreferrer");
+    else if (action === "help") void handleExternalLink("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md");
     else if (action === "sidebar") showSidebar.update(v => !v);
     else if (action === "back") goBack();
     else if (action === "forward") goForward();
@@ -273,7 +274,7 @@
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class={titlebarIconButtonClass}><div class="i-material-symbols:home-outline-rounded text-[18px]" /></a>
             {:else if action === "help"}
-              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
+              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
               <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30`} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 <div class="{actionIcon(action)} text-[18px]" />

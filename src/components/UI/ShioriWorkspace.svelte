@@ -3,6 +3,7 @@
   import { link, location } from "svelte-spa-router";
   import { openStatsTab, openSettingsTab, openShortcutSettingsTab, openDesignSettingsTab } from "@/store/tabs";
   import { showSidebar } from "@/store/showSidebar";
+  import { handleMarkdownClick } from "@/lib/utils";
   import Sidebar from "@/components/Sidebar/Sidebar.svelte";
   import ATabList from "@/components/Tab/ATabList.svelte";
   export let component: ComponentType;
@@ -60,7 +61,7 @@
     <div class="shiori-nav-tools">
       <button type="button" aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}><span class="i-material-symbols-keyboard-outline-rounded" aria-hidden="true" />キー設定</button>
       <button type="button" aria-current={$location === "/settings/design" ? "page" : undefined} on:click={() => void openDesignSettingsTab()}><span class="i-material-symbols-palette-outline" aria-hidden="true" />デザイン</button>
-      <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" target="_blank" rel="noopener noreferrer"><span class="i-material-symbols-help-outline-rounded" aria-hidden="true" />使い方</a>
+      <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer"><span class="i-material-symbols-help-outline-rounded" aria-hidden="true" />使い方</a>
     </div>
   </nav>
   <main class="shiori-page" tabindex="-1" bind:this={content}><svelte:component this={component} {...viewProps} /></main>

@@ -6,8 +6,9 @@ import { designSamples } from "@/lib/designSamples";
 const mocks = vi.hoisted(() => ({
   maximized:false, resized:null as (()=>void) | null,
   save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
-  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(),
+  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), open:vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock("@tauri-apps/plugin-shell",()=>({open:mocks.open}));
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
   return {...actual,onMount:(callback:()=>void | (()=>void))=>{
@@ -59,8 +60,9 @@ beforeEach(()=>{
   mocks.isMaximized.mockReset().mockImplementation(async()=>mocks.maximized);
   mocks.onResized.mockReset().mockImplementation(async(callback:()=>void)=>{mocks.resized=callback;return mocks.unlisten;});
   mocks.unlisten.mockReset();mocks.report.mockReset();
+  mocks.open.mockClear();
 });
-afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();});
+afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 async function mount(design:typeof designSamples[number] | null) {
   component=new TitleBar({target:document.body,props:{design}});
@@ -81,6 +83,15 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it.each(['標準', '生成'])('%sタイトルバーのヘルプを外部ブラウザーで開く', async kind => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    const sample = designSamples[0];
+    const design = kind === '標準' ? null : {...sample, titlebar:{...sample.titlebar!, html: sample.titlebar!.html.replace('</nav>', '<button data-titlebar-action="help" aria-label="ヘルプ">ヘルプ</button></nav>')}};
+    const root = await mount(design);
+    if (root instanceof ShadowRoot) activate(root, 'ヘルプ');
+    else root.querySelector<HTMLAnchorElement>('a[aria-label="ヘルプ"]')!.click();
+    expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
+  });
   it.each([{name:"Default",pack:null},...designSamples.map(pack=>({name:pack.name,pack}))])("$name でも最大化→復元の絵が変わり、最小化・閉じる前に保存を完了する",async({pack})=>{
     const root=await mount(pack);
     const initialDrawing=root.querySelector('[aria-label="最大化"]')!.innerHTML;
