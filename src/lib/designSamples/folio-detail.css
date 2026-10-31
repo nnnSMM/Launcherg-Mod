@@ -3,6 +3,7 @@
   background: rgb(var(--color-bg-primary));
 }
 :host .session-work .work-hero-heading {
+  position: relative;
   background: linear-gradient(transparent, rgba(var(--color-bg-primary), .96));
 }
 :host .session-work h1 {
@@ -14,9 +15,20 @@
   color: rgb(var(--color-text-secondary));
 }
 :host .session-work .work-hero-heading > .rounded-full {
+  position: absolute;
+  top: 0;
+  left: 36px;
+  padding: 2px 8px;
+  line-height: 16px;
+  margin: 0;
   background: rgb(var(--color-bg-tertiary));
   color: rgb(var(--color-accent-accent));
   border-color: var(--color-border-primary);
+}
+@media (max-width: 650px) {
+  :host .session-work .work-hero-heading > .rounded-full {
+    left: 16px;
+  }
 }
 /* A pale artwork wash, rather than the dark mode's opaque dimmed image. */
 :host([data-theme=light]) .session-art-backdrop img {

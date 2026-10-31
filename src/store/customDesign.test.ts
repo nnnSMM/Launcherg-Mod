@@ -15,6 +15,15 @@ describe("カスタムデザインの適用と復元", () => {
     expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
     expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toContain("my-edit");
   });
+  it("クリア表示修正前の同梱Folioを更新し、編集版は維持する", async () => {
+    const {designSamples, previousFolioSamples} = await import("@/lib/designSamples");
+    const [beforeSurfaces, beforeClearBadge] = previousFolioSamples;
+    const edited = {...beforeClearBadge, extension:{...beforeClearBadge.extension, css:beforeClearBadge.extension.css + ".my-edit{color:red}"}};
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:beforeClearBadge,previous:beforeSurfaces,designs:[beforeClearBadge,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[1]});
+    expect(get(m.savedDesigns)).toEqual([designSamples[1],edited]);
+  });
   it("別windowの保存済選択を読み直し、不正値の復元でもstorageへ書き戻さない", async () => {
     const m = await import("./customDesign");
     const selected = {...exampleDesignPack,name:"別windowで選んだデザイン"};

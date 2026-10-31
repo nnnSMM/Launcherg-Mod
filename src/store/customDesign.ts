@@ -3,7 +3,7 @@ import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
 import { scopedSurfaceCss } from "@/lib/designSurfaceStyles";
-import { designSamples, legacyDesignSamples } from "@/lib/designSamples";
+import { designSamples, legacyDesignSamples, previousFolioSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -29,6 +29,7 @@ function canonical(value: unknown): string {
 }
 function upgradeBuiltin(pack: DesignPack): DesignPack {
   const previous = canonical(pack);
+  if (previousFolioSamples.some(sample => canonical(sample) === previous)) return designSamples[1];
   const index = legacyDesignSamples.findIndex(sample => canonical(sample) === previous);
   return index < 0 ? pack : designSamples[index];
 }

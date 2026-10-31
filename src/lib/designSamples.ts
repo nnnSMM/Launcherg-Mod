@@ -2,6 +2,7 @@ import type { DesignPack, NativeLayout } from "./designPack";
 import { desktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
 import orbit from "./designSamples/orbit.css?raw";
 import folio from "./designSamples/folio.css?raw";
+import previousFolio from "./designSamples/folio-before-clear-badge.css?raw";
 import folioPalette from "./designSamples/folio-palette.css?raw";
 import atelierTitlebar from "./designSamples/atelier-titlebar.css?raw";
 import orbitTitlebar from "./designSamples/orbit-titlebar.css?raw";
@@ -30,3 +31,5 @@ export const legacyDesignSamples: readonly DesignPack[] = [
 export const designSamples: readonly DesignPack[] = legacyDesignSamples.map(sample => ({
   ...sample, surfaces:{bigPicture:sample.extension.id === "folio" ? folioBigPicture : orbitBigPicture},
 }));
+const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
+export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
