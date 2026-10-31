@@ -113,7 +113,6 @@ describe("App window initialization", () => {
       .__TAURI_INTERNALS__;
     document.body.innerHTML = "";
     vi.clearAllMocks();
-    vi.resetModules();
     vi.doUnmock("@/views/TrayMenu.svelte");
     mocks.windowLabel = "tray_menu";
   });
