@@ -3,6 +3,7 @@ import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
 import { scopedSurfaceCss } from "@/lib/designSurfaceStyles";
+import { designSamples, legacyDesignSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -21,6 +22,16 @@ function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPac
   if (!pack || designs.some(design => JSON.stringify(design) === JSON.stringify(pack))) return designs;
   return [...designs, pack];
 }
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function upgradeBuiltin(pack: DesignPack): DesignPack {
+  const previous = canonical(pack);
+  const index = legacyDesignSamples.findIndex(sample => canonical(sample) === previous);
+  return index < 0 ? pack : designSamples[index];
+}
 function restore(): DesignStorage {
   try {
     const text = localStorage.getItem(CUSTOM_DESIGN_KEY);
@@ -28,15 +39,15 @@ function restore(): DesignStorage {
     const value = JSON.parse(text);
     if (typeof value?.active !== "boolean") return empty;
     let pack: DesignPack | null = null;
-    try { if (value.pack !== null) pack = validate(value.pack); } catch { /* Keep the catalog available when the selected design is damaged. */ }
+    try { if (value.pack !== null) pack = upgradeBuiltin(validate(value.pack)); } catch { /* Keep the catalog available when the selected design is damaged. */ }
     let previous: DesignPack | null = null;
     if (value.previous !== null) {
-      try { previous = validate(value.previous); } catch { /* Keep a valid current design when only its history is damaged. */ }
+      try { previous = upgradeBuiltin(validate(value.previous)); } catch { /* Keep a valid current design when only its history is damaged. */ }
     }
     let designs: DesignPack[] = [];
     if (Array.isArray(value.designs)) {
       for (const design of value.designs) {
-        try { designs = appendDesign(designs, validate(design)); } catch { /* One damaged entry must not hide other saved designs. */ }
+        try { designs = appendDesign(designs, upgradeBuiltin(validate(design))); } catch { /* One damaged entry must not hide other saved designs. */ }
       }
     }
     designs = appendDesign(appendDesign(designs, pack), previous);

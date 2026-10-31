@@ -16,6 +16,14 @@ links:
 
 # Decision Log
 
+## 2026-10-31: Big Pictureの旧配色をFolioの画面別CSSへ移す
+
+- Context: Big Pictureの青灰色はFolioに合う一方、DefaultとOrbitは同じ画面を使っていた。
+- Decision: 標準の画面をDefaultの青・灰色と明暗テーマに合わせ、Folioは従来色を `surfaces.bigPicture` で再現する。Orbitは既存デザインの黄緑を使う。
+- Rationale: 標準画面を土台とするAIデザインの仕組みを保ちつつ、3案それぞれに合う画面にする。
+- Consequence: 完全一致する旧同梱パックの保存済み選択だけを復元時に更新し、自作や編集版は保持する。Big Pictureの操作やサイズ設定は変えない。
+- Links: [[ai-design-customization]], [[quality-gates]], [[usage-update-ledger]]
+
 ## 2026-10-31: AIデザインの画面別CSSを補助画面へ広げる
 
 - Context: Big Pictureや別ウィンドウ、スマホ連携は通常の拡張CSSが届かず、AIで見た目を整えられなかった。

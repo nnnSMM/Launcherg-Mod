@@ -32,6 +32,14 @@ links:
 - screenshot needed: Big Pictureとスマホ連携のデザイン適用例。
 - Links: [[ai-design-customization]], [[quality-gates]]
 
+### Big Pictureのデザイン別配色
+
+- status: pending
+- target sections: ビッグピクチャーモード / AIデザイン
+- summary: Defaultは標準画面に合わせた青・灰色、Orbitは黄緑を使い、両方とも明暗テーマに対応する。Folioは旧Big Pictureの青灰色をAIデザインの画面別CSSで再現する。
+- screenshot needed: Default・Orbitの明暗、FolioのBig Picture。
+- Links: [[ai-design-customization]], [[quality-gates]]
+
 ### ShioriデザインとUXの刷新
 
 - status: pending

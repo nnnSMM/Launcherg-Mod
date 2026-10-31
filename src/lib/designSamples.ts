@@ -5,6 +5,8 @@ import folio from "./designSamples/folio.css?raw";
 import folioPalette from "./designSamples/folio-palette.css?raw";
 import atelierTitlebar from "./designSamples/atelier-titlebar.css?raw";
 import orbitTitlebar from "./designSamples/orbit-titlebar.css?raw";
+import orbitBigPicture from "./designSamples/orbit-big-picture.css?raw";
+import folioBigPicture from "./designSamples/folio-big-picture.css?raw";
 
 // The included designs are ordinary,
 // editable packs; they use the same import, validation and storage as user JSON.
@@ -21,7 +23,10 @@ function snapshot(layout: NativeLayout, css: string, titlebarCss: string): Desig
     },
   };
 }
-export const designSamples: readonly DesignPack[] = [
+export const legacyDesignSamples: readonly DesignPack[] = [
   snapshot("orbit",orbit,orbitTitlebar),
   {...snapshot("folio",folio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"},
 ];
+export const designSamples: readonly DesignPack[] = legacyDesignSamples.map(sample => ({
+  ...sample, surfaces:{bigPicture:sample.extension.id === "folio" ? folioBigPicture : orbitBigPicture},
+}));

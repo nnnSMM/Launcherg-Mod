@@ -5,6 +5,16 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("旧Orbit・Folioの同梱版だけ画面スタイル付きへ更新し、同名の編集版を維持する", async () => {
+    const {legacyDesignSamples, designSamples} = await import("@/lib/designSamples");
+    const [orbit, folio] = legacyDesignSamples;
+    const edited = {...folio, extension:{...folio.extension, css:folio.extension.css + ".my-edit{color:red}"}};
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
+    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toContain("my-edit");
+  });
   it("別windowの保存済選択を読み直し、不正値の復元でもstorageへ書き戻さない", async () => {
     const m = await import("./customDesign");
     const selected = {...exampleDesignPack,name:"別windowで選んだデザイン"};

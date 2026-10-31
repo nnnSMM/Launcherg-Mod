@@ -16,6 +16,8 @@ links:
 
 ## Big Pictureと補助画面
 
+Big PictureのDefaultは標準画面の灰色と青を使い、明暗の設定に追従する。Orbitは独自の黄緑を使う。以前の青灰色の見た目はFolioの `surfaces.bigPicture` で再現し、明暗の設定によらず従来の色を保つ。旧同梱Orbit・FolioのJSONと完全一致する保存済みパックだけ復元時に新しい同梱版へ移行し、変更された自作パックには触れない。
+
 任意の `surfaces` に `bigPicture`・`overlay`・`screenshotWindow`・`screenshotNotification`・`trayMenu`・`companion` ごとのCSSを追加する。各画面の既存HTMLと操作は維持し、色・配置・文字などを変更する。CSSは各8KiB以内で外部URL等を拒否し、アプリの `#app` 内に限定する。対応する部品テンプレートは制作資料へ含める。旧JSONは変更不要。
 
 選択中のCSSは該当画面だけへ適用し、切替・標準復帰・破棄で解除する。別ウィンドウは選択の保存状態を読み、スマホへは接続成立時とPCの選択変更時にCSSを送る。スマホの切断時は解除し、一時停止とスマホにはCSSに影響されない標準表示への復帰ボタンを用意する。スマホで復帰した接続中は遅延応答や設定変更で再適用しない。PCと異なるoriginの接続前やオフライン時にはPCのCSSを自動取得しない。外部AIにはHTMLや実行ロジックの差し替えではなく、既存UIのCSSによる改変だと伝える。
