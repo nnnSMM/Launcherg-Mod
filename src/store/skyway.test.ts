@@ -162,6 +162,40 @@ describe("skyWay connection ownership", () => {
     vi.restoreAllMocks();
   });
 
+  it("接続後のデザイン変更とDefaultへの復帰をスマホへ送る", async () => {
+    const fixture = createConnectionFixture();
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const {skyWay} = await import("./skyway");
+    const {customDesign} = await import("./customDesign");
+    const {exampleDesignPack} = await import("@/lib/designPack");
+    await skyWay.connect();
+    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}"}});
+    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}"}));
+    customDesign.useDefault();
+    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:null}));
+    skyWay.cleanup();
+  });
+
+  it("作品一覧の取得に依存せず、スマホの購読成立時にデザインを送る", async () => {
+    const remoteStream = {contentType:"data", onData:createEvent<unknown>()};
+    const publisher = {id:"phone", subscribe:vi.fn().mockResolvedValue(undefined)};
+    const fixture = createConnectionFixture([{id:"remote", contentType:"data", publisher}]);
+    fixture.me.subscribe.mockResolvedValue({stream:remoteStream});
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const {skyWay} = await import("./skyway");
+    const {customDesign} = await import("./customDesign");
+    const {exampleDesignPack} = await import("@/lib/designPack");
+    customDesign.apply({...exampleDesignPack,surfaces:{companion:".mobile-shell{color:green}"}});
+    await skyWay.connect();
+    await vi.waitFor(() => expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:green}"})));
+    customDesign.useDefault();
+    skyWay.cleanup();
+  });
+
   it("reconnect disposes each old context, listener, and ping timer once", async () => {
     const first = createConnectionFixture();
     const second = createConnectionFixture();

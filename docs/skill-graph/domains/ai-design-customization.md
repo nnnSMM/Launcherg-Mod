@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-10-17
+updated: 2026-10-31
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -13,6 +13,12 @@ links:
 ---
 
 # 外部AIで作る画面と機能
+
+## Big Pictureと補助画面
+
+任意の `surfaces` に `bigPicture`・`overlay`・`screenshotWindow`・`screenshotNotification`・`trayMenu`・`companion` ごとのCSSを追加する。各画面の既存HTMLと操作は維持し、色・配置・文字などを変更する。CSSは各8KiB以内で外部URL等を拒否し、アプリの `#app` 内に限定する。対応する部品テンプレートは制作資料へ含める。旧JSONは変更不要。
+
+選択中のCSSは該当画面だけへ適用し、切替・標準復帰・破棄で解除する。別ウィンドウは選択の保存状態を読み、スマホへは接続成立時とPCの選択変更時にCSSを送る。スマホの切断時は解除し、一時停止とスマホにはCSSに影響されない標準表示への復帰ボタンを用意する。スマホで復帰した接続中は遅延応答や設定変更で再適用しない。PCと異なるoriginの接続前やオフライン時にはPCのCSSを自動取得しない。外部AIにはHTMLや実行ロジックの差し替えではなく、既存UIのCSSによる改変だと伝える。
 
 ## ShioriのUIとUX
 
@@ -60,7 +66,7 @@ Default以外のカードには削除ボタンを置き、カード下の確認�
 
 パック直下のtitlebar={html,css}でタイトルバー全体を任意HTML/SVG/CSSから組める。左右ボタン配列・プリセットに制限しない。隔離したShadow DOMで描画し、data-titlebar-action付きbuttonを既存のアプリ操作へ接続する。ウィンドウ移動はdata-titlebar-drag。最大化ボタン内のdata-titlebar-state=normal/maximized、テーマボタン内のdark/lightは実状態に合わせて表示を切り替える。SVGや要素の内容はデザイン側で指定でき、操作名・最大化aria-pressedとホストのdata-window-stateも同期する。旧サンプルの固定SVGだけは描画時に互換補完し、保存JSONや独自アイコンを変更しない。design/minimize/maximize/closeと移動領域を必須とし、不正なHTML/CSSは適用前に拒否、復元時は標準バーへ戻す。HTML/CSS各8KiB、表示枠36〜120px。CSSは描画領域の外に出さず、外部URL・script・イベント属性は通常拡張と同様に除去する。Ctrl+Shift+Dで生成バーに依存せず標準編集へ戻れる。未指定の旧workspaceは重複ナビを省いた標準バーを使う。SessionサンプルもこのHTML/CSSでブランド表示・登録・デスクトップ操作・ウィンドウ操作を再現し、ホームは画面内のナビにまとめる。
 
-format: launcherg-extension、version: 1、UTF-8最大64KiB、拡張CSSは32KiB、タイトルバーHTML/CSSは各8KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。キー設定はnativeRoutesに/settings/shortcutを明示した場合だけ差し替える。既存メモ・その他のルートは標準機能へ渡す。タイトルバーは任意の生成HTML/CSSへ置換でき、適用・保存と標準編集への復帰はアプリが処理する。Big Picture、補助ウィンドウ、ランディング、スマホ画面は対象外。
+format: launcherg-extension、version: 1、UTF-8最大64KiB、拡張CSSは32KiB、タイトルバーHTML/CSSは各8KiB。extensionにHTML/CSS/JavaScript、ID、権限を含める。workspaceは通常の一覧・作品詳細・記録・状態編集・専用拡張画面、pageは専用画面を差し替える。キー設定はnativeRoutesに/settings/shortcutを明示した場合だけ差し替える。既存メモ・その他のルートは標準機能へ渡す。タイトルバーは任意の生成HTML/CSSへ置換でき、適用・保存と標準編集への復帰はアプリが処理する。Big Picture、補助ウィンドウとスマホ画面は別途 `surfaces` のCSSで装飾できる。ランディングは対象外。
 
 CSS Grid/Flex、複数ペイン、大型画像、レスポンシブ構成、SVG等で自由に実装する。配色はCSSで指定でき、任意のpalettesでホストの明暗配色も指定できる。基本コントラストを検査するが、全生成画面のアクセシビリティを保証するものではない。
 

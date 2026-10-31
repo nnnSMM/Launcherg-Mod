@@ -35,6 +35,10 @@ export const EXTENSION_PERMISSIONS = ["library.read", "history.read", "library.w
 const RETIRED_PERMISSIONS = ["queue.read", "queue.write"] as const;
 export type ExtensionPermission = typeof EXTENSION_PERMISSIONS[number] | typeof RETIRED_PERMISSIONS[number];
 export type DesignTitlebar = { html: string; css: string };
+export const DESIGN_SURFACES = ["bigPicture", "overlay", "screenshotWindow", "screenshotNotification", "trayMenu", "companion"] as const;
+export type DesignSurface = typeof DESIGN_SURFACES[number];
+export type SurfaceStyles = Partial<Record<DesignSurface, string>>;
+const surfaceStylesSchema: Schema = { type: "object", properties: Object.fromEntries(DESIGN_SURFACES.map(key => [key, { type: "string", maxLength: 8192 }])), required: [], additionalProperties: false };
 const titlebarSchema = object({
   html: { type: "string", minLength: 1, maxLength: 8192 },
   css: { type: "string", maxLength: 8192 },
@@ -60,6 +64,7 @@ export const designPackSchema = {
     palettes: object({ dark: paletteSchema, light: paletteSchema }),
     extension: extensionSchema,
     titlebar: titlebarSchema,
+    surfaces: surfaceStylesSchema,
   }),
   required: ["format", "version", "name", "extension"],
 };
@@ -70,6 +75,7 @@ export type DesignPack = {
   palettes?: { dark: DesignPalette; light: DesignPalette };
   extension: DesignExtension;
   titlebar?: DesignTitlebar;
+  surfaces?: SurfaceStyles;
 };
 
 export const exampleDesignPack: DesignPack = {
@@ -120,6 +126,7 @@ export function parseDesignPack(text: string): DesignPack {
   validate(value, {...designPackSchema, properties:{...designPackSchema.properties, extension:{...extensionSchema, properties:{...extensionSchema.properties, permissions:{...extensionSchema.properties!.permissions, items:choice([...EXTENSION_PERMISSIONS, ...RETIRED_PERMISSIONS])}}}}}, "design");
   const pack = value as DesignPack;
   if (pack.titlebar && [pack.titlebar.html, pack.titlebar.css].some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("タイトルバーのHTMLとCSSはそれぞれ8KB以内にしてください。");
+  if (Object.values(pack.surfaces ?? {}).some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("各画面のCSSは8KB以内にしてください。");
   for (const [mode, palette] of Object.entries(pack.palettes ?? {})) {
     for (const background of ["background", "surface", "raised"] as const) {
       for (const foreground of ["text", "muted", "accent"] as const) {

@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { contrastRatio, designPackVariables, designRequestPrompt, designPackSchema, exampleDesignPack, formatDesignPack, MAX_DESIGN_LENGTH, parseDesignPack } from "./designPack";
 const sample = () => JSON.parse(JSON.stringify(exampleDesignPack));
 describe("AIデザインの検証", () => {
+  it("補助画面CSSを任意指定でき、未知の画面とUTF-8で8KB超のCSSを拒否する", () => {
+    const pack = sample();
+    pack.surfaces = {bigPicture: ".big-picture{color:red}", companion: ".mobile-shell{color:blue}"};
+    expect(parseDesignPack(JSON.stringify(pack)).surfaces).toEqual(pack.surfaces);
+    pack.surfaces.unknown = "";
+    expect(() => parseDesignPack(JSON.stringify(pack))).toThrow();
+    delete pack.surfaces.unknown;
+    pack.surfaces.bigPicture = "あ".repeat(2731);
+    expect(() => parseDesignPack(JSON.stringify(pack))).toThrow("8KB");
+  });
   it("引退した専用権限を新規生成向けSchemaに出さず、既存パックの定義は失わない", () => {
     expect(JSON.stringify(designPackSchema)).not.toContain("queue.");
     const old = sample(); old.extension.permissions = ["library.read", "queue.read", "queue.write"];

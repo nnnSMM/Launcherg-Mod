@@ -40,6 +40,8 @@ import type { CollectionElement } from "@/lib/types";
 import { withRequestTimeout } from "@/lib/requestTimeout";
 import { createCleanupRegistry } from "@/lib/asyncCleanup";
 import { readManagedMemoImage } from "@/lib/memoImageSecurity";
+import { get } from "svelte/store";
+import { customDesignState } from "@/store/customDesign";
 
 const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
@@ -192,6 +194,7 @@ const createSkyWay = () => {
       return {
         type: "library_response",
         games,
+        companionCss: get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null,
       };
     };
 
@@ -457,6 +460,9 @@ const createSkyWay = () => {
         await (publication.publisher as RemoteRoomMember).subscribe(
           myPublication.id,
         );
+        if (!isActiveConnection(connection)) return;
+        const design = get(customDesignState);
+        sendMessage({type:"design_surface", companionCss:design.active ? design.pack?.surfaces?.companion ?? null : null}, connection);
       };
 
       const onPublicateSafely = (
@@ -472,6 +478,13 @@ const createSkyWay = () => {
       connection.dataStream = nextDataStream;
       myPublication = await me.publish(nextDataStream);
       ensureConnectionIsActive(connection);
+      let previousCompanionCss = get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null;
+      connection.cleanupRegistry.add(customDesignState.subscribe(state => {
+        const companionCss = state.active ? state.pack?.surfaces?.companion ?? null : null;
+        if (companionCss === previousCompanionCss) return;
+        previousCompanionCss = companionCss;
+        sendMessage({type:"design_surface", companionCss}, connection);
+      }));
 
       const pingTimer = setInterval(() => {
         if (!isActiveConnection(connection)) return;

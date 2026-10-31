@@ -120,6 +120,36 @@ describe("MobileCompanion connection and drafts", () => {
     await receive({ type: "library_response", games: [game(1), game(2)] });
   };
 
+  it("PCからスマホ用デザインを受け取り、切替と解除を反映する", async () => {
+    await mount();
+    await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:red}"});
+    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".mobile-shell");
+    await receive({type:"design_surface", companionCss:".game-card{color:blue}"});
+    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".game-card");
+    await receive({type:"design_surface", companionCss:null});
+    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
+    room.onMemberLeft.emit({ member: { id: "pc" } });
+    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+  });
+
+  it("スマホで危険なCSSを受け取っても適用しない", async () => {
+    await mount();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await receive({type:"design_surface", companionCss:'.mobile-shell{background:url(https://bad.test)}'});
+    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+  });
+
+  it("スマホで標準表示へ戻すと、同じ接続の遅延応答では再適用しない", async () => {
+    await mount();
+    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
+    document.getElementById("launcherg-ai-surface-recovery")!.shadowRoot!.querySelector("button")!.click();
+    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+    await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:green}"});
+    await receive({type:"design_surface", companionCss:".mobile-shell{color:red}"});
+    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
+  });
+
   it("手動で開いたゲームと未同期メモを追跡対象の切替から守る", async () => {
     await mount();
     expect(write.mock.calls.some(([data]) => JSON.parse(data).type === "library_request")).toBe(true);

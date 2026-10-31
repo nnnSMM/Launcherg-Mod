@@ -28,6 +28,7 @@
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { createCleanupRegistry } from "@/lib/asyncCleanup";
   import { releaseOwnedWakeLock } from "@/lib/wakeLock";
+  import { applySurfaceStyles, clearSurfaceStyles } from "@/lib/designSurfaceStyles";
 
   type ConnectionState =
     | "idle"
@@ -61,6 +62,7 @@
     | MemoAckMessage
     | ImageMetadataMessage
     | LibraryResponseMessage
+    | { type: "design_surface"; companionCss: string | null }
     | ScreenshotResultMessage
     | ControlStatusMessage
     | {
@@ -73,6 +75,7 @@
     games: RemoteGameSummary[];
     syncedAt: string;
   };
+  let companionRecovery = false;
 
   type PendingImage = {
     path: string;
@@ -468,8 +471,11 @@
       case "library_response":
         return (
           Array.isArray(value.games) &&
-          value.games.every((game) => isRemoteGameSummary(game))
+          value.games.every((game) => isRemoteGameSummary(game)) &&
+          (value.companionCss === undefined || value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192)
         );
+      case "design_surface":
+        return value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192;
       case "image_metadata":
         return (
           typeof value.path === "string" &&
@@ -619,6 +625,8 @@
 
   const disconnect = (connection: Connection, text = "PC接続が切れました") => {
     if (!isCurrentConnection(connection)) return;
+    clearSurfaceStyles("companion");
+    companionRecovery = false;
     currentConnection = null;
     dataStream = undefined;
     connectionState = "offline";
@@ -865,6 +873,13 @@
   };
 
   const handlePcMessage = (message: PcMessage) => {
+    if (message.type === "design_surface" || message.type === "library_response" && message.companionCss !== undefined) {
+      if (!companionRecovery) {
+        try { applySurfaceStyles("companion", message.companionCss, () => { companionRecovery = true; }); }
+        catch (error) { console.warn("Invalid companion design", error); clearSurfaceStyles("companion"); }
+      }
+      if (message.type === "design_surface") return;
+    }
     if (message.type === "library_response") {
       applyLibrary(message.games);
       return;
@@ -1209,6 +1224,7 @@
   });
 
   onDestroy(() => {
+    clearSurfaceStyles("companion");
     if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;

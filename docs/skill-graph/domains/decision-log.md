@@ -16,6 +16,14 @@ links:
 
 # Decision Log
 
+## 2026-10-31: AIデザインの画面別CSSを補助画面へ広げる
+
+- Context: Big Pictureや別ウィンドウ、スマホ連携は通常の拡張CSSが届かず、AIで見た目を整えられなかった。
+- Decision: オプションの画面別CSSを検証・範囲制限して各画面に適用し、スマホには接続経由で同期する。画面の操作やHTMLは標準実装が担当する。
+- Rationale: 画面間で見た目や配置を変更しながら、ゲーム起動・ウィンドウ・通信の既存操作を維持し、旧JSONも読み込める。
+- Consequence: 画面のテンプレートを制作資料に追加する。スマホにはCSSの解除操作を別の領域に用意し、切断時にも解除する。実機の全画面と別端末間通信は別途確認する。
+- Links: [[ai-design-customization]], [[quality-gates]], [[usage-update-ledger]]
+
 ## 2026-10-17: Taste SkillでShioriのUIとUXを再設計する
 
 - Context: ユーザーは `leonxlnx/taste-skill` を指定し、全領域の新デザインとUXの言語化を求めた。

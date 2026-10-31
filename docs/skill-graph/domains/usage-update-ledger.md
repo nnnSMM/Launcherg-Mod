@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-17
+updated: 2026-10-31
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,14 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### AIデザインのBig Picture・補助画面対応
+
+- status: pending
+- target sections: AIデザイン / AIへの依頼
+- summary: Big Picture、一時停止、スクリーンショット窓・通知、トレイ、スマホ連携の見た目とCSS配置を画面別に指定できる。既存操作は維持する。スマホは接続時とPC側の選択変更時に同期し、標準表示への復帰操作を持つ。
+- screenshot needed: Big Pictureとスマホ連携のデザイン適用例。
+- Links: [[ai-design-customization]], [[quality-gates]]
 
 ### ShioriデザインとUXの刷新
 

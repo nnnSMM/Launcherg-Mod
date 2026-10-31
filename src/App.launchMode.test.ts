@@ -122,6 +122,23 @@ describe("native startup route restoration", () => {
     window.location.hash = "";
   });
 
+  it("Big Pictureへの移動で専用CSSを適用し、通常画面へ戻ると解除する", async () => {
+    const {customDesign} = await import("@/store/customDesign");
+    const {exampleDesignPack} = await import("@/lib/designPack");
+    const {push} = await import("svelte-spa-router");
+    const {default:App} = await import("./App.svelte");
+    await push("/");
+    customDesign.apply({...exampleDesignPack,surfaces:{bigPicture:".big-picture{color:red}"}});
+    const app = new App({target:document.body});
+    try {
+      await push("/big-picture");
+      await vi.waitFor(() => expect(document.documentElement.dataset.aiSurface).toBe("bigPicture"));
+      expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".big-picture");
+      await push("/");
+      await vi.waitFor(() => expect(document.getElementById("launcherg-ai-surface")).toBeNull());
+    } finally { app.$destroy(); customDesign.deactivate(); }
+  });
+
   it("Pulseのhost装飾はBig Pictureでも保持し、編集した同ID・Default・標準復旧・破棄では解除する", async () => {
     const { customDesign, effectiveCustomDesign } = await import("@/store/customDesign");
     const { pulseDesignPack } = await import("@/lib/pulseDesign");

@@ -2,6 +2,7 @@ import { derived, get, writable } from "svelte/store";
 import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
+import { scopedSurfaceCss } from "@/lib/designSurfaceStyles";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -13,6 +14,7 @@ function validate(pack: unknown): DesignPack {
   const checked = parseDesignPack(JSON.stringify(pack));
   extensionCss(checked.extension.css);
   if (checked.titlebar) titlebarMarkup(checked.titlebar);
+  for (const css of Object.values(checked.surfaces ?? {})) scopedSurfaceCss(css);
   return checked;
 }
 function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPack[] {

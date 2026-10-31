@@ -35,6 +35,7 @@ const all = [...layouts, 'pulse', 'shiori'];
 writeFileSync(output + 'pulse.css', '');
 writeFileSync(output + 'shiori.css', '@layer launcherg-native-foundation{:host{display:block;height:100%;min-height:0}.native-content{height:100%;min-height:0;min-width:0}}\n');
 const sources = [
+  ...['BigPicture','Overlay','ScreenshotWindow','ScreenshotNotification','TrayMenu','MobileCompanion'].map(name => [`src/views/${name}.svelte`, []]),
   ['src/components/UI/NativeWorkspace.svelte', layouts.filter(id => id !== 'session')],
   ['src/components/UI/PulseWorkspace.svelte', ['pulse']],
   ['src/views/PulseLibrary.svelte', ['pulse']],
