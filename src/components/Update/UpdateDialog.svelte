@@ -1,9 +1,31 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import Button from "@/components/UI/Button.svelte";
   import { appUpdate } from "@/store/update";
+  import { nativePresentation } from "@/lib/nativePresentation";
+
+  export let getAnchor: () => HTMLElement | null | undefined = () => null;
+  export let designed = false;
 
   let panelElement: HTMLDivElement | null = null;
+  let positioned = false;
+  let top = 0;
+  let left = 0;
+
+  const presentation = (node: HTMLElement) => nativePresentation(getAnchor() ?? undefined)(node);
+  const positionPanel = async () => {
+    await tick();
+    if (!$appUpdate.isDialogOpen || !panelElement) return;
+    const anchor = getAnchor();
+    if (!anchor || anchor.hidden || !anchor.isConnected) return;
+    const rect = anchor.getBoundingClientRect();
+    const margin = 8;
+    left = Math.max(margin, Math.min(rect.left, window.innerWidth - panelElement.offsetWidth - margin));
+    top = Math.min(rect.bottom + 8, Math.max(margin, window.innerHeight - panelElement.offsetHeight - margin));
+    positioned = true;
+  };
+  $: if ($appUpdate.isDialogOpen && $appUpdate.update && panelElement) { getAnchor; void positionPanel(); }
+  $: if (!$appUpdate.isDialogOpen) positioned = false;
 
   $: updateInfo = $appUpdate.update;
   $: isInstalling =
@@ -27,19 +49,28 @@
   };
 
   window.addEventListener("pointerdown", handlePointerDown, true);
+  window.addEventListener("resize", positionPanel);
+  window.addEventListener("scroll", positionPanel, true);
 
   onDestroy(() => {
     window.removeEventListener("pointerdown", handlePointerDown, true);
+    window.removeEventListener("resize", positionPanel);
+    window.removeEventListener("scroll", positionPanel, true);
   });
 </script>
 
 {#if $appUpdate.isDialogOpen && updateInfo}
   <div
     bind:this={panelElement}
-    class="fixed left-[210px] top-9 z-[70] w-72 rounded-md border border-solid border-border-primary bg-bg-primary p-3 shadow-lg"
+    use:presentation
+    class:designed
+    class:invisible={!positioned}
+    style:top={`${top}px`}
+    style:left={`${left}px`}
+    class="update-dialog fixed z-[70] w-72 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border border-solid border-border-primary bg-bg-primary p-3 shadow-lg"
   >
     <div class="flex items-start gap-3">
-      <div class="h-8 w-8 flex shrink-0 items-center justify-center rounded-full bg-[#0284c7] text-white">
+      <div class="update-icon h-8 w-8 flex shrink-0 items-center justify-center rounded-full bg-[#0284c7] text-white">
         <div class="i-material-symbols-system-update-alt-rounded text-lg" />
       </div>
       <div class="min-w-0">
@@ -55,7 +86,7 @@
         {#if $appUpdate.installProgress !== null}
           <div class="mt-2 h-1.5 overflow-hidden rounded bg-bg-tertiary">
             <div
-              class="h-full bg-[#0284c7] transition-all"
+              class="update-progress h-full bg-[#0284c7] transition-all"
               style="width: {Math.round($appUpdate.installProgress * 100)}%;"
             />
           </div>
@@ -71,12 +102,14 @@
 
     <div class="mt-3 grid grid-cols-2 gap-2">
       <Button
+        appendClass="update-demo"
         text="demoで試す"
         leftIcon="i-material-symbols-open-in-new-rounded"
         disabled={isInstalling}
         on:click={() => appUpdate.openDemoPage()}
       />
       <Button
+        appendClass="update-install"
         text="アップデート"
         variant="primary"
         leftIcon="i-material-symbols-download-rounded"
@@ -89,3 +122,13 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .update-dialog.designed { border-radius: 12px; padding: 16px; background: rgb(var(--color-bg-secondary)); }
+  .designed .update-icon { background: rgb(var(--color-accent-primary)); color: white; }
+  .designed .update-progress { background: rgb(var(--color-accent-accent)); }
+  .designed :global(.update-demo), .designed :global(.update-install:disabled) { background: rgb(var(--color-bg-tertiary)); border-color: var(--color-border-primary); color: rgb(var(--color-text-primary)); }
+  .designed :global(.update-install:not(:disabled)) { background: rgb(var(--color-accent-primary)); border-color: rgb(var(--color-accent-primary)); color: white; }
+  .designed :global(.update-demo:hover), .designed :global(.update-install:not(:disabled):hover) { border-color: rgb(var(--color-accent-accent)); }
+  .designed :global(.update-demo > div:first-child), .designed :global(.update-install > div:first-child) { color: inherit; }
+</style>

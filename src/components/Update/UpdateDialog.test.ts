@@ -29,3 +29,28 @@ it("Shadow DOMの更新ボタンで更新画面を開閉でき、外側のクリ
     expect(get(state.store).isDialogOpen).toBe(false);
   } finally { dialog.$destroy(); }
 });
+
+it("更新ボタンの直下に表示し、画面端とリサイズに合わせて位置を調整する", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const button = document.createElement("button"); host.attachShadow({mode:"open"}).append(button);
+  let x = 900;
+  vi.spyOn(button, "getBoundingClientRect").mockImplementation(() => ({left:x, right:x+32, top:10, bottom:42, width:32, height:32, x, y:10, toJSON(){}}));
+  const dialog = new UpdateDialog({target:document.body, props:{getAnchor:()=>button, designed:true}});
+  try {
+    appUpdate.toggleDialog(); await tick(); await tick();
+    const panel = document.querySelector<HTMLElement>(".update-dialog")!;
+    expect(panel.classList.contains("invisible")).toBe(false);
+    expect(panel.classList.contains("designed")).toBe(true);
+    expect(panel.style.top).toBe("50px");
+    expect(panel.style.left).toBe("900px");
+    x = 2000;
+    window.dispatchEvent(new Event("resize")); await tick(); await tick();
+    expect(Number.parseFloat(panel.style.left)).toBeLessThan(x);
+    x = 20;
+    window.dispatchEvent(new Event("resize")); await tick(); await tick();
+    expect(panel.style.left).toBe("20px");
+    button.hidden = true; x = 0;
+    window.dispatchEvent(new Event("resize")); await tick(); await tick();
+    expect(panel.style.left).toBe("20px");
+  } finally { dialog.$destroy(); appUpdate.closeDialog(); vi.restoreAllMocks(); }
+});

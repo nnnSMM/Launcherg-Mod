@@ -222,6 +222,11 @@
   function openMobileCompanion() {
     isOpenMobileCompanion = true;
   }
+  function updateAnchor() {
+    return generated
+      ? titlebarElement?.querySelector(".generated-titlebar")?.shadowRoot?.querySelector<HTMLElement>('[data-titlebar-action="update"]')
+      : titlebarElement?.querySelector<HTMLElement>('[data-update-badge]');
+  }
   function actionLabel(action: keyof typeof titlebarActions) {
     return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, shortcuts: navLabels.shortcut, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel, stats: navLabels.stats, "play-status": navLabels.bulkEdit, help: navLabels.help })[action];
   }
@@ -341,7 +346,7 @@
   <QrCode bind:isOpen={isOpenMobileCompanion} />
 {/if}
 {#if variant === "main"}
-  <UpdateDialog />
+  <UpdateDialog getAnchor={updateAnchor} designed={generated} />
 {/if}
 
 <style>

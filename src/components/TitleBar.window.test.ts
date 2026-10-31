@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
   isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), open:vi.fn().mockResolvedValue(undefined), toggleUpdate:vi.fn(),
 }));
-vi.mock("@/store/update",async()=>{const {writable}=await import("svelte/store");return {appUpdate:{...writable({status:"idle",update:null as object|null}),toggleDialog:mocks.toggleUpdate}};});
+vi.mock("@/store/update",async()=>{const {writable}=await import("svelte/store");const store=writable({status:"idle",update:null as object|null,isDialogOpen:false});return {appUpdate:{...store,toggleDialog:()=>{mocks.toggleUpdate();store.update(value=>({...value,isDialogOpen:!value.isDialogOpen}));},closeDialog:()=>store.update(value=>({...value,isDialogOpen:false}))}};});
 vi.mock("@tauri-apps/plugin-shell",()=>({open:mocks.open}));
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
@@ -29,7 +29,6 @@ vi.mock("@/store/theme",async()=>({theme:(await import("svelte/store")).writable
 vi.mock("@/lib/command",()=>({commandSaveMainWindowState:mocks.save,commandUpsertCollectionElement:vi.fn()}));
 vi.mock("@/lib/errors",()=>({reportError:mocks.report,getFriendlyErrorMessage:()=>"失敗"}));
 vi.mock("@/components/Update/UpdateBadge.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
-vi.mock("@/components/Update/UpdateDialog.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/UI/ExtensionAccess.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/Sidebar/ImportAutomatically.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/Sidebar/ImportManually.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
@@ -64,7 +63,7 @@ beforeEach(()=>{
   mocks.unlisten.mockReset();mocks.report.mockReset();
   mocks.open.mockClear();
 });
-afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();(appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"idle",update:null});mocks.toggleUpdate.mockClear();});
+afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();(appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"idle",update:null,isDialogOpen:false});mocks.toggleUpdate.mockClear();});
 
 async function mount(design:typeof designSamples[number] | null) {
   component=new TitleBar({target:document.body,props:{design}});
@@ -86,11 +85,12 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
   it.each(designSamples)("$name の更新通知から更新画面を開く",async pack=>{
-    (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update:{}});
+    (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update:{canInstall:false},isDialogOpen:false});
     const root=await mount(pack);
     expect(root.querySelector<HTMLButtonElement>('[data-titlebar-action="update"]')?.hidden).toBe(false);
     activate(root,"更新があります");
     expect(mocks.toggleUpdate).toHaveBeenCalledOnce();
+    await vi.waitFor(()=>expect(document.querySelector(".update-dialog:not(.invisible)")).toBeTruthy());
   });
   it.each(['標準', '生成'])('%sタイトルバーのヘルプを外部ブラウザーで開く', async kind => {
     vi.stubGlobal('__TAURI_INTERNALS__', {});
