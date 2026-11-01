@@ -1,5 +1,5 @@
 import type { DesignPack, NativeLayout } from "./designPack";
-import { desktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
+import { desktopTitlebarHtml, previousDesktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
 import orbit from "./designSamples/orbit.css?raw";
 import previousOrbit from "./designSamples/orbit-before-unification.css?raw";
 import folio from "./designSamples/folio.css?raw";
@@ -39,10 +39,13 @@ export const previousDesignSamples: readonly DesignPack[] = legacyDesignSamples.
 export const previousSurfaceDesignSamples: readonly DesignPack[] = previousDesignSamples.map(sample => ({
   ...sample, surfaces:{...sample.surfaces,tooltip:sample.extension.id === "folio" ? folioTooltip : orbitTooltip},
 }));
-export const designSamples: readonly DesignPack[] = previousSurfaceDesignSamples.map(sample => ({
+export const previousTitlebarDesignSamples: readonly DesignPack[] = previousSurfaceDesignSamples.map(sample => ({
   ...sample, surfaces:{...sample.surfaces,screenshotWindow:(sample.extension.id === "folio"
     ? folioPalette.replaceAll(':host([data-theme=light])', ':root[data-theme=light] .screenshot-window').replaceAll(':host', '.screenshot-window') + '.screenshot-window{--screenshot-radius:4px}'
     : orbitScreenshot) + screenshotWindow},
+}));
+export const designSamples: readonly DesignPack[] = previousTitlebarDesignSamples.map(sample => ({
+  ...sample, titlebar:{...sample.titlebar!, html:desktopTitlebarHtml},
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];

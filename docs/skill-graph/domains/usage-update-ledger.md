@@ -24,6 +24,14 @@ links:
 
 ## Pending Items
 
+### Orbit・Folioのホーム入口を整理
+
+- status: pending
+- target sections: デザイン / 画面移動
+- summary: OrbitとFolioのタイトルバーから重複していたホームボタンを削除する。ゲームライブラリへの移動は画面内のナビゲーションを使う。保存済みの同梱版にも反映し、独自に編集したデザインは保持する。
+- screenshot needed: ホームボタンを整理したOrbitとFolioのタイトルバー。
+- Links: [[ai-design-customization]]
+
 ### 管理画面のタブ生成を廃止
 
 - status: pending

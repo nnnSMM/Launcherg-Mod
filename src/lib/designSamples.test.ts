@@ -55,7 +55,12 @@ describe("完全再現デザインとFolioのJSON", () => {
     expect(parseDesignPack(formatDesignPack(sample))).toEqual(sample);
     expect(new TextEncoder().encode(sample.extension.css).length).toBeLessThan(MAX_EXTENSION_CSS);
     expect(extensionCss(sample.extension.css)).toContain(":host");
-    expect(titlebarMarkup(sample.titlebar!).fragment.querySelectorAll('[data-titlebar-action="design"]')).toHaveLength(1);
+    const titlebar = titlebarMarkup(sample.titlebar!).fragment;
+    expect(titlebar.querySelectorAll('[data-titlebar-action="design"]')).toHaveLength(1);
+    expect(titlebar.querySelector('[data-titlebar-action="home"]')).toBeNull();
+    for (const action of ["sidebar", "back", "forward", "add"]) {
+      expect(titlebar.querySelectorAll(`[data-titlebar-action="${action}"]`)).toHaveLength(1);
+    }
   });
   it.each(designSamples)("$name の全画面と編集のslotを維持する", sample => {
     // Startup can occur on any saved route; route-specific slots are rendered

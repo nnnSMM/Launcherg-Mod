@@ -5,6 +5,17 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("タイトルバーホーム付きの同梱版を更新し、独自編集は保持する", async () => {
+    const {previousTitlebarDesignSamples, designSamples} = await import("@/lib/designSamples");
+    const [orbit, folio] = previousTitlebarDesignSamples;
+    const edited = {...folio,titlebar:{...folio.titlebar!,css:folio.titlebar!.css + "button{color:red}"}};
+    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
+    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
+    expect(get(m.customDesignState).pack?.titlebar?.html).not.toContain('data-titlebar-action="home"');
+    expect(get(m.savedDesigns)[2].titlebar?.html).toContain('data-titlebar-action="home"');
+  });
   it("スクリーンショット対応前の同梱版を更新し、編集済みの画面スタイルは保持する", async () => {
     const {previousSurfaceDesignSamples, designSamples} = await import("@/lib/designSamples");
     const [orbit, folio] = previousSurfaceDesignSamples;
