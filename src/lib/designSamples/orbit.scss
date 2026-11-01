@@ -25,6 +25,8 @@ html[data-design="orbit"] {
   --color-toast-text: 239, 243, 242;
   --orbit-lime: 203, 233, 89;
   --orbit-ink: 16, 22, 20;
+  --orbit-stage-bg: 16, 22, 20;
+  --orbit-stage-label: 203, 233, 89;
   --orbit-stage-text: 249, 251, 248;
   --orbit-stage-muted: 206, 215, 207;
   --orbit-radius: 12px;
@@ -52,6 +54,10 @@ html[data-design="orbit"] {
     --color-editor-active: 234, 239, 235;
     --color-toast-bg: 246, 248, 246;
     --color-toast-text: 24, 34, 29;
+    --orbit-stage-bg: 246, 248, 246;
+    --orbit-stage-label: 70, 96, 19;
+    --orbit-stage-text: 24, 34, 29;
+    --orbit-stage-muted: 59, 75, 65;
   }
 
   .desktop-titlebar { background: rgb(var(--color-bg-primary)); backdrop-filter: none; border-bottom: 1px solid var(--color-border-primary); }
@@ -83,11 +89,11 @@ html[data-design="orbit"] {
   .orbit-layout .home-summary { display: flex; align-items: center; gap: 16px; }
   .orbit-layout .home-demo-trial { font-size: 11px; }
   .orbit-layout .home-summary:has(details[open]) { align-items: flex-start; flex-direction: column; max-width: 50%; }
-  .orbit-stage { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--orbit-radius); background: rgb(var(--orbit-ink)); color: rgb(var(--orbit-stage-text)); }
+  .orbit-stage { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--orbit-radius); background: rgb(var(--orbit-stage-bg)); color: rgb(var(--orbit-stage-text)); }
   .orbit-stage-art { position: absolute; inset: 0 0 0 auto; width: 68%; height: 100%; object-fit: cover; object-position: center 30%; z-index: -2; }
-  .orbit-stage::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(var(--orbit-ink)) 12%, rgba(var(--orbit-ink), 0.94) 35%, rgba(var(--orbit-ink), 0.25) 100%); z-index: -1; }
+  .orbit-stage::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(var(--orbit-stage-bg)) 12%, rgba(var(--orbit-stage-bg), 0.94) 35%, rgba(var(--orbit-stage-bg), 0.25) 100%); z-index: -1; }
   .orbit-stage-copy { padding: 28px; width: 72%; min-height: 310px; display: flex; align-items: flex-start; flex-direction: column; }
-  .orbit-stage-label { font-size: 12px; color: rgb(var(--orbit-lime)); margin-bottom: 18px; }
+  .orbit-stage-label { font-size: 12px; color: rgb(var(--orbit-stage-label)); margin-bottom: 18px; }
   .orbit-stage h2 { font-size: clamp(22px, 2.4vw, 32px); font-weight: 700; line-height: 1.5; letter-spacing: -0.04em; overflow-wrap: anywhere; }
   .orbit-stage-brand { font-size: 12px; margin-top: 8px; color: rgb(var(--orbit-stage-muted)); }
   .orbit-stage-action { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 24px 0; }
@@ -220,7 +226,7 @@ html[data-design="orbit"] {
     .orbit-layout .desktop-tabs { padding: 4px 12px 0; }
     .orbit-layout .home-summary { flex-direction: column; align-items: flex-end; gap: 6px; }
     .orbit-stage-copy { padding: 24px; width: 100%; min-height: 300px; }
-    .orbit-stage::before { background: linear-gradient(90deg, rgba(var(--orbit-ink), 0.94), rgba(var(--orbit-ink), 0.82)); }
+    .orbit-stage::before { background: linear-gradient(90deg, rgba(var(--orbit-stage-bg), 0.94), rgba(var(--orbit-stage-bg), 0.82)); }
     .orbit-stage h2 { font-size: 22px; }
     .orbit-list .game-card-link { gap: 12px; padding-right: 50px; }
     .orbit-list .game-card-image { width: 70px; }

@@ -17,7 +17,7 @@ for (const layout of layouts) {
     // with the historical sample's colors. Keep dimensional custom properties.
     if (decl.prop.startsWith('--') && !['--index-radius', '--orbit-radius'].includes(decl.prop)) { decl.remove(); return; }
     decl.important = false;
-    const fallbacks = { '--session-action-text':'--color-bg-primary', '--index-action-text':'--color-bg-primary', '--folio-record-ink':'--color-accent-accent', '--atelier-art-ground':'--color-bg-secondary', '--index-art-ground':'--color-bg-secondary', '--orbit-ink':'--color-bg-primary', '--orbit-lime':'--color-accent-accent', '--orbit-stage-text':'--color-text-primary', '--orbit-stage-muted':'--color-text-secondary' };
+    const fallbacks = { '--session-action-text':'--color-bg-primary', '--index-action-text':'--color-bg-primary', '--folio-record-ink':'--color-accent-accent', '--atelier-art-ground':'--color-bg-secondary', '--index-art-ground':'--color-bg-secondary', '--orbit-ink':'--color-bg-primary', '--orbit-stage-bg':'--color-bg-primary', '--orbit-stage-label':'--color-accent-accent', '--orbit-lime':'--color-accent-accent', '--orbit-stage-text':'--color-text-primary', '--orbit-stage-muted':'--color-text-secondary' };
     for (const [property, fallback] of Object.entries(fallbacks)) decl.value = decl.value.replaceAll(`var(${property})`, `var(${property},var(${fallback}))`);
   });
   css.walkRules(rule => { if (!rule.nodes.length || /\.desktop-titlebar|\.desktop-brand/.test(rule.selector)) rule.remove(); });
