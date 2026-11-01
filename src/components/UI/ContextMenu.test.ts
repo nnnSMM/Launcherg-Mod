@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContextMenuComponent from "./ContextMenu.svelte";
+import { tick } from "svelte";
 
 describe("ContextMenu", () => {
   let component: ContextMenuComponent | undefined;
@@ -47,5 +48,15 @@ describe("ContextMenu", () => {
     expect(menu.style.left).toBe("100px");expect(menu.style.top).toBe("200px");
     menu.querySelector("button")!.click();expect(select).toHaveBeenCalledOnce();
     component.$destroy();component=undefined;expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  });
+  it("右下端ではメニュー全体を画面内へ移し、リサイズにも追従する", async () => {
+    component = new ContextMenuComponent({target:document.body,props:{x:1000,y:750,options:[{label:"選ぶ",onSelect:vi.fn()}]}});
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    Object.defineProperties(menu,{offsetWidth:{value:200},offsetHeight:{value:120}});
+    await tick(); await tick();
+    expect(menu.style.left).toBe(`${window.innerWidth - 208}px`);
+    expect(menu.style.top).toBe(`${window.innerHeight - 128}px`);
+    component.$set({x:20,y:30}); await tick(); await tick();
+    expect(menu.style.left).toBe("20px"); expect(menu.style.top).toBe("30px");
   });
 });

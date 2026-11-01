@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, onMount, onDestroy, getContext } from "svelte";
+  import { createEventDispatcher, onMount, onDestroy, getContext, tick } from "svelte";
   import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
   const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
 
@@ -11,6 +11,18 @@
   const dispatch = createEventDispatcher();
 
   const closeMenu = () => dispatch("close");
+  let menu: HTMLElement | null = null;
+  let left = x;
+  let top = y;
+  let positioned = false;
+  const positionMenu = async () => {
+    await tick();
+    if (!menu) return;
+    left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8));
+    top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8));
+    positioned = true;
+  };
+  $: if (menu) { x; y; void positionMenu(); }
 
   // Client coordinates are relative to the window, including inside a native
   // screen part whose extension creates a different fixed-position container.
@@ -26,20 +38,25 @@
   onMount(() => {
     window.addEventListener("click", closeMenu);
     window.addEventListener("contextmenu", closeMenu, { capture: true });
+    window.addEventListener("resize", positionMenu);
   });
 
   onDestroy(() => {
     window.removeEventListener("click", closeMenu);
     window.removeEventListener("contextmenu", closeMenu, { capture: true });
+    window.removeEventListener("resize", positionMenu);
   });
 </script>
 
 <div
+  bind:this={menu}
   use:portalFromShadow
   role="menu"
   tabindex="-1"
-  class="glass-menu-surface fixed z-50 rounded-md py-1"
-  style="left: {x}px; top: {y}px;"
+  class="glass-menu-surface fixed z-50 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-auto rounded-md py-1"
+  class:invisible={!positioned}
+  style:left={`${left}px`}
+  style:top={`${top}px`}
   on:click|stopPropagation
   on:contextmenu|stopPropagation
   on:keydown={(e) => {

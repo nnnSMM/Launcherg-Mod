@@ -84,6 +84,28 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it("標準タイトルバーでも外部からの追加要求を表示できる",async()=>{
+    const root=await mount(null);
+    const button=root.querySelector<HTMLElement>('[data-standard-add]')!;
+    vi.spyOn(button,"getBoundingClientRect").mockReturnValue({left:120,right:152,top:8,bottom:40,width:32,height:32,x:120,y:8,toJSON(){}});
+    window.dispatchEvent(new Event("launcherg-open-import"));
+    await vi.waitFor(()=>expect(document.querySelector(".generated-import:not(.invisible)")).toBeTruthy());
+    expect(document.querySelector<HTMLElement>(".generated-import")!.style.left).toBe("120px");
+    button.click(); await tick();
+    expect(document.querySelector(".generated-import")).toBeNull();
+  });
+  it.each(designSamples)("$name のゲーム追加メニューはボタンに追従する",async pack=>{
+    const root=await mount(pack);
+    const button=root.querySelector<HTMLElement>('[data-titlebar-action="add"]')!;
+    let x=120;
+    vi.spyOn(button,"getBoundingClientRect").mockImplementation(()=>({left:x,right:x+32,top:8,bottom:40,width:32,height:32,x,y:8,toJSON(){}}));
+    activate(root,"ゲーム追加");
+    await vi.waitFor(()=>expect(document.querySelector(".generated-import:not(.invisible)")).toBeTruthy());
+    const menu=document.querySelector<HTMLElement>(".generated-import")!;
+    expect(menu.style.left).toBe("120px"); expect(menu.style.top).toBe("48px");
+    x=350; window.dispatchEvent(new Event("resize"));
+    await vi.waitFor(()=>expect(menu.style.left).toBe("350px"));
+  });
   it.each(designSamples)("$name の更新通知から更新画面を開く",async pack=>{
     (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update:{canInstall:false},isDialogOpen:false});
     const root=await mount(pack);

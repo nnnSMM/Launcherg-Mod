@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "/icon.png";
   import tippy, { type Props as TippyOption } from "tippy.js";
@@ -44,6 +44,7 @@
   import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
   import { handleExternalLink, handleMarkdownClick } from "@/lib/utils";
+  import { nativePresentation } from "@/lib/nativePresentation";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -55,6 +56,8 @@
   let titlebarElement: HTMLElement;
   let importTop = 48;
   let importLeft = 16;
+  let importPanel: HTMLElement | null = null;
+  let importPositioned = false;
   $: if (previousTitlebar !== design?.titlebar) { previousTitlebar = design?.titlebar; titlebarFailed = false; isOpenGeneratedImport = false; }
   $: generated = variant === "main" && !!design?.titlebar && !titlebarFailed;
   $: if (!generated) isOpenGeneratedImport = false;
@@ -147,6 +150,8 @@
   onMount(() => {
     const openImport = () => { if (variant === "main") runAction("add"); };
     window.addEventListener("launcherg-open-import", openImport);
+    window.addEventListener("resize", positionGeneratedImport);
+    window.addEventListener("scroll", positionGeneratedImport, true);
     const setup = async () => {
       isMaximized = await appWindow.isMaximized();
       return appWindow.onResized(() => {
@@ -163,7 +168,7 @@
       setup(),
       (error) => reportError("window.resize.listen", error),
     );
-    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
+    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); window.removeEventListener("resize", positionGeneratedImport); window.removeEventListener("scroll", positionGeneratedImport, true); };
   });
 
   async function saveMainWindowStateIfNeeded() {
@@ -227,6 +232,22 @@
       ? titlebarElement?.querySelector(".generated-titlebar")?.shadowRoot?.querySelector<HTMLElement>('[data-titlebar-action="update"]')
       : titlebarElement?.querySelector<HTMLElement>('[data-update-badge]');
   }
+  function importAnchor() {
+    return titlebarElement?.querySelector(".generated-titlebar")?.shadowRoot?.querySelector<HTMLElement>('[data-titlebar-action="add"]')
+      ?? titlebarElement?.querySelector<HTMLElement>('[data-standard-add]');
+  }
+  async function positionGeneratedImport() {
+    await tick();
+    const anchor = importAnchor();
+    if (!isOpenGeneratedImport || !importPanel || !anchor || anchor.hidden || !anchor.isConnected) return;
+    const rect = anchor.getBoundingClientRect();
+    importLeft = Math.max(8, Math.min(rect.left, window.innerWidth - importPanel.offsetWidth - 8));
+    importTop = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - importPanel.offsetHeight - 8));
+    importPositioned = true;
+  }
+  $: if (isOpenGeneratedImport && importPanel) void positionGeneratedImport();
+  $: if (!isOpenGeneratedImport) importPositioned = false;
+  const importPresentation = (node: HTMLElement) => nativePresentation(importAnchor() ?? undefined)(node);
   function actionLabel(action: keyof typeof titlebarActions) {
     return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, shortcuts: navLabels.shortcut, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel, stats: navLabels.stats, "play-status": navLabels.bulkEdit, help: navLabels.help })[action];
   }
@@ -241,9 +262,6 @@
     else if (action === "maximize") void toggleMaximize();
     else if (action === "close") void closeWindow();
     else if (action === "add") {
-      const rect = titlebarElement.querySelector(".generated-titlebar")?.shadowRoot?.querySelector('[data-titlebar-action="add"]')?.getBoundingClientRect();
-      importTop = rect?.bottom ?? titlebarElement.getBoundingClientRect().bottom;
-      importLeft = Math.max(8, Math.min(rect?.left ?? 16, window.innerWidth - 320));
       isOpenGeneratedImport = !isOpenGeneratedImport;
     }
     else if (action === "home") void push(isDemoBuild ? "/demo" : "/");
@@ -275,7 +293,7 @@
           {#each regions[side] as action (action)}
             {#if action === "add"}
               <APopover panelClass="left-0" let:close>
-                <button data-titlebar-action slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:library-add-outline-rounded text-[18px]" /></button>
+                <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:library-add-outline-rounded text-[18px]" /></button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
             {:else if action === "home"}
@@ -311,7 +329,7 @@
 </div>
 
 {#if isOpenGeneratedImport}
-  <div use:dismissTitlebarImport={() => isOpenGeneratedImport = false} class="generated-import" style:top={`${importTop}px`} style:left={`${importLeft}px`}><ImportPopover on:close={() => isOpenGeneratedImport = false} on:startAuto={() => { isOpenGeneratedImport = false; isOpenImportAutomatically = true; }} on:startManual={() => { isOpenGeneratedImport = false; isOpenImportManually = true; }} /></div>
+  <div bind:this={importPanel} use:importPresentation use:dismissTitlebarImport={() => isOpenGeneratedImport = false} class="generated-import" class:invisible={!importPositioned} style:top={`${importTop}px`} style:left={`${importLeft}px`}><ImportPopover on:close={() => isOpenGeneratedImport = false} on:startAuto={() => { isOpenGeneratedImport = false; isOpenImportAutomatically = true; }} on:startManual={() => { isOpenGeneratedImport = false; isOpenImportManually = true; }} /></div>
 {/if}
 
 {#if $autoImportProgress.isRunning}
@@ -356,5 +374,5 @@
   }
   .titlebar.generated { height: auto; min-height: 36px; max-height: 120px; border: 0; backdrop-filter: none; }
   .titlebar-actions { gap: 4px; }
-  .generated-import { position: fixed; z-index: 100; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
+  .generated-import { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 </style>
