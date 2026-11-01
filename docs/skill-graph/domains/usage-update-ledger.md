@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-10-31
+updated: 2026-11-01
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,16 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### LAN内のQR連携
+
+- status: pending
+- PCとスマホを同じWi-Fiまたは同じVPNに接続し、タイトルバーのコントローラーからQRを読み取る。外部の認証サービスやアカウントは不要。
+- ネットワークが複数ある場合はPCのWi-Fi側、VPN利用時はVPN側を選ぶ。Windowsの確認ではプライベートネットワークの受信を許可する。
+- QR画面を閉じても連携は続く。「連携を停止」で切断し、「QRを再発行」または次回のQR表示で古いURLを失効させる。
+- HTTPによる直接通信のため信頼できるWi-FiまたはVPNで使う。VPN越しに使う場合は、VPN側の端末間通信と受信許可が必要。
+- 開発時もスマホ画面を組み込むため、Tauriの起動前にフロントエンドをbuildする。
+- screenshot needed: 新しいQR画面とスマホのコントローラー。
 
 ### デザイン適用時の更新通知
 

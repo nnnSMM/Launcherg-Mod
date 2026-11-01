@@ -120,6 +120,35 @@ describe("MobileCompanion connection and drafts", () => {
     await receive({ type: "library_response", games: [game(1), game(2)] });
   };
 
+  it("LAN HTTPでは外部認証なしで接続し、メモを保存できる", async () => {
+    class LanEvents {
+      onopen: (()=>void) | null = null;
+      onmessage: ((event:{data:string})=>void) | null = null;
+      onerror: (()=>void) | null = null;
+      close = vi.fn();
+      constructor() { source=this; }
+    }
+    let source!: LanEvents;
+    const request = vi.fn().mockResolvedValue({ok:true});
+    vi.stubGlobal("EventSource", LanEvents); vi.stubGlobal("fetch",request);
+    const random = vi.spyOn(crypto,"randomUUID").mockImplementation(()=>{throw new Error("secure context required");});
+    mocks.createContext.mockClear();
+    Object.defineProperty(window,"isSecureContext",{configurable:true,value:false});
+    window.history.replaceState(null,"","/companion.html#/companion?lanToken=secret&mode=library");
+    try {
+      component=new MobileCompanion({target:document.body}); await flush();
+      source.onopen?.(); await tick();
+      source.onmessage?.({data:JSON.stringify({text:JSON.stringify({type:"library_response",games:[game(1)]})})}); await tick();
+      await select(1); await edit("LAN memo");
+      document.querySelector<HTMLButtonElement>(".detail-panel .detail-memo-editor button")!.click(); await tick();
+      const messages=request.mock.calls.map(([,options])=>JSON.parse(options.body));
+      expect(messages).toContainEqual(expect.objectContaining({type:"memo",text:"LAN memo",requestId:expect.any(String)}));
+      expect(request.mock.calls.every(([,options])=>options.headers.Authorization === "Bearer secret")).toBe(true);
+      expect(mocks.createContext).not.toHaveBeenCalled();
+      source.onerror?.(); expect(source.close).toHaveBeenCalled();
+    } finally { random.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
   it("PCからスマホ用デザインを受け取り、切替と解除を反映する", async () => {
     await mount();
     await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:red}"});

@@ -13,7 +13,11 @@ const mocks = vi.hoisted(() => ({
   readMemoImage: vi.fn(),
   sidebarRefetch: vi.fn(),
   sidebarValue: vi.fn(() => []),
+  invoke: vi.fn(),
+  listen: vi.fn(),
 }));
+vi.mock("@tauri-apps/api/core", () => ({invoke:mocks.invoke}));
+vi.mock("@tauri-apps/api/event", () => ({listen:mocks.listen}));
 
 vi.mock("@skyway-sdk/room", () => ({
   SkyWayContext: { Create: mocks.contextCreate },
@@ -127,6 +131,23 @@ const createConnectionFixture = (publications: any[] = []) => {
 };
 
 describe("skyWay connection ownership", () => {
+  it("LAN接続は外部認証を呼ばず、停止後や古いQRからの操作を受け付けない", async () => {
+    const callbacks: ((event:{payload:{token:string,data:string}})=>void)[]=[];
+    const unlisten=vi.fn();
+    mocks.listen.mockImplementation(async (_name,callback)=>{callbacks.push(callback);return unlisten;});
+    mocks.invoke.mockImplementation(async name=>name === "start_lan_companion" ? {url:"http://192.168.1.3:4567/companion.html#/companion?lanToken=new-secret"} : undefined);
+    const {skyWay}=await import("./skyway");
+    await expect(skyWay.connectLan()).resolves.toContain("lanToken=new-secret");
+    expect(mocks.httpFetch).not.toHaveBeenCalled();
+    mocks.invoke.mockClear();
+    callbacks[0]({payload:{token:"old-secret",data:JSON.stringify({type:"library_request"})}});
+    await Promise.resolve(); expect(mocks.sidebarRefetch).not.toHaveBeenCalled();
+    callbacks[0]({payload:{token:"new-secret",data:JSON.stringify({type:"library_request"})}});
+    await vi.waitFor(()=>expect(mocks.invoke).toHaveBeenCalledWith("send_lan_companion",expect.objectContaining({token:"new-secret",packet:expect.objectContaining({text:expect.stringContaining("library_response")})})));
+    skyWay.cleanup();
+    expect(unlisten).toHaveBeenCalledOnce();
+    expect(mocks.invoke).toHaveBeenCalledWith("stop_lan_companion",{token:"new-secret"});
+  });
   let nextTimerId = 0;
   let clearedTimers: unknown[] = [];
 

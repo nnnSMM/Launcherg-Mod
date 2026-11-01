@@ -16,6 +16,13 @@ export const createMobileCompanionInstallStartUrl = (
   href: string,
   query: URLSearchParams,
 ) => {
+  const lanToken = query.get("lanToken");
+  if (lanToken) {
+    const url = new URL("./companion.html", href);
+    const params = new URLSearchParams({lanToken,mode:query.get("mode") || "controller"});
+    url.hash = `/companion?${params}`;
+    return url.toString();
+  }
   const roomId = query.get("roomId")?.trim();
   if (!roomId) {
     return null;

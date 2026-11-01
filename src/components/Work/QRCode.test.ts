@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
 const mocks = vi.hoisted(() => ({ connect: vi.fn() }));
-vi.mock("@/store/skyway", () => ({skyWay:{connect:mocks.connect}}));
+vi.mock("@/store/skyway", () => ({skyWay:{connectLan:mocks.connect,cleanup:vi.fn(),lanAddresses:vi.fn().mockResolvedValue([])}}));
 vi.mock("qrious", () => ({default:vi.fn()}));
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
@@ -19,7 +19,7 @@ it("接続失敗を表示し、再試行でQRを表示して認証情報を画�
   mocks.connect.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("https://example.test/companion?roomId=123&authToken=secret");
   const component = new QRCode({target:document.body,props:{isOpen:true}});
   try {
-    await vi.waitFor(()=>expect(document.querySelector('[role="alert"]')?.textContent).toContain("接続できませんでした"));
+    await vi.waitFor(()=>expect(document.querySelector('[role="alert"]')?.textContent).toContain("開始できませんでした"));
     const retry = [...document.querySelectorAll("button")].find(button=>button.textContent?.includes("再試行"))!;
     retry.click(); await tick();
     await vi.waitFor(()=>expect(document.querySelector("canvas")).toBeTruthy());

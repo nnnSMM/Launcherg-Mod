@@ -3,7 +3,6 @@
   import { MOBILE_COMPANION_CLIENT_VERSION } from "@/lib/mobileCompanionUrl";
   import { saveImageToCache, getAllCachedImages } from "@/lib/imageCache";
   import type {
-    LocalDataStream,
     LocalStream,
     RoomPublication,
   } from "@skyway-sdk/room";
@@ -124,7 +123,7 @@
   let activeView: ViewMode = "library";
   let statusText = "接続待ち";
   let connectionErrorText = "";
-  let dataStream: LocalDataStream | undefined;
+  let dataStream: {write(data: string): void} | undefined;
   type Connection = {
     cleanup: ReturnType<typeof createCleanupRegistry>;
     publisherId: string | null;
@@ -288,10 +287,11 @@
   configureMobileCompanionInstallManifest(query);
   const roomId = query.get("roomId") ?? "";
   const qrAuthToken = query.get("authToken") ?? "";
+  const lanToken = query.get("lanToken") ?? "";
   const requestedMode = query.get("mode");
   const initialGameId = Number(query.get("gameId") ?? "");
   const hasInitialGameId = Number.isFinite(initialGameId) && initialGameId > 0;
-  const hasRequiredParams = !!roomId;
+  const hasRequiredParams = !!roomId || !!lanToken;
 
   const uiState = restoreUiState();
   if (requestedMode) {
@@ -1017,6 +1017,33 @@
     statusText = "PCに接続中";
 
     try {
+      if (lanToken) {
+        const events = new EventSource(`/events?token=${encodeURIComponent(lanToken)}`);
+        connection.cleanup.add(() => events.close());
+        dataStream = {write(data) {
+          void fetch("/message", {method:"POST", headers:{"Authorization":`Bearer ${lanToken}`,"Content-Type":"application/json"},body:data})
+            .then(response => { if(!response.ok) throw new Error("LAN connection failed"); })
+            .catch(() => { if(isCurrentConnection(connection)) disconnect(connection); });
+        }};
+        events.onopen = () => {
+          if(!isCurrentConnection(connection)) return;
+          pendingImages.clear();
+          connectionState="connected";
+          connection.lastControlResponseAt=Date.now();
+          statusText="ライブラリ同期中";
+          startLibrarySync(); startControlStatusPolling(); startThumbnailRetry();
+        };
+        events.onmessage = event => {
+          if(!isCurrentConnection(connection)) return;
+          try {
+            const packet = JSON.parse(event.data);
+            if(typeof packet.text === "string") { const message=parsePcMessage(packet.text); if(message) handlePcMessage(message); }
+            else if(Array.isArray(packet.binary)) handleImageChunk(new Uint8Array(packet.binary).buffer);
+          } catch { disconnect(connection); }
+        };
+        events.onerror = () => { if(isCurrentConnection(connection)) disconnect(connection); };
+        return;
+      }
       assertCanUseSkyWay();
       const { SkyWayContext, SkyWayRoom, SkyWayStreamFactory } = await import(
         "@skyway-sdk/room"
@@ -1157,7 +1184,7 @@
     if (!connection || connectionState !== "connected" || selectedGameId === null || pendingMemo) return;
     const gameId = selectedGameId;
     const text = memoText;
-    const requestId = crypto.randomUUID();
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,"0")).join("");
     memoDrafts.set(gameId, { text, dirty: true });
     const timer = setTimeout(() => {
       if (pendingMemo?.requestId !== requestId || !isCurrentConnection(connection)) return;

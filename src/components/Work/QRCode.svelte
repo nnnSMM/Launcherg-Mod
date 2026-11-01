@@ -9,10 +9,13 @@
 
   let readyPromise: Promise<string> | undefined = undefined;
   let readyRequestKey: string | undefined = undefined;
+  let addresses: {name:string,address:string}[] = [];
+  let address: string | undefined;
 
-  const connectSkyWay = async (workId: number | undefined, url: string) => {
+  const connectCompanion = async (workId: number | undefined, url: string) => {
     const { skyWay } = await import("@/store/skyway");
-    return skyWay.connect(workId, url);
+    addresses = await skyWay.lanAddresses();
+    return skyWay.connectLan(workId, url, address);
   };
 
   $: {
@@ -20,7 +23,7 @@
       const nextRequestKey = `${id ?? "library"}:${seiyaUrl}`;
       if (readyRequestKey !== nextRequestKey) {
         readyRequestKey = nextRequestKey;
-        readyPromise = connectSkyWay(id, seiyaUrl);
+        readyPromise = connectCompanion(id, seiyaUrl);
       }
     } else {
       readyRequestKey = undefined;
@@ -36,6 +39,7 @@
   const getDisplayUrl = (value: string) => {
     const url = new URL(value);
     url.searchParams.delete("authToken");
+    if (url.hash.includes("lanToken=")) url.hash = "/companion";
     return `${url.origin}${url.pathname}${url.search}${url.hash}`;
   };
 </script>
@@ -50,7 +54,7 @@
 >
   <div class="space-y-4 text-text-primary">
     <div>
-      このQRから補助コントローラーを開きます。PCで起動中のゲームを自動検知して連携します。
+      PCとスマホを同じWi-Fiまたは同じVPNに接続して、このQRを読み取ってください。VPNの場合は下のネットワーク選択でVPN側のアドレスを選んでください。Windowsの確認が出た場合は、利用するネットワークでのアクセスを許可してください。
     </div>
     {#if readyPromise}
       {#await readyPromise}
@@ -74,11 +78,22 @@
             </div>
           </button>
           <QrCodeCanvas {value} />
+          {#if addresses.length > 1}
+            <label class="flex flex-col gap-2">接続するネットワーク
+              <select class="rounded border border-border-primary bg-bg-secondary px-3 py-2" value={address ?? new URL(value).hostname.replace(/^\[|\]$/g, "")} on:change={event => { address=event.currentTarget.value; readyPromise=connectCompanion(id,seiyaUrl); }}>
+                {#each addresses as entry}<option value={entry.address}>{entry.name} ({entry.address})</option>{/each}
+              </select>
+            </label>
+          {/if}
+          <div class="flex gap-3">
+            <button type="button" class="rounded border border-border-primary px-3 py-2" on:click={() => readyPromise = connectCompanion(id, seiyaUrl)}>QRを再発行</button>
+            <button type="button" class="rounded border border-border-primary px-3 py-2" on:click={async () => { const {skyWay}=await import("@/store/skyway"); skyWay.cleanup(); isOpen=false; }}>連携を停止</button>
+          </div>
         </div>
       {:catch}
         <div role="alert" class="flex flex-col items-center gap-3 rounded-md border border-border-primary bg-bg-secondary p-4 text-center">
-          <p>補助コントローラーに接続できませんでした。インターネット接続や連携サーバーの状態を確認して、もう一度お試しください。</p>
-          <button type="button" class="rounded border border-border-primary bg-bg-button px-4 py-2 text-text-primary hover:bg-bg-button-hover" on:click={() => readyPromise = connectSkyWay(id, seiyaUrl)}>再試行</button>
+          <p>連携を開始できませんでした。PCのWi-Fi・VPN接続を確認して、もう一度お試しください。</p>
+          <button type="button" class="rounded border border-border-primary bg-bg-button px-4 py-2 text-text-primary hover:bg-bg-button-hover" on:click={() => readyPromise = connectCompanion(id, seiyaUrl)}>再試行</button>
         </div>
       {/await}
     {/if}

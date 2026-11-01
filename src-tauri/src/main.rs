@@ -6,6 +6,7 @@ mod infrastructure;
 mod interface;
 mod launch_mode;
 mod main_window_state;
+mod lan_companion;
 mod usecase;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -117,6 +118,7 @@ impl TrayLeftClickMenuToken {
 
 fn main() {
     tauri::Builder::default()
+        .manage(lan_companion::LanCompanion::default())
         .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -388,6 +390,10 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            lan_companion::start_lan_companion,
+            lan_companion::lan_companion_addresses,
+            lan_companion::stop_lan_companion,
+            lan_companion::send_lan_companion,
             command::create_elements_in_pc,
             command::get_nearest_key_and_distance,
             command::upload_image,

@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-10-31
+updated: 2026-11-01
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-01: QR連携の既定経路を同一LAN・VPNの直接接続にする
+
+- Context: 従来のSkyWay認証先を名前解決できず、ユーザーは同じWi-Fiまたは同じVPN内で外部サービスを使わない連携を希望した。
+- Decision: PCが専用スマホ画面を配信し、認証付きSSEとPOSTで既存の操作・メモ・画像メッセージを運ぶ。QRのトークンはURLのfragmentに置き、ネットワーク選択、停止、再発行を設ける。
+- Rationale: 外部アカウントや認証サーバーを必要とせず、既存のスマホ画面と操作を引き継げる。
+- Consequence: 選択したプライベートIPv4、VPN向けCGNAT、IPv6 ULAのアドレスだけに待ち受ける。HTTPのため信頼できるWi-FiまたはVPNで使い、Windowsの該当ネットワークの受信許可が必要。従来SkyWayは旧URLの互換処理として残す。
+- Links: [[ai-design-customization]], [[quality-gates]], [[usage-update-ledger]]
 
 ## 2026-11-01: 補助コントローラーの接続失敗を復旧可能にする
 
