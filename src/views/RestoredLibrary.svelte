@@ -23,7 +23,6 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { currentAttributes, toggleAttribute } from "@/store/viewSettings";
   import { query } from "@/store/query";
-  import type { AttributeKey } from "@/components/Sidebar/searchAttributes";
   import type { NativeLayout } from "@/lib/designPack";
   export let layout: NativeLayout = "glass";
   export let folio = false;
@@ -36,7 +35,7 @@
   import IndexDesk from "@/components/Home/IndexDesk.svelte";
   import IndexCatalogue from "@/components/Home/IndexCatalogue.svelte";
   import Search from "@/components/Sidebar/Search.svelte";
-  import { PLAY_STATUS_KEYS } from "@/components/Sidebar/searchAttributes";
+  import { ATTRIBUTE_LABELS, PLAY_STATUS_KEYS } from "@/components/Sidebar/searchAttributes";
   import { currentSortOrder } from "@/store/viewSettings";
   import { showSidebar } from "@/store/showSidebar";
   import SessionLibrary from "@/components/Home/SessionLibrary.svelte";
@@ -148,12 +147,6 @@
   $: featuredGameIsLaunching =
     featuredGame !== null && $startingGameIds.has(featuredGame.id);
 
-  const quickFilters: { key: AttributeKey; label: string }[] = [
-    { key: "playing", label: "プレイ中" },
-    { key: "unplayed", label: "未プレイ" },
-    { key: "like", label: "お気に入り" },
-    { key: "exist_path", label: "インストール済み" },
-  ];
   const clearFilters = () => {
     query.set("");
     for (const attribute of $currentAttributes) {
@@ -419,12 +412,12 @@
       {/if}
     </div>
     <div class="home-quick-filters" role="group" aria-label="ライブラリの絞り込み">
-      {#each quickFilters as filter}
+      {#each $currentAttributes as filter (filter.key)}
         <button
           type="button"
-          aria-pressed={$currentAttributes.some((attribute) => attribute.key === filter.key && attribute.enabled)}
+          aria-pressed={filter.enabled}
           on:click={() => toggleAttribute(filter.key)}
-        >{filter.label}</button>
+        >{ATTRIBUTE_LABELS[filter.key]}</button>
       {/each}
       {#if $query || $currentAttributes.some((attribute) => attribute.enabled)}
         <button type="button" class="clear-filters" on:click={clearFilters}>絞り込みを解除</button>

@@ -47,3 +47,18 @@ describe("Folioホームの最後にプレイした作品",()=>{
     expect(document.querySelector('.session-primary-play')).toBeNull();
   });
 });
+
+describe.each([{layout:"orbit",folio:false},{layout:"atelier",folio:true}] as const)("$layout ホームの絞り込み", props=>{
+  it("すべての条件を表示し、選択と解除ができる",async()=>{
+    collectionStore.set(games.map(game=>({...game,lastPlayAt:null})));
+    component=new RestoredLibrary({target:document.body,props});await tick();
+    const group=document.querySelector('[aria-label="ライブラリの絞り込み"]')!;
+    const buttons=Array.from(group.querySelectorAll('button'));
+    expect(buttons.map(button=>button.textContent?.trim())).toEqual(["未プレイ","プレイ中","クリア済み","中断","抜きゲー","非抜きゲー","お気に入り","パスが存在"]);
+    buttons[2].click();await tick();
+    expect(buttons[2].getAttribute('aria-pressed')).toBe('true');
+    expect(get(currentAttributes).find(attribute=>attribute.key==='cleared')?.enabled).toBe(true);
+    group.querySelector<HTMLButtonElement>('.clear-filters')!.click();await tick();
+    expect(buttons[2].getAttribute('aria-pressed')).toBe('false');
+  });
+});
