@@ -877,6 +877,30 @@
             deleteTarget = null;
         } catch (e) {
             reportError("screenshot.delete", e);
+            if (target.mode === "grid") {
+                const generation = dataRequestGeneration.begin();
+                try {
+                    const screenshots = await commandGetAllScreenshots();
+                    if (isComponentAlive && dataRequestGeneration.isCurrent(generation)) {
+                        allScreenshots = screenshots;
+                        const remainingIds = new Set(screenshots.map((s) => s.id));
+                        selectedIds = new Set(target.ids.filter((id) => remainingIds.has(id)));
+                        if (selectedIds.size > 0) {
+                            deleteTarget = { mode: "grid", ids: [...selectedIds] };
+                        } else {
+                            showDeleteConfirm = false;
+                            deleteTarget = null;
+                            selectionMode = false;
+                        }
+                    }
+                } catch (reloadError) {
+                    reportError("screenshot.delete.reload", reloadError);
+                } finally {
+                    if (isComponentAlive && dataRequestGeneration.isCurrent(generation)) {
+                        isDataLoading = false;
+                    }
+                }
+            }
             deleteError = getFriendlyErrorMessage(
                 e,
                 "スクリーンショットの削除に失敗しました",

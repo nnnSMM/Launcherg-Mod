@@ -886,6 +886,36 @@ impl GameMutationContext {
         acquire_game_mutations_after_recovery_gate(&self.coordinator, &self.recovery_gate, game_ids)
             .await
     }
+
+    async fn acquire_for_screenshot_batch(
+        &self,
+        game_id: i32,
+    ) -> anyhow::Result<GameMutationGuards> {
+        loop {
+            match self.acquire([game_id]).await {
+                Ok(guards) => return Ok(guards),
+                Err(error) => {
+                    let generation = self
+                        .recovery_gate
+                        .requested_generation
+                        .load(Ordering::Acquire);
+                    if generation > self.recovery_gate.completed_generation.load(Ordering::Acquire)
+                    {
+                        match wait_for_recovery_generation(&self.recovery_gate, generation).await {
+                            RecoveryCycleOutcome::Success(result) if result.isolation_complete => {
+                                continue
+                            }
+                            _ => return Err(error),
+                        }
+                    }
+                    if self.recovery_gate.ready.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -3117,7 +3147,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         run_with_screenshot_delete_slot(self.screenshot_delete_slots.clone(), || {
-            self.delete_screenshot_inner(_handle, screenshot_id)
+            self.delete_screenshot_inner(_handle, screenshot_id, false)
         })
         .await
     }
@@ -3126,6 +3156,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         _handle: &Arc<AppHandle>,
         screenshot_id: i32,
+        is_batch: bool,
     ) -> anyhow::Result<()> {
         // Get screenshot details
         let screenshot = self
@@ -3134,7 +3165,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .get_by_id(screenshot_id)
             .await?
             .ok_or(anyhow::anyhow!("Screenshot not found"))?;
-        let _game_guards = self.acquire_game_mutations([screenshot.game_id]).await?;
+        let _game_guards = if is_batch {
+            self.game_mutation_context
+                .acquire_for_screenshot_batch(screenshot.game_id)
+                .await?
+        } else {
+            self.acquire_game_mutations([screenshot.game_id]).await?
+        };
         let screenshot = self
             .repositories
             .screenshot_repository()
@@ -3218,7 +3255,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         run_screenshot_delete_batch(screenshot_ids, |screenshot_id| {
             run_with_screenshot_delete_slot(self.screenshot_delete_slots.clone(), move || {
-                self.delete_screenshot_inner(handle, screenshot_id)
+                self.delete_screenshot_inner(handle, screenshot_id, true)
             })
         })
         .await
@@ -4752,6 +4789,44 @@ mod staged_removal_tests {
             ensure_recovery_gate_ready(&gate).is_ok(),
             "best-effort cleanup must retry without making the app permanently read-only"
         );
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn screenshot_batch_waits_for_recovery_before_deleting() {
+        let context = Arc::new(GameMutationContext::default());
+        context.recovery_gate.ready.store(true, Ordering::Release);
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Semaphore::new(0));
+        let worker = {
+            let gate = Arc::clone(&context.recovery_gate);
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            tokio::spawn(run_recovery_worker(gate, move || {
+                let started = Arc::clone(&started);
+                let release = Arc::clone(&release);
+                async move {
+                    started.notify_one();
+                    release.acquire().await.unwrap().forget();
+                    Ok(RecoveryCycleResult::complete(false))
+                }
+            }))
+        };
+        request_recovery_cycle(&context.recovery_gate);
+        started.notified().await;
+        let mut deletion = {
+            let context = Arc::clone(&context);
+            tokio::spawn(async move { context.acquire_for_screenshot_batch(1).await })
+        };
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut deletion)
+            .await
+            .is_err());
+        release.add_permits(1);
+        let result = tokio::time::timeout(Duration::from_secs(2), deletion)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.is_ok());
         worker.abort();
     }
 
