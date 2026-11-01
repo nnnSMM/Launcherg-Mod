@@ -11,6 +11,7 @@
     commandGetAllElements,
     commandUpdateElementPlayStatus,
   } from "@/lib/command";
+  import { bulkEditorSelection } from "@/store/pageSession";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { showInfoToast, showErrorToast } from "@/lib/toast";
   import Button from "@/components/UI/Button.svelte";
@@ -47,7 +48,7 @@
     "!border-transparent !border-opacity-0 hover:!border-transparent hover:!border-opacity-0";
 
   let allGamesFromApi = writable<CollectionElement[]>([]);
-  let selectedGameIdsStore = writable(new Set<number>());
+  const selectedGameIdsStore = bulkEditorSelection;
   let targetPlayStatusStore = localStorageWritable<PlayStatusType>(
     "bulkEditorTargetPlayStatus",
     PlayStatus.Unplayed,
@@ -80,6 +81,8 @@
       const games = await commandGetAllElements();
       if (!isDisposed && requestId === loadRequestId) {
         allGamesFromApi.set(games);
+        const availableIds = new Set(games.map(game => game.id));
+        selectedGameIdsStore.update(ids => new Set([...ids].filter(id => availableIds.has(id))));
       }
     } catch (e) {
       if (!isDisposed && requestId === loadRequestId) {
@@ -249,23 +252,19 @@
     saveTotal = currentSelectedIds.size;
     let successCount = 0;
 
-    const succeededIds = new Set<number>();
     let updateFailed = false;
     try {
       try {
         for (const gameId of currentSelectedIds) {
           if (isDisposed) return;
           await commandUpdateElementPlayStatus(gameId, targetPlayStatus);
-          succeededIds.add(gameId);
           successCount++;
           if (isDisposed) return;
+          selectedGameIdsStore.update(ids => new Set([...ids].filter(id => id !== gameId)));
           saveProgress = successCount;
           allGamesFromApi.update((games) => games.map((game) =>
             game.id === gameId ? { ...game, playStatus: targetPlayStatus } : game,
           ));
-          selectedGameIdsStore.update((ids) =>
-            new Set([...ids].filter((id) => !succeededIds.has(id))),
-          );
         }
         showInfoToast(`${successCount}件のゲームのプレイ状況を更新しました。`);
       } catch (error) {

@@ -72,6 +72,14 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(document.querySelectorAll('.design-card')).toHaveLength(4);
     expect(get(m.savedDesigns)).toHaveLength(1);
   });
+  it("別画面から戻ると依頼中の画面と入力を復元する", async () => {
+    const Studio = await mount();await click('AIに作成を依頼');
+    await input('design-request','戻ってから続ける');
+    component!.$destroy();document.body.innerHTML="";
+    component = new Studio({target:document.body});await tick();
+    expect(document.querySelector<HTMLTextAreaElement>('#design-request')?.value).toBe('戻ってから続ける');
+    expect(button('AIに作成を依頼').getAttribute('aria-current')).toBe('page');
+  });
   it("外部AIへの依頼文をコピーし、コピー失敗でも依頼文を表示できる", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});

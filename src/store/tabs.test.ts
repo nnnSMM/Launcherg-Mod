@@ -9,6 +9,9 @@ import {
     routeLoaded,
     initialize,
     openDesignSettingsTab,
+    openSettingsTab,
+    openStatsTab,
+    openShortcutSettingsTab,
     reorderTabs,
 } from "./tabs";
 import { push, replace } from "svelte-spa-router";
@@ -29,82 +32,51 @@ describe("tabs", () => {
         window.history.replaceState({}, "", "/");
     });
 
-    it("AIデザインは通常の設定タブとして再利用し、直接遷移でも重複しない", async () => {
-        setDemoBuildForTest(false);
-        await openDesignSettingsTab();
-        expect(get(tabs)).toEqual([{ id: -103, type: "settings", scrollTo: 0, title: "デザイン", path: "/settings/design" }]);
-        expect(push).toHaveBeenCalledWith("/settings/design");
-        routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
-        expect(get(tabs)).toHaveLength(1);
-        vi.mocked(push).mockClear();
-        syncSelectedToLocation("/"); expect(get(selected)).toBe(-1);
-        await openDesignSettingsTab();
-        expect(push).toHaveBeenCalledWith("/settings/design");
-        expect(replace).not.toHaveBeenCalledWith("/settings/design");
-        expect(get(selected)).toBe(0);
-        deleteTab(-103);
-        expect(get(tabs)).toHaveLength(0); expect(replace).toHaveBeenLastCalledWith("/");
-        routeLoaded({ detail: { location: "/settings/design", querystring: "" } } as any);
-        expect(get(selected)).toBe(0); expect(get(tabs)).toHaveLength(1);
+    it.each([
+        ["/settings/play-status", openSettingsTab],
+        ["/settings/shortcut", openShortcutSettingsTab],
+        ["/stats", openStatsTab],
+        ["/settings/design", openDesignSettingsTab],
+    ])("%s はタブを作らず開き、作品とメモを保持する", async (path, open) => {
+        const contentTabs = [
+            {id:7,workId:7,type:"works" as const,title:"ゲーム",path:"/works/7",scrollTo:0},
+            {id:8,workId:7,type:"memos" as const,title:"メモ",path:"/memos/7",scrollTo:0},
+        ];
+        tabs.set(contentTabs); selected.set(0);
+        await open();
+        expect(push).toHaveBeenLastCalledWith(path);
+        expect(get(tabs)).toEqual(contentTabs); expect(get(selected)).toBe(-1);
+        routeLoaded({detail:{location:path,querystring:""}} as any);
+        expect(get(tabs)).toEqual(contentTabs); expect(get(selected)).toBe(-1);
+        await open();
+        expect(get(tabs)).toEqual(contentTabs); expect(replace).not.toHaveBeenCalled();
     });
 
-    it("保存済みの旧タブ名をデザインに更新し、他のタブを維持する", async () => {
-        setDemoBuildForTest(false);
-        tabs.set([{id:-103,type:"settings",title:"AIデザイン",path:"/settings/design",scrollTo:0},{id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0}]);
-        await initialize();
-        expect(get(tabs).map(tab => tab.title)).toEqual(["デザイン", "ゲーム"]);
-    });
-
-    it("既存の他の固定タブは従来どおり履歴を置き換える", async () => {
-        const { openShortcutSettingsTab } = await import("./tabs");
-        await openShortcutSettingsTab();
-        vi.mocked(push).mockClear();
-        vi.mocked(replace).mockClear();
-
-        await openShortcutSettingsTab();
-
-        expect(replace).toHaveBeenCalledWith("/settings/shortcut");
-        expect(push).not.toHaveBeenCalled();
-        expect(get(tabs)).toHaveLength(1);
-    });
-
-    it("AIデザインを並べ替えた後も同じタブを選択し、閉じると隣のゲームに戻る", async () => {
-        setDemoBuildForTest(false);
-        tabs.set([
-            {id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7?gamename=title",scrollTo:0},
-            {id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0},
-        ]);
-        selected.set(1);
-        await openDesignSettingsTab();
-        routeLoaded({detail:{location:"/settings/design",querystring:""}} as any);
-        reorderTabs(2,1);
-        expect(get(tabs).map(tab=>tab.id)).toEqual([7,-103,-102]);
-        expect(get(tabs)[get(selected)].path).toBe("/settings/design");
-        vi.mocked(push).mockClear();vi.mocked(replace).mockClear();
-        deleteTab(-103);
-        expect(replace).toHaveBeenCalledTimes(1);
-        expect(replace).toHaveBeenCalledWith("/works/7?gamename=title");
-        syncSelectedToLocation("/works/7");
-        expect(get(selected)).toBe(0);
-        expect(push).not.toHaveBeenCalled();
-    });
-
-    it("ホームに戻ってもタブ一覧を保持し、非選択のAIデザインを閉じても表示中の作品から遷移しない", async () => {
-        setDemoBuildForTest(false);
+    it("旧管理タブを除き、選択していた作品をIDで維持する。再実行でも変わらない", async () => {
         tabs.set([
             {id:-103,type:"settings",title:"AIデザイン",path:"/settings/design",scrollTo:0},
+            {id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0},
             {id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0},
+            {id:-101,type:"settings",title:"旧設定",path:"/settings/display",scrollTo:0},
+            {id:8,workId:7,type:"memos",title:"メモ",path:"/memos/7",scrollTo:0},
         ]);
-        selected.set(0);
-        routeLoaded({detail:{location:"/",querystring:""}} as any);
-        expect(get(selected)).toBe(-1);expect(get(tabs)).toHaveLength(2);
-        syncSelectedToLocation("/works/7");
-        expect(get(selected)).toBe(1);
-        deleteTab(-103);
+        selected.set(2);
+        await initialize(); await initialize();
+        expect(get(tabs).map(tab => tab.id)).toEqual([7,8]);
         expect(get(selected)).toBe(0);
-        expect(get(tabs)[0].workId).toBe(7);
-        expect(replace).not.toHaveBeenCalled();expect(push).not.toHaveBeenCalled();
         expect(JSON.parse(localStorage.getItem("tabs")!)).toEqual(get(tabs));
+    });
+
+    it("タブなし画面で並べ替えても非選択を維持し、最後の背景タブを閉じても移動しない", () => {
+        tabs.set([
+            {id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0},
+            {id:8,workId:7,type:"memos",title:"メモ",path:"/memos/7",scrollTo:0},
+        ]);
+        routeLoaded({detail:{location:"/stats",querystring:""}} as any);
+        reorderTabs(0,1); expect(get(selected)).toBe(-1);
+        deleteTab(7); deleteTab(8);
+        expect(get(tabs)).toEqual([]); expect(get(selected)).toBe(-1);
+        expect(replace).not.toHaveBeenCalled();
     });
 
     it.each([false, true])("開発サーバーのBASE_URLでもビルド種別で最後のタブの復帰先を選ぶ（デモ=%s）", async demo => {
@@ -192,10 +164,10 @@ describe("tabs", () => {
             expect(get(selected)).toBe(1);
 
             syncSelectedToLocation("/settings/shortcut");
-            expect(get(selected)).toBe(2);
+            expect(get(selected)).toBe(-1);
 
             syncSelectedToLocation("/stats");
-            expect(get(selected)).toBe(3);
+            expect(get(selected)).toBe(-1);
 
             syncSelectedToLocation("/");
             expect(get(selected)).toBe(-1);
@@ -240,23 +212,6 @@ describe("tabs", () => {
             expect(push).not.toHaveBeenCalled();
             expect(get(selected)).toBe(-1);
             expect(get(tabs)).toEqual([]);
-        });
-    });
-
-    describe("routeLoaded - 統計タブ", () => {
-        it("統計ページを固定タブとして作成すること", () => {
-            routeLoaded({
-                detail: {
-                    location: "/stats",
-                    querystring: "",
-                },
-            } as any);
-
-            const currentTabs = get(tabs);
-            expect(currentTabs).toEqual([
-                { id: -102, type: "stats", scrollTo: 0, title: "統計", path: "/stats" },
-            ]);
-            expect(get(selected)).toBe(0);
         });
     });
 

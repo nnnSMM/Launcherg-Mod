@@ -34,6 +34,7 @@ vi.mock("@/store/sidebarCollectionElements", () => ({
   sidebarCollectionElements: { refetch: mocks.sidebarRefetch },
 }));
 
+import { bulkEditorSelection } from "@/store/pageSession";
 import PlayStatusBulkEditor from "./PlayStatusBulkEditor.svelte";
 import bulkEditorSource from "./PlayStatusBulkEditor.svelte?raw";
 
@@ -54,6 +55,7 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     });
     document.body.innerHTML = "";
     localStorage.clear();
+    bulkEditorSelection.set(new Set());
     mocks.mountCleanups.length = 0;
   });
 
@@ -81,6 +83,19 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(document.body.textContent).toContain("読み込み中");
     expect(document.body.textContent).not.toContain("stale game");
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
+    component.$destroy();
+  });
+
+  it("別画面から戻ると選択していた作品を保持する", async () => {
+    mocks.getAllElements.mockResolvedValue([{id:1,gamename:"A",playStatus:"unplayed"}]);
+    let component = new PlayStatusBulkEditor({target:document.body});
+    await vi.waitFor(() => expect((component as any).$capture_state().isLoading).toBe(false));
+    (component as any).$capture_state().toggleGameSelection(1);
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup=>cleanup());component.$destroy();
+    document.body.innerHTML="";
+    component = new PlayStatusBulkEditor({target:document.body});
+    await vi.waitFor(() => expect((component as any).$capture_state().isLoading).toBe(false));
+    expect(document.body.textContent).toContain("選択中 (1)");
     component.$destroy();
   });
 
@@ -120,6 +135,26 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     unsubscribe();
     unsubscribeSelection();
     component.$destroy();
+  });
+
+  it("離脱前の更新が完了しても再訪後の選択を変更しない", async () => {
+    const update = deferred<void>();
+    mocks.getAllElements.mockResolvedValue([{id:1,gamename:"A",playStatus:"unplayed"}]);
+    mocks.updatePlayStatus.mockReturnValueOnce(update.promise);
+    const previous = new PlayStatusBulkEditor({target:document.body});
+    const state = () => (previous as any).$capture_state();
+    await vi.waitFor(()=>expect(state().isLoading).toBe(false));
+    state().toggleGameSelection(1);
+    const saving = state().handleBulkUpdate();
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup=>cleanup());previous.$destroy();
+    document.body.innerHTML="";
+    bulkEditorSelection.set(new Set());
+    const current = new PlayStatusBulkEditor({target:document.body});
+    await vi.waitFor(()=>expect((current as any).$capture_state().isLoading).toBe(false));
+    (current as any).$capture_state().toggleGameSelection(1);
+    update.resolve();await saving;
+    expect(document.body.textContent).toContain("選択中 (1)");
+    current.$destroy();
   });
 
   it("Folioの変更先と選択を操作しても適用するまで保存しない", async () => {

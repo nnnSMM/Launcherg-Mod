@@ -24,6 +24,14 @@ links:
 
 ## Pending Items
 
+### 管理画面のタブ生成を廃止
+
+- status: pending
+- target sections: 画面移動 / プレイ記録 / プレイ状態一括編集 / キー設定 / デザイン
+- summary: プレイ編集・プレイ記録・キー設定・デザインはタブを増やさずに開く。作品とメモのタブは残り、クリックで戻れる。記録の月・選択日、一括編集の選択、デザインの入力途中の内容は同じウィンドウ内で戻って続けられる。
+- screenshot needed: 作品タブを残したままプレイ記録を開いた画面。
+- Links: [[decision-log]], [[product-context]]
+
 ### LAN内のQR連携
 
 - status: pending

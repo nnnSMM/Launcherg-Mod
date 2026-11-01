@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { createEventDispatcher } from "svelte";
+  import { createEventDispatcher, onDestroy } from "svelte";
+  import { get } from "svelte/store";
+  import { journalSession } from "@/store/pageSession";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import type { CollectionElement, CollectionElementDailyPlayTime } from "@/lib/types";
@@ -15,9 +17,11 @@
   const today = new Date();
   const todayKey = formatLocalDateKey(today);
   const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
-  let month = new Date(today.getFullYear(), today.getMonth(), 1);
-  let selectedKey = todayKey;
-  let initialized = false;
+  const session = get(journalSession);
+  let month = session?.month ?? new Date(today.getFullYear(), today.getMonth(), 1);
+  let selectedKey = session?.selectedKey ?? todayKey;
+  let initialized = session?.initialized ?? false;
+  onDestroy(() => journalSession.set({month, selectedKey, initialized}));
   $: latest = latestJournalDate(elements, rows);
   $: if (!initialized && !busy && latest) {
     month = new Date(latest.getFullYear(), latest.getMonth(), 1);

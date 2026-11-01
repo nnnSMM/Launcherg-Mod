@@ -206,11 +206,11 @@ describe("native startup route restoration", () => {
     expect(style()).toBeNull();
   });
 
-  it("実ルーターと通常タブで編集→統計→編集→ホーム→再開→閉じるが動き、下書きを保持する", async () => {
+  it("実ルーターでタブを作らず編集→統計→編集→ホーム→再開でき、下書きを保持する", async () => {
     const { customDesign, designStudioDraft } = await import("@/store/customDesign");
     customDesign.deactivate(); designStudioDraft.set(null);
     const store = await import("@/store/tabs");
-    store.tabs.set([{id:-102,type:"stats",title:"統計",path:"/stats",scrollTo:0}]); store.selected.set(-1);
+    store.tabs.set([{id:7,workId:7,type:"works",title:"ゲーム",path:"/works/7",scrollTo:0}]); store.selected.set(-1);
     const { push } = await import("svelte-spa-router"); await push("/");
     const { default: App } = await import("./App.svelte");
     const app = new App({target:document.body});
@@ -221,10 +221,10 @@ describe("native startup route restoration", () => {
       await vi.waitFor(() => expect(document.getElementById("design-request")).not.toBeNull());
       const request = document.getElementById("design-request") as HTMLTextAreaElement;
       request.value = "タイトルバーも変える"; request.dispatchEvent(new Event("input"));
-      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("統計"))!.click();
+      await store.openStatsTab();
       await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
-      expect(document.getElementById("design-request")).toBeNull();
-      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("デザイン"))!.click();
+      await vi.waitFor(() => expect(document.getElementById("design-request")).toBeNull());
+      click("デザインを変更");
       await vi.waitFor(() => expect((document.getElementById("design-request") as HTMLTextAreaElement)?.value).toBe("タイトルバーも変える"));
       click("ホーム"); await vi.waitFor(() => expect(window.location.hash).toBe("#/"));
       click("デザインを変更");
@@ -235,9 +235,10 @@ describe("native startup route restoration", () => {
       window.history.forward();
       await vi.waitFor(() => expect(window.location.hash).toBe('#/settings/design'));
       await vi.waitFor(() => expect(document.getElementById('design-request')).not.toBeNull());
-      expect(JSON.parse(localStorage.getItem("tabs")!).filter((t:any) => t.path === "/settings/design")).toHaveLength(1);
-      click('タブ「デザイン」を閉じる');
-      await vi.waitFor(() => expect(window.location.hash).toBe("#/stats"));
+      expect(JSON.parse(localStorage.getItem("tabs")!).map((t:any) => t.path)).toEqual(["/works/7"]);
+      expect(document.querySelector('[aria-label="タブ「デザイン」を閉じる"]')).toBeNull();
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent?.trim().startsWith("ゲーム"))!.click();
+      await vi.waitFor(() => expect(window.location.hash).toBe("#/works/7"));
       expect(document.getElementById("design-request")).toBeNull();
     } finally { app.$destroy(); store.tabs.set([]); designStudioDraft.set(null); }
   });

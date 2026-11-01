@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let pendingSaves: Promise<void> = Promise.resolve();
+</script>
+
 <script lang="ts">
   import { onMount } from "svelte";
   import { backgroundState } from "@/store/background";
@@ -126,16 +130,19 @@
     generation: number,
   ) => {
     try {
-      await saveSetting(key, value);
+      const save = pendingSaves.then(() => saveSetting(key, value));
+      pendingSaves = save.catch(() => {});
+      await save;
       if (!settingsReady || saveGenerations[key] !== generation) return;
       savedValues = { ...savedValues, [key]: value };
       setSaveState(key, "saved");
     } catch (error) {
-      if (!settingsReady || saveGenerations[key] !== generation) return;
-      setCurrentValue(key, savedValues[key]);
-      setSaveState(key, "error");
+      if (settingsReady && saveGenerations[key] !== generation) return;
       reportError(`settings.${key}.save`, error);
       showErrorToast(getFriendlyErrorMessage(error, saveErrorMessage[key]));
+      if (!settingsReady) return;
+      setCurrentValue(key, savedValues[key]);
+      setSaveState(key, "error");
     }
   };
 
@@ -169,6 +176,8 @@
 
     const loadSettings = async () => {
       try {
+        await pendingSaves;
+        if (disposed) return;
         const loadedGames: CollectionElement[] = await commandGetAllElements();
         if (disposed) return;
         games = loadedGames;
@@ -227,12 +236,15 @@
     void loadSettings();
     return () => {
       disposed = true;
-      settingsReady = false;
       (Object.keys(saveTimers) as SettingKey[]).forEach((key) => {
-        if (saveTimers[key]) clearTimeout(saveTimers[key]);
+        if (saveTimers[key]) {
+          clearTimeout(saveTimers[key]);
+          void persistSetting(key, getCurrentValue(key), saveGenerations[key]);
+        }
         saveTimers[key] = undefined;
         saveGenerations[key] += 1;
       });
+      settingsReady = false;
     };
   });
 

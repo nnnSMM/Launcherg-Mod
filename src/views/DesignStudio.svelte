@@ -12,7 +12,7 @@
   let definition = draft?.definition ?? "";
   const current = get(customDesignState);
   let referenceValue = draft?.reference ?? (current.active && current.pack ? JSON.stringify(current.pack) : "");
-  let mode: "list" | "import" | "request" = "list";
+  let mode: "list" | "import" | "request" = draft?.mode ?? "list";
   let message = "", error = "";
   let reading = false, disposed = false, showPrompt = false;
   let fileInput: HTMLInputElement;
@@ -29,7 +29,7 @@
   ];
   $: referenceOptions = catalog.filter(item => item.pack !== null).map(item => ({name:item.name, pack:item.pack!, value:JSON.stringify(item.pack)}));
   $: if (referenceValue && !referenceOptions.some(option => option.value === referenceValue)) referenceValue = "";
-  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue}); });
+  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue, mode}); });
   function open(next: typeof mode) { mode = next; error = ""; message = ""; pendingRemoval = null; }
   function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
@@ -52,7 +52,7 @@
   function choose(pack: DesignPack | null) {
     error = ""; message = ""; pendingRemoval = null;
     // Applying a different shell recreates this editor; keep its drafts first.
-    designStudioDraft.set({request, definition, reference:referenceValue});
+    designStudioDraft.set({request, definition, reference:referenceValue, mode});
     try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
   }

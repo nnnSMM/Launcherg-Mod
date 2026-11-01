@@ -10,7 +10,7 @@
 
 {#if tools}
   <nav class="library-tools" aria-label="ツール">
-    <button type="button" aria-label="ショートカット設定" class:nav-current={$location === "/settings/shortcut"} on:click={openShortcutSettingsTab}>
+    <button type="button" aria-label="ショートカット設定" class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
       <span class="i-material-symbols-keyboard-outline h-4 w-4" aria-hidden="true" />
       {compact ? "キー設定" : "ショートカット設定"}
     </button>

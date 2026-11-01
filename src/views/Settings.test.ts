@@ -60,6 +60,7 @@ describe("Settings lifecycle", () => {
     const games = deferred<unknown[]>();
     mocks.invoke.mockReturnValueOnce(games.promise);
     const component = new Settings({ target: document.body });
+    await Promise.resolve();
     expect(mocks.invoke).toHaveBeenCalledWith("get_all_elements", {});
     expect(
       document.querySelector('[aria-label="設定を読み込み中"]'),
@@ -86,6 +87,7 @@ describe("Settings lifecycle", () => {
       .mockResolvedValue(null);
 
     const component = new Settings({ target: document.body });
+    await Promise.resolve();
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(50);
@@ -95,6 +97,57 @@ describe("Settings lifecycle", () => {
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "get_all_elements", {});
     expect(mocks.reportError).not.toHaveBeenCalled();
     component.$destroy();
+  });
+
+  it("自動保存待ちのまま移動しても最新のキー設定を保存する", async () => {
+    vi.useFakeTimers();
+    mocks.invoke.mockImplementation(async (command:string)=>command === "get_all_elements" ? [] : null);
+    const component = new Settings({target:document.body});
+    await vi.runAllTimersAsync();
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="例: Ctrl+Shift+L"]')!;
+    input.value="Ctrl+Shift+L";input.dispatchEvent(new Event("input",{bubbles:true}));
+    await Promise.resolve();
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup=>cleanup());component.$destroy();
+    await Promise.resolve();
+    expect(mocks.invoke).toHaveBeenCalledWith("update_shortcut_registration",{newShortcutKey:"Ctrl+Shift+L"});
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke.mock.calls.filter(([command])=>command === "update_shortcut_registration")).toHaveLength(1);
+  });
+
+  it("離脱時の保存完了前に再訪したら保存を待って読み込む", async () => {
+    vi.useFakeTimers();
+    const saved = deferred<void>();
+    mocks.invoke.mockImplementation(async (command:string)=> {
+      if (command === "get_all_elements") return [];
+      if (command === "update_shortcut_registration") return saved.promise;
+      return null;
+    });
+    let component = new Settings({target:document.body});await vi.runAllTimersAsync();
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="例: Ctrl+Shift+L"]')!;
+    input.value="Ctrl+Shift+L";input.dispatchEvent(new Event("input",{bubbles:true}));await Promise.resolve();
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup=>cleanup());component.$destroy();
+    document.body.innerHTML="";
+    const reads = mocks.invoke.mock.calls.filter(([command])=>command === "get_all_elements").length;
+    component = new Settings({target:document.body});await Promise.resolve();
+    expect(mocks.invoke.mock.calls.filter(([command])=>command === "get_all_elements")).toHaveLength(reads);
+    saved.resolve();await vi.runAllTimersAsync();
+    expect(mocks.invoke.mock.calls.filter(([command])=>command === "get_all_elements")).toHaveLength(reads+1);
+    component.$destroy();
+  });
+
+  it("離脱時の保存失敗を通知する", async () => {
+    vi.useFakeTimers();
+    mocks.invoke.mockImplementation(async (command:string)=> {
+      if (command === "get_all_elements") return [];
+      if (command === "update_shortcut_registration") throw new Error("save failed");
+      return null;
+    });
+    const component = new Settings({target:document.body});await vi.runAllTimersAsync();
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="例: Ctrl+Shift+L"]')!;
+    input.value="Ctrl+Shift+L";input.dispatchEvent(new Event("input",{bubbles:true}));await Promise.resolve();
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup=>cleanup());component.$destroy();
+    await vi.runAllTimersAsync();
+    expect(mocks.showErrorToast).toHaveBeenCalledWith("ショートカットキーの保存に失敗しました");
   });
 
   it("入力を止めてから保存し、保存失敗時は直前の値へ戻す", async () => {
