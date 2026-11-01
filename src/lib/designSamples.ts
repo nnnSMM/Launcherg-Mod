@@ -58,9 +58,13 @@ export const previousRailDesignSamples: readonly DesignPack[] = previousCompactD
   ...sample,
   titlebar:{...sample.titlebar!, css:sample.titlebar!.css + '@media(min-width:701px){:host{height:44px}:host .desktop-titlebar{min-height:44px}:host .desktop-titlebar>div:last-child,:host .desktop-titlebar>div:last-child>button{height:44px}}'},
 });
-export const designSamples: readonly DesignPack[] = previousRailDesignSamples.map(sample => sample.extension.id === "orbit" ? {
+export const previousRailIconDesignSamples: readonly DesignPack[] = previousRailDesignSamples.map(sample => sample.extension.id === "orbit" ? {
   ...sample,
   extension:{...sample.extension, css:sample.extension.css + ':host .orbit-rail :is(a,button){width:48px;height:48px;min-width:48px;min-height:48px;padding:2px;gap:2px;font-size:9px;line-height:1.2}:host .orbit-rail :is(a,button) span{width:18px;height:18px}@media(min-width:651px){:host .orbit-layout{grid-template-columns:56px min-content minmax(0,1fr)}:host .orbit-rail :is(.library-navigation,.library-tools){padding-left:3px;padding-right:3px;gap:4px}}@media(min-width:651px) and (max-width:1150px){:host .orbit-layout{grid-template-columns:56px minmax(0,1fr)}:host .orbit-layout .desktop-catalog{left:56px}}'},
+} : sample);
+export const designSamples: readonly DesignPack[] = previousRailIconDesignSamples.map(sample => sample.extension.id === "orbit" ? {
+  ...sample,
+  extension:{...sample.extension, css:sample.extension.css + ':host .orbit-rail :is(a,button){padding-left:0;padding-right:0;white-space:nowrap}:host .orbit-rail :is(a,button) span{width:22px;height:22px;flex-shrink:0}'},
 } : sample);
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
