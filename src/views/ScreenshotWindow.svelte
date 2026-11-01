@@ -932,7 +932,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <div
-    class="h-screen w-screen bg-bg-primary text-text-primary flex flex-col overflow-hidden"
+    class="screenshot-window h-screen w-screen bg-bg-primary text-text-primary flex flex-col overflow-hidden"
 >
     {#if isBootstrapping}
         <TitleBar variant="screenshot" heightClass="h-12" />
@@ -942,7 +942,7 @@
             <TitleBar variant="screenshot" heightClass="h-12">
                 <div slot="left" class="flex items-center pl-1 pr-4 shrink-0">
                     <button
-                        class="flex items-center gap-0 px-1 py-1.5 cursor-pointer outline-none bg-transparent border-none text-white/60 hover:text-white/80 transition-colors text-[16px] font-medium h-fit"
+                        class="screenshot-back flex items-center gap-0 px-1 py-1.5 cursor-pointer outline-none bg-transparent border-none text-white/60 hover:text-white/80 transition-colors text-[16px] font-medium h-fit"
                         on:click={backToGrid}
                     >
                         <span class="i-material-symbols-chevron-left text-2xl" />
@@ -961,7 +961,7 @@
                             class="i-material-symbols-image text-accent-primary"
                         />
                     {/if}
-                    <span class="text-sm text-[#c0c0c0]"
+                    <span class="screenshot-game-name text-sm text-[#c0c0c0]"
                         >{currentGameName || "すべてのメディア"}</span
                     >
                 </div>
@@ -1002,7 +1002,7 @@
                 >
                     <button
                         type="button"
-                        class="absolute left-1/2 top-0 inline-flex h-12 w-12 -translate-x-1/2 items-center justify-center rounded-full bg-black/70 text-white/90 shadow-2xl ring-1 ring-white/15 backdrop-blur transition-all duration-200 ease-out hover:bg-black/85 hover:text-white"
+                        class="screenshot-fullscreen-exit absolute left-1/2 top-0 inline-flex h-12 w-12 -translate-x-1/2 items-center justify-center rounded-full bg-black/70 text-white/90 shadow-2xl ring-1 ring-white/15 backdrop-blur transition-all duration-200 ease-out hover:bg-black/85 hover:text-white"
                         class:translate-y-12={showFullscreenChrome}
                         class:-translate-y-20={!showFullscreenChrome}
                         aria-label="全画面を解除"
@@ -1051,7 +1051,7 @@
                     on:mouseleave={handleFilmstripMouseLeave}
                 >
                     <div
-                        class="mx-auto max-w-[min(92vw,1200px)] overflow-hidden rounded-xl bg-black/55 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur transition-all duration-200 cursor-grab active:cursor-grabbing"
+                        class="screenshot-filmstrip mx-auto max-w-[min(92vw,1200px)] overflow-hidden rounded-xl bg-black/55 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur transition-all duration-200 cursor-grab active:cursor-grabbing"
                         class:translate-y-0={showFullscreenFilmstrip}
                         class:opacity-100={showFullscreenFilmstrip}
                         class:translate-y-28={!showFullscreenFilmstrip}
@@ -1066,6 +1066,7 @@
                                     type="button"
                                     class="h-16 w-28 shrink-0 overflow-hidden rounded border bg-bg-secondary transition-all {index === currentIndex ? 'border-white opacity-100' : 'border-white/20 opacity-60 hover:opacity-100'}"
                                     aria-label={`${index + 1}枚目を表示`}
+                                    aria-current={index === currentIndex ? "true" : undefined}
                                     on:click|stopPropagation={() => selectViewerIndex(index)}
                                 >
                                     <img
@@ -1086,7 +1087,7 @@
         <!-- Bottom Bar -->
         {#if !isFullscreenViewer}
             <div
-                class="h-12 flex items-center px-4 shrink-0 bg-[#1a1a1c] border-t border-[#333] justify-between z-10"
+                class="screenshot-viewer-footer h-12 flex items-center px-4 shrink-0 bg-[#1a1a1c] border-t border-[#333] justify-between z-10"
                 class:opacity-0={isZoomed}
                 class:pointer-events-none={isZoomed}
             >

@@ -5,6 +5,15 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("スクリーンショット対応前の同梱版を更新し、編集済みの画面スタイルは保持する", async () => {
+    const {previousSurfaceDesignSamples, designSamples} = await import("@/lib/designSamples");
+    const [orbit, folio] = previousSurfaceDesignSamples;
+    const edited = {...folio,surfaces:{...folio.surfaces,screenshotWindow:'.screenshot-window{color:red}'}};
+    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
+    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
+  });
   it("旧同梱Orbitだけを更新し、独自編集を保持する", async () => {
     const {previousOrbitSamples, designSamples} = await import("@/lib/designSamples");
     const previous = previousOrbitSamples[2];

@@ -48,7 +48,7 @@
         : "すべてのゲーム";
 </script>
 
-<div class="relative z-50" use:clickOutside>
+<div class="screenshot-game-selector relative z-50" use:clickOutside>
     <button
         class="flex items-center space-x-2 px-3 py-2 rounded text-sm min-w-[200px] justify-between transition-colors border"
         style="background-color: #2d2d2d; border-color: #404040;"
@@ -67,7 +67,7 @@
 
     {#if open}
         <div
-            class="absolute top-full left-0 mt-1 w-72 rounded-lg shadow-xl overflow-hidden flex flex-col max-h-[500px] border"
+            class="screenshot-game-menu absolute top-full left-0 mt-1 w-72 rounded-lg shadow-xl overflow-hidden flex flex-col max-h-[500px] border"
             style="background-color: #1e1e1e; border-color: #404040;"
         >
             <div

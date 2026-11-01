@@ -105,7 +105,7 @@
         {#each visibleScreenshots as item (item.screenshot.id)}
             {@const screenshot = item.screenshot}
             <button
-                class="absolute group overflow-hidden bg-bg-secondary transition-all shadow-sm hover:shadow-md cursor-pointer {selectionMode &&
+                class="screenshot-card absolute group overflow-hidden bg-bg-secondary transition-all shadow-sm hover:shadow-md cursor-pointer {selectionMode &&
                 item.isSelected
                     ? 'border-accent-primary border-2 scale-95 opacity-80'
                     : ''}"

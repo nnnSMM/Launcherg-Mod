@@ -11,6 +11,8 @@ import orbitBigPicture from "./designSamples/orbit-big-picture.css?raw";
 import folioBigPicture from "./designSamples/folio-big-picture.css?raw";
 import orbitTooltip from "./designSamples/orbit-tooltip.css?raw";
 import folioTooltip from "./designSamples/folio-tooltip.css?raw";
+import screenshotWindow from "./designSamples/screenshot-window.css?raw";
+import orbitScreenshot from "./designSamples/orbit-screenshot.css?raw";
 
 // The included designs are ordinary,
 // editable packs; they use the same import, validation and storage as user JSON.
@@ -34,8 +36,13 @@ export const legacyDesignSamples: readonly DesignPack[] = [
 export const previousDesignSamples: readonly DesignPack[] = legacyDesignSamples.map(sample => ({
   ...sample, surfaces:{bigPicture:sample.extension.id === "folio" ? folioBigPicture : orbitBigPicture},
 }));
-export const designSamples: readonly DesignPack[] = previousDesignSamples.map(sample => ({
+export const previousSurfaceDesignSamples: readonly DesignPack[] = previousDesignSamples.map(sample => ({
   ...sample, surfaces:{...sample.surfaces,tooltip:sample.extension.id === "folio" ? folioTooltip : orbitTooltip},
+}));
+export const designSamples: readonly DesignPack[] = previousSurfaceDesignSamples.map(sample => ({
+  ...sample, surfaces:{...sample.surfaces,screenshotWindow:(sample.extension.id === "folio"
+    ? folioPalette.replaceAll(':host([data-theme=light])', ':root[data-theme=light] .screenshot-window').replaceAll(':host', '.screenshot-window') + '.screenshot-window{--screenshot-radius:4px}'
+    : orbitScreenshot) + screenshotWindow},
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];

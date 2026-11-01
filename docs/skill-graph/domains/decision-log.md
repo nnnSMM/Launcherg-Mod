@@ -16,6 +16,13 @@ links:
 
 # Decision Log
 
+## 2026-11-01: スクリーンショット別ウィンドウを同梱デザインに揃える
+
+- Context: 別ウィンドウは画面CSSの適用に対応しているが、Orbit・Folioにその定義がなく、固定色の操作部が残っていた。
+- Decision: 通常の `screenshotWindow` スタイルとして明暗の配色・一覧・選択メニュー・ビューアー操作・確認ダイアログを同梱する。画像領域の大きさとDefaultの表示は維持する。
+- Consequence: 保存済みの未編集同梱版のみ完全一致で更新し、編集済みパックの画面スタイルは保持する。
+- Links: [[ai-design-customization]], [[review-and-commit]]
+
 ## 2026-11-01: QR連携の既定経路を同一LAN・VPNの直接接続にする
 
 - Context: 従来のSkyWay認証先を名前解決できず、ユーザーは同じWi-Fiまたは同じVPN内で外部サービスを使わない連携を希望した。

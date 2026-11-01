@@ -17,6 +17,8 @@ describe("完全再現デザインとFolioのJSON", () => {
       expect(sample.surfaces?.bigPicture).toContain(".big-picture");
       expect(sample.surfaces?.tooltip).toContain(".tippy-box");
       expect(sample.surfaces?.tooltip).toContain('[data-theme="light"]');
+      expect(sample.surfaces?.screenshotWindow).toContain('.screenshot-window');
+      expect(sample.surfaces?.screenshotWindow).toContain(':root[data-theme=light] .screenshot-window');
       expect(parseDesignPack(formatDesignPack(sample))).toEqual(sample);
     }
   });
