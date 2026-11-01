@@ -10,7 +10,8 @@
 .screenshot-window .screenshot-card:hover{outline-color:rgb(var(--color-accent-accent))}
 .screenshot-window .screenshot-viewer-footer{background:rgb(var(--color-bg-secondary));border-color:var(--color-border-primary)}
 .screenshot-window .screenshot-viewer-footer>div:first-child{color:rgb(var(--color-text-secondary))}
-.screenshot-window .screenshot-viewer-footer button,.screenshot-window .screenshot-fullscreen-exit{background:rgb(var(--color-bg-tertiary));color:rgb(var(--color-text-primary));border-radius:var(--screenshot-radius);box-shadow:none}
+.screenshot-window .screenshot-viewer-footer button,.screenshot-window .screenshot-fullscreen-exit{background:rgb(var(--color-bg-tertiary));color:rgb(var(--color-text-primary));box-shadow:none}
+.screenshot-window .screenshot-viewer-footer button{border-radius:var(--screenshot-radius)}
 .screenshot-window .screenshot-viewer-footer button:hover,.screenshot-window .screenshot-fullscreen-exit:hover{background:rgb(var(--color-accent-primary));color:#fff}
 .screenshot-window .screenshot-filmstrip{background:rgba(var(--color-bg-secondary),.96);border:1px solid var(--color-border-primary);border-radius:var(--screenshot-radius);box-shadow:none;backdrop-filter:none;--un-ring-color:transparent}
 .screenshot-window .screenshot-filmstrip button{border-color:var(--color-border-primary);border-radius:var(--screenshot-radius)}

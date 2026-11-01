@@ -12,6 +12,7 @@ import folioBigPicture from "./designSamples/folio-big-picture.css?raw";
 import orbitTooltip from "./designSamples/orbit-tooltip.css?raw";
 import folioTooltip from "./designSamples/folio-tooltip.css?raw";
 import screenshotWindow from "./designSamples/screenshot-window.css?raw";
+import previousScreenshotWindow from "./designSamples/screenshot-window-before-round-exit.css?raw";
 import orbitScreenshot from "./designSamples/orbit-screenshot.css?raw";
 
 // The included designs are ordinary,
@@ -42,10 +43,13 @@ export const previousSurfaceDesignSamples: readonly DesignPack[] = previousDesig
 export const previousTitlebarDesignSamples: readonly DesignPack[] = previousSurfaceDesignSamples.map(sample => ({
   ...sample, surfaces:{...sample.surfaces,screenshotWindow:(sample.extension.id === "folio"
     ? folioPalette.replaceAll(':host([data-theme=light])', ':root[data-theme=light] .screenshot-window').replaceAll(':host', '.screenshot-window') + '.screenshot-window{--screenshot-radius:4px}'
-    : orbitScreenshot) + screenshotWindow},
+    : orbitScreenshot) + previousScreenshotWindow},
 }));
-export const designSamples: readonly DesignPack[] = previousTitlebarDesignSamples.map(sample => ({
+export const previousScreenshotDesignSamples: readonly DesignPack[] = previousTitlebarDesignSamples.map(sample => ({
   ...sample, titlebar:{...sample.titlebar!, html:desktopTitlebarHtml},
+}));
+export const designSamples: readonly DesignPack[] = previousScreenshotDesignSamples.map(sample => ({
+  ...sample, surfaces:{...sample.surfaces, screenshotWindow:sample.surfaces!.screenshotWindow!.replace(previousScreenshotWindow, screenshotWindow)},
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];

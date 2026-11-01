@@ -3,7 +3,7 @@ import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
 import { scopedSurfaceCss, scopedTooltipCss } from "@/lib/designSurfaceStyles";
-import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousFolioSamples, previousOrbitSamples } from "@/lib/designSamples";
+import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousFolioSamples, previousOrbitSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -29,6 +29,8 @@ function canonical(value: unknown): string {
 }
 function upgradeBuiltin(pack: DesignPack): DesignPack {
   const previous = canonical(pack);
+  const screenshotIndex = previousScreenshotDesignSamples.findIndex(sample => canonical(sample) === previous);
+  if (screenshotIndex >= 0) return designSamples[screenshotIndex];
   const titlebarIndex = previousTitlebarDesignSamples.findIndex(sample => canonical(sample) === previous);
   if (titlebarIndex >= 0) return designSamples[titlebarIndex];
   const surfaceIndex = previousSurfaceDesignSamples.findIndex(sample => canonical(sample) === previous);
