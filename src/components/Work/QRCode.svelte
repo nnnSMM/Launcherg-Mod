@@ -35,6 +35,7 @@
 
   const getDisplayUrl = (value: string) => {
     const url = new URL(value);
+    url.searchParams.delete("authToken");
     return `${url.origin}${url.pathname}${url.search}${url.hash}`;
   };
 </script>
@@ -73,6 +74,11 @@
             </div>
           </button>
           <QrCodeCanvas {value} />
+        </div>
+      {:catch}
+        <div role="alert" class="flex flex-col items-center gap-3 rounded-md border border-border-primary bg-bg-secondary p-4 text-center">
+          <p>補助コントローラーに接続できませんでした。インターネット接続や連携サーバーの状態を確認して、もう一度お試しください。</p>
+          <button type="button" class="rounded border border-border-primary bg-bg-button px-4 py-2 text-text-primary hover:bg-bg-button-hover" on:click={() => readyPromise = connectSkyWay(id, seiyaUrl)}>再試行</button>
         </div>
       {/await}
     {/if}

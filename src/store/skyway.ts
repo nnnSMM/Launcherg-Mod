@@ -37,7 +37,6 @@ import {
 import { getOrCreateMobileCompanionRoomId } from "@/lib/mobileCompanionRoom";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import type { CollectionElement } from "@/lib/types";
-import { withRequestTimeout } from "@/lib/requestTimeout";
 import { createCleanupRegistry } from "@/lib/asyncCleanup";
 import { readManagedMemoImage } from "@/lib/memoImageSecurity";
 import { get } from "svelte/store";
@@ -47,6 +46,7 @@ const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
   type Connection = {
     cleanupRegistry: ReturnType<typeof createCleanupRegistry>;
+    abortController: AbortController;
     authToken?: string;
     dataStream?: LocalDataStream;
     imageSendQueue: Promise<void>;
@@ -240,6 +240,7 @@ const createSkyWay = () => {
       activeConnection = null;
     }
     connection.dataStream = undefined;
+    connection.abortController.abort();
     connection.authToken = undefined;
     connection.sentImagePathSet.clear();
     connection.libraryThumbnailPathSet.clear();
@@ -268,16 +269,19 @@ const createSkyWay = () => {
 
   const initializeConnection = async (connection: Connection) => {
     try {
-      const { authToken } = await withRequestTimeout(async (signal) => {
+      const { authToken } = await (async () => {
         const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
           method: "POST",
           headers: {
             "content-type": "application/json",
           },
-          signal,
+          signal: connection.abortController.signal,
         });
-        return (await response.json()) as { authToken: string };
-      });
+        if (response.ok === false) throw new Error("連携サーバーへの接続に失敗しました。");
+        const data: unknown = await response.json();
+        if (!data || typeof data !== "object" || !("authToken" in data) || typeof data.authToken !== "string" || !data.authToken) throw new Error("連携サーバーから認証情報を取得できませんでした。");
+        return { authToken: data.authToken };
+      })();
       ensureConnectionIsActive(connection);
       connection.authToken = authToken;
 
@@ -523,13 +527,22 @@ const createSkyWay = () => {
       cleanupRegistry: createCleanupRegistry((error) => {
         reportError("skyway.connection.cleanup", error);
       }),
+      abortController: new AbortController(),
       imageSendQueue: Promise.resolve(),
       sentImagePathSet: new Set(),
       libraryThumbnailPathSet: new Set(),
     };
     activeConnection = connection;
     pendingConnection = connection;
-    const nextPromise = initializeConnection(connection).finally(() => {
+    let timeout: ReturnType<typeof setTimeout>;
+    const timedOut = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        disposeConnection(connection);
+        reject(new Error("補助コントローラーへの接続がタイムアウトしました。"));
+      }, 30_000);
+    });
+    const nextPromise = Promise.race([initializeConnection(connection), timedOut]).finally(() => {
+      clearTimeout(timeout);
       if (pendingConnection === connection) {
         pendingConnection = null;
       }

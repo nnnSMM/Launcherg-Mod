@@ -252,6 +252,50 @@ describe("skyWay connection ownership", () => {
     skyWay.cleanup();
   });
 
+  it("SDK接続が停止したら再試行でき、遅れて返った接続を破棄する", async () => {
+    const fixture = createConnectionFixture();
+    const pending = deferred<typeof fixture.context>();
+    mocks.contextCreate.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const { skyWay } = await import("./skyway");
+    vi.useFakeTimers();
+    try {
+      const first = skyWay.connect();
+      const rejection = expect(first).rejects.toThrow("タイムアウト");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await rejection;
+      pending.resolve(fixture.context);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fixture.context.dispose).toHaveBeenCalledOnce();
+      await expect(skyWay.connect()).resolves.toBe("https://companion.test/");
+      skyWay.cleanup();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("認証待ちのタイムアウトで通信を中断し、新しい接続を試せる", async () => {
+    const fixture = createConnectionFixture();
+    let firstSignal: AbortSignal | undefined;
+    mocks.httpFetch.mockImplementationOnce((_url: string, options: {signal:AbortSignal}) => {
+      firstSignal = options.signal;
+      return new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+    });
+    mocks.contextCreate.mockResolvedValue(fixture.context);
+    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
+    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
+    const { skyWay } = await import("./skyway");
+    vi.useFakeTimers();
+    try {
+      const first = skyWay.connect();
+      const rejection = expect(first).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(30_000); await rejection;
+      expect(firstSignal?.aborted).toBe(true);
+      await expect(skyWay.connect()).resolves.toBe("https://companion.test/");
+      expect(mocks.httpFetch.mock.calls[1][1].signal).not.toBe(firstSignal);
+      skyWay.cleanup();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("waits for the same pending publish before completing concurrent connects", async () => {
     const fixture = createConnectionFixture();
     const publication = deferred<{ id: string }>();
