@@ -5,6 +5,15 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("旧寸法の同梱版を更新し、編集済みデザインを保持する", async () => {
+    const {previousCompactDesignSamples, designSamples} = await import("@/lib/designSamples");
+    const [orbit, folio] = previousCompactDesignSamples;
+    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
+    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
+  });
   it("全画面解除ボタンの旧同梱版を更新し、編集済みデザインは保持する", async () => {
     const {previousScreenshotDesignSamples, designSamples} = await import("@/lib/designSamples");
     const [orbit, folio] = previousScreenshotDesignSamples;

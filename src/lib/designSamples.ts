@@ -48,9 +48,16 @@ export const previousTitlebarDesignSamples: readonly DesignPack[] = previousSurf
 export const previousScreenshotDesignSamples: readonly DesignPack[] = previousTitlebarDesignSamples.map(sample => ({
   ...sample, titlebar:{...sample.titlebar!, html:desktopTitlebarHtml},
 }));
-export const designSamples: readonly DesignPack[] = previousScreenshotDesignSamples.map(sample => ({
+export const previousCompactDesignSamples: readonly DesignPack[] = previousScreenshotDesignSamples.map(sample => ({
   ...sample, surfaces:{...sample.surfaces, screenshotWindow:sample.surfaces!.screenshotWindow!.replace(previousScreenshotWindow, screenshotWindow)},
 }));
+export const designSamples: readonly DesignPack[] = previousCompactDesignSamples.map(sample => sample.extension.id === "orbit" ? {
+  ...sample,
+  extension:{...sample.extension, css:sample.extension.css + '@media(min-width:651px){:host .orbit-layout{grid-template-columns:64px min-content minmax(0,1fr)}:host .orbit-rail :is(.library-navigation,.library-tools){padding-left:4px;padding-right:4px}}@media(min-width:651px) and (max-width:1150px){:host .orbit-layout{grid-template-columns:64px minmax(0,1fr)}:host .orbit-layout .desktop-catalog{left:64px}}'},
+} : {
+  ...sample,
+  titlebar:{...sample.titlebar!, css:sample.titlebar!.css + '@media(min-width:701px){:host{height:44px}:host .desktop-titlebar{min-height:44px}:host .desktop-titlebar>div:last-child,:host .desktop-titlebar>div:last-child>button{height:44px}}'},
+});
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
 const oldOrbit = snapshot("orbit",previousOrbit,orbitTitlebar);

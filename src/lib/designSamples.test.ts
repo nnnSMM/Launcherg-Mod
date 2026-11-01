@@ -45,7 +45,7 @@ describe("完全再現デザインとFolioのJSON", () => {
     const sample = designSamples.find(sample => sample.extension.id === "folio")!;
     expect(sample.extension.nativeLayout).toBe("folio");
     for (const selector of [".atelier-feature", ".session-art-backdrop", ".work-hero-cover img", ".work-information", ".desktop-content:has(.session-hero-overlay)"]) expect(sample.extension.css).toContain(selector);
-    expect(sample.titlebar?.css).toContain(":host{height:56px}");
+    expect(sample.titlebar?.css).toContain(":host{height:44px}");
     for (const css of [sample.extension.css, sample.titlebar!.css]) {
       expect(css.replace(/\s/g, "")).toContain("--color-bg-primary:18,26,35");
       expect(css.replace(/\s/g, "")).toContain("--folio-record-ink:156,205,232");
