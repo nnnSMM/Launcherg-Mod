@@ -1,11 +1,13 @@
 // Native popups may leave the Shadow DOM for viewport positioning/focus.
 // Carry presentation variables only; never expose input, HTML or events.
 export const NATIVE_PRESENTATION_CONTEXT = Symbol("native-presentation");
-export function nativePresentation(source?: HTMLElement) {
+export type PresentationSource = HTMLElement | (() => HTMLElement | null | undefined);
+export function nativePresentation(source?: PresentationSource) {
   return (node: HTMLElement) => {
-    const root = (source ?? node).getRootNode();
+    const resolvedSource = typeof source === "function" ? source() : source;
+    const root = (resolvedSource ?? node).getRootNode();
     if (!(root instanceof ShadowRoot)) return;
-    const origin = source ?? root.host as HTMLElement;
+    const origin = resolvedSource ?? root.host as HTMLElement;
     const copy = () => {
       const style = getComputedStyle(origin);
       for (const property of Array.from(style)) if (/^--(?:color-|session-|index-|atelier-)/.test(property)) node.style.setProperty(property, style.getPropertyValue(property));

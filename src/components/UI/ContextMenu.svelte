@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, onDestroy, getContext, tick } from "svelte";
-  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
-  const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT, type PresentationSource } from "@/lib/nativePresentation";
+  const presentation = nativePresentation(getContext<PresentationSource>(NATIVE_PRESENTATION_CONTEXT));
 
   export let x: number;
   export let y: number;

@@ -6,8 +6,8 @@
     TransitionChild,
   } from "@rgossiaux/svelte-headlessui";
   import { createEventDispatcher, getContext } from "svelte";
-  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
-  const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT, type PresentationSource } from "@/lib/nativePresentation";
+  const presentation = nativePresentation(getContext<PresentationSource>(NATIVE_PRESENTATION_CONTEXT));
   export let isOpen = true;
   export let panelClass = "";
   export let fullmodal = false;

@@ -26,4 +26,13 @@ describe("隔離部品から開くメニューとモーダルの配色", () => {
     const node = document.createElement("div"); document.body.append(node);
     expect(nativePresentation()(node)).toBeUndefined(); expect(node.style.length).toBe(0);
   });
+  it("後から生成されたタイトルバーの色をモーダルに渡す", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const source = document.createElement("button"); host.attachShadow({mode:"open"}).append(source);
+    source.style.setProperty("--color-bg-secondary", "25, 35, 46");
+    const panel = document.createElement("div"); document.body.append(panel);
+    const action = nativePresentation(() => source)(panel)!;
+    expect(panel.style.getPropertyValue("--color-bg-secondary")).toBe("25, 35, 46");
+    action.destroy();
+  });
 });

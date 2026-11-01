@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, setContext } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "/icon.png";
   import tippy, { type Props as TippyOption } from "tippy.js";
@@ -44,7 +44,7 @@
   import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
   import { handleExternalLink, handleMarkdownClick } from "@/lib/utils";
-  import { nativePresentation } from "@/lib/nativePresentation";
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -58,6 +58,9 @@
   let importLeft = 16;
   let importPanel: HTMLElement | null = null;
   let importPositioned = false;
+  const titlebarPresentationSource = () => titlebarElement?.querySelector(".generated-titlebar")?.shadowRoot?.querySelector<HTMLElement>("button");
+  setContext(NATIVE_PRESENTATION_CONTEXT, titlebarPresentationSource);
+  const titlebarPresentation = nativePresentation(titlebarPresentationSource);
   $: if (previousTitlebar !== design?.titlebar) { previousTitlebar = design?.titlebar; titlebarFailed = false; isOpenGeneratedImport = false; }
   $: generated = variant === "main" && !!design?.titlebar && !titlebarFailed;
   $: if (!generated) isOpenGeneratedImport = false;
@@ -333,7 +336,7 @@
 {/if}
 
 {#if $autoImportProgress.isRunning}
-  <div class="fixed top-10 right-3 z-[60] rounded-md border border-border-primary bg-bg-secondary/95 px-3 py-2 shadow-lg backdrop-blur-sm">
+  <div use:titlebarPresentation class="fixed top-10 right-3 z-[60] rounded-md border border-border-primary bg-bg-secondary/95 px-3 py-2 shadow-lg backdrop-blur-sm">
     <div class="flex items-center gap-3">
       <div class="h-4 w-4 rounded-full border-2 border-border-primary border-t-accent-accent animate-spin" />
       <div class="min-w-0">

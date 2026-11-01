@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, getContext } from "svelte";
-  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
-  const presentation = nativePresentation(getContext<HTMLElement>(NATIVE_PRESENTATION_CONTEXT));
+  import { nativePresentation, NATIVE_PRESENTATION_CONTEXT, type PresentationSource } from "@/lib/nativePresentation";
+  const presentation = nativePresentation(getContext<PresentationSource>(NATIVE_PRESENTATION_CONTEXT));
 
   export let isRelativeRoot = true;
   export let panelClass = "";
@@ -143,7 +143,7 @@
       use:portal={panelStyle}
       class:invisible={!positioned}
       aria-hidden={!positioned}
-      class="glass-menu-surface fixed z-10000 w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-md {panelClass}"
+      class="glass-menu-surface fixed z-10000 w-max max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md {panelClass}"
       style={panelStyle}
       on:click|stopPropagation
       on:keydown|stopPropagation
