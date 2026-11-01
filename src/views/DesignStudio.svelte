@@ -149,10 +149,12 @@
       <label for="design-request">どんなUIにしたいですか？</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
       <label for="design-reference">参考デザイン</label>
-      <select id="design-reference" bind:value={referenceValue}>
-        <option value="">なし</option>
-        {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
-      </select>
+      <div class="reference-select">
+        <select id="design-reference" bind:value={referenceValue}>
+          <option value="">なし</option>
+          {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
+        </select>
+      </div>
       <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
       <div class="copy-actions">
         <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
@@ -216,7 +218,9 @@
   .request-input { min-height: 180px; }
   .definition-input { min-height: 240px; font: 12px/1.7 Consolas, monospace; }
   button { padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-tertiary)); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-  select { display: block; width: 100%; min-width: 0; padding: 10px 14px; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; font: inherit; font-size: 13px; }
+  .reference-select { position: relative; }
+  .reference-select::after { content: ""; position: absolute; right: 16px; top: 50%; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(-25%); pointer-events: none; }
+  select { display: block; box-sizing: border-box; width: 100%; min-width: 0; padding: 10px 36px 10px 14px; appearance: none; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; font: inherit; font-size: 13px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .studio-primary { background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
