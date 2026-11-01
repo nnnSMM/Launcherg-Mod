@@ -5,6 +5,15 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("旧間隔の同梱Orbitを更新し、編集版を保持する", async () => {
+    const {previousRailSpacingDesignSamples, designSamples} = await import("@/lib/designSamples");
+    const orbit = previousRailSpacingDesignSamples[0];
+    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:orbit,previous:null,designs:[orbit,edited],hiddenSamples:[]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState).pack).toEqual(designSamples[0]);
+    expect(get(m.savedDesigns)).toEqual([designSamples[0],edited]);
+  });
   it("小さいアイコンの同梱Orbitを更新し、編集版を保持する", async () => {
     const {previousRailIconDesignSamples, designSamples} = await import("@/lib/designSamples");
     const orbit = previousRailIconDesignSamples[0];
