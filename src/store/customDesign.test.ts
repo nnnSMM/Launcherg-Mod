@@ -5,6 +5,16 @@ import { exampleDesignPack } from "@/lib/designPack";
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it.each([0, 1])("トレイ未対応の同梱版%sだけを更新し、編集版を保持する", async index => {
+    const { previousTrayMenuSamples, designSamples } = await import("@/lib/designSamples");
+    const pack = previousTrayMenuSamples[index];
+    const edited = { ...pack, extension: { ...pack.extension, css: pack.extension.css + '.custom{color:red}' } };
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack,previous:edited,designs:[pack,edited]}));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState).pack).toEqual(designSamples[index]);
+    expect(get(m.customDesignState).previous).toEqual(edited);
+    expect(get(m.savedDesigns)).toEqual([designSamples[index],edited]);
+  });
   it.each([0, 1])("旧順序の同梱デザイン%sだけを更新し、独自の編集版は保持する", async index => {
     const {previousToolOrderSamples, designSamples} = await import("@/lib/designSamples");
     const pack = previousToolOrderSamples[index];

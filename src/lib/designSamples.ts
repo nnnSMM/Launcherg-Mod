@@ -15,6 +15,8 @@ import folioTooltip from "./designSamples/folio-tooltip.css?raw";
 import screenshotWindow from "./designSamples/screenshot-window.css?raw";
 import previousScreenshotWindow from "./designSamples/screenshot-window-before-round-exit.css?raw";
 import orbitScreenshot from "./designSamples/orbit-screenshot.css?raw";
+import trayMenu from "./designSamples/tray-menu.css?raw";
+import orbitTrayPalette from "./designSamples/orbit-tray-menu.css?raw";
 
 // The included designs are ordinary,
 // editable packs; they use the same import, validation and storage as user JSON.
@@ -91,7 +93,7 @@ export const previousToolOrderSamples: readonly DesignPack[] = previousFolioSlim
   ...sample,
   titlebar:{...sample.titlebar!, html:sample.titlebar!.html.replace('<nav class="titlebar-preferences" aria-label="ツール">', '<nav class="titlebar-preferences" aria-label="ツール"><button data-titlebar-action="help" aria-label="使い方" title="使い方"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 3M12 17h.01"/></svg></button>'), css:sample.titlebar!.css + ':host .desktop-titlebar .titlebar-history [aria-label=ゲーム追加]{height:26px;min-width:26px;padding:0 8px;margin-left:4px;border-radius:4px}:host .desktop-titlebar .titlebar-history [aria-label=ゲーム追加] svg{width:16px;height:16px}'},
 } : sample);
-export const designSamples: readonly DesignPack[] = previousToolOrderSamples.map(sample => ({
+export const previousTrayMenuSamples: readonly DesignPack[] = previousToolOrderSamples.map(sample => ({
   ...sample,
   titlebar: { ...sample.titlebar!,
     html: sample.titlebar!.html.replace(/(<nav class="titlebar-preferences"[^>]*>)([\s\S]*?)(<\/nav>)/, (_, open, tools: string, close) => {
@@ -100,6 +102,12 @@ export const designSamples: readonly DesignPack[] = previousToolOrderSamples.map
     }),
     css: sample.titlebar!.css.replace('.titlebar-preferences [data-titlebar-action=companion],.titlebar-preferences [data-titlebar-action=theme]', '.titlebar-preferences [data-titlebar-action=companion],.titlebar-preferences [data-titlebar-action=help]'),
   },
+}));
+export const designSamples: readonly DesignPack[] = previousTrayMenuSamples.map(sample => ({
+  ...sample,
+  surfaces: { ...sample.surfaces, trayMenu: (sample.extension.id === "folio"
+    ? folioPalette.replaceAll(':host([data-theme=light])', ':root[data-theme=light] .tray-root').replaceAll(':host', '.tray-root')
+    : orbitTrayPalette) + trayMenu + (sample.extension.id === "folio" ? '.tray-root{--tray-radius:4px}' : '') },
 }));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];

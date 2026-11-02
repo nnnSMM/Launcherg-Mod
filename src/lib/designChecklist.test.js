@@ -60,6 +60,8 @@ describe("制作チェックリストの網羅と出力", () => {
     expect(kit.checklist).toEqual(designChecklist);
     expect(kit.request).toBe(designRequestPrompt('全体を刷新'));
     expect(kit.request).toContain(designChecklistGuide);
+    expect(kit.request).toContain('Windows通知領域');
+    expect(kit.request).toContain('最近遊んだ最大8作品');
     for (const area of designChecklist.areas) for (const check of area.checks) expect(kit.request).toContain(check);
     expect(designComponentSources.map(entry => entry.path).sort()).toEqual(designChecklist.components.map(entry => entry.path).sort());
     for (const path of ['src/components/Work/SettingPopover.svelte', 'src/components/Work/DeleteElement.svelte', 'src/components/Update/UpdateDialog.svelte', 'src/components/UI/Modal.svelte', 'src/views/Memo.svelte']) expect(kit.components.some(entry => entry.path === path && entry.template.length > 0)).toBe(true);

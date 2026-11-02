@@ -26,6 +26,10 @@ describe("完全再現デザインとFolioのJSON", () => {
       expect(sample.surfaces?.tooltip).toContain('[data-theme="light"]');
       expect(sample.surfaces?.screenshotWindow).toContain('.screenshot-window');
       expect(sample.surfaces?.screenshotWindow).toContain(':root[data-theme=light] .screenshot-window');
+      expect(sample.surfaces?.trayMenu).toContain('.tray-root');
+      expect(sample.surfaces?.trayMenu).toContain(':root[data-theme=light] .tray-root');
+      for (const selector of ['.tray-primary-cta', '.tray-shortcut-card', '.tray-recent-name', '.tray-recent-meta', '.tray-play-glyph', '.tray-quit', ':focus-visible', '::-webkit-scrollbar-thumb']) expect(sample.surfaces?.trayMenu).toContain(selector);
+      expect(new TextEncoder().encode(sample.surfaces!.trayMenu!).length).toBeLessThanOrEqual(8192);
       expect(parseDesignPack(formatDesignPack(sample))).toEqual(sample);
     }
   });
