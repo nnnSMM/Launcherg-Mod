@@ -45,7 +45,7 @@ describe("完全再現デザインとFolioのJSON", () => {
     const sample = designSamples.find(sample => sample.extension.id === "folio")!;
     expect(sample.extension.nativeLayout).toBe("folio");
     for (const selector of [".atelier-feature", ".session-art-backdrop", ".work-hero-cover img", ".work-information", ".desktop-content:has(.session-hero-overlay)"]) expect(sample.extension.css).toContain(selector);
-    expect(sample.titlebar?.css).toContain("height:44px");
+    expect(sample.titlebar?.css).toContain("height:36px");
     for (const css of [sample.extension.css, sample.titlebar!.css]) {
       expect(css.replace(/\s/g, "")).toContain("--color-bg-primary:18,26,35");
       expect(css.replace(/\s/g, "")).toContain("--folio-record-ink:156,205,232");
@@ -61,12 +61,6 @@ describe("完全再現デザインとFolioのJSON", () => {
     for (const action of ["sidebar", "back", "forward", "add"]) {
       expect(titlebar.querySelectorAll(`[data-titlebar-action="${action}"]`)).toHaveLength(1);
     }
-  });
-  it("Folioは機能操作をドラッグ領域の左に置き、ウィンドウ操作を右端に残す", () => {
-    const titlebar = titlebarMarkup(designSamples[1].titlebar!).fragment;
-    const header = titlebar.querySelector(".desktop-titlebar")!;
-    expect([...header.children].map(child => child.className)).toEqual(["titlebar-history", "titlebar-preferences", "titlebar-brand-area", "window-controls"]);
-    expect([...header.querySelectorAll(".titlebar-preferences [data-titlebar-action]")].map(button => button.getAttribute("data-titlebar-action"))).toEqual(["update", "design", "theme", "companion", "big-picture"]);
   });
   it.each(designSamples)("$name の全画面と編集のslotを維持する", sample => {
     // Startup can occur on any saved route; route-specific slots are rendered

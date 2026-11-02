@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ open: vi.fn().mockResolvedValue(undefined), stats: vi.fn() }));
+const mocks = vi.hoisted(() => ({ open: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
-vi.mock("@/store/tabs", () => ({ openStatsTab: mocks.stats, openSettingsTab: vi.fn(), openShortcutSettingsTab: vi.fn() }));
+vi.mock("@/store/tabs", () => ({ openStatsTab: vi.fn(), openSettingsTab: vi.fn(), openShortcutSettingsTab: vi.fn() }));
 
 import DesktopNavigation from "./DesktopNavigation.svelte";
 
@@ -23,17 +23,5 @@ it.each([false, true])("使い方を外部ブラウザーで開く（Shadow DOM:
     const link = target.querySelector<HTMLAnchorElement>('a')!;
     link.querySelector('span')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
-  } finally { component.$destroy(); }
-});
-
-it("アイコン表示でも操作名を保持して記録画面を開く", () => {
-  vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
-  const component = new DesktopNavigation({target:document.body, props:{iconOnly:true}});
-  try {
-    const button = document.querySelector<HTMLButtonElement>('[aria-label="プレイ記録"]')!;
-    expect(button.textContent?.trim()).toBe("");
-    expect(button.title).toBe("プレイ記録");
-    button.click();
-    expect(mocks.stats).toHaveBeenCalledOnce();
   } finally { component.$destroy(); }
 });

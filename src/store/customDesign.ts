@@ -3,7 +3,7 @@ import { parseDesignPack, type DesignPack } from "@/lib/designPack";
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
 import { scopedSurfaceCss, scopedTooltipCss } from "@/lib/designSurfaceStyles";
-import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousCompactDesignSamples, previousRailDesignSamples, previousRailIconDesignSamples, previousRailSpacingDesignSamples, previousFolioRailSamples, previousFolioChromeSamples, previousFolioSamples, previousOrbitSamples } from "@/lib/designSamples";
+import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousCompactDesignSamples, previousRailDesignSamples, previousRailIconDesignSamples, previousRailSpacingDesignSamples, previousFolioRailSamples, previousFolioChromeSamples, previousFolioUnifiedSamples, previousFolioSamples, previousOrbitSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -29,6 +29,8 @@ function canonical(value: unknown): string {
 }
 function upgradeBuiltin(pack: DesignPack): DesignPack {
   const previous = canonical(pack);
+  const unifiedIndex = previousFolioUnifiedSamples.findIndex(sample => canonical(sample) === previous);
+  if (unifiedIndex >= 0) return designSamples[unifiedIndex];
   const folioChromeIndex = previousFolioChromeSamples.findIndex(sample => canonical(sample) === previous);
   if (folioChromeIndex >= 0) return designSamples[folioChromeIndex];
   const folioRailIndex = previousFolioRailSamples.findIndex(sample => canonical(sample) === previous);

@@ -6,8 +6,8 @@ describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
   it("直前のFolioを更新し、編集版は保持する", async () => {
-    const {previousFolioChromeSamples, designSamples} = await import("@/lib/designSamples");
-    const folio = previousFolioChromeSamples[1];
+    const {previousFolioUnifiedSamples, designSamples} = await import("@/lib/designSamples");
+    const folio = previousFolioUnifiedSamples[1];
     const edited = {...folio, titlebar:{...folio.titlebar!, css:folio.titlebar!.css + "button{color:red}"}};
     localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:null,designs:[folio,edited],hiddenSamples:[]}));
     const m = await import("./customDesign");
