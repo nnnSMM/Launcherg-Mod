@@ -1,4 +1,5 @@
 import type { DesignPack, NativeLayout } from "./designPack";
+import { titlebarToolOrder } from "./designTitlebar";
 import { desktopTitlebarHtml, previousDesktopTitlebarHtml as titlebarHtml } from "./desktopTitlebar";
 import orbit from "./designSamples/orbit.css?raw";
 import previousOrbit from "./designSamples/orbit-before-unification.css?raw";
@@ -86,10 +87,20 @@ export const previousFolioSlimSamples: readonly DesignPack[] = previousFolioRail
   ...sample,
   titlebar:{...sample.titlebar!, css:sample.titlebar!.css + '@media(min-width:701px){:host{height:36px}:host .desktop-titlebar{min-height:36px}:host .desktop-titlebar>div:last-child,:host .desktop-titlebar>div:last-child>button{height:36px}:host .desktop-brand{font-size:17px}:host .desktop-brand img{width:20px;height:20px}}'},
 } : sample);
-export const designSamples: readonly DesignPack[] = previousFolioSlimSamples.map(sample => sample.extension.id === "folio" ? {
+export const previousToolOrderSamples: readonly DesignPack[] = previousFolioSlimSamples.map(sample => sample.extension.id === "folio" ? {
   ...sample,
   titlebar:{...sample.titlebar!, html:sample.titlebar!.html.replace('<nav class="titlebar-preferences" aria-label="ツール">', '<nav class="titlebar-preferences" aria-label="ツール"><button data-titlebar-action="help" aria-label="使い方" title="使い方"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 3M12 17h.01"/></svg></button>'), css:sample.titlebar!.css + ':host .desktop-titlebar .titlebar-history [aria-label=ゲーム追加]{height:26px;min-width:26px;padding:0 8px;margin-left:4px;border-radius:4px}:host .desktop-titlebar .titlebar-history [aria-label=ゲーム追加] svg{width:16px;height:16px}'},
 } : sample);
+export const designSamples: readonly DesignPack[] = previousToolOrderSamples.map(sample => ({
+  ...sample,
+  titlebar: { ...sample.titlebar!,
+    html: sample.titlebar!.html.replace(/(<nav class="titlebar-preferences"[^>]*>)([\s\S]*?)(<\/nav>)/, (_, open, tools: string, close) => {
+      const buttons = [...tools.matchAll(/<button data-titlebar-action="([a-z-]+)"[\s\S]*?<\/button>/g)];
+      return open + titlebarToolOrder.map(action => buttons.find(button => button[1] === action)?.[0] ?? "").join("") + close;
+    }),
+    css: sample.titlebar!.css.replace('.titlebar-preferences [data-titlebar-action=companion],.titlebar-preferences [data-titlebar-action=theme]', '.titlebar-preferences [data-titlebar-action=companion],.titlebar-preferences [data-titlebar-action=help]'),
+  },
+}));
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
 const oldOrbit = snapshot("orbit",previousOrbit,orbitTitlebar);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
-  import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignRequestColors } from "@/store/customDesign";
+  import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignColorRequest } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
   import { designSamples } from "@/lib/designSamples";
   import { theme } from "@/store/theme";
@@ -12,7 +12,7 @@
   const current = get(customDesignState);
   let referenceValue = draft?.reference ?? (current.active && current.pack ? JSON.stringify(current.pack) : "");
   let mode: "list" | "import" | "request" = draft?.mode ?? "list";
-  let colors: DesignRequestColors | null = draft?.colors ?? null;
+  let colorRequest: DesignColorRequest | null = draft?.colorRequest ?? null;
   const colorFields = [
     { key: "background", label: "背景" }, { key: "surface", label: "パネル" },
     { key: "raised", label: "重なった面" }, { key: "accent", label: "アクセント" },
@@ -25,7 +25,10 @@
   let pendingRemoval: {key:string; name:string; pack:DesignPack; sampleId?:string} | null = null;
   $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
-  $: requestedUI = request + (colors ? `\nテーマカラーの希望（#RRGGBB）:\n${JSON.stringify(colors, null, 2)}\nこの配色を参考デザインより優先してください。backgroundは背景、surfaceはパネル、raisedは重なった面、accentはアクセントです。文字色・境界線・操作の文字色は読みやすく設計し、コントラスト基準を満たすために必要なら希望色も調整してください。` : "");
+  $: colorGuide = colorRequest?.kind === "single"
+    ? `\nテーマカラーの希望: ${colorRequest.mode === "dark" ? "ダーク" : "ライト"}、基準色 ${colorRequest.color}。この1色を基調に背景・パネル・アクセント・文字色を設計してください。指定した明暗を主に使い、反対の明暗の配色も整えてください。`
+    : colorRequest?.kind === "detailed" ? `\nテーマカラーの希望（#RRGGBB）:\n${JSON.stringify(colorRequest.colors, null, 2)}\nbackgroundは背景、surfaceはパネル、raisedは重なった面、accentはアクセントです。` : "";
+  $: requestedUI = request + colorGuide + (colorRequest ? "\n配色の希望を参考デザインより優先してください。文字色・境界線・操作の文字色は読みやすく設計し、コントラスト基準を満たすために必要なら希望色も調整してください。" : "");
   $: prompt = showPrompt ? designRequestPrompt(requestedUI, reference) : "";
   $: catalog = [
     {key:"default", name:"Default", pack:null as DesignPack | null},
@@ -35,7 +38,7 @@
   ];
   $: referenceOptions = catalog.filter(item => item.pack !== null).map(item => ({name:item.name, pack:item.pack!, value:JSON.stringify(item.pack)}));
   $: if (referenceValue && !referenceOptions.some(option => option.value === referenceValue)) referenceValue = "";
-  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue, mode, colors}); });
+  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue, mode, colorRequest}); });
   function open(next: typeof mode) { mode = next; error = ""; message = ""; pendingRemoval = null; }
   function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
@@ -58,7 +61,7 @@
   function choose(pack: DesignPack | null) {
     error = ""; message = ""; pendingRemoval = null;
     // Applying a different shell recreates this editor; keep its drafts first.
-    designStudioDraft.set({request, definition, reference:referenceValue, mode, colors});
+    designStudioDraft.set({request, definition, reference:referenceValue, mode, colorRequest});
     try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
   }
@@ -68,7 +71,15 @@
         "#" + (color.match(/\d+/g) ?? []).map(value => Number(value).toString(16).padStart(2, "0")).join(""));
       return { background, surface, raised, accent };
     };
-    colors = { dark: palette("dark"), light: palette("light") };
+    colorRequest = { kind: "detailed", colors: { dark: palette("dark"), light: palette("light") } };
+  }
+  function setColorMethod(method: string) {
+    const pack = reference ?? ($customDesignState.active ? $customDesignState.pack : null);
+    if (method === "single") {
+      useColors(pack);
+      if (colorRequest?.kind === "detailed") colorRequest = { kind: "single", mode: $theme, color: colorRequest.colors[$theme].accent };
+    } else if (method === "detailed") useColors(pack);
+    else colorRequest = null;
   }
   function add() {
     error = ""; message = "";
@@ -171,25 +182,41 @@
       <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
       <fieldset class="theme-colors">
         <legend>テーマカラー</legend>
-        <label class="color-toggle"><input type="checkbox" checked={colors !== null} on:change={event => { if (event.currentTarget.checked) useColors(reference ?? ($customDesignState.active ? $customDesignState.pack : null)); else colors = null; }} />配色を指定する</label>
-        <p>一覧の色見本のように配色を決められます。指定しない場合はAIに任せます。</p>
-        {#if colors}
+        <label for="design-color-method">配色の決め方</label>
+        <select id="design-color-method" value={colorRequest?.kind ?? "auto"} on:change={event => setColorMethod(event.currentTarget.value)}>
+          <option value="auto">AIに任せる</option>
+          <option value="single">1色から決める</option>
+          <option value="detailed">色ごとに指定する</option>
+        </select>
+        {#if colorRequest?.kind === "single"}
+          <div class="single-color-options">
+            <fieldset class="color-appearance"><legend>仕上がりの明暗</legend>
+              <label><input type="radio" name="design-color-mode" value="dark" bind:group={colorRequest.mode} />ダーク</label>
+              <label><input type="radio" name="design-color-mode" value="light" bind:group={colorRequest.mode} />ライト</label>
+            </fieldset>
+            <label class="color-field single-color" for="design-single-color"><span>基準色</span>
+              <input id="design-single-color" type="color" bind:value={colorRequest.color} />
+              <code>{colorRequest.color}</code>
+            </label>
+          </div>
+          <p>選んだ1色をもとに、背景・パネル・アクセントの組み合わせをAIが考えます。</p>
+        {:else if colorRequest?.kind === "detailed"}
           {#each colorModes as colorMode}
             <div class="color-mode">
               <h3>{colorMode.label}</h3>
               <div class="color-inputs">
                 {#each colorFields as field}
                   <label class="color-field" for={'design-color-' + colorMode.key + '-' + field.key}>
-                    <input id={'design-color-' + colorMode.key + '-' + field.key} type="color" bind:value={colors[colorMode.key][field.key]} aria-label={colorMode.label + 'の' + field.label} />
-                    <span>{field.label}</span><code>{colors[colorMode.key][field.key]}</code>
+                    <input id={'design-color-' + colorMode.key + '-' + field.key} type="color" bind:value={colorRequest.colors[colorMode.key][field.key]} aria-label={colorMode.label + 'の' + field.label} />
+                    <span>{field.label}</span><code>{colorRequest.colors[colorMode.key][field.key]}</code>
                   </label>
                 {/each}
               </div>
             </div>
           {/each}
           {#if reference}<button on:click={() => useColors(reference)}>参考デザインの配色を使う</button>{/if}
-          <p>色は希望としてAIへ渡します。読みやすさに合わせてAIが調整する場合があります。</p>
         {/if}
+        {#if colorRequest}<p>色は希望としてAIへ渡します。読みやすさに合わせてAIが調整する場合があります。</p>{/if}
       </fieldset>
       <div class="copy-actions">
         <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
@@ -248,7 +275,12 @@
   .design-check { color: rgb(var(--color-accent-accent)); flex-shrink: 0; }
   .theme-colors { min-width: 0; margin: 24px 0; padding: 16px; border: 1px solid var(--color-border-primary); border-radius: 8px; }
   legend { padding: 0 8px; font-size: 13px; font-weight: 500; }
-  .color-toggle { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .theme-colors > label { margin-top: 0; }
+  .single-color-options { display: flex; flex-wrap: wrap; align-items: start; gap: 24px; margin-top: 16px; }
+  .color-appearance { margin: 0; padding: 8px 0; border: 0; }
+  .color-appearance legend { padding: 0; }
+  .color-appearance label { display: inline-flex; align-items: center; gap: 6px; margin: 8px 16px 0 0; }
+  .single-color { width: 160px; }
   .color-mode { margin: 16px 0; }
   .color-mode h3 { margin: 0 0 8px; font-size: 12px; font-weight: 500; }
   .color-inputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

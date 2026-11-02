@@ -7,6 +7,7 @@ export const titlebarActions = {
   stats: true, "play-status": true, help: true,
 } as const;
 export type TitlebarAction = keyof typeof titlebarActions | "update" | "design" | "standard" | "minimize" | "maximize" | "close";
+export const titlebarToolOrder = ["stats", "play-status", "shortcuts", "design", "theme", "companion", "big-picture", "help"] as const;
 const allowed = new Set<string>([...Object.keys(titlebarActions), "update", "design", "standard", "minimize", "maximize", "close"]);
 
 const stateIcons = {

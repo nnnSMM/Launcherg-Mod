@@ -3,7 +3,7 @@ import { parseDesignPack, type DesignPack, type DesignPalette } from "@/lib/desi
 import { extensionCss } from "@/lib/extensionRuntime";
 import { titlebarMarkup } from "@/lib/designTitlebar";
 import { scopedSurfaceCss, scopedTooltipCss } from "@/lib/designSurfaceStyles";
-import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousCompactDesignSamples, previousRailDesignSamples, previousRailIconDesignSamples, previousRailSpacingDesignSamples, previousFolioRailSamples, previousFolioChromeSamples, previousFolioUnifiedSamples, previousFolioSlimSamples, previousFolioSamples, previousOrbitSamples } from "@/lib/designSamples";
+import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousCompactDesignSamples, previousRailDesignSamples, previousRailIconDesignSamples, previousRailSpacingDesignSamples, previousFolioRailSamples, previousFolioChromeSamples, previousFolioUnifiedSamples, previousFolioSlimSamples, previousFolioSamples, previousOrbitSamples, previousToolOrderSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
 export const CUSTOM_DESIGN_KEY = "ai-extension-pack-v1";
@@ -29,6 +29,8 @@ function canonical(value: unknown): string {
 }
 function upgradeBuiltin(pack: DesignPack): DesignPack {
   const previous = canonical(pack);
+  const toolOrderIndex = previousToolOrderSamples.findIndex(sample => canonical(sample) === previous);
+  if (toolOrderIndex >= 0) return designSamples[toolOrderIndex];
   const slimIndex = previousFolioSlimSamples.findIndex(sample => canonical(sample) === previous);
   if (slimIndex >= 0) return designSamples[slimIndex];
   const unifiedIndex = previousFolioUnifiedSamples.findIndex(sample => canonical(sample) === previous);
@@ -88,7 +90,8 @@ export const customDesignState = derived(saved, ({ active, pack, previous }): Sa
 export const savedDesigns = derived(saved, current => current.designs);
 export const hiddenDesignSamples = derived(saved, current => current.hiddenSamples);
 export type DesignRequestColors = Record<"dark" | "light", Pick<DesignPalette, "background" | "surface" | "raised" | "accent">>;
-export const designStudioDraft = writable<{ request: string; definition: string; reference?: string; mode?: "list" | "import" | "request"; colors?: DesignRequestColors | null } | null>(null);
+export type DesignColorRequest = { kind: "single"; mode: "dark" | "light"; color: string } | { kind: "detailed"; colors: DesignRequestColors };
+export const designStudioDraft = writable<{ request: string; definition: string; reference?: string; mode?: "list" | "import" | "request"; colorRequest?: DesignColorRequest | null } | null>(null);
 export const effectiveCustomDesign = derived([saved, renderingEnabled], ([current, enabled]) => enabled && current.active ? current.pack : null);
 function persist(value: DesignStorage) {
   const text = JSON.stringify(value);

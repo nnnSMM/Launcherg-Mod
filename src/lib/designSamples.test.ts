@@ -2,7 +2,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { designSamples } from "./designSamples";
+import { designSamples, previousToolOrderSamples } from "./designSamples";
 import { formatDesignPack, MAX_EXTENSION_CSS, parseDesignPack } from "./designPack";
 import { extensionCss, extensionMarkup } from "./extensionRuntime";
 import { titlebarMarkup } from "./designTitlebar";
@@ -11,6 +11,13 @@ import postcss from "postcss";
 describe("完全再現デザインとFolioのJSON", () => {
   it("同梱一覧にはOrbitとFolioだけを表示する", () => {
     expect(designSamples.map(sample => sample.extension.id)).toEqual(["orbit", "folio"]);
+  });
+  it.each(designSamples)("$name の右側ツールは外観・プレイ・ヘルプの順で、既存操作を保持する", sample => {
+    const before = previousToolOrderSamples.find(pack => pack.extension.id === sample.extension.id)!;
+    const tools = (html: string) => [...extensionMarkup(html).querySelectorAll('.titlebar-preferences [data-titlebar-action]')].map(button => button.getAttribute('data-titlebar-action'));
+    const actions = tools(sample.titlebar!.html);
+    expect(actions).toEqual(sample.extension.id === 'folio' ? ['design','theme','companion','big-picture','help'] : ['design','theme','companion','big-picture']);
+    expect([...actions].sort()).toEqual(tools(before.titlebar!.html).sort());
   });
   it("OrbitとFolioはBig Picture用の画面スタイルを通常パックに含める", () => {
     for (const sample of designSamples) {

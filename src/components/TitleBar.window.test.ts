@@ -29,7 +29,6 @@ vi.mock("@/store/theme",async()=>({theme:(await import("svelte/store")).writable
 vi.mock("@/lib/command",()=>({commandSaveMainWindowState:mocks.save,commandUpsertCollectionElement:vi.fn()}));
 vi.mock("@/lib/errors",()=>({reportError:mocks.report,getFriendlyErrorMessage:()=>"失敗"}));
 vi.mock("@/components/Update/UpdateBadge.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
-vi.mock("@/components/UI/ExtensionAccess.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/Sidebar/ImportAutomatically.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/Sidebar/ImportManually.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
 vi.mock("@/components/Work/QRCode.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
@@ -84,6 +83,13 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it("標準右側は管理・外観・プレイ・ヘルプの順に並び、デザイン操作を重複させない", async () => {
+    const root = await mount(null);
+    expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([
+      '統計', 'プレイ状態一括編集', 'ショートカット', 'デザインを変更', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード', 'ヘルプ',
+    ]);
+    expect(root.querySelectorAll('[aria-label="デザインを変更"]')).toHaveLength(1);
+  });
   it("標準タイトルバーでも外部からの追加要求を表示できる",async()=>{
     const root=await mount(null);
     const button=root.querySelector<HTMLElement>('[data-standard-add]')!;

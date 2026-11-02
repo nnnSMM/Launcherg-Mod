@@ -37,7 +37,7 @@
   import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import ExtensionAccess from "@/components/UI/ExtensionAccess.svelte";
-  import { titlebarActions, type TitlebarAction } from "@/lib/designTitlebar";
+  import { titlebarActions, titlebarToolOrder, type TitlebarAction } from "@/lib/designTitlebar";
   import { editExtension, showStandardWorkspace } from "@/lib/extensionNavigation";
   import GeneratedTitlebar from "@/components/UI/GeneratedTitlebar.svelte";
   import type { DesignPack } from "@/lib/designPack";
@@ -65,7 +65,7 @@
   $: generated = variant === "main" && !!design?.titlebar && !titlebarFailed;
   $: if (!generated) isOpenGeneratedImport = false;
   $: { $location; isOpenGeneratedImport = false; }
-  $: regions = design?.extension.view === "workspace" ? { left: ["back", "forward", "add"] as (keyof typeof titlebarActions)[], right: ["companion", "big-picture", "theme"] as (keyof typeof titlebarActions)[] } : { left: ["sidebar", "back", "forward", "home", "add"] as (keyof typeof titlebarActions)[], right: ["shortcuts", "companion", "big-picture", "theme", "stats", "play-status", "help"] as (keyof typeof titlebarActions)[] };
+  $: regions = design?.extension.view === "workspace" ? { left: ["back", "forward", "add"] as (keyof typeof titlebarActions)[], right: titlebarToolOrder.filter(action => ["design", "theme", "companion", "big-picture"].includes(action)) } : { left: ["sidebar", "back", "forward", "home", "add"] as (keyof typeof titlebarActions)[], right: titlebarToolOrder };
 
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
@@ -294,7 +294,9 @@
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
           {#each regions[side] as action (action)}
-            {#if action === "add"}
+            {#if action === "design"}
+              <span class="titlebar-design"><ExtensionAccess /></span>
+            {:else if action === "add"}
               <APopover panelClass="left-0" let:close>
                 <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:library-add-outline-rounded text-[18px]" /></button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
@@ -302,14 +304,14 @@
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class={titlebarIconButtonClass}><div class="i-material-symbols:home-outline-rounded text-[18px]" /></a>
             {:else if action === "help"}
-              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
+              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass + " titlebar-help"}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
-              <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30`} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
+              <button data-titlebar-action type="button" aria-label={actionLabel(action)} use:titlebarTooltipAction={actionLabel(action)} class={`${titlebarIconButtonClass} disabled:opacity-30`} class:titlebar-play={action === "companion"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 <div class="{actionIcon(action)} text-[18px]" />
               </button>
             {/if}
           {/each}
-          {#if side === "left"}<UpdateBadge />{:else}<ExtensionAccess />{/if}
+          {#if side === "left"}<UpdateBadge />{/if}
         {/if}
         {#if side === "left"}<slot name="left" />{:else}<slot name="right" />{/if}
       </div>
@@ -377,5 +379,7 @@
   }
   .titlebar.generated { height: auto; min-height: 36px; max-height: 120px; border: 0; backdrop-filter: none; }
   .titlebar-actions { gap: 4px; }
+  .titlebar-design { display: flex; margin-left: 8px; }
+  .titlebar-play, .titlebar-help { margin-left: 8px; }
   .generated-import { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 </style>
