@@ -5,15 +5,19 @@
 
   export let tools = false;
   export let compact = false;
+  export let includeShortcuts = false;
+  export let helpOnly = false;
   const homePath = __PUBLIC_DEMO_BUILD__ ? "/demo" : "/";
 </script>
 
 {#if tools}
   <nav class="library-tools" aria-label="ツール">
+    {#if !helpOnly}
     <button type="button" aria-label="ショートカット設定" class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
       <span class="i-material-symbols-keyboard-outline h-4 w-4" aria-hidden="true" />
       {compact ? "キー設定" : "ショートカット設定"}
     </button>
+    {/if}
     <a href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer">
       <span class="i-material-symbols-help-outline-rounded h-4 w-4" aria-hidden="true" />
       使い方
@@ -33,5 +37,11 @@
       <span class="i-material-symbols-checklist h-5 w-5" aria-hidden="true" />
       {compact ? "状態編集" : "プレイ状況を整理"}
     </button>
+    {#if includeShortcuts}
+    <button type="button" aria-label="ショートカット設定" class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
+      <span class="i-material-symbols-keyboard-outline h-4 w-4" aria-hidden="true" />
+      {compact ? "キー設定" : "ショートカット設定"}
+    </button>
+    {/if}
   </nav>
 {/if}

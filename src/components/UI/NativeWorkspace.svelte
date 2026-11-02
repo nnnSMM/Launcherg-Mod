@@ -4,18 +4,20 @@
   import Sidebar from "@/components/Sidebar/Sidebar.svelte";
   import ATabList from "@/components/Tab/ATabList.svelte";
   import DesktopNavigation from "@/components/Sidebar/DesktopNavigation.svelte";
+  import { effectiveCustomDesign } from "@/store/customDesign";
   import { showSidebar } from "@/store/showSidebar";
   export let layout: NativeLayout;
   export let folio = false;
   export let component: ComponentType;
   export let viewProps: Record<string, unknown> = {};
+  $: titlebarHasHelp = /data-titlebar-action\s*=\s*["']help["']/.test($effectiveCustomDesign?.titlebar?.html ?? "");
   const closeCatalog = () => showSidebar.set(false);
 </script>
 
 <!-- The original desktop arrangements, inside the host-owned native boundary. -->
 <div class="desktop-layout grid w-full h-full bg-transparent" class:folio-workspace={folio} class:folio-home-workspace={folio && viewProps.folio === true} class:atelier-layout={layout === "atelier"} class:orbit-layout={layout === "orbit"} class:index-layout={layout === "index"} class:grid-cols-[min-content_1fr]={layout === "glass" || layout === "gallery"}>
   {#if layout === "atelier"}
-    <div class="atelier-commandbar"><DesktopNavigation /><DesktopNavigation tools /></div>
+    <div class="atelier-commandbar"><DesktopNavigation includeShortcuts={folio} />{#if !folio || !titlebarHasHelp}<DesktopNavigation tools helpOnly={folio} />{/if}</div>
   {:else if layout === "orbit"}
     <div class="orbit-rail"><DesktopNavigation compact /><DesktopNavigation tools compact /></div>
   {:else if layout === "index"}
