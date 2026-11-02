@@ -336,7 +336,8 @@ describe("native startup route restoration", () => {
       await vi.waitFor(() => expect(editorRoot()?.querySelector('[aria-label="直接適用したデザイン"][aria-pressed="true"]')).toBeTruthy());
       expect(document.querySelector('.route-viewport .design-studio')).toBeNull();
       expect(document.querySelectorAll('.design-editor-frame')).toHaveLength(1);
-      editorRoot()!.querySelector<HTMLButtonElement>('[aria-label="ライブラリを開く"]')!.click();
+      expect(editorRoot()!.querySelector('[aria-label="ライブラリを開く"]')).toBeNull();
+      await push('/');
       await vi.waitFor(() => expect(window.location.hash).toBe('#/'));
       await vi.waitFor(() => expect(document.querySelector('[aria-label="デザインワークスペース"]')?.textContent).toBe('lavender-studio'));
       await editExtension();

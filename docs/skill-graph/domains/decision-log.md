@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-11-01
+updated: 2026-11-02
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,14 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-02: デザイン画面の共通ナビとAI依頼の希望色
+
+- Context: AI依頼から一覧へ戻る場所が分かりにくく、ホーム導線も不要だった。
+- Decision: 一覧・AI依頼・追加の共通ナビで現在位置と移動先を示し、ホームと戻るボタンを削除する。明暗それぞれの背景・パネル・重なった面・アクセントを任意指定し、依頼文の表示・コピー・制作資料に同じ希望色を含める。
+- Rationale: 戻る操作の強調より、同じ画面内の選択肢として一覧を常設する。希望色は完成パックの検証済み配色とは区別し、文字色とコントラストの調整はAIへ依頼する。
+- Consequence: 希望色は既存の入力と同様にウィンドウ内の下書きとして保持する。指定操作で適用中デザインを変更しない。
+- Links: [[ai-design-customization]], [[review-and-commit]]
 
 ## 2026-11-01: 管理画面を作品タブから分離する
 

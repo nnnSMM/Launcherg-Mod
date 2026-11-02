@@ -29,7 +29,56 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
     for (const label of ['標準デザインに戻す','前のデザインに戻す','保存したデザインを使う','このデザインを適用','プレビュー']) expect(document.body.textContent).not.toContain(label);
-    expect(button('ライブラリを開く')).toBeTruthy();
+    expect(button('ライブラリを開く')).toBeUndefined();
+    expect(document.querySelector('.studio-home, .studio-back')).toBeNull();
+    expect([...document.querySelectorAll('nav[aria-label="デザインのメニュー"] button')].map(el => el.textContent)).toEqual(['デザイン一覧','AIに作成を依頼','デザインを追加']);
+    expect(button('デザイン一覧').getAttribute('aria-current')).toBe('page');
+  });
+  it("共通メニューから一覧・AI依頼・取り込みを往復し、現在位置が分かる", async () => {
+    await mount();
+    for (const [label, panel] of [['AIに作成を依頼','request'], ['デザインを追加','import'], ['デザイン一覧','list']]) {
+      await click(label);
+      expect(document.querySelectorAll('nav button[aria-current="page"]')).toHaveLength(1);
+      expect(button(label).getAttribute('aria-current')).toBe('page');
+      const selector = panel === 'list' ? '.design-list' : `section[aria-label="${label}"]`;
+      expect(document.querySelector<HTMLElement>(selector)!.hidden).toBe(false);
+    }
+    expect(router.push).not.toHaveBeenCalled();
+  });
+  it("明暗の希望色を依頼文と制作資料に揃えて渡し、再生成後も保持する。指定解除では含めない", async () => {
+    const kit = await import('@/lib/designAuthoringKit');
+    const save = vi.spyOn(kit, 'saveDesignAuthoringKit').mockResolvedValue(true);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+    const m = await import('@/store/customDesign');
+    const {designSamples} = await import('@/lib/designSamples');
+    m.customDesign.apply(designSamples.find(pack => pack.extension.id === 'folio')!);
+    const before = localStorage.getItem(m.CUSTOM_DESIGN_KEY);
+    const Studio = await mount(); await click('AIに作成を依頼');
+    const toggle = () => document.querySelector<HTMLInputElement>('.color-toggle input')!;
+    toggle().click(); await tick();
+    expect(document.querySelectorAll('input[type="color"]')).toHaveLength(8);
+    expect(document.querySelector<HTMLInputElement>('#design-color-dark-background')!.value).toBe('#121a23');
+    await input('design-color-dark-accent', '#ac45ef');
+    await input('design-color-light-background', '#fff1e2');
+    await click('AIへの依頼文をコピー');
+    const copied = writeText.mock.calls.at(-1)![0];
+    expect(copied).toContain('テーマカラーの希望');
+    expect(copied).toContain('#ac45ef'); expect(copied).toContain('#fff1e2');
+    await click('制作資料を保存');
+    expect(JSON.parse(save.mock.calls[0][0]).request).toBe(copied);
+    const details = document.querySelector('details')!;
+    details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toBe(copied);
+    await click('デザイン一覧');
+    component!.$destroy(); document.body.innerHTML = '';
+    component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
+    expect(toggle().checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('#design-color-dark-accent')!.value).toBe('#ac45ef');
+    expect(document.querySelector<HTMLInputElement>('#design-color-light-background')!.value).toBe('#fff1e2');
+    toggle().click(); await tick(); await click('AIへの依頼文をコピー');
+    expect(writeText.mock.calls.at(-1)![0]).not.toContain('テーマカラーの希望');
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
   });
   it("一覧の選択だけで同梱案を保存・適用し、Defaultも同じ操作で選べる", async () => {
     const {designSamples} = await import('@/lib/designSamples');

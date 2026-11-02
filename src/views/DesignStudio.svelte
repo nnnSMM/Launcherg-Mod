@@ -1,10 +1,9 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
-  import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft } from "@/store/customDesign";
+  import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignRequestColors } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
   import { designSamples } from "@/lib/designSamples";
-  import { leaveDesignStudio } from "@/lib/extensionNavigation";
   import { theme } from "@/store/theme";
   import { designAuthoringKit, saveDesignAuthoringKit } from "@/lib/designAuthoringKit";
   const draft = get(designStudioDraft);
@@ -13,6 +12,12 @@
   const current = get(customDesignState);
   let referenceValue = draft?.reference ?? (current.active && current.pack ? JSON.stringify(current.pack) : "");
   let mode: "list" | "import" | "request" = draft?.mode ?? "list";
+  let colors: DesignRequestColors | null = draft?.colors ?? null;
+  const colorFields = [
+    { key: "background", label: "背景" }, { key: "surface", label: "パネル" },
+    { key: "raised", label: "重なった面" }, { key: "accent", label: "アクセント" },
+  ] as const;
+  const colorModes = [{ key: "dark", label: "ダーク" }, { key: "light", label: "ライト" }] as const;
   let message = "", error = "";
   let reading = false, disposed = false, showPrompt = false;
   let fileInput: HTMLInputElement;
@@ -20,7 +25,8 @@
   let pendingRemoval: {key:string; name:string; pack:DesignPack; sampleId?:string} | null = null;
   $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
-  $: prompt = showPrompt ? designRequestPrompt(request, reference) : "";
+  $: requestedUI = request + (colors ? `\nテーマカラーの希望（#RRGGBB）:\n${JSON.stringify(colors, null, 2)}\nこの配色を参考デザインより優先してください。backgroundは背景、surfaceはパネル、raisedは重なった面、accentはアクセントです。文字色・境界線・操作の文字色は読みやすく設計し、コントラスト基準を満たすために必要なら希望色も調整してください。` : "");
+  $: prompt = showPrompt ? designRequestPrompt(requestedUI, reference) : "";
   $: catalog = [
     {key:"default", name:"Default", pack:null as DesignPack | null},
     ...designSamples.filter(pack => !$hiddenDesignSamples.includes(pack.extension.id)).map(pack => ({key:"sample:" + pack.extension.id, name:pack.name.split(" · ")[0], pack})),
@@ -29,7 +35,7 @@
   ];
   $: referenceOptions = catalog.filter(item => item.pack !== null).map(item => ({name:item.name, pack:item.pack!, value:JSON.stringify(item.pack)}));
   $: if (referenceValue && !referenceOptions.some(option => option.value === referenceValue)) referenceValue = "";
-  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue, mode}); });
+  onDestroy(() => { disposed = true; designStudioDraft.set({request, definition, reference:referenceValue, mode, colors}); });
   function open(next: typeof mode) { mode = next; error = ""; message = ""; pendingRemoval = null; }
   function selected(pack: DesignPack | null, active: boolean, current: DesignPack | null) {
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
@@ -52,9 +58,17 @@
   function choose(pack: DesignPack | null) {
     error = ""; message = ""; pendingRemoval = null;
     // Applying a different shell recreates this editor; keep its drafts first.
-    designStudioDraft.set({request, definition, reference:referenceValue, mode});
+    designStudioDraft.set({request, definition, reference:referenceValue, mode, colors});
     try { if (pack) customDesign.apply(pack); else customDesign.useDefault(); }
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
+  }
+  function useColors(pack: DesignPack | null) {
+    const palette = (mode: "dark" | "light") => {
+      const [background, surface, raised, accent] = swatches(pack, mode).map(color => color.startsWith("#") ? color :
+        "#" + (color.match(/\d+/g) ?? []).map(value => Number(value).toString(16).padStart(2, "0")).join(""));
+      return { background, surface, raised, accent };
+    };
+    colors = { dark: palette("dark"), light: palette("light") };
   }
   function add() {
     error = ""; message = "";
@@ -77,13 +91,13 @@
   }
   async function copyPrompt() {
     error = ""; message = "";
-    try { await navigator.clipboard.writeText(designRequestPrompt(request, reference)); if (!disposed) message = "依頼文をコピーしました。外部AIへ渡し、返ってきたJSONを「デザインを追加」から取り込んでください。"; }
+    try { await navigator.clipboard.writeText(designRequestPrompt(requestedUI, reference)); if (!disposed) message = "依頼文をコピーしました。外部AIへ渡し、返ってきたJSONを「デザインを追加」から取り込んでください。"; }
     catch { if (!disposed) { showPrompt = true; error = "コピーできませんでした。依頼文の欄からコピーしてください。"; } }
   }
   async function saveMaterials() {
     error = ""; message = "";
     try {
-      const saved = await saveDesignAuthoringKit(designAuthoringKit(request, reference));
+      const saved = await saveDesignAuthoringKit(designAuthoringKit(requestedUI, reference));
       if (saved && !disposed) message = "制作資料を保存しました。依頼文と一緒に外部AIへ添付してください。";
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "制作資料を保存できませんでした。"; }
   }
@@ -104,13 +118,12 @@
   <div class="studio-content">
     <header>
       <div><h1>デザイン</h1><p>デザインを選んだり、AIに作成を依頼したりできます。</p></div>
-      <div class="studio-actions">
-        <button class="studio-primary" aria-current={mode === "import" ? "page" : undefined} on:click={() => open("import")}>デザインを追加</button>
-        <button aria-current={mode === "request" ? "page" : undefined} on:click={() => open("request")}>AIに作成を依頼</button>
-        <button class="studio-home" aria-label="ライブラリを開く" title="ライブラリを開く" on:click={() => void leaveDesignStudio()}><span class="i-material-symbols-home-outline-rounded" aria-hidden="true" /></button>
-      </div>
     </header>
-    {#if mode !== "list"}<button class="studio-back" aria-label="デザイン一覧" on:click={() => open("list")}><span aria-hidden="true">←</span> デザイン一覧</button>{/if}
+    <nav class="studio-navigation" aria-label="デザインのメニュー">
+      <button aria-current={mode === "list" ? "page" : undefined} on:click={() => open("list")}>デザイン一覧</button>
+      <button aria-current={mode === "request" ? "page" : undefined} on:click={() => open("request")}>AIに作成を依頼</button>
+      <button aria-current={mode === "import" ? "page" : undefined} on:click={() => open("import")}>デザインを追加</button>
+    </nav>
     <section class="design-list" aria-label="デザイン一覧" hidden={mode !== "list"}>
       {#each catalog as item (item.key)}
         {@const colors = swatches(item.pack, $theme)}
@@ -156,6 +169,28 @@
         </select>
       </div>
       <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
+      <fieldset class="theme-colors">
+        <legend>テーマカラー</legend>
+        <label class="color-toggle"><input type="checkbox" checked={colors !== null} on:change={event => { if (event.currentTarget.checked) useColors(reference ?? ($customDesignState.active ? $customDesignState.pack : null)); else colors = null; }} />配色を指定する</label>
+        <p>一覧の色見本のように配色を決められます。指定しない場合はAIに任せます。</p>
+        {#if colors}
+          {#each colorModes as colorMode}
+            <div class="color-mode">
+              <h3>{colorMode.label}</h3>
+              <div class="color-inputs">
+                {#each colorFields as field}
+                  <label class="color-field" for={'design-color-' + colorMode.key + '-' + field.key}>
+                    <input id={'design-color-' + colorMode.key + '-' + field.key} type="color" bind:value={colors[colorMode.key][field.key]} aria-label={colorMode.label + 'の' + field.label} />
+                    <span>{field.label}</span><code>{colors[colorMode.key][field.key]}</code>
+                  </label>
+                {/each}
+              </div>
+            </div>
+          {/each}
+          {#if reference}<button on:click={() => useColors(reference)}>参考デザインの配色を使う</button>{/if}
+          <p>色は希望としてAIへ渡します。読みやすさに合わせてAIが調整する場合があります。</p>
+        {/if}
+      </fieldset>
       <div class="copy-actions">
         <button class="studio-primary" on:click={() => void copyPrompt()}>AIへの依頼文をコピー</button>
         <button on:click={() => void saveMaterials()}>制作資料を保存</button>
@@ -188,7 +223,9 @@
   h2 { margin: 0; font-size: 18px; font-weight: 600; }
   p { color: rgb(var(--color-text-secondary)); font-size: 12px; margin: 8px 0 16px; }
   header p { margin-bottom: 0; }
-  .studio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .studio-navigation { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 24px; border-bottom: 1px solid var(--color-border-primary); }
+  .studio-navigation button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 12px 16px; color: rgb(var(--color-text-secondary)); }
+  .studio-navigation button[aria-current="page"] { border-bottom-color: rgb(var(--color-accent-accent)); color: rgb(var(--color-text-primary)); font-weight: 600; }
   .design-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   .design-list[hidden], .studio-panel[hidden] { display: none; }
   .design-entry { display: grid; min-width: 0; align-self: start; }
@@ -209,9 +246,16 @@
   .design-card-label { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; padding-right: 26px; font-size: 14px; font-weight: 500; }
   .design-card-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .design-check { color: rgb(var(--color-accent-accent)); flex-shrink: 0; }
-  .studio-back { padding: 4px 0; margin-bottom: 20px; border: 0; background: transparent; }
-  .studio-home { padding: 10px; }
-  .studio-home span { display: block; width: 18px; height: 18px; }
+  .theme-colors { min-width: 0; margin: 24px 0; padding: 16px; border: 1px solid var(--color-border-primary); border-radius: 8px; }
+  legend { padding: 0 8px; font-size: 13px; font-weight: 500; }
+  .color-toggle { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .color-mode { margin: 16px 0; }
+  .color-mode h3 { margin: 0 0 8px; font-size: 12px; font-weight: 500; }
+  .color-inputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .color-field { display: grid; gap: 4px; min-width: 0; margin: 0; font-size: 12px; }
+  .color-field input { width: 100%; height: 48px; padding: 0; border: 1px solid var(--color-border-primary); border-radius: 6px; background: transparent; cursor: pointer; }
+  .color-field code { font-size: 11px; color: rgb(var(--color-text-secondary)); }
+  .theme-colors p:last-child { margin-bottom: 0; }
   .studio-panel { padding: 24px; border: 1px solid var(--color-border-primary); border-radius: 12px; }
   label { display: block; font-size: 13px; font-weight: 500; margin: 20px 0 12px; }
   textarea { display: block; width: 100%; box-sizing: border-box; padding: 14px; resize: vertical; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); color: inherit; margin-bottom: 16px; line-height: 1.8; font-size: 13px; }
@@ -224,7 +268,7 @@
   button:disabled { opacity: .5; cursor: not-allowed; }
   .studio-primary { background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .studio-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
-  textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 3px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--color-accent-accent)); outline-offset: 3px; }
   details { margin-top: 20px; border-top: 1px solid var(--color-border-primary); padding-top: 16px; }
   summary { cursor: pointer; font-size: 12px; margin-bottom: 12px; }
   details textarea { height: 220px; font: 11px/1.7 Consolas, monospace; }
@@ -234,5 +278,5 @@
   .studio-message { flex: 1 1 240px; color: rgb(var(--color-text-secondary)); font-size: 12px; }
   .studio-error { padding: 14px; margin-top: 16px; border: 1px solid rgb(var(--color-accent-error)); border-radius: 8px; font-size: 12px; }
   @media (max-width: 760px) { .design-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 500px) { .studio-content { padding: 24px 16px; } .studio-panel { padding: 16px; } .design-list { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 500px) { .studio-content { padding: 24px 16px; } .studio-panel { padding: 16px; } .design-list { grid-template-columns: minmax(0, 1fr); } .color-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .studio-navigation button { padding: 12px 8px; } }
 </style>

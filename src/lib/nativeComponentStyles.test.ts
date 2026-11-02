@@ -41,7 +41,7 @@ describe("標準画面に同梱する部品CSS", () => {
     const css = nativeComponentStyles(target);
     expect(css).toContain(".design-list.s-Studio");
     expect(css).toContain(".design-card.s-Studio");
-    expect(css).toContain(".studio-actions.s-Studio");
+    expect(css).toContain(".studio-navigation.s-Studio");
     expect(css).toContain(".session-library.s-Library");
     expect(css).toContain(".embla__container.s-Carousel");
     expect(css).toContain(".tab-wrapper.s-TabList");
