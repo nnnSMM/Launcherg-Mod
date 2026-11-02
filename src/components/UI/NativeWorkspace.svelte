@@ -15,7 +15,7 @@
 <!-- The original desktop arrangements, inside the host-owned native boundary. -->
 <div class="desktop-layout grid w-full h-full bg-transparent" class:folio-workspace={folio} class:folio-home-workspace={folio && viewProps.folio === true} class:atelier-layout={layout === "atelier"} class:orbit-layout={layout === "orbit"} class:index-layout={layout === "index"} class:grid-cols-[min-content_1fr]={layout === "glass" || layout === "gallery"}>
   {#if layout === "atelier"}
-    <div class="atelier-commandbar" class:folio-rail={folio}><DesktopNavigation compact={folio} /><DesktopNavigation tools compact={folio} /></div>
+    <div class="atelier-commandbar" class:folio-rail={folio}><DesktopNavigation compact={folio} iconOnly={folio} /><DesktopNavigation tools compact={folio} iconOnly={folio} /></div>
   {:else if layout === "orbit"}
     <div class="orbit-rail"><DesktopNavigation compact /><DesktopNavigation tools compact /></div>
   {:else if layout === "index"}
@@ -35,10 +35,10 @@
 
 <style>
   .atelier-layout.folio-workspace{position:relative;grid-template-columns:52px min-content minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-  .folio-workspace .folio-rail{grid-column:1;grid-row:1 / -1;display:flex;flex-direction:column;justify-content:space-between;min-height:0;padding:8px 4px;border-right:1px solid var(--color-border-primary);border-bottom:0}
+  .folio-workspace .folio-rail{grid-column:1;grid-row:1 / -1;display:flex;flex-direction:column;justify-content:space-between;min-height:0;padding:8px 4px;border:0;background:rgb(var(--color-bg-primary))}
   .folio-workspace .folio-rail :global(.library-navigation),.folio-workspace .folio-rail :global(.library-tools){display:grid;gap:8px;padding:0;border:0}
-  .folio-workspace .folio-rail :global(a),.folio-workspace .folio-rail :global(button){display:flex;flex-direction:column;justify-content:center;gap:2px;width:42px;min-height:42px;padding:4px 0;border-radius:8px;font-size:9px;line-height:1.15;white-space:nowrap}
-  .folio-workspace .folio-rail :global(a span),.folio-workspace .folio-rail :global(button span){width:20px;height:20px;flex-shrink:0}
+  .folio-workspace .folio-rail :global(a),.folio-workspace .folio-rail :global(button){display:flex;align-items:center;justify-content:center;width:36px;height:36px;min-height:36px;margin:0 auto;padding:0;border-radius:9px}
+  .folio-workspace .folio-rail :global(a span),.folio-workspace .folio-rail :global(button span){width:19px;height:19px;flex-shrink:0}
   .atelier-layout.folio-workspace .desktop-catalog{grid-column:2;grid-row:1;border-left:0;border-right:1px solid var(--color-border-primary)}
   .atelier-layout.folio-workspace .desktop-content{grid-column:3;grid-row:1}
   /* Flatten only the home wrappers into the workspace grid. The player keeps
