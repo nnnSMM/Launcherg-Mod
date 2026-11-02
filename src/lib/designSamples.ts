@@ -66,9 +66,14 @@ export const previousRailSpacingDesignSamples: readonly DesignPack[] = previousR
   ...sample,
   extension:{...sample.extension, css:sample.extension.css + ':host .orbit-rail :is(a,button){padding-left:0;padding-right:0;white-space:nowrap}:host .orbit-rail :is(a,button) span{width:22px;height:22px;flex-shrink:0}'},
 } : sample);
-export const designSamples: readonly DesignPack[] = previousRailSpacingDesignSamples.map(sample => sample.extension.id === "orbit" ? {
+export const previousFolioRailSamples: readonly DesignPack[] = previousRailSpacingDesignSamples.map(sample => sample.extension.id === "orbit" ? {
   ...sample,
   extension:{...sample.extension, css:sample.extension.css + ':host .orbit-rail :is(.library-navigation,.library-tools){gap:8px}'},
+} : sample);
+export const designSamples: readonly DesignPack[] = previousFolioRailSamples.map(sample => sample.extension.id === "folio" ? {
+  ...sample,
+  titlebar:{...sample.titlebar!, css:titlebarBase + folioPalette + ':host{height:44px}.desktop-brand{display:none}.titlebar-preferences{gap:2px;padding:0 10px}.titlebar-preferences button{width:30px;min-width:30px;height:30px;padding:5px}.titlebar-preferences [data-titlebar-action=companion],.titlebar-preferences [data-titlebar-action=theme]{margin-left:8px}.titlebar-preferences svg{width:16px;height:16px}' + narrowTitlebar},
+  extension:{...sample.extension, css:sample.extension.css + ':host .atelier-layout.folio-workspace{grid-template: minmax(0,1fr)/52px min-content minmax(0,1fr)}:host .atelier-layout.folio-home-workspace{grid-template-rows:auto minmax(0,1fr) auto}:host .atelier-layout.folio-workspace .desktop-catalog{grid-column:2;grid-row:1;border-left:0;border-right:1px solid var(--color-border-primary)}:host .atelier-layout.folio-home-workspace .desktop-catalog{grid-row:1 / 3}:host .atelier-layout.folio-workspace .desktop-content{grid-column:3;grid-row:1}@media(max-width:850px){:host .atelier-layout.folio-workspace .desktop-catalog{position:absolute;left:52px;right:auto;top:0;bottom:0;height:100%;z-index:40}}:host .folio-rail .library-navigation,:host .folio-rail .library-tools{display:grid;gap:8px;padding:0;border:0}:host .folio-rail :is(a,button){display:flex;flex-direction:column;justify-content:center;gap:2px;width:42px;min-height:42px;padding:4px 0;border-radius:8px;font-size:9px;line-height:1.15;white-space:nowrap}:host .folio-rail :is(a,button) span{width:20px;height:20px;flex-shrink:0}:host .folio-rail .nav-current{background:rgb(var(--color-bg-tertiary))}:host .folio-rail .nav-current span{color:rgb(var(--color-text-primary))}:host .folio-workspace .library-sidebar{border-radius:12px 0 0 0}'}
 } : sample);
 const oldFolio = {...snapshot("folio",previousFolio,atelierTitlebar + folioPalette),name:"Folio · AtelierとSession"};
 export const previousFolioSamples: readonly DesignPack[] = [oldFolio, {...oldFolio,surfaces:{bigPicture:folioBigPicture}}];
