@@ -6,6 +6,7 @@
   import { designSamples } from "@/lib/designSamples";
   import { theme } from "@/store/theme";
   import { designAuthoringKit, saveDesignAuthoringKit } from "@/lib/designAuthoringKit";
+  import { designChecklist } from "@/lib/designChecklist";
   const draft = get(designStudioDraft);
   let request = draft?.request ?? "作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。";
   let definition = draft?.definition ?? "";
@@ -224,7 +225,17 @@
         {#if message}<div class="studio-message" role="status">{message}</div>{/if}
       </div>
       <p>作品情報やメモは依頼文に自動で含めません。</p>
-      <details open={showPrompt} on:toggle={event => showPrompt = event.currentTarget.open}>
+      <details class="design-checklist">
+        <summary>制作チェックリスト（{designChecklist.areas.length}分類・共通の確認条件）</summary>
+        <p>依頼文と制作資料に含まれます。静的検査と実画面での確認を分け、確認できない項目は未確認として扱います。</p>
+        <h3>すべての対象で確認する条件</h3>
+        <ul>{#each designChecklist.axes as axis}<li>{axis}</li>{/each}</ul>
+        {#each designChecklist.areas as area}
+          <h3>{area.title}</h3><p>{area.scope}</p>
+          <ul>{#each area.checks as check}<li>{check}</li>{/each}</ul>
+        {/each}
+      </details>
+      <details class="prompt-preview" open={showPrompt} on:toggle={event => showPrompt = event.currentTarget.open}>
         <summary>依頼文を表示</summary>
         {#if showPrompt}<textarea aria-label="AIへの依頼文" readonly value={prompt} />{/if}
       </details>
@@ -304,6 +315,9 @@
   details { margin-top: 20px; border-top: 1px solid var(--color-border-primary); padding-top: 16px; }
   summary { cursor: pointer; font-size: 12px; margin-bottom: 12px; }
   details textarea { height: 220px; font: 11px/1.7 Consolas, monospace; }
+  .design-checklist h3 { margin: 20px 0 8px; font-size: 13px; }
+  .design-checklist ul { margin: 8px 0; padding-left: 20px; font-size: 12px; color: rgb(var(--color-text-secondary)); }
+  .design-checklist li { margin: 6px 0; }
   .import-name { font-weight: 600; color: rgb(var(--color-text-primary)); }
   .copy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
   .copy-actions button { flex-shrink: 0; }

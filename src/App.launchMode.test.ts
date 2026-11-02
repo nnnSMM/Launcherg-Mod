@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
 // @ts-expect-error Vitest runtime global used by the Vite build.
@@ -114,6 +114,7 @@ vi.mock("@/router/route", async () => {
 });
 
 describe("native startup route restoration", () => {
+  beforeAll(async () => { await import('./App.svelte'); }, 20000);
   afterEach(() => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;

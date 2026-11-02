@@ -1,0 +1,701 @@
+[
+  {
+    "path": "src/App.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/Home/ArrowButton.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/AtelierFeature.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/AtelierShelf.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/DemoMatchingTrial.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/ImportDropFiles.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/Home/IndexCatalogue.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/IndexDesk.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/OrbitList.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/OrbitStage.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/RecentlyPlayedScroller.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/SessionLibrary.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/SessionPlayer.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/PlayStatusBulkEditor/GameListItemSelectable.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/components/PlayStatusBulkEditor/GameListLayout.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/components/PlayStatusBulkEditor/MasonryLayoutForPlayStatus.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/components/ScreenshotWindow/GameSelector.svelte",
+    "areas": [
+      "screenshot-window"
+    ]
+  },
+  {
+    "path": "src/components/ScreenshotWindow/ScreenshotGrid.svelte",
+    "areas": [
+      "screenshot-window"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/CollectionElement.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/CollectionElements.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/DesktopNavigation.svelte",
+    "areas": [
+      "library",
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/ImportAutomatically.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/ImportManually.svelte",
+    "areas": [
+      "host-shell",
+      "shell",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/ImportPopover.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/Search.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/SearchAttribute.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/SearchInput.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/Sidebar.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/SortPopover.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/SubHeader.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Stats/PlayJournal.svelte",
+    "areas": [
+      "stats"
+    ]
+  },
+  {
+    "path": "src/components/Tab/ATab.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Tab/ATabList.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/TitleBar.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/ADisclosure.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/UI/APopover.svelte",
+    "areas": [
+      "library",
+      "shell",
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/Button.svelte",
+    "areas": [
+      "bulk",
+      "host-shell",
+      "library",
+      "shell",
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/ButtonBase.svelte",
+    "areas": [
+      "bulk",
+      "controls",
+      "host-shell",
+      "library",
+      "shell",
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/ButtonCancel.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/ButtonIcon.svelte",
+    "areas": [
+      "controls"
+    ]
+  },
+  {
+    "path": "src/components/UI/Card.svelte",
+    "areas": [
+      "library",
+      "shortcuts"
+    ]
+  },
+  {
+    "path": "src/components/UI/Checkbox.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/ContextMenu.svelte",
+    "areas": [
+      "library",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/DesignStudioFrame.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/ExtensionAccess.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/ExtensionWorkspace.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/GameCard.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/UI/GameTileSelectable.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/components/UI/GeneratedTitlebar.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/IconButton.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/components/UI/InitializationOverlay.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/Input.svelte",
+    "areas": [
+      "host-shell",
+      "shell",
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/InputPath.svelte",
+    "areas": [
+      "host-shell",
+      "shell",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/LinkText.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/LoadFailure.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/Modal.svelte",
+    "areas": [
+      "host-shell",
+      "shell",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/ModalBase.svelte",
+    "areas": [
+      "host-shell",
+      "shell",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/NativeWorkspace.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/OptionButton.svelte",
+    "areas": [
+      "library",
+      "shell",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/PulseWorkspace.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/QRCodeCanvas.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/RouteLoading.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/ScrollableHorizontal.svelte",
+    "areas": [
+      "library",
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/Select.svelte",
+    "areas": [
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/SelectOptions.svelte",
+    "areas": [
+      "shortcuts",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/ShioriWorkspace.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/UI/Skeleton.svelte",
+    "areas": [
+      "bulk",
+      "host-shell",
+      "library",
+      "shortcuts",
+      "stats"
+    ]
+  },
+  {
+    "path": "src/components/UI/VirtualScroller.svelte",
+    "areas": [
+      "bulk",
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/UI/VirtualScrollerMasonry.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/UI/ZoomableImage.svelte",
+    "areas": [
+      "screenshot-window",
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Update/UpdateBadge.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Update/UpdateDialog.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Work/Actions.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/DeleteElement.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/Detail.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/GlassInfo.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/Hero.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/Info.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/LinkToSidebar.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/OtherInfomationSection.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/OtherInformation.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/PlayButton.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/PlayHeatmap.svelte",
+    "areas": [
+      "work-records"
+    ]
+  },
+  {
+    "path": "src/components/Work/PlayPopover.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/QRCode.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Work/ScreenshotGallery.svelte",
+    "areas": [
+      "work-images"
+    ]
+  },
+  {
+    "path": "src/components/Work/SettingPopover.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/Work.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/WorkLayout.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/WorkLoading.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/layouts/Layout.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/views/BigPicture.svelte",
+    "areas": [
+      "big-picture"
+    ]
+  },
+  {
+    "path": "src/views/DesignStudio.svelte",
+    "areas": [
+      "design"
+    ]
+  },
+  {
+    "path": "src/views/ExtensionPage.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/views/Home.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/views/Landing.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
+    "path": "src/views/Memo.svelte",
+    "areas": [
+      "host-memo"
+    ]
+  },
+  {
+    "path": "src/views/MobileCompanion.svelte",
+    "areas": [
+      "companion"
+    ]
+  },
+  {
+    "path": "src/views/NotFound.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/views/Overlay.svelte",
+    "areas": [
+      "overlay"
+    ]
+  },
+  {
+    "path": "src/views/PlayStatusBulkEditor.svelte",
+    "areas": [
+      "bulk"
+    ]
+  },
+  {
+    "path": "src/views/PulseLibrary.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/views/RestoredLibrary.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/views/ScreenshotNotification.svelte",
+    "areas": [
+      "screenshot-notice"
+    ]
+  },
+  {
+    "path": "src/views/ScreenshotWindow.svelte",
+    "areas": [
+      "screenshot-window"
+    ]
+  },
+  {
+    "path": "src/views/Settings.svelte",
+    "areas": [
+      "shortcuts"
+    ]
+  },
+  {
+    "path": "src/views/ShioriLibrary.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/views/Stats.svelte",
+    "areas": [
+      "stats"
+    ]
+  },
+  {
+    "path": "src/views/TrayMenu.svelte",
+    "areas": [
+      "tray"
+    ]
+  },
+  {
+    "path": "src/views/Work.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  }
+]

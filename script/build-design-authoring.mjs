@@ -3,11 +3,15 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'svelte/compiler';
 import postcss from 'postcss';
+import { checklistInventory, componentSources } from './design-checklist-inventory.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = root + 'src/lib/designAuthoringAssets/';
 mkdirSync(output, { recursive: true });
 const read = path => readFileSync(root + path, 'utf8').replace(/\r\n/g, '\n');
+const checklist = JSON.parse(read('src/lib/designChecklistCatalog.json'));
+const inventory = checklistInventory(root, checklist);
+writeFileSync(output + 'checklist-inventory.json', JSON.stringify(inventory, null, 2) + '\n');
 const layouts = ['glass', 'gallery', 'atelier', 'orbit', 'index', 'session', 'folio'];
 for (const layout of layouts) {
   const css = postcss.parse(read(layout === 'session' ? 'src/lib/sessionExtension.css' : `src/lib/designSamples/${layout}.css`));
@@ -34,7 +38,7 @@ const all = [...layouts, 'pulse', 'shiori'];
 // Pulse has no historical CSS foundation. Keep the generated contract explicit.
 writeFileSync(output + 'pulse.css', '');
 writeFileSync(output + 'shiori.css', '@layer launcherg-native-foundation{:host{display:block;height:100%;min-height:0}.native-content{height:100%;min-height:0;min-width:0}}\n');
-const sources = [
+const seeds = [
   ...['BigPicture','Overlay','ScreenshotWindow','ScreenshotNotification','TrayMenu','MobileCompanion'].map(name => [`src/views/${name}.svelte`, []]),
   ['src/components/UI/NativeWorkspace.svelte', layouts.filter(id => id !== 'session')],
   ['src/components/UI/PulseWorkspace.svelte', ['pulse']],
@@ -57,6 +61,7 @@ const sources = [
   ['src/components/Sidebar/Sidebar.svelte', all.filter(id => id !== 'session')],
   ['src/components/Sidebar/DesktopNavigation.svelte', all.filter(id => id !== 'session')],
 ];
+const sources = componentSources(root, [...seeds, ...checklist.flatMap(area => area.roots.filter(path => !seeds.some(([seed]) => seed === path)).map(path => [path, []]))]);
 const semantic = /^(?:shiori|pulse|session|desktop|native|work|stats|heatmap|journal|folio|atelier|orbit|index|library|home|resume|bulk|game-card|ui|shortcut|design|studio|copy|delete|tab|simplebar)-|^(?:selected|chosen)$/;
 const materials = sources.map(([path, supportedLayouts]) => {
   const source = read(path).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '').trim();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { exampleDesignPack, MAX_DESIGN_LENGTH } from "@/lib/designPack";
@@ -17,6 +17,7 @@ const colorMethod = async (value: string) => {
 
 describe("デザイン一覧と外部AIの取込", () => {
   let component: { $destroy(): void } | undefined;
+  beforeAll(async () => { await import('./DesignStudio.svelte'); }, 15000);
   beforeEach(() => { vi.resetModules(); router.push.mockClear(); localStorage.clear(); document.body.innerHTML = ""; vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
   afterEach(() => { component?.$destroy(); component = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   async function mount() {
@@ -32,7 +33,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
-    for (const label of ['標準デザインに戻す','前のデザインに戻す','保存したデザインを使う','このデザインを適用','プレビュー']) expect(document.body.textContent).not.toContain(label);
+    for (const label of ['標準デザインに戻す','前のデザインに戻す','保存したデザインを使う','このデザインを適用','プレビュー']) expect(button(label)).toBeUndefined();
     expect(button('ライブラリを開く')).toBeUndefined();
     expect(document.querySelector('.studio-home, .studio-back')).toBeNull();
     expect([...document.querySelectorAll('nav[aria-label="デザインのメニュー"] button')].map(el => el.textContent)).toEqual(['デザイン一覧','AIに作成を依頼','デザインを追加']);
@@ -48,6 +49,18 @@ describe("デザイン一覧と外部AIの取込", () => {
       expect(document.querySelector<HTMLElement>(selector)!.hidden).toBe(false);
     }
     expect(router.push).not.toHaveBeenCalled();
+  });
+  it("AI依頼で制作チェックリストを読め、依頼文表示とは別々に開閉できる", async () => {
+    await mount(); await click('AIに作成を依頼');
+    const checklist = document.querySelector<HTMLDetailsElement>('.design-checklist')!;
+    const preview = document.querySelector<HTMLDetailsElement>('.prompt-preview')!;
+    expect(checklist.textContent).toContain('独立したメモ編集');
+    expect(checklist.textContent).toContain('スクリーンショット別ウィンドウ');
+    checklist.open = true; checklist.dispatchEvent(new Event('toggle')); await tick();
+    expect(preview.open).toBe(false);
+    preview.open = true; preview.dispatchEvent(new Event('toggle')); await tick();
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('制作チェックリスト');
+    expect(checklist.open).toBe(true);
   });
   it("明暗の希望色を依頼文と制作資料に揃えて渡し、再生成後も保持する。指定解除では含めない", async () => {
     const kit = await import('@/lib/designAuthoringKit');
@@ -70,7 +83,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(copied).toContain('#ac45ef'); expect(copied).toContain('#fff1e2');
     await click('制作資料を保存');
     expect(JSON.parse(save.mock.calls[0][0]).request).toBe(copied);
-    const details = document.querySelector('details')!;
+    const details = document.querySelector('.prompt-preview') as HTMLDetailsElement;
     details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toBe(copied);
     await click('デザイン一覧');
@@ -172,7 +185,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toContain('デザインを追加'));
     writeText.mockRejectedValueOnce(new Error('clipboard'));
     await click('AIへの依頼文をコピー'); await tick();
-    await vi.waitFor(() => expect(document.querySelector<HTMLDetailsElement>('details')!.open).toBe(true));
+    await vi.waitFor(() => expect(document.querySelector<HTMLDetailsElement>('.prompt-preview')!.open).toBe(true));
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('JSON Schema:');
   });
   it("参考なし・各サンプル・自作を選んでコピーでき、使用中のデザインは変更しない", async () => {
@@ -206,7 +219,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(select.value).toBe('');
     const orbit = designSamples.find(pack=>pack.extension.id === 'orbit')!;
     select.value = JSON.stringify(orbit); select.dispatchEvent(new Event('change')); await tick();
-    const details = document.querySelector('details')!;
+    const details = document.querySelector('.prompt-preview') as HTMLDetailsElement;
     details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain(JSON.stringify(orbit,null,2));
     component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');

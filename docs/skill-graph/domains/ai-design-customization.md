@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-10-31
+updated: 2026-11-02
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -13,6 +13,16 @@ links:
 ---
 
 # 外部AIで作る画面と機能
+
+## 制作チェックリスト
+
+`src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。依頼文と制作資料へ同じ項目を渡し、AI依頼画面からも読める。
+
+`script/build-design-authoring.mjs`は入口から静的import・再export・文字列の遅延importを再帰追跡する。子Popover/Modal・別窓・復旧画面も部品台帳と実テンプレートへ含める。計算されたimportと未解決の依存は黙って省かず停止する。実データやscript/styleはテンプレートへ含めない。
+
+`npm run design:check`は全部品/全画面・ルート・標準画面型・別画面CSS・タイトルバー操作・layoutと台帳を照合する。未接続の旧部品/fixtureの除外には理由が必要で、再接続されたら対象へ戻す。メモ編集やbodyのメニュー等、外部CSSの届かない部分は機能維持として記録する。
+
+静的網羅と実画面確認は別々に判定する。各項目の未着手・実装・静的確認・実画面確認・対象外を区別し、未確認には手順、対象外には理由を残す。完成JSONへ独自のチェック結果キーを追加しない。
 
 画面とタブの名称は「デザイン」、タイトルバーの入口は「デザインを変更」。一覧から選択でき、画面内の「AIに作成を依頼」から外部AIへ依頼できる。
 

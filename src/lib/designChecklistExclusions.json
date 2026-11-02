@@ -1,0 +1,12 @@
+[
+  {"path":"src/components/Work/WorkMain.svelte","reason":"現在のアプリ入口から未参照の旧構成。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/Work/WorkImage.svelte","reason":"現在のアプリ入口から未参照の旧画像部品。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/Work/DetailRow.svelte","reason":"現在のアプリ入口から未参照の旧情報行。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/Home/ZappingGameItem.svelte","reason":"現在のアプリ入口から未参照の旧一覧部品。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/UI/Table.svelte","reason":"現在のアプリ入口から未参照の汎用部品。使用開始時は対象台帳へ戻す。"},
+  {"path":"src/components/UI/LinkButton.svelte","reason":"現在のアプリ入口から未参照の汎用部品。使用開始時は対象台帳へ戻す。"},
+  {"path":"src/components/UI/APopoverTestHelper.svelte","reason":"テスト専用のfixture。製品画面では使用しない。"},
+  {"path":"src/components/Sidebar/SearchAttrributeControl.svelte","reason":"現在のアプリ入口から未参照の旧検索部品。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/Sidebar/MinimalSidebar.svelte","reason":"現在のアプリ入口から未参照の旧サイドバー。再接続時は対象台帳へ戻す。"},
+  {"path":"src/components/Sidebar/Header.svelte","reason":"現在のアプリ入口から未参照の旧ヘッダー。再接続時は対象台帳へ戻す。"}
+]

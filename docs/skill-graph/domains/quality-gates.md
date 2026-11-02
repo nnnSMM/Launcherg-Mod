@@ -3,7 +3,7 @@ id: quality-gates
 title: Quality Gates
 type: workflow
 status: active
-updated: 2026-10-14
+updated: 2026-11-02
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -21,6 +21,7 @@ links:
 - Skill Graphを編集した時: `npm run graph:check`
 - TypeScript/Svelteを触った時: `npm run check`
 - フロントエンドロジックや既存テスト対象を触った時: `npm run test:run`
+- 画面・部品・import・ルート・AIデザイン契約を変えた時: `node script/build-design-authoring.mjs`で部品資料を更新し、`npm run design:check`で台帳の網羅を確認する。新しい画面はチェック分類へ、未接続部品は理由付き除外へ登録する。静的検査で実画面の完成を代替しない。
 - Rust/Tauriを触った時: `cargo check --manifest-path src-tauri/Cargo.toml`
 - リリース影響がある時: `npm run build`
 

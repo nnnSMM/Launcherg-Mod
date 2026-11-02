@@ -79,7 +79,7 @@ describe("AIの制作資料と標準部品の土台", () => {
     } finally { style.remove(); }
   });
   it("同じ実装から決定的に再生成でき、生成物に古い部品構造を残さない", () => {
-    const files = [...Object.keys(nativeDesignFoundations).map(layout=>layout + ".css"), "components.json"].map(file=>"src/lib/designAuthoringAssets/" + file);
+    const files = [...Object.keys(nativeDesignFoundations).map(layout=>layout + ".css"), "components.json", "checklist-inventory.json"].map(file=>"src/lib/designAuthoringAssets/" + file);
     const before = files.map(file=>readFileSync(file,"utf8"));
     execFileSync(process.execPath,["script/build-design-authoring.mjs"]);
     expect(files.map(file=>readFileSync(file,"utf8"))).toEqual(before);
