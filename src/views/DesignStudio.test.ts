@@ -112,6 +112,9 @@ describe("デザイン一覧と外部AIの取込", () => {
       await click('AIへの依頼文をコピー');
       const copied = writeText.mock.calls.at(-1)![0];
       expect(copied).toContain(`テーマカラーの希望: ${label}、基準色 #548b72`);
+      expect(copied).toContain('配色ルールで他の色を導き');
+      expect(copied).toContain('複数色のパレット');
+      expect(copied).toContain('調和する別の色相も組み合わせてください');
       expect(copied).not.toContain('テーマカラーの希望（#RRGGBB）');
       await click('制作資料を保存');
       expect(JSON.parse(save.mock.calls.at(-1)![0]).request).toBe(copied);

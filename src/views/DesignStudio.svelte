@@ -27,7 +27,7 @@
   $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
   $: colorGuide = colorRequest?.kind === "single"
-    ? `\nテーマカラーの希望: ${colorRequest.mode === "dark" ? "ダーク" : "ライト"}、基準色 ${colorRequest.color}。この1色を基調に背景・パネル・アクセント・文字色を設計してください。指定した明暗を主に使い、反対の明暗の配色も整えてください。`
+    ? `\nテーマカラーの希望: ${colorRequest.mode === "dark" ? "ダーク" : "ライト"}、基準色 ${colorRequest.color}。この色を起点に、色相・彩度・明度の調整や配色ルールで他の色を導き、背景・パネル・アクセント・文字色に役割を持たせた複数色のパレットを設計してください。指定色だけ、またはその濃淡だけに限定せず、調和する別の色相も組み合わせてください。指定した明暗を主に使い、反対の明暗の配色も整えてください。`
     : colorRequest?.kind === "detailed" ? `\nテーマカラーの希望（#RRGGBB）:\n${JSON.stringify(colorRequest.colors, null, 2)}\nbackgroundは背景、surfaceはパネル、raisedは重なった面、accentはアクセントです。` : "";
   $: requestedUI = request + colorGuide + (colorRequest ? "\n配色の希望を参考デザインより優先してください。文字色・境界線・操作の文字色は読みやすく設計し、コントラスト基準を満たすために必要なら希望色も調整してください。" : "");
   $: prompt = showPrompt ? designRequestPrompt(requestedUI, reference) : "";
@@ -200,7 +200,7 @@
               <code>{colorRequest.color}</code>
             </label>
           </div>
-          <p>選んだ1色をもとに、背景・パネル・アクセントの組み合わせをAIが考えます。</p>
+          <p>基準色を1色選ぶと、AIが配色ルールに沿って他の色を導き、背景・パネル・アクセントなどの複数色を組み合わせます。</p>
         {:else if colorRequest?.kind === "detailed"}
           {#each colorModes as colorMode}
             <div class="color-mode">

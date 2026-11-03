@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-11-02
+updated: 2026-11-03
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,12 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-03: 1色指定を複数色の配色の起点として明示する
+
+- Context: 1色指定は、複数の色を入力する負担を減らすためのもの。指定色だけで画面を構成する意図ではない。
+- Decision: 基準色から色相・彩度・明度の調整や配色ルールで他の色を導くことを、画面の説明とAIへの依頼文に明記する。別の色相も組み合わせ、役割ごとの複数色のパレットを依頼する。
+- Consequence: 既存の1色入力と明暗指定を維持し、コピー・制作資料に同じ配色方針を含める。アプリ内で固定のパレット計算処理は追加しない。
 
 ## 2026-11-02: 通知領域クイックメニューを同梱配色へ揃える
 
