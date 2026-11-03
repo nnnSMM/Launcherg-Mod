@@ -170,7 +170,7 @@
     </section>
     <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
       <h2>AIに作成を依頼</h2>
-      <p>依頼文と制作資料をChatGPTやCodexへ渡してください。資料には実際の部品構造とスタイルが入っています。受け取ったJSONは「デザインを追加」から取り込めます。</p>
+      <p>依頼文と制作資料をChatGPTやCodexへ渡してください。資料には部品構造・スタイル・検査ツールが入っています。AIには検査ツールで完成JSONを確認してもらい、受け取ったJSONは「デザインを追加」から取り込めます。</p>
       <label for="design-request">どんなUIにしたいですか？</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
       <label for="design-reference">参考デザイン</label>

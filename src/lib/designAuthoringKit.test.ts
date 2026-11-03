@@ -26,6 +26,8 @@ describe("AIの制作資料と標準部品の土台", () => {
     for (const source of kit.components) {
       expect(source.template).not.toMatch(/<script\b|<style\b/);
       expect(source.template).toBeTruthy();
+      const original = readFileSync(source.path, "utf8").replace(/\r\n/g, "\n");
+      expect(source.style).toBe([...original.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1].trim()).join("\n"));
     }
     const session = kit.components.find((component: {path:string}) => component.path.endsWith("SessionLibrary.svelte"));
     expect(session.template).toContain('<h2><a href=');
@@ -79,7 +81,7 @@ describe("AIの制作資料と標準部品の土台", () => {
     } finally { style.remove(); }
   });
   it("同じ実装から決定的に再生成でき、生成物に古い部品構造を残さない", () => {
-    const files = [...Object.keys(nativeDesignFoundations).map(layout=>layout + ".css"), "components.json", "checklist-inventory.json"].map(file=>"src/lib/designAuthoringAssets/" + file);
+    const files = [...Object.keys(nativeDesignFoundations).map(layout=>layout + ".css"), "components.json", "checklist-inventory.json", "design-validator.html"].map(file=>"src/lib/designAuthoringAssets/" + file);
     const before = files.map(file=>readFileSync(file,"utf8"));
     execFileSync(process.execPath,["script/build-design-authoring.mjs"]);
     expect(files.map(file=>readFileSync(file,"utf8"))).toEqual(before);

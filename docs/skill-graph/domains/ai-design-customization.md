@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-11-02
+updated: 2026-11-03
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -14,11 +14,19 @@ links:
 
 # 外部AIで作る画面と機能
 
+## 構造化制作契約とオフライン検査
+
+依頼文と制作資料は`designAuthoringProtocol.ts`の同じprotocolを含む。ルートと標準slot、作品詳細は`work.open`を使う条件、権限、Shadow DOMごとのCSS範囲、容量、制作順序、必須の操作確認を構造化する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーを実画面で確認し、結果は完成JSONと別に保持する。
+
+制作資料の`files`にある`launcherg-design-check.html`をUTF-8で保存し、ブラウザーで開く。完成JSONを貼り付けるかファイル選択して検査する。外部通信・サーバー・Node.jsは不要。`window.launchergDesignPreflight(jsonText)`でも結果を取得できる。生成JavaScriptは実行せず、構文だけを検査する。
+
+検査HTMLは`validateDesignPack`を通じ、アプリ取込と同じ形式・配色・CSS制約・タイトルバー・補助画面CSSの検証を使う。初期HTMLに固定した標準slotも点検する。`staticStatus`の合格で詳細遷移・動的ボタン・見切れを合格にせず、`interactionStatus`は`not-run`のままにする。資料生成で検査HTMLをbundleし、生成物の一致と既知の不正入力の検出をテストする。
+
 ## 制作チェックリスト
 
 `src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。依頼文と制作資料へ同じ項目を渡し、AI依頼画面からも読める。
 
-`script/build-design-authoring.mjs`は入口から静的import・再export・文字列の遅延importを再帰追跡する。子Popover/Modal・別窓・復旧画面も部品台帳と実テンプレートへ含める。計算されたimportと未解決の依存は黙って省かず停止する。実データやscript/styleはテンプレートへ含めない。
+`script/build-design-authoring.mjs`は入口から静的import・再export・文字列の遅延importを再帰追跡する。子Popover/Modal・別窓・復旧画面も部品台帳と実テンプレートへ含める。計算されたimportと未解決の依存は黙って省かず停止する。実データやscript/styleはテンプレートへ含めない。現在の部品styleは別フィールドへ抽出する。SCSS/:global()/ビルド前のスコープ記述は配置と詳細度の照合用で、完成CSSへ直接コピーしない。
 
 `npm run design:check`は全部品/全画面・ルート・標準画面型・別画面CSS・タイトルバー操作・layoutと台帳を照合する。未接続の旧部品/fixtureの除外には理由が必要で、再接続されたら対象へ戻す。メモ編集やbodyのメニュー等、外部CSSの届かない部分は機能維持として記録する。
 

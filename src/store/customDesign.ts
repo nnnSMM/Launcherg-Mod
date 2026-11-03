@@ -1,8 +1,6 @@
 import { derived, get, writable } from "svelte/store";
-import { parseDesignPack, type DesignPack, type DesignPalette } from "@/lib/designPack";
-import { extensionCss } from "@/lib/extensionRuntime";
-import { titlebarMarkup } from "@/lib/designTitlebar";
-import { scopedSurfaceCss, scopedTooltipCss } from "@/lib/designSurfaceStyles";
+import { type DesignPack, type DesignPalette } from "@/lib/designPack";
+import { validateDesignPack } from "@/lib/validateDesignPack";
 import { designSamples, legacyDesignSamples, previousDesignSamples, previousSurfaceDesignSamples, previousTitlebarDesignSamples, previousScreenshotDesignSamples, previousCompactDesignSamples, previousRailDesignSamples, previousRailIconDesignSamples, previousRailSpacingDesignSamples, previousFolioRailSamples, previousFolioChromeSamples, previousFolioUnifiedSamples, previousFolioSlimSamples, previousFolioSamples, previousOrbitSamples, previousToolOrderSamples, previousTrayMenuSamples } from "@/lib/designSamples";
 import { extensionNativeView, extensionEditorRecovery } from "./extensionView";
 
@@ -12,11 +10,7 @@ type DesignStorage = SavedDesign & { designs: DesignPack[]; hiddenSamples: strin
 const MAX_STORAGE_LENGTH = 4 * 1024 * 1024;
 const empty: DesignStorage = { active: false, pack: null, previous: null, designs: [], hiddenSamples: [] };
 function validate(pack: unknown): DesignPack {
-  const checked = parseDesignPack(JSON.stringify(pack));
-  extensionCss(checked.extension.css);
-  if (checked.titlebar) titlebarMarkup(checked.titlebar);
-  for (const [surface, css] of Object.entries(checked.surfaces ?? {})) (surface === "tooltip" ? scopedTooltipCss : scopedSurfaceCss)(css);
-  return checked;
+  return validateDesignPack(JSON.stringify(pack));
 }
 function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPack[] {
   if (!pack || designs.some(design => JSON.stringify(design) === JSON.stringify(pack))) return designs;

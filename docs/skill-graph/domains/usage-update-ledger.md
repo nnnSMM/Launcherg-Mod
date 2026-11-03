@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-11-01
+updated: 2026-11-03
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,14 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### AI制作資料の契約と検査ツール
+
+- status: pending
+- target sections: デザイン / AIに作成を依頼
+- summary: 依頼文と制作資料をAIに渡す。制作資料には機械可読の制作契約、現在の部品スタイル、単一HTMLの検査ツールを含む。AIにfilesのlauncherg-design-check.htmlを保存・実行してもらう。静的合格後も実アプリの詳細への移動やボタン表示を確認する。
+- screenshot needed: なし。ファイル名と静的検査の範囲を説明する。
+- Links: [[ai-design-customization]]
 
 ### Orbit・Folioのホーム入口を整理
 

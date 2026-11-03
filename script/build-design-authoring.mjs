@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'svelte/compiler';
 import postcss from 'postcss';
+import { build } from 'esbuild';
 import { checklistInventory, componentSources } from './design-checklist-inventory.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -64,7 +65,9 @@ const seeds = [
 const sources = componentSources(root, [...seeds, ...checklist.flatMap(area => area.roots.filter(path => !seeds.some(([seed]) => seed === path)).map(path => [path, []]))]);
 const semantic = /^(?:shiori|pulse|session|desktop|native|work|stats|heatmap|journal|folio|atelier|orbit|index|library|home|resume|bulk|game-card|ui|shortcut|design|studio|copy|delete|tab|simplebar)-|^(?:selected|chosen)$/;
 const materials = sources.map(([path, supportedLayouts]) => {
-  const source = read(path).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '').trim();
+  const original = read(path);
+  const style = [...original.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1].trim()).join('\n');
+  const source = original.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '').trim();
   const ast = parse(source);
   const lines = [];
   const classText = part => {
@@ -99,6 +102,20 @@ const materials = sources.map(([path, supportedLayouts]) => {
   walk(ast.html);
   // Templates are source anatomy, not executed HTML. Never export scripts,
   // runtime DOM, stores, library data, memo values or local file paths.
-  return { path, layouts:supportedLayouts, structure:lines.join('\n'), template:source.slice(ast.html.start, ast.html.end).trim() };
+  return { path, layouts:supportedLayouts, structure:lines.join('\n'), template:source.slice(ast.html.start, ast.html.end).trim(), style };
 });
 writeFileSync(output + 'components.json', JSON.stringify(materials, null, 2) + '\n');
+
+const validator = await build({
+  absWorkingDir: root, entryPoints: ['script/design-validator.ts'], bundle: true, write: false,
+  platform: 'browser', format: 'iife', target: 'es2022', minify: true, legalComments: 'inline',
+});
+const validatorHtml = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>Launcherg デザイン検査</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{font:16px system-ui;max-width:960px;margin:24px auto;padding:0 16px}textarea{box-sizing:border-box;width:100%;height:240px}button,input{font:inherit;margin:12px 8px 12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f4f6;padding:16px}</style>
+<h1>デザインの静的検査</h1><p>生成コードは実行しません。合格後も実アプリで作品詳細への移動・ボタンの表示と操作・スクロールを確認してください。</p>
+<label for="design-file">完成JSONファイル</label><input id="design-file" type="file" accept=".json,application/json"><br>
+<label for="design-json">完成JSONを貼り付け</label><textarea id="design-json" spellcheck="false"></textarea>
+<button id="check" type="button">検査する</button><pre id="result" role="status">未検査</pre>
+<script>${validator.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script></html>\n`;
+writeFileSync(output + 'design-validator.html', validatorHtml);

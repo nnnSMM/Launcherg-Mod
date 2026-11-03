@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import type { DesignExtension } from "./designPack";
-import { MAX_EXTENSION_CSS } from "./designPack";
+import { MAX_EXTENSION_CSS } from "./designPackCore";
 
 export const MAX_EXTENSION_OUTPUT = 65536;
 export function extensionCss(css: string): string {

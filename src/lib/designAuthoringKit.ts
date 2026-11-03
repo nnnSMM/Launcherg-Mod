@@ -2,11 +2,15 @@ import { designRequestPrompt, designPackSchema, type DesignPack } from "./design
 import { designComponentSources } from "./designAnatomy";
 import { nativeDesignFoundations } from "./nativeDesignFoundation";
 import { designChecklist } from "./designChecklist";
+import { designAuthoringProtocol } from "./designAuthoringProtocol";
+import validatorHtml from "./designAuthoringAssets/design-validator.html?raw";
 
 export function designAuthoringKit(request: string, reference: DesignPack | null = null): string {
   return JSON.stringify({
     format: "launcherg-design-authoring-kit", version: 1,
-    instructions: "これは制作資料です。完成デザインとしてアプリに読み込まず、依頼文と一緒に外部AIへ渡してください。componentsは実テンプレートのソースで、実行済みのHTMLではありません。scripts・実データ・画像は含みません。外部AIは必要な構成と部品だけ順に読み、CSSの対象・条件・inline指定・部品境界を照合してください。nativeFoundationsはアプリが低優先度のCSSレイヤーへ自動挿入する土台です。これを出力JSONへ丸ごとコピーする必要はありません。参考なしでも構造資料は含みますが、参考デザインのJSONは含みません。新しいデザインの見た目はユーザー要望から設計してください。",
+    instructions: "これは外部AI用の制作資料です。protocol.workflowの順に処理し、outputSchemaを満たす完成JSONだけを返してください。components.template/styleは実部品のテンプレートと未コンパイルのスタイルであり、動作済みHTML/CSSではありません。styleにはSCSS/:global()/ビルド時のスコープ化前の記述を含みます。生成CSSへコピーせず、配置・詳細度・条件の根拠として参照してください。アプリの実データ・部品script・画像は含みません。nativeFoundationsはアプリが自動挿入する低優先度の土台です。filesの検査HTMLを保存して生成JSONを検査し、実画面の確認はprotocol.interactionChecksに従ってください。参考なしの場合は新しい見た目を要望から設計してください。",
+    protocol: designAuthoringProtocol,
+    files: [{ path: "launcherg-design-check.html", mediaType: "text/html", content: validatorHtml }],
     request: designRequestPrompt(request, reference),
     checklist: designChecklist,
     outputSchema: designPackSchema,
