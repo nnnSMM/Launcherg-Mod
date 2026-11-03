@@ -5,6 +5,8 @@ import { createNativeViews, nativeViewForRoute } from "./extensionNativeViews";
 import { extensionMarkup } from "./extensionRuntime";
 import frontendDesign from "./designSkills/frontend-design/SKILL.md?raw";
 import frontendDesignLicense from "./designSkills/frontend-design/LICENSE.txt?raw";
+import { designRefinementGuide } from "./designSkill";
+import { designAuthoringKit } from "./designAuthoringKit";
 
 describe("外部AIへ渡す制作ガイド", () => {
   function run(route: string) {
@@ -85,5 +87,15 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).toContain('surfacesの各CSSでBig Picture');
     expect(prompt).toContain('surfaces.tooltip');
     expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
+  });
+  it("frontend-designの後に短い批評指針を渡し、修正してから検証する", () => {
+    const prompt = designRequestPrompt('機能を保持して再設計');
+    const kit = JSON.parse(designAuthoringKit('機能を保持して再設計'));
+    expect(prompt).toContain(designRefinementGuide);
+    expect(kit.request).toBe(prompt);
+    expect(prompt.indexOf(designRefinementGuide)).toBeGreaterThan(prompt.indexOf('--- 指針終わり ---'));
+    const steps = kit.protocol.workflow.map((step: { id: string }) => step.id);
+    expect(steps.indexOf('critique')).toBeGreaterThan(steps.indexOf('implement'));
+    expect(steps.indexOf('critique')).toBeLessThan(steps.indexOf('preflight'));
   });
 });

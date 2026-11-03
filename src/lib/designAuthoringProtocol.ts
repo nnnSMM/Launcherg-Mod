@@ -7,6 +7,7 @@ export const designAuthoringProtocol = {
     { id: "plan", action: "変更する画面・保持する機能・標準部品/独自UI・各操作の実行先を表にする。ユーザーが求めていない新機能を増やさない。" },
     { id: "inspect", action: "選んだlayoutのcomponents.template/styleとnativeFoundationsを読む。CSSの祖先、条件分岐、inline寸法、既存!importantを照合し、存在しないクラスやAPIを作らない。" },
     { id: "implement", action: "既存の動く機能接続を保持して実装する。作品詳細・起動・戻る・タブ・編集画面への到達を先に確保し、その後に外観を整える。" },
+    { id: "critique", action: "Launcherg専用の批評・仕上げ指針で、生成した各画面を別工程として評価し、根拠のある欠点を修正する。機能接続と希望色を保持し、修正後の成果物を次の静的検査・実操作確認へ渡す。" },
     { id: "preflight", action: "filesのlauncherg-design-check.htmlをUTF-8で保存し、ブラウザーで開く。完成JSONを検査し、failを修正して再実行する。window.launchergDesignPreflight(jsonText)でも同じ結果を取得できる。" },
     { id: "interaction", action: "実アプリでinteractionChecksを実行する。利用できない環境はnot-run。静的合格、HTML見本、画像だけで動作合格にしない。検査結果は作業用の別ファイルに残す。" },
     { id: "deliver", action: "完成JSONオブジェクト1つを返す。台帳・検査結果・protocolを完成JSONの独自キーへ追加しない。検査未実施を合格と主張しない。" },

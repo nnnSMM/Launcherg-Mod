@@ -18,6 +18,8 @@ links:
 
 依頼文と制作資料は`designAuthoringProtocol.ts`の同じprotocolを含む。ルートと標準slot、作品詳細は`work.open`を使う条件、権限、Shadow DOMごとのCSS範囲、容量、制作順序、必須の操作確認を構造化する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーを実画面で確認し、結果は完成JSONと別に保持する。
 
+`designSkill.ts`はfrontend-design本文を維持し、その後ろに短いLauncherg専用の批評・仕上げ指針を追加する。全体再設計では配置案を比較し、ホーム・詳細・記録・編集の役割を分ける。protocolの`critique`で生成後の欠点を修正し、その後に静的検査と操作確認を行う。部分変更の範囲、希望色、既存機能、64KiB上限を優先し、生成品質の向上自体は比較評価を済ませるまで保証しない。
+
 制作資料の`files`にある`launcherg-design-check.html`をUTF-8で保存し、ブラウザーで開く。完成JSONを貼り付けるかファイル選択して検査する。外部通信・サーバー・Node.jsは不要。`window.launchergDesignPreflight(jsonText)`でも結果を取得できる。生成JavaScriptは実行せず、構文だけを検査する。
 
 検査HTMLは`validateDesignPack`を通じ、アプリ取込と同じ形式・配色・CSS制約・タイトルバー・補助画面CSSの検証を使う。初期HTMLに固定した標準slotも点検する。`staticStatus`の合格で詳細遷移・動的ボタン・見切れを合格にせず、`interactionStatus`は`not-run`のままにする。資料生成で検査HTMLをbundleし、生成物の一致と既知の不正入力の検出をテストする。
