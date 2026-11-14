@@ -23,7 +23,8 @@ use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
 use super::game_tracker::{
-    hide_pause_overlay, is_path_related_error, launch_game, GameProcessMonitor, ProcessSearchConfig,
+    hide_pause_overlay, is_path_related_error, launch_game, GameProcessMonitor, LaunchResult,
+    ProcessSearchConfig,
 };
 use super::pause_manager::PauseManager;
 use crate::{
@@ -32,7 +33,7 @@ use crate::{
         collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
         file::{
             ensure_screenshot_thumbnail, import_screenshot_copy, get_icon_path, get_lnk_metadatas,
-            get_screenshot_thumbnail_path, get_thumbnail_path, save_icon_to_png,
+            get_screenshot_thumbnail_path, get_thumbnail_path, is_internet_shortcut, save_icon_to_png,
             save_thumbnail_from_candidates,
         },
         repository::collection::{
@@ -2240,7 +2241,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let tracking_started_at = Instant::now();
 
         // ゲームを起動
-        let launch_result = match launch_game(&element) {
+        let launch_result = match launch_game(&element).await {
             Ok(result) => result,
             Err(e) => {
                 // パス関連のエラーの場合、未インストール状態にする
@@ -2256,9 +2257,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             }
         };
 
-        let game_name = element.gamename.clone();
-        let path_str = launch_result.path_str.clone();
-        let spawned_pid = launch_result.spawned_pid;
+        let LaunchResult::Local {
+            path_str,
+            spawned_pid,
+        } = launch_result
+        else {
+            return Ok(());
+        };
+        let game_name = element.gamename;
         let repositories = self.repositories.clone();
         let pause_manager = self.pause_manager.clone();
         let screenshot_watcher = self.screenshot_watcher.clone();
@@ -3291,8 +3297,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        let is_lnk = path.to_lowercase().ends_with(".lnk");
-        let (exe_path, lnk_path) = if is_lnk {
+        let is_shortcut = path.to_ascii_lowercase().ends_with(".lnk") || is_internet_shortcut(&path);
+        let (exe_path, lnk_path) = if is_shortcut {
             (None, Some(path))
         } else {
             (Some(path), None)

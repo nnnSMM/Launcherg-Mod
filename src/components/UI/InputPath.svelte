@@ -24,8 +24,8 @@
       filters: withFilter
         ? [
             {
-              name: "exe",
-              extensions: ["exe", "EXE", "lnk"],
+              name: "ゲームの起動ファイル",
+              extensions: ["exe", "lnk", "url"],
             },
           ]
         : [],

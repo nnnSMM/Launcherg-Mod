@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-11-03
+updated: 2026-11-14
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,13 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### インターネットショートカットの登録
+
+- status: pending
+- ゲームの登録と管理に追記する。ファイル選択、ドラッグ＆ドロップ、自動スキャンで .url を登録できる。手動追加と差替えでは作品のエロゲー批評空間 ID を指定する。
+- プレイボタンから Windows の関連付けで開く。最終プレイ日時を更新し、プレイ時間の計測は行わない。
+- スクリーンショットは不要。[[decision-log]]
 
 ### AI制作資料の契約と検査ツール
 

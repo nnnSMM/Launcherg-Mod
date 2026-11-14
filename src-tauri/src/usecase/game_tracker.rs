@@ -22,7 +22,7 @@ use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
         collection::CollectionElement,
-        file::get_exe_path_from_lnk,
+        file::{get_exe_path_from_lnk, is_internet_shortcut, open_internet_shortcut},
         repository::collection::{CollectionRepository, PlayTimeUpdate},
         Id,
     },
@@ -675,9 +675,12 @@ impl ProcessTree {
     }
 }
 
-pub struct LaunchResult {
-    pub spawned_pid: Option<LaunchedProcess>,
-    pub path_str: String,
+pub enum LaunchResult {
+    InternetShortcut,
+    Local {
+        spawned_pid: Option<LaunchedProcess>,
+        path_str: String,
+    },
 }
 
 /// プロセス検索の設定
@@ -707,7 +710,7 @@ impl Default for ProcessSearchConfig {
 /// # Returns
 /// * `Ok(LaunchResult)` - 起動成功時
 /// * `Err` - 起動失敗時
-pub fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> {
+pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> {
     let path_str = match (&element.exe_path, &element.lnk_path) {
         (Some(p), _) => p.clone(),
         (None, Some(p)) => p.clone(),
@@ -717,6 +720,11 @@ pub fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> 
             ))
         }
     };
+
+    if is_internet_shortcut(&path_str) {
+        tauri::async_runtime::spawn_blocking(move || open_internet_shortcut(&path_str)).await??;
+        return Ok(LaunchResult::InternetShortcut);
+    }
 
     let path = std::path::Path::new(&path_str);
     let is_lnk = path_str.to_lowercase().ends_with(".lnk");
@@ -750,7 +758,7 @@ pub fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> 
     };
 
     match spawn_result {
-        Ok(_) => Ok(LaunchResult {
+        Ok(_) => Ok(LaunchResult::Local {
             spawned_pid,
             path_str,
         }),

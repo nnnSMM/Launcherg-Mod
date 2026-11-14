@@ -10,8 +10,8 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     future::Future,
-    io::Cursor,
-    path::{Path, PathBuf},
+    io::{Cursor, Read},
+    path::{Component, Path, PathBuf, Prefix},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -29,14 +29,24 @@ use windows::{
     core::{ComInterface, PCWSTR},
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        Storage::FileSystem::WIN32_FIND_DATAW,
-        System::Com::{CoCreateInstance, CoInitialize, CoUninitialize, CLSCTX_INPROC_SERVER},
+        Storage::FileSystem::{GetDriveTypeW, WIN32_FIND_DATAW},
+        System::Com::{
+            CoCreateInstance, CoInitialize, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        },
         System::Com::{IPersistFile, STGM_READ},
         System::Threading::{
             OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
             PROCESS_TERMINATE,
         },
-        UI::Shell::{IShellLinkW, ShellLink},
+        System::WindowsProgramming::DRIVE_REMOTE,
+        UI::{
+            Shell::{
+                IShellLinkW, ShellExecuteExW, ShellLink, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+                SHELLEXECUTEINFOW,
+            },
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
     },
 };
 
@@ -169,7 +179,7 @@ pub fn normalize(s: &str) -> String {
 
 pub fn get_file_paths_by_exts(
     explorer_dir_path: String,
-    filter_exts: Vec<String>,
+    filter_exts: &[&str],
 ) -> anyhow::Result<Vec<String>> {
     let mut link_file_paths = Vec::new();
 
@@ -180,12 +190,11 @@ pub fn get_file_paths_by_exts(
             let path = entry.path();
 
             if let Some(extension) = path.extension() {
-                let cmp_ext = extension.to_string_lossy().to_lowercase();
-                for filter_ext in filter_exts.iter() {
-                    if cmp_ext == *filter_ext {
-                        let path_str = path.to_string_lossy().to_string();
-                        link_file_paths.push(path_str);
-                    }
+                if filter_exts
+                    .iter()
+                    .any(|ext| extension.eq_ignore_ascii_case(*ext))
+                {
+                    link_file_paths.push(path.to_string_lossy().into_owned());
                 }
             }
         }
@@ -194,19 +203,135 @@ pub fn get_file_paths_by_exts(
     Ok(link_file_paths)
 }
 
-pub fn get_url_file_icon_path(url_file_path: &str) -> anyhow::Result<Option<String>> {
-    let ini_contents = std::fs::read_to_string(url_file_path)?;
-    Ok(get_ini_value(&ini_contents, "IconFile"))
+pub fn is_internet_shortcut(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
 }
 
-fn get_ini_value(contents: &str, key: &str) -> Option<String> {
-    let key_line = contents.lines().find(|&line| line.starts_with(key))?;
-    let parts: Vec<&str> = key_line.splitn(2, '=').collect();
-    if parts.len() == 2 {
-        Some(parts[1].trim().to_string())
-    } else {
-        None
+pub fn open_internet_shortcut(path: &str) -> anyhow::Result<()> {
+    let path = std::path::absolute(path)?;
+    anyhow::ensure!(
+        path.is_file(),
+        "ショートカットが見つかりません: {}",
+        path.display()
+    );
+    let file = path.to_string_lossy().as_ref().to_wide_null_terminated();
+    let verb = "open".to_wide_null_terminated();
+    let mut execute = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR::from_raw(verb.as_ptr()),
+        lpFile: PCWSTR::from_raw(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)?;
+        let _com_guard = CoUninitializeGuard;
+        ShellExecuteExW(&mut execute).context("インターネットショートカットを開けませんでした")?;
     }
+    Ok(())
+}
+
+fn read_internet_shortcut(path: &str) -> anyhow::Result<String> {
+    use windows::Win32::Globalization::{
+        MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+    };
+
+    const MAX_SHORTCUT_BYTES: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_SHORTCUT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_SHORTCUT_BYTES,
+        "インターネットショートカットを読み取れません: {path}"
+    );
+    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let chars = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>();
+        return Ok(String::from_utf16_lossy(&chars));
+    }
+    let bytes = match String::from_utf8(bytes) {
+        Ok(contents) => return Ok(contents),
+        Err(error) => error.into_bytes(),
+    };
+    let mut chars = vec![0; bytes.len()];
+    let written = unsafe {
+        MultiByteToWideChar(
+            CP_ACP,
+            MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+            &bytes,
+            Some(&mut chars),
+        )
+    };
+    if written == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(String::from_utf16_lossy(&chars[..written as usize]))
+}
+
+pub fn get_internet_shortcut_metadata(path: &str) -> anyhow::Result<LnkMetadata> {
+    let contents = read_internet_shortcut(path)?;
+    get_internet_shortcut_value(&contents, "URL")
+        .and_then(|target| url::Url::parse(target).ok())
+        .with_context(|| format!("インターネットショートカットのURLを読み取れません: {path}"))?;
+    let icon = get_internet_shortcut_value(&contents, "IconFile")
+        .and_then(|value| internet_shortcut_icon(Path::new(path), value))
+        .unwrap_or_default();
+    Ok(LnkMetadata {
+        path: path.to_owned(),
+        icon,
+        icon_index: 0,
+    })
+}
+
+fn internet_shortcut_icon(shortcut: &Path, value: &str) -> Option<String> {
+    let expanded = expand_env_vars(value.trim_matches('"'));
+    let path = Path::new(&expanded);
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+    {
+        return None;
+    }
+    let path = if path.has_root()
+        || matches!(path.components().next(), Some(Component::Prefix(_)))
+    {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(shortcut).ok()?.parent()?.join(path)
+    };
+    // Ignore UNC, device paths and mapped network drives during import.
+    match path.components().next() {
+        Some(Component::Prefix(prefix))
+            if path.is_absolute()
+                && matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) =>
+        {
+            let root = format!("{}\\", prefix.as_os_str().to_string_lossy());
+            let root = root.as_str().to_wide_null_terminated();
+            let drive_type = unsafe { GetDriveTypeW(PCWSTR::from_raw(root.as_ptr())) };
+            (drive_type != DRIVE_REMOTE).then(|| path.to_string_lossy().into_owned())
+        }
+        _ => None,
+    }
+}
+
+fn get_internet_shortcut_value<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
+    contents
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| !line.eq_ignore_ascii_case("[InternetShortcut]"))
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,21 +364,16 @@ fn parse_steam_appmanifest(contents: &str) -> Option<SteamAppPathMetadata> {
 }
 
 fn get_steam_url_app_id(contents: &str) -> Option<u32> {
-    contents.lines().find_map(|line| {
-        let value = line.trim().strip_prefix("URL=")?.trim();
-        let normalized = value.replace('\\', "/").to_lowercase();
-        for marker in ["steam://rungameid/", "steam://run/"] {
-            if let Some(index) = normalized.find(marker) {
-                let rest = &normalized[index + marker.len()..];
-                let app_id = rest
-                    .chars()
-                    .take_while(|ch| ch.is_ascii_digit())
-                    .collect::<String>();
-                return app_id.parse::<u32>().ok();
-            }
-        }
-        None
-    })
+    let target = get_internet_shortcut_value(contents, "URL")?
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let id_and_args = target
+        .strip_prefix("steam://rungameid/")
+        .or_else(|| target.strip_prefix("steam://run/"))?;
+    let end = id_and_args
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(id_and_args.len());
+    id_and_args[..end].parse().ok()
 }
 
 fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
@@ -282,8 +402,8 @@ fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
 }
 
 pub fn get_steam_app_metadata_by_path(path: &str) -> Option<SteamAppPathMetadata> {
-    if path.to_lowercase().ends_with(".url") {
-        return fs::read_to_string(path)
+    if is_internet_shortcut(path) {
+        return read_internet_shortcut(path)
             .ok()
             .and_then(|contents| get_steam_url_app_id(&contents))
             .map(|app_id| SteamAppPathMetadata {
@@ -454,7 +574,16 @@ fn expand_env_vars(path: &str) -> String {
 }
 
 pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&str, LnkMetadata>> {
+    let (url_paths, lnk_paths): (Vec<_>, Vec<_>) = lnk_file_paths
+        .into_iter()
+        .partition(|path| is_internet_shortcut(path));
     let mut metadatas = HashMap::new();
+    for path in url_paths {
+        metadatas.insert(path, get_internet_shortcut_metadata(path)?);
+    }
+    if lnk_paths.is_empty() {
+        return Ok(metadatas);
+    }
 
     unsafe {
         CoInitialize(None)?;
@@ -464,8 +593,8 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
         let target_path_slice =
             std::slice::from_raw_parts_mut(target_path_vec.as_mut_ptr(), target_path_vec.len());
 
-        for file_path in lnk_file_paths {
-            if file_path.to_lowercase().ends_with("lnk") {
+        for file_path in lnk_paths {
+            if file_path.to_ascii_lowercase().ends_with(".lnk") {
                 let shell_link: IShellLinkW =
                     CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
 
@@ -492,19 +621,8 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                         icon_index,
                     },
                 );
-            } else if file_path.to_lowercase().ends_with("url") {
-                let icon_file = get_url_file_icon_path(file_path)?;
-
-                metadatas.insert(
-                    file_path,
-                    LnkMetadata {
-                        path: file_path.to_string(),
-                        icon: expand_env_vars(&icon_file.unwrap_or_default()),
-                        icon_index: 0,
-                    },
-                );
             } else {
-                return Err(anyhow::anyhow!("{} is not end lnk|url", file_path));
+                return Err(anyhow::anyhow!("{} is not a shortcut", file_path));
             }
         }
     }
@@ -547,6 +665,7 @@ pub fn get_game_candidates_by_exe_path(
     let filename: String =
         get_file_name_without_extension(filepath).ok_or(anyhow::anyhow!("can not get filename"))?;
     let filename = normalize(&filename);
+    let match_folder_names = !is_internet_shortcut(filepath);
 
     // インストーラー・マニュアル等は親フォルダ名に関わらず完全除外
     if not_game_strictly(&filename) {
@@ -561,9 +680,11 @@ pub fn get_game_candidates_by_exe_path(
 
     let mut distance_pairs = vec![];
 
-    if let Some(id) = get_path_specific_game_id(grandparent.as_deref(), &parent) {
-        if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
-            return Ok(vec![candidate.clone()]);
+    if match_folder_names {
+        if let Some(id) = get_path_specific_game_id(grandparent.as_deref(), &parent) {
+            if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
+                return Ok(vec![candidate.clone()]);
+            }
         }
     }
 
@@ -591,11 +712,12 @@ pub fn get_game_candidates_by_exe_path(
             val = val.max(get_comparable_distance(&filename, &pair.gamename));
         }
 
-        // 親フォルダ名でゲーム名と比較
-        val = val.max(get_comparable_distance(&parent, &pair.gamename));
-        // 祖父母フォルダ名でゲーム名と比較（ブランド名フォルダの下にゲームフォルダがある場合のケア）
-        if let Some(ref gp) = grandparent {
-            val = val.max(get_comparable_distance(gp, &pair.gamename));
+        if match_folder_names {
+            // ゲームフォルダ内のWebリンクを同名の作品として誤登録しない。
+            val = val.max(get_comparable_distance(&parent, &pair.gamename));
+            if let Some(ref gp) = grandparent {
+                val = val.max(get_comparable_distance(gp, &pair.gamename));
+            }
         }
         if val > threshould {
             distance_pairs.push((pair.clone(), val));
@@ -607,7 +729,7 @@ pub fn get_game_candidates_by_exe_path(
             if filename.len() > 5 && pair.gamename.contains(&filename) {
                 distance_pairs.push((pair.clone(), filename.len() as f32));
             }
-            if parent.len() > 5 && pair.gamename.contains(&parent) {
+            if match_folder_names && parent.len() > 5 && pair.gamename.contains(&parent) {
                 distance_pairs.push((pair.clone(), parent.len() as f32));
             }
         }
@@ -741,27 +863,69 @@ mod tests {
     }
 
     // ========================================
-    // get_ini_value のテスト
+    // インターネットショートカットのテスト
     // ========================================
     #[test]
-    fn test_get_ini_value_found() {
-        let contents = "[InternetShortcut]\nURL=https://example.com\nIconFile=icon.ico";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, Some("icon.ico".to_string()));
+    fn internet_shortcut_reads_windows_unicode_and_steam_metadata() {
+        let directory = TempDir::new("internet-shortcut");
+        let shortcut = directory.0.join("作品名.URL");
+        let contents = "[InternetShortcut]\r\nurl = steam://rungameid/3101040\r\nIconFile = C:\\ゲーム\\作品名.ico\r\n";
+        let utf16: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain(contents.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        fs::write(&shortcut, utf16).unwrap();
+        let path = shortcut.to_str().unwrap();
+
+        let metadata = get_lnk_metadatas(vec![path]).unwrap();
+        assert_eq!(metadata[path].path, path);
+        assert_eq!(metadata[path].icon, "C:\\ゲーム\\作品名.ico");
+        assert_eq!(
+            get_steam_app_metadata_by_path(path).unwrap().app_id,
+            3101040
+        );
     }
 
     #[test]
-    fn test_get_ini_value_not_found() {
-        let contents = "[InternetShortcut]\nURL=https://example.com";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, None);
+    fn internet_shortcut_requires_a_target_in_its_own_section() {
+        let directory = TempDir::new("internet-shortcut-target");
+        let shortcut = directory.0.join("game.url");
+        let path = shortcut.to_str().unwrap();
+        fs::write(&shortcut, "\u{feff}[InternetShortcut]\nURL=https://example.com").unwrap();
+        assert_eq!(get_internet_shortcut_metadata(path).unwrap().icon, "");
+
+        fs::write(&shortcut, "[InternetShortcut]\n[Other]\nURL=https://example.com").unwrap();
+        assert!(get_internet_shortcut_metadata(path).is_err());
     }
 
     #[test]
-    fn test_get_ini_value_with_spaces() {
-        let contents = "IconFile = icon.ico";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, Some("icon.ico".to_string()));
+    fn internet_shortcut_resolves_relative_icons_without_using_unc_paths() {
+        let shortcut = Path::new(r"C:\Games\game.url");
+        assert_eq!(
+            internet_shortcut_icon(shortcut, r"icons\game.ico").as_deref(),
+            Some(r"C:\Games\icons\game.ico")
+        );
+        assert_eq!(
+            internet_shortcut_icon(shortcut, r"\\server\share\game.ico"),
+            None
+        );
+    }
+
+    #[test]
+    fn internet_shortcut_matching_uses_its_filename() {
+        let games = vec![AllGameCacheOne::new(1, "starlight".into())];
+        assert!(get_most_probable_game_candidate(
+            &games,
+            "C:/Games/Starlight/Support.url".to_string(),
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            get_most_probable_game_candidate(&games, "C:/Desktop/Starlight.URL".to_string())
+                .unwrap()
+                .map(|(game, _)| game.id),
+            Some(1)
+        );
     }
 
     #[test]
@@ -1147,6 +1311,9 @@ pub fn save_icon_to_png(
 
         let is_ico = source_path.to_lowercase().ends_with("ico");
 
+        if is_internet_shortcut(&source_path) {
+            return save_default_icon(&save_png_path)?.await?;
+        }
         if is_ico {
             return save_ico_to_png(&source_path, &save_png_path)?.await?;
         }
@@ -2218,25 +2385,27 @@ pub async fn get_exe_path_from_lnk(path: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
+struct TempDir(PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("launcherg-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
 mod timeout_tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("launcherg-{name}-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn test_png_bytes(pixel: [u8; 4]) -> Vec<u8> {
         let image =

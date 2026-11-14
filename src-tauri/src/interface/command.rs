@@ -12,7 +12,7 @@ use crate::{
         distance::find_nearest,
         file::{
             get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
-            get_thumbnail_candidate_urls, get_thumbnail_path, normalize,
+            get_thumbnail_candidate_urls, get_thumbnail_path, is_internet_shortcut, normalize,
             replace_game_image_atomically,
         },
         repository::collection::{
@@ -25,6 +25,7 @@ use crate::{
     usecase::models::collection::CreateCollectionElementDetail,
 };
 use std::{
+    collections::HashSet,
     future::Future,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -1360,7 +1361,7 @@ pub async fn create_elements_in_pc(
         .collect();
 
     emit_progress(format!(
-        "指定したフォルダの .lnk .exe ファイルを取得しました。ファイル数: {}",
+        "指定したフォルダの .exe / .lnk / .url ファイルを取得しました。ファイル数: {}",
         explore_files.len()
     ))?;
     if let Err(e) = handle.emit(
@@ -1383,10 +1384,22 @@ pub async fn create_elements_in_pc(
             all_game_cache,
             emit_progress,
             process_each_game_file_callback,
-            |game_ids| {
-                modules
-                    .collection_use_case()
-                    .acquire_game_mutations(game_ids)
+            |game_ids, internet_shortcut_ids| async {
+                let collection = modules.collection_use_case();
+                let guards = collection.acquire_game_mutations(game_ids).await?;
+                let mut registered_local_launch_ids = HashSet::new();
+                for id in internet_shortcut_ids {
+                    let registration = collection
+                        .get_collection_element_registration(&Id::new(id))
+                        .await?;
+                    let current_path = registration.and_then(|game| game.exe_path.or(game.lnk_path));
+                    if current_path
+                        .is_some_and(|path| !path.is_empty() && !is_internet_shortcut(&path))
+                    {
+                        registered_local_launch_ids.insert(id);
+                    }
+                }
+                Ok((guards, registered_local_launch_ids))
             },
         )
         .await?;

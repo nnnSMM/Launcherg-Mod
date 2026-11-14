@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-11-03
+updated: 2026-11-14
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-14 インターネットショートカットの登録
+
+- .url は既存のショートカット欄に保存する。起動は Windows の関連付けに任せ、最終プレイ日時を更新する。関連付け先のプロセスは追跡しない。
+- 自動スキャンでは .url のファイル名を作品名と照合し、同じ作品の .exe や .lnk を優先する。登録済みのローカル起動パスは自動スキャンの .url で上書きしない。
 
 ## 2026-11-03: frontend-designを維持して批評・仕上げ工程を補強する
 

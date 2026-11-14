@@ -42,7 +42,7 @@ export const useImportManually = () => {
       );
     }
 
-    if (pathInput.toLowerCase().endsWith("exe")) {
+    if (pathInput.toLowerCase().endsWith(".exe")) {
       return { exePath: pathInput, lnkPath: null, gameCache };
     } else {
       return { exePath: null, lnkPath: pathInput, gameCache };

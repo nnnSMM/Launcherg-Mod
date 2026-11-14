@@ -134,7 +134,7 @@
       <InputPath
         {path}
         disabled={isDemoBuild || isSubmitting}
-        label="EXEファイル or ショートカットファイルのパス"
+        label="ゲームの起動ファイル（.exe / .lnk / .url）"
         placeholder="C:\game\Monkeys!!\Monkeys!!.exe"
         browseButtonBorderless
         on:update={(e) => (path = e.detail.value)}

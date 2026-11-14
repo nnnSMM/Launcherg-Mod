@@ -1,6 +1,11 @@
 use std::io::prelude::*;
 use std::sync::Mutex;
-use std::{collections::HashMap, future::Future, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::Arc,
+    time::Instant,
+};
 
 use derive_new::new;
 use futures::StreamExt;
@@ -17,8 +22,9 @@ use crate::{
         distance::get_comparable_distance,
         explorer::file::FileExplorer,
         file::{
-            acquire_file_discovery_slot, get_file_paths_by_exts, get_lnk_metadatas,
-            get_most_probable_game_candidate, get_play_history_path, normalize, save_icon_to_png,
+            acquire_file_discovery_slot, get_file_paths_by_exts, get_internet_shortcut_metadata,
+            get_lnk_metadatas, get_most_probable_game_candidate, get_play_history_path,
+            is_internet_shortcut, normalize, save_icon_to_png,
         },
         Id,
     },
@@ -154,7 +160,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
         let files_tasks = explore_dir_paths.into_iter().map(|dir_path| async move {
             let _slot = acquire_file_discovery_slot().await?;
             tauri::async_runtime::spawn_blocking(move || {
-                get_file_paths_by_exts(dir_path, vec!["lnk".to_string(), "exe".to_string()])
+                get_file_paths_by_exts(dir_path, &["lnk", "exe", "url"])
             })
             .await
             .map_err(anyhow::Error::from)
@@ -170,6 +176,17 @@ impl<R: ExplorersExt> FileUseCase<R> {
         for (cache, filepath_unnormalized) in cache_path_pairs {
             match res.get(&cache.id) {
                 Some(current_filepath) => {
+                    match (
+                        is_internet_shortcut(current_filepath),
+                        is_internet_shortcut(&filepath_unnormalized),
+                    ) {
+                        (false, true) => continue,
+                        (true, false) => {
+                            res.insert(cache.id, filepath_unnormalized);
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let current_filepath =
                         get_file_name_without_extension(&normalize(current_filepath))
                             .unwrap_or_default();
@@ -279,8 +296,8 @@ impl<R: ExplorersExt> FileUseCase<R> {
     ) -> anyhow::Result<(Vec<NewCollectionElement>, G)>
     where
         F: Fn() -> anyhow::Result<()> + Send + 'static,
-        A: FnOnce(Vec<i32>) -> AFut,
-        AFut: Future<Output = anyhow::Result<G>>,
+        A: FnOnce(Vec<i32>, Vec<i32>) -> AFut,
+        AFut: Future<Output = anyhow::Result<(G, HashSet<i32>)>>,
     {
         let start = Instant::now();
 
@@ -298,26 +315,35 @@ impl<R: ExplorersExt> FileUseCase<R> {
             .map(|v| (v.id, v.gamename))
             .collect();
 
-        // LNKファイルのターゲットを事前に解決し、ターゲットが存在しないものを除外
+        // ショートカットのメタデータを先に読み、開けないファイルを除外する。
         let (lnk_files, exe_files): (Vec<String>, Vec<String>) =
             files.into_iter().partition(|path| {
-                path.to_lowercase().ends_with("lnk") || path.to_lowercase().ends_with("url")
+                path.to_ascii_lowercase().ends_with(".lnk") || is_internet_shortcut(path)
             });
 
         // キーを String にコピーして lnk_files の借用を解除
         let lnk_files_for_metadata = lnk_files.clone();
         let lnk_metadatas: HashMap<String, _> = tauri::async_runtime::spawn_blocking(move || {
-            let lnk_refs: Vec<&str> = lnk_files_for_metadata.iter().map(String::as_str).collect();
-            get_lnk_metadatas(lnk_refs).map(|metadatas| {
+            let (url_refs, lnk_refs): (Vec<_>, Vec<_>) = lnk_files_for_metadata
+                .iter()
+                .map(String::as_str)
+                .partition(|path| is_internet_shortcut(path));
+            let mut metadatas = get_lnk_metadatas(lnk_refs)?;
+            for path in url_refs {
+                if let Ok(metadata) = get_internet_shortcut_metadata(path) {
+                    metadatas.insert(path, metadata);
+                }
+            }
+            Ok::<_, anyhow::Error>(
                 metadatas
                     .into_iter()
-                    .map(|(key, value)| (key.to_string(), value))
-                    .collect()
-            })
+                    .map(|(key, value)| (key.to_owned(), value))
+                    .collect(),
+            )
         })
         .await??;
 
-        // ターゲットが存在しないLNKファイルを除外
+        // ターゲットが見つからない .lnk や URL のない .url を除外する。
         let mut skipped_count = 0usize;
         let filtered_files: Vec<String> = exe_files
             .into_iter()
@@ -350,18 +376,22 @@ impl<R: ExplorersExt> FileUseCase<R> {
             )
             .await?
             .into_iter()
-            .partition(|(_id, path)| path.to_lowercase().ends_with("exe"));
+            .partition(|(_id, path)| path.to_ascii_lowercase().ends_with(".exe"));
 
         emit_progress_with_time(
             emit_progress.clone(),
             start,
-            ".lnk, .exe ファイルのゲームとの紐づけが完了しました。",
+            ".exe / .lnk / .url ファイルのゲームとの紐づけが完了しました。",
         )?;
-        let game_guards = acquire_game_guards(
+        let (game_guards, registered_local_launch_ids) = acquire_game_guards(
             exe_id_path_vec
                 .iter()
                 .chain(&lnk_id_path_vec)
                 .map(|(id, _)| *id)
+                .collect(),
+            lnk_id_path_vec
+                .iter()
+                .filter_map(|(id, path)| is_internet_shortcut(path).then_some(*id))
                 .collect(),
         )
         .await?;
@@ -386,6 +416,9 @@ impl<R: ExplorersExt> FileUseCase<R> {
         }
         for (id, lnk_path) in lnk_id_path_vec.iter() {
             let id = Id::new(*id);
+            if registered_local_launch_ids.contains(&id.value) {
+                continue;
+            }
             let install_at;
             // icon (lnk_metadatas は既に事前解決済み)
             if let Some(metadata) = lnk_metadatas.get(lnk_path.as_str()) {
