@@ -547,6 +547,29 @@ fn process_snapshot(system: &System) -> Vec<ProcessIdentity> {
         .collect()
 }
 
+fn process_timestamp_now() -> u64 {
+    let since_unix_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    #[cfg(windows)]
+    let timestamp = (since_unix_epoch.as_nanos() / 100) as u64 + 116_444_736_000_000_000;
+    #[cfg(not(windows))]
+    let timestamp = since_unix_epoch.as_secs();
+    timestamp
+}
+
+fn find_launched_process<'a>(
+    snapshot: &'a [ProcessIdentity],
+    target: &Path,
+    launched_at: u64,
+) -> Option<&'a ProcessIdentity> {
+    snapshot
+        .iter()
+        .filter(|process| process.created_at >= launched_at)
+        .filter(|process| fs::canonicalize(&process.exe).is_ok_and(|path| path == target))
+        .min_by_key(|process| (process.created_at, process.pid.as_u32()))
+}
+
 struct TrackedProcess {
     identity: ProcessIdentity,
     depth: usize,
@@ -575,18 +598,7 @@ impl ProcessTree {
     }
 
     fn refresh(&mut self, snapshot: &[ProcessIdentity], config: &ProcessSearchConfig) {
-        #[cfg(windows)]
-        let now = (std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            / 100) as u64
-            + 116_444_736_000_000_000;
-        #[cfg(not(windows))]
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = process_timestamp_now();
         // Original launch handle gives an exact bound even when PID reuse was unobserved.
         #[cfg(windows)]
         if let Some(child) = self.launched_child.as_ref() {
@@ -677,10 +689,12 @@ impl ProcessTree {
 
 pub enum LaunchResult {
     InternetShortcut,
-    Local {
-        spawned_pid: Option<LaunchedProcess>,
-        path_str: String,
-    },
+    Local(ProcessLaunch),
+}
+
+pub enum ProcessLaunch {
+    Direct(LaunchedProcess),
+    Search { path: String, launched_at: u64 },
 }
 
 /// プロセス検索の設定
@@ -688,7 +702,6 @@ pub struct ProcessSearchConfig {
     pub search_timeout: Duration,
     pub search_interval: Duration,
     pub system_folders: Vec<&'static str>,
-    pub game_folders: Vec<&'static str>,
 }
 
 impl Default for ProcessSearchConfig {
@@ -697,7 +710,6 @@ impl Default for ProcessSearchConfig {
             search_timeout: Duration::from_secs(180),
             search_interval: Duration::from_secs(2),
             system_folders: vec!["c:\\windows"],
-            game_folders: vec!["VisualNovel", "steamapps", "dmmgameplayer"],
         }
     }
 }
@@ -727,43 +739,30 @@ pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchRe
     }
 
     let path = std::path::Path::new(&path_str);
-    let is_lnk = path_str.to_lowercase().ends_with(".lnk");
-
-    let mut spawned_pid = None;
-
-    let spawn_result = if is_lnk {
-        // .lnkファイルの場合、cmd /c startを使用
+    let launched_at = process_timestamp_now();
+    let launched = if path_str.to_lowercase().ends_with(".lnk") {
         std::process::Command::new("cmd")
             .args(["/c", "start", "", &path_str])
             .spawn()
-            .map(|_| ())
+            .map(|_| None)
     } else {
-        // .exeファイルの場合、直接起動
-        if let Some(parent_dir) = path.parent() {
-            match std::process::Command::new(path)
-                .current_dir(parent_dir)
-                .spawn()
-            {
-                Ok(child) => {
-                    // Read creation time through the child handle, even if the launcher exits
-                    // immediately. Never identify a newly reused PID as this launch.
-                    spawned_pid = launched_process_identity(child, path);
-                    Ok(())
-                }
-                Err(e) => Err(e),
-            }
-        } else {
-            return Err(anyhow::anyhow!("親ディレクトリが見つかりません"));
-        }
-    };
-
-    match spawn_result {
-        Ok(_) => Ok(LaunchResult::Local {
-            spawned_pid,
-            path_str,
-        }),
-        Err(e) => Err(anyhow::anyhow!("Failed to launch game: {}", e)),
+        let parent_dir = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("親ディレクトリが見つかりません"))?;
+        std::process::Command::new(path)
+            .current_dir(parent_dir)
+            .spawn()
+            .map(|child| launched_process_identity(child, path))
     }
+    .map_err(|error| anyhow::anyhow!("Failed to launch game: {}", error))?;
+
+    Ok(LaunchResult::Local(match launched {
+        Some(launched) => ProcessLaunch::Direct(launched),
+        None => ProcessLaunch::Search {
+            path: path_str,
+            launched_at,
+        },
+    }))
 }
 
 /// 起動エラーがパス関連かどうかを判定
@@ -782,86 +781,6 @@ pub fn is_path_related_error(error: &std::io::Error) -> bool {
     } else {
         false
     }
-}
-
-/// プロセス候補のスコアリング
-///
-/// より高いスコアは、ターゲットゲームである可能性が高いことを示します。
-pub fn score_process_candidate(
-    process: &sysinfo::Process,
-    final_exe_path: &std::path::Path,
-    game_name: &str,
-    config: &ProcessSearchConfig,
-) -> i32 {
-    let exe_path = process.exe();
-    let path_lower = exe_path.to_string_lossy().to_lowercase();
-    let name_lower = process.name().to_lowercase();
-    let game_name_lower = game_name.to_lowercase();
-
-    // システムフォルダのプロセスは除外
-    if config
-        .system_folders
-        .iter()
-        .any(|folder| path_lower.starts_with(folder))
-    {
-        return 0;
-    }
-
-    let mut score = 0;
-
-    // 最優先: 起動パスと完全一致
-    if exe_path == final_exe_path {
-        score += 100;
-    }
-
-    // 次点: プロセス名にゲーム名が含まれている
-    if !name_lower.is_empty()
-        && !game_name_lower.trim().is_empty()
-        && (name_lower.contains(&game_name_lower) || game_name_lower.contains(&name_lower))
-    {
-        score += 50;
-    }
-
-    // 次点: 有名なゲームフォルダ
-    if config
-        .game_folders
-        .iter()
-        .any(|folder| path_lower.contains(&folder.to_lowercase()))
-    {
-        score += 10;
-    }
-
-    score
-}
-
-/// 最適なプロセス候補を選択
-pub fn select_best_process(
-    candidates: &[(sysinfo::Pid, i32)],
-    game_name: &str,
-    process_names: &[(sysinfo::Pid, String)],
-) -> Option<sysinfo::Pid> {
-    if candidates.is_empty() || candidates.iter().all(|(_, score)| *score <= 0) {
-        return None;
-    }
-
-    let max_score = candidates
-        .iter()
-        .map(|(_, score)| *score)
-        .max()
-        .unwrap_or(0);
-
-    // スコアが同じ場合は、名前の長さで判定
-    candidates
-        .iter()
-        .filter(|(_, score)| *score == max_score)
-        .min_by_key(|(pid, _)| {
-            process_names
-                .iter()
-                .find(|(p, _)| p == pid)
-                .map(|(_, name)| (name.len() as i32 - game_name.len() as i32).abs())
-                .unwrap_or(i32::MAX)
-        })
-        .map(|(pid, _)| *pid)
 }
 
 /// ゲームプロセスモニター
@@ -924,28 +843,26 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     /// ゲームプロセスを検索
     pub async fn find_game_process(
         &self,
-        path_str: &str,
-        spawned_pid: Option<LaunchedProcess>,
-        game_name: &str,
+        launch: ProcessLaunch,
         config: &ProcessSearchConfig,
     ) -> Option<sysinfo::Pid> {
         let search_start_time = Instant::now();
-
-        // LNKの解決
-        let final_exe_path_str = if path_str.to_lowercase().ends_with(".lnk") {
-            get_exe_path_from_lnk(path_str)
-                .await
-                .unwrap_or(path_str.to_string())
-        } else {
-            path_str.to_string()
+        let (mut tree, search) = match launch {
+            ProcessLaunch::Direct(launched) => {
+                let mut tree = ProcessTree::new(launched.identity);
+                tree.launched_child = Some(launched.child);
+                (Some(tree), None)
+            }
+            ProcessLaunch::Search { path, launched_at } => {
+                let target = if path.to_lowercase().ends_with(".lnk") {
+                    get_exe_path_from_lnk(&path).await.ok()?
+                } else {
+                    path
+                };
+                let target = fs::canonicalize(target).ok()?;
+                (None, Some((target, launched_at)))
+            }
         };
-        let final_exe_path = fs::canonicalize(&final_exe_path_str)
-            .unwrap_or_else(|_| PathBuf::from(&final_exe_path_str));
-        let mut tree = spawned_pid.map(|launched| {
-            let mut tree = ProcessTree::new(launched.identity);
-            tree.launched_child = Some(launched.child);
-            tree
-        });
 
         loop {
             self.pause_manager
@@ -959,32 +876,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             system.refresh_processes();
 
             let snapshot = process_snapshot(&system);
+            if tree.is_none() {
+                let (target, launched_at) = search.as_ref()?;
+                tree = find_launched_process(&snapshot, target, *launched_at)
+                    .cloned()
+                    .map(ProcessTree::new);
+            }
             if let Some(tree) = tree.as_mut() {
                 tree.refresh(&snapshot, config);
-            } else {
-                let candidates: Vec<_> = system
-                    .processes()
-                    .values()
-                    .map(|process| {
-                        (
-                            process.pid(),
-                            score_process_candidate(process, &final_exe_path, game_name, config),
-                        )
-                    })
-                    .filter(|(_, score)| *score > 0)
-                    .collect();
-                let names: Vec<_> = system
-                    .processes()
-                    .values()
-                    .map(|process| (process.pid(), process.name().to_string()))
-                    .collect();
-                if let Some(pid) = select_best_process(&candidates, game_name, &names) {
-                    if let Some(identity) = snapshot.iter().find(|process| process.pid == pid) {
-                        let mut discovered_tree = ProcessTree::new(identity.clone());
-                        discovered_tree.refresh(&snapshot, config);
-                        tree = Some(discovered_tree);
-                    }
-                }
             }
 
             if let Some(pid) = tree.as_ref().and_then(|tree| tree.selected) {
@@ -1201,26 +1100,38 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_process_and_empty_game_name_are_not_candidates() {
-        let system = System::new_all();
-        let process = system
-            .process(sysinfo::Pid::from(std::process::id() as usize))
-            .unwrap();
-        let config = ProcessSearchConfig {
-            system_folders: vec![],
-            game_folders: vec![],
-            ..ProcessSearchConfig::default()
-        };
-        let other_path = Path::new("Z:/nonexistent-unrelated-game.exe");
-        assert_eq!(
-            score_process_candidate(process, other_path, "__unrelated_game_73289__", &config),
-            0
-        );
-        assert_eq!(score_process_candidate(process, other_path, "", &config), 0);
-        assert_eq!(
-            select_best_process(&[(process.pid(), 0)], "game", &[]),
-            None
-        );
+    fn shortcut_tracking_waits_for_new_process_with_matching_executable() {
+        let root = std::env::temp_dir()
+            .join(format!(
+                "launcherg-shortcut-tracking-{}",
+                uuid::Uuid::new_v4()
+            ))
+            .join("steamapps");
+        fs::create_dir_all(root.join("other")).unwrap();
+        let game = root.join("game.exe");
+        let wallpaper = root.join("other").join("game.exe");
+        fs::write(&game, []).unwrap();
+        fs::write(&wallpaper, []).unwrap();
+        let target = game.canonicalize().unwrap();
+
+        let launched_at = 100;
+        let mut old_game = identity(1, None, 99);
+        old_game.exe = game.clone();
+        let mut unrelated = identity(2, None, 101);
+        unrelated.exe = wallpaper;
+        let mut new_game = identity(3, None, 102);
+        new_game.exe = root.join(".").join("game.exe");
+
+        let mut snapshot = vec![old_game, unrelated];
+        let before_target_appears =
+            find_launched_process(&snapshot, &target, launched_at).is_none();
+        snapshot.push(new_game);
+        let after_target_appears =
+            find_launched_process(&snapshot, &target, launched_at).map(|process| process.pid);
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        assert!(before_target_appears);
+        assert_eq!(after_target_appears, Some(sysinfo::Pid::from(3)));
     }
 
     #[test]
@@ -1832,95 +1743,5 @@ mod tests {
         // Other error
         let error = std::io::Error::from_raw_os_error(1);
         assert!(!is_path_related_error(&error));
-    }
-
-    #[test]
-    fn test_select_best_process_empty() {
-        let candidates: Vec<(sysinfo::Pid, i32)> = vec![];
-        let process_names: Vec<(sysinfo::Pid, String)> = vec![];
-
-        let result = select_best_process(&candidates, "TestGame", &process_names);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn test_select_best_process_single() {
-        let pid = sysinfo::Pid::from(1234);
-        let candidates = vec![(pid, 100)];
-        let process_names = vec![(pid, "TestGame.exe".to_string())];
-
-        let result = select_best_process(&candidates, "TestGame", &process_names);
-        assert_eq!(result, Some(pid));
-    }
-
-    #[test]
-    fn test_select_best_process_multiple_picks_highest_score() {
-        let pid1 = sysinfo::Pid::from(1);
-        let pid2 = sysinfo::Pid::from(2);
-        let candidates = vec![(pid1, 50), (pid2, 100)];
-        let process_names = vec![
-            (pid1, "Other.exe".to_string()),
-            (pid2, "TestGame.exe".to_string()),
-        ];
-
-        let result = select_best_process(&candidates, "TestGame", &process_names);
-        assert_eq!(result, Some(pid2));
-    }
-
-    #[test]
-    fn test_select_best_process_same_score_picks_closer_name() {
-        let pid1 = sysinfo::Pid::from(1);
-        let pid2 = sysinfo::Pid::from(2);
-        let candidates = vec![(pid1, 100), (pid2, 100)];
-        let process_names = vec![
-            (pid1, "Game.exe".to_string()),
-            (pid2, "TestGame.exe".to_string()),
-        ];
-
-        let result = select_best_process(&candidates, "TestGame", &process_names);
-        assert_eq!(result, Some(pid1));
-    }
-
-    #[test]
-    fn test_score_process_candidate_system_folder() {
-        let _system = sysinfo::System::new();
-        let _pid = sysinfo::Pid::from(1);
-        // モックプロセス作成（sysinfoの仕様上、直接生成は難しいが、ProcessSearchConfigの挙動確認に集中）
-        // 注: sysinfo::Processは直接インスタンス化できないため、
-        // 実際にはconfigのロジック部分を抽出してテストするか、
-        // 統合テスト的に行う必要があるが、ここではProcessSearchConfigのロジックを確認する形にするため、
-        // score_process_candidateの実装詳細に依存したテストは難しい。
-        // 代わりに、ProcessSearchConfigのpath判定ロジックをテストする。
-
-        // 代替案: ProcessExtトレイトのモックは困難なので、
-        // score_process_candidateをリファクタリングして、PathとNameを受け取る関数に分離するのが
-        // 本来のTDDアプローチだが、既存コード変更最小限の制約下では、
-        // 既存テストの拡充に留める。
-
-        // ...方針変更: sysinfo::Processのモックが難しいため、
-        // select_best_processのロジック検証を強化する。
-
-        // スコア差がある場合の検証（再確認）
-        let candidates_diff_scores = vec![
-            (sysinfo::Pid::from(1), 10),
-            (sysinfo::Pid::from(2), 50), // こちらが選ばれるべき
-            (sysinfo::Pid::from(3), 1),
-        ];
-        let names = vec![
-            (sysinfo::Pid::from(1), "proc1".to_string()),
-            (sysinfo::Pid::from(2), "proc2".to_string()),
-            (sysinfo::Pid::from(3), "proc3".to_string()),
-        ];
-        assert_eq!(
-            select_best_process(&candidates_diff_scores, "game", &names),
-            Some(sysinfo::Pid::from(2))
-        );
-    }
-
-    #[test]
-    fn test_select_best_process_empty_candidates() {
-        let candidates = vec![];
-        let names = vec![];
-        assert_eq!(select_best_process(&candidates, "game", &names), None);
     }
 }

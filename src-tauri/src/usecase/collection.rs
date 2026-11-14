@@ -2257,14 +2257,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             }
         };
 
-        let LaunchResult::Local {
-            path_str,
-            spawned_pid,
-        } = launch_result
-        else {
+        let LaunchResult::Local(launch) = launch_result else {
             return Ok(());
         };
-        let game_name = element.gamename;
         let repositories = self.repositories.clone();
         let pause_manager = self.pause_manager.clone();
         let screenshot_watcher = self.screenshot_watcher.clone();
@@ -2287,14 +2282,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             // ポーズショートカットを登録
             let registered_shortcut = monitor.register_pause_shortcut().await;
 
-            // ランチャーがゲーム本体を起動するまで1秒待つ
-
             // ゲームプロセスを検索
             let config = ProcessSearchConfig::default();
-            if let Some(pid) = monitor
-                .find_game_process(&path_str, spawned_pid, &game_name, &config)
-                .await
-            {
+            if let Some(pid) = monitor.find_game_process(launch, &config).await {
                 pause_manager.set_tracking_session_if_owner(
                     tracking_owner,
                     element_id,
