@@ -47,9 +47,11 @@ function recordListeners(prototype:EventTarget) {
   return (target:EventTarget,type:string)=>handlers.get(target)?.get(type);
 }
 let clickListener:ReturnType<typeof recordListeners>;
+let windowListener: ReturnType<typeof recordListeners>;
 beforeEach(()=>{
   vi.spyOn(console,"log").mockImplementation(()=>{});
   clickListener=recordListeners(ShadowRoot.prototype);
+  windowListener=recordListeners(window);
   vi.stubGlobal("__PUBLIC_DEMO_BUILD__",false);
   mocks.maximized=false;mocks.resized=null;
   mocks.save.mockReset().mockResolvedValue(undefined);
@@ -83,6 +85,43 @@ function activate(root:HTMLElement | ShadowRoot, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it.each([{name:"標準",pack:null},{name:"生成",pack:designSamples[0]}])(
+    "$name の閉じるボタンはウィンドウを開き直してもポインターが動くまでホバー表示を解除する",
+    async ({pack}) => {
+      const root = await mount(pack);
+      const close = root.querySelector<HTMLButtonElement>('button[aria-label="閉じる"]')!;
+      const hasHover = () => pack
+        ? !close.closest("[data-titlebar-hover-suppressed]")
+        : close.classList.contains("hover:text-accent-error");
+      expect(hasHover()).toBe(true);
+      close.focus();
+      let finishClose = () => {};
+      const closed = new Promise<void>(resolve => { finishClose = resolve; });
+      mocks.close.mockImplementationOnce(() => closed);
+      activate(root, "閉じる");
+      await vi.waitFor(() => expect(mocks.close).toHaveBeenCalledOnce());
+      expect(hasHover()).toBe(false);
+      expect(root.ownerDocument.activeElement).not.toBe(close);
+      expect(root instanceof ShadowRoot ? root.activeElement : null).not.toBe(close);
+
+      const pointerMove = windowListener(window, "pointermove")!;
+      pointerMove({isTrusted: true} as PointerEvent);
+      await tick();
+      expect(hasHover()).toBe(false);
+      finishClose();
+      await closed;
+      await tick();
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new MouseEvent("pointermove"));
+      await tick();
+      expect(hasHover()).toBe(false);
+
+      pointerMove({isTrusted: true} as PointerEvent);
+      await tick();
+      expect(hasHover()).toBe(true);
+    },
+  );
+
   it("標準右側は管理・外観・プレイ・ヘルプの順に並び、デザイン操作を重複させない", async () => {
     const root = await mount(null);
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([

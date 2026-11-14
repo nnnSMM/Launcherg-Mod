@@ -3,7 +3,7 @@
   import type { DesignTitlebar } from "@/lib/designPack";
   import { titlebarMarkup, type TitlebarAction } from "@/lib/designTitlebar";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
-  import { setupGlobalTooltips } from "@/lib/tooltip";
+  import { hideTooltip, setupGlobalTooltips } from "@/lib/tooltip";
   import Icon from "/icon.png";
   export let definition: DesignTitlebar;
   export let theme: "dark" | "light";
@@ -11,6 +11,7 @@
   export let canGoForward = false;
   export let isMaximized = false;
   export let updateAvailable = false;
+  export let suppressCloseHover = false;
   const dispatch = createEventDispatcher<{ action: TitlebarAction; drag: void; failure: void }>();
   let shadow: ShadowRoot | undefined;
   let installed: DesignTitlebar | undefined;
@@ -45,9 +46,27 @@
       }
       for (const image of fragment.querySelectorAll<HTMLImageElement>("img[data-titlebar-icon]")) { image.src = Icon; image.alt = ""; }
       const style = document.createElement("style");
-      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}[data-titlebar-action=update]{color:rgb(var(--color-accent-accent));border:1px solid currentColor;border-radius:4px;padding:4px 8px;font-size:11px}` + css + '[data-titlebar-state][hidden],[data-titlebar-action=update][hidden]{display:none!important}';
+      // Ancestor hover selectors can also style the close button.
+      const hoverCss = css.replace(/"[^"]*"|'[^']*'|:hover(?![\w-])/gi, (token) =>
+        /^:hover$/i.test(token)
+          ? token + ":where(:not([data-titlebar-hover-suppressed], [data-titlebar-hover-suppressed] *))"
+          : token,
+      );
+      style.textContent = `:host{display:block;min-height:36px;max-height:120px;overflow:hidden;color:inherit}*{box-sizing:border-box}button{font:inherit;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}[data-titlebar-action=update]{color:rgb(var(--color-accent-accent));border:1px solid currentColor;border-radius:4px;padding:4px 8px;font-size:11px}` + hoverCss + '[data-titlebar-state][hidden],[data-titlebar-action=update][hidden]{display:none!important}';
       shadow.replaceChildren(style, fragment);
     } catch { dispatch("failure"); }
+  }
+  $: if (shadow && installed === definition) {
+    for (const root of shadow.children) {
+      if (root.tagName !== "STYLE") root.toggleAttribute("data-titlebar-hover-suppressed", suppressCloseHover);
+    }
+    if (suppressCloseHover) {
+      const close = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="close"]');
+      if (close) {
+        close.blur();
+        hideTooltip(close);
+      }
+    }
   }
   $: if (shadow && installed === definition) {
     const back = shadow.querySelector<HTMLButtonElement>('[data-titlebar-action="back"]');
@@ -69,5 +88,5 @@
   }
 </script>
 
-<div class="generated-titlebar" data-theme={theme} data-window-state={isMaximized ? "maximized" : "normal"} use:mount />
+<div class="generated-titlebar" data-theme={theme} data-window-state={isMaximized ? "maximized" : "normal"} data-titlebar-hover-suppressed={suppressCloseHover ? "" : undefined} use:mount />
 <style>.generated-titlebar { flex: 1; width: 100%; min-width: 0; contain: layout paint; isolation: isolate; }</style>

@@ -1,4 +1,10 @@
-import tippy, { delegate, type Instance, type Props } from "tippy.js";
+import tippy, { delegate, type Instance, type Props, type ReferenceElement } from "tippy.js";
+
+export function hideTooltip(reference: ReferenceElement): void {
+  const instance = reference._tippy;
+  instance?.clearDelayTimeouts();
+  instance?.hide();
+}
 
 export function migrateTitle(element: HTMLElement): void {
   const title = element.getAttribute("title");

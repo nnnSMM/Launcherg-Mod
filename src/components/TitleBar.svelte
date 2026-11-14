@@ -92,6 +92,11 @@
   let isOpenImportAutomatically = false;
   let isOpenImportManually = false;
   let isOpenMobileCompanion = false;
+  let closeButton: HTMLButtonElement;
+  let closeHover: "normal" | "closing" | "suppressed" = "normal";
+  $: closeHoverClass = closeHover === "normal"
+    ? ($theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40") + " hover:text-accent-error"
+    : "";
 
   $: themeButtonLabel = $theme === "dark" ? navLabels.dark : navLabels.light;
 
@@ -195,13 +200,26 @@
   }
 
   async function closeWindow() {
-    console.log("close clicked");
     if (isDemoBuild && variant === "main") {
       push("/landing");
       return;
     }
-    await saveMainWindowStateIfNeeded();
-    appWindow.close().catch(console.error);
+    if (closeHover === "closing") return;
+    // A hidden WebView can keep :hover without receiving a pointerleave.
+    closeHover = "closing";
+    closeButton?.blur();
+    try {
+      await saveMainWindowStateIfNeeded();
+      await appWindow.close();
+      closeHover = "suppressed";
+    } catch (error) {
+      closeHover = "normal";
+      reportError("window.close", error);
+    }
+  }
+
+  function resumeCloseHover(event: PointerEvent) {
+    if (closeHover === "suppressed" && event.isTrusted) closeHover = "normal";
   }
 
   function startDragging(e: MouseEvent) {
@@ -281,10 +299,12 @@
   }
 </script>
 
+<svelte:window on:pointermove={resumeCloseHover} />
+
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div on:mousedown={startDragging} class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:generated bind:this={titlebarElement}>
   {#if generated && design?.titlebar}
-    <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} updateAvailable={$appUpdate.status === "available" && !!$appUpdate.update} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
+    <GeneratedTitlebar definition={design.titlebar} theme={$theme} canGoBack={$canGoBack} canGoForward={$canGoForward} {isMaximized} suppressCloseHover={closeHover !== "normal"} updateAvailable={$appUpdate.status === "available" && !!$appUpdate.update} on:action={event => runAction(event.detail)} on:drag={() => void appWindow.startDragging().catch(console.error)} on:failure={() => titlebarFailed = true} />
   {:else}
   <div class="flex h-full min-w-0 flex-1 items-center pr-[132px]">
     {#each sides as side}
@@ -326,7 +346,12 @@
     <button aria-label={isMaximized ? "元のサイズに戻す" : "最大化"} on:click={toggleMaximize} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class={isMaximized ? "i-material-symbols:filter-none text-[14px]" : "i-material-symbols:check-box-outline-blank text-base"}></div>
     </button>
-    <button aria-label="閉じる" on:click={closeWindow} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-accent-error outline-none border-none focus:outline-none focus-visible:outline-none">
+    <button
+      aria-label="閉じる"
+      bind:this={closeButton}
+      on:click={closeWindow}
+      class="w-11 h-full flex items-center justify-center bg-transparent transition-colors text-text-secondary outline-none border-none focus:outline-none focus-visible:outline-none {closeHoverClass}"
+    >
       <div class="i-material-symbols:close text-lg"></div>
     </button>
   </div>
