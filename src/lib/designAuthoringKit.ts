@@ -1,27 +1,16 @@
-import { designRequestPrompt, designPackSchema, type DesignPack } from "./designPack";
-import { designComponentSources } from "./designAnatomy";
-import { nativeDesignFoundations } from "./nativeDesignFoundation";
+import { designRequestPrompt, type DesignPack } from "./designPack";
 import { designChecklist } from "./designChecklist";
-import { designAuthoringProtocol } from "./designAuthoringProtocol";
 import { automaticDesignSchema } from "./automaticDesign";
 import validatorHtml from "./designAuthoringAssets/design-validator.html?raw";
 
 export function designAuthoringKit(request: string, reference: DesignPack | null = null): string {
   return JSON.stringify({
     format: "launcherg-design-authoring-kit", version: 1,
-    instructions: reference
-      ? "protocol.workflowに沿って制作してください。components.template/styleは配置・詳細度・表示条件の資料です。CSSはアプリ実行用へ整えてください。"
-      : "requestとoutputSchemaに従って全画面のデザインを決めてください。アプリが画面の組み立てと検査を実行します。",
-    ...(reference ? {
-      protocol: designAuthoringProtocol,
-      nativeFoundations: nativeDesignFoundations,
-      tooltipTemplate: '<div data-tippy-root><div class="tippy-box" data-theme="default|titlebar|image-bg"><div class="tippy-content">説明</div></div></div>',
-      components: designComponentSources,
-    } : {}),
+    instructions: "requestとoutputSchemaに従って全画面のデザインを決めてください。アプリが画面の組み立てと検査を実行します。",
     files: [{ path: "launcherg-design-check.html", mediaType: "text/html", content: validatorHtml }],
     request: designRequestPrompt(request, reference),
     checklist: designChecklist,
-    outputSchema: reference ? designPackSchema : automaticDesignSchema,
+    outputSchema: automaticDesignSchema,
   }, null, 2);
 }
 

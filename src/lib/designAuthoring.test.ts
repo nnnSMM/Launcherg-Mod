@@ -1,14 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { designReferenceGuide, designWorkspaceHtml, designWorkspaceScript } from "./designAuthoring";
-import { designRequestPrompt, exampleDesignPack, parseDesignPack } from "./designPack";
+import { designWorkspaceHtml, workspaceScript } from "./designWorkspace";
+import { exampleDesignPack, parseDesignPack } from "./designPack";
 import { createNativeViews, nativeViewForRoute } from "./extensionNativeViews";
 import { extensionMarkup } from "./extensionRuntime";
-import frontendDesign from "./designSkills/frontend-design/SKILL.md?raw";
-import frontendDesignLicense from "./designSkills/frontend-design/LICENSE.txt?raw";
-import { designRefinementGuide } from "./designSkill";
-import { designAuthoringKit } from "./designAuthoringKit";
+const designWorkspaceScript = workspaceScript(true);
 
-describe("外部AIへ渡す制作ガイド", () => {
+describe("アプリが組み立てるデザインの画面接続", () => {
   function run(route: string) {
     const render = vi.fn(), call = vi.fn().mockResolvedValue(null);
     let onData = () => {}, onEvent = async (_event: any) => {};
@@ -53,51 +50,5 @@ describe("外部AIへ渡す制作ガイド", () => {
     const failedView = extensionMarkup(fixture.render.mock.calls.at(-1)![0]);
     expect(failedView.querySelectorAll('button[data-event="navigate"]')).toHaveLength(4);
     expect(failedView.querySelector('[data-native-view]')?.getAttribute('data-native-view')).toBe('stats');
-  });
-  it("参考の表示範囲・標準部品・タイトルバーを説明し、選んだ全文を保持する", () => {
-    const reference = {...exampleDesignPack,extension:{...exampleDesignPack.extension,view:'workspace' as const,nativeLayout:'folio' as const,nativeRoutes:['/settings/shortcut' as const]}};
-    const prompt = designRequestPrompt('詳細の表紙とプレイ記録を作り直す', reference);
-    expect(prompt).toContain('構造はfolio');
-    expect(prompt).toContain('キー設定の差し替えは有効');
-    expect(prompt).toContain('タイトルバーはアプリの標準バー');
-    expect(prompt).toContain(JSON.stringify(reference,null,2));
-    expect(designReferenceGuide(exampleDesignPack)).toContain('専用画面だけのpage');
-    expect(prompt).toContain('外枠だけを祖先');
-    expect(prompt).toContain('.journal-calendar');
-    expect(prompt).toContain('.session-bulk-apply');
-    expect(prompt).toContain('参考CSSの:host色変数が残るとそちらが優先');
-  });
-  it("参考なしは構成と色を指定する短い依頼文を作る", () => {
-    const prompt = designRequestPrompt('新しく設計する');
-    expect(prompt).toContain('要望: 新しく設計する');
-    expect(prompt).toContain('launcherg-design');
-    expect(prompt).toContain('`json` のコードブロック');
-    expect(prompt).not.toContain(designWorkspaceScript);
-    expect(prompt).not.toContain('参考の実装');
-    expect(prompt).not.toContain(exampleDesignPack.name);
-    expect(prompt).not.toContain('exePath');
-  });
-  it("参考ありでは同梱スキルと許諾、全画面・両テーマの点検を渡す", () => {
-    const prompt = designRequestPrompt('機能を保って全画面を刷新する', exampleDesignPack);
-    expect(prompt).toContain(frontendDesign.replace(/^---[\s\S]*?---\s*/, '').trim());
-    expect(prompt).toContain(frontendDesignLicense.trim());
-    expect(prompt).toContain('dbd4588f9e1033efb41dad4bef2f7947c8993d44');
-    for (const surface of ['外枠:', 'ホーム:', '個別ゲームの概要:', '個別ゲームの記録:', '個別ゲームのメモ:', '個別ゲームのスクリーンショット:', 'プレイ記録ページ:', '状態編集ページ:', 'キー設定ページ:', 'デザインページ:', '共通の細部:']) expect(prompt).toContain(surface);
-    expect(prompt).toContain('ライト/ダークは背景色だけでなく画像フィルター');
-    expect(prompt).toContain('対象内の未着手行を埋めてから');
-    expect(prompt).toContain('メモ編集やbody上のメニューは対象外');
-    expect(prompt).toContain('surfacesの各CSSでBig Picture');
-    expect(prompt).toContain('surfaces.tooltip');
-    expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
-  });
-  it("frontend-designの後に短い批評指針を渡し、修正してから検証する", () => {
-    const prompt = designRequestPrompt('機能を保持して再設計', exampleDesignPack);
-    const kit = JSON.parse(designAuthoringKit('機能を保持して再設計', exampleDesignPack));
-    expect(prompt).toContain(designRefinementGuide);
-    expect(kit.request).toBe(prompt);
-    expect(prompt.indexOf(designRefinementGuide)).toBeGreaterThan(prompt.indexOf('--- 指針終わり ---'));
-    const steps = kit.protocol.workflow.map((step: { id: string }) => step.id);
-    expect(steps.indexOf('critique')).toBeGreaterThan(steps.indexOf('implement'));
-    expect(steps.indexOf('critique')).toBeLessThan(steps.indexOf('preflight'));
   });
 });

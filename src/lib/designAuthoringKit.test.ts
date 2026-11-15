@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import postcss from "postcss";
 import { designAuthoringKit, saveDesignAuthoringKit } from "./designAuthoringKit";
-import { designAnatomyGuide, designComponentSources } from "./designAnatomy";
+import designComponentSources from "./designAuthoringAssets/components.json";
 import { nativeDesignFoundations, nativeStyleLayers } from "./nativeDesignFoundation";
 import { designSamples } from "./designSamples";
 
@@ -23,34 +23,26 @@ describe("AIの制作資料と標準部品の土台", () => {
     expect(kit).not.toHaveProperty("nativeFoundations");
     expect(kit.request).not.toContain("参考の実装");
   });
-  it("参考ありでは実装から得た部品・全構成の土台を渡す", () => {
-    const kit = JSON.parse(designAuthoringKit("画像を主役に", designSamples[0]));
-    expect(kit.nativeFoundations).toEqual(nativeDesignFoundations);
-    expect(kit.components).toEqual(designComponentSources);
-    expect(kit.tooltipTemplate).toContain('data-tippy-root');
-    expect(kit.outputSchema.properties.surfaces.properties.tooltip).toBeDefined();
-    for (const source of kit.components) {
+  it("開発時の部品台帳は実装から得たテンプレートとスタイルを持つ", () => {
+    for (const source of designComponentSources) {
       expect(source.template).not.toMatch(/<script\b|<style\b/);
       expect(source.template).toBeTruthy();
       const original = readFileSync(source.path, "utf8").replace(/\r\n/g, "\n");
       expect(source.style).toBe([...original.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1].trim()).join("\n"));
     }
-    const session = kit.components.find((component: {path:string}) => component.path.endsWith("SessionLibrary.svelte"));
-    expect(session.template).toContain('<h2><a href=');
-    const guide = designAnatomyGuide();
-    expect(guide).toContain("article.session-poster");
-    expect(guide).not.toContain("article.session-poster.selected");
-    expect(guide).not.toContain("session-queue");
-    expect(guide).toContain("[aria-pressed={dynamic}]");
-    expect(guide).not.toContain("exePath");
-    expect(designAnatomyGuide("folio")).toContain("PlayJournal.svelte");
-    expect(designAnatomyGuide("session")).not.toContain("PlayJournal.svelte");
+    const session = designComponentSources.find(component => component.path.endsWith("SessionLibrary.svelte"));
+    expect(session?.template).toContain('<h2><a href=');
   });
-  it("選択した参考全文と一致する依頼を保存する", () => {
+  it("参考ありでも同じ形式と検査を使い、依頼に参考の構成を含める", () => {
     const reference = designSamples.find(sample => sample.extension.id === "folio")!;
     const kit = JSON.parse(designAuthoringKit("状態編集を刷新", reference));
-    expect(kit.request).toContain(JSON.stringify(reference, null, 2));
-    expect(kit.request).toContain("構成: folio");
+    const plain = JSON.parse(designAuthoringKit("状態編集を刷新"));
+    expect(kit.outputSchema).toEqual(plain.outputSchema);
+    expect(kit.files).toEqual(plain.files);
+    expect(kit.request).toContain('"layout":"folio"');
+    expect(kit.request).not.toContain(reference.extension.javascript);
+    expect(kit).not.toHaveProperty("components");
+    expect(kit).not.toHaveProperty("protocol");
   });
   it("土台は全構成で配色を引き継ぎ、importantを持たない", () => {
     for (const [layout, css] of Object.entries(nativeDesignFoundations)) {

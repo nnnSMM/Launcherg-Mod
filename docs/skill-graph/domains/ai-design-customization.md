@@ -14,17 +14,15 @@ links:
 
 # 外部AIで作る画面と機能
 
-## 「参考なし」でチャットAIに任せる
+## チャットAIにデザインを任せる
 
-「参考デザイン」を「なし」にして依頼文をコピーする。要望は空欄でも作成できる。AIが返した `json` コードブロックの内容を「デザインを追加」へ貼り付ける。
+要望と参考デザインを任意で指定して依頼文をコピーする。参考を選ぶと、名前、構成、取得できた明暗の配色を依頼文に加える。AIが返した `json` コードブロックの内容を「デザインを追加」へ貼り付ける。
 
 `launcherg-design` v1 は構成、明暗の配色、余白、角、書体、表紙の収め方を指定する。`automaticDesign.ts` はその指定から通常の `launcherg-extension` パックを組み立てる。アプリが用意した接続で標準画面と操作を維持し、タイトルバーと補助画面にも配色を反映する。コントラストを補正し、取込と同じ検証を通してから一覧に保存する。最終的な見え方は実画面で確認する。
 
 ## 構造化制作契約とオフライン検査
 
-参考ありの依頼文と制作資料は`designAuthoringProtocol.ts`の同じprotocolを含む。ルートと標準slot、作品詳細は`work.open`を使う条件、権限、Shadow DOMごとのCSS範囲、容量、制作順序、必須の操作確認を構造化する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーを実画面で確認し、結果は完成JSONと別に保持する。
-
-`designSkill.ts`はfrontend-design本文を維持し、その後ろに短いLauncherg専用の批評・仕上げ指針を追加する。全体再設計では配置案を比較し、ホーム・詳細・記録・編集の役割を分ける。protocolの`critique`で生成後の欠点を修正し、その後に静的検査と操作確認を行う。部分変更の範囲、希望色、既存機能、64KiB上限を優先し、生成品質の向上自体は比較評価を済ませるまで保証しない。
+`designAuthoringProtocol.ts` は開発時に使う拡張仕様と実操作の検査項目を保持する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーは実画面で確認する。
 
 制作資料の`files`にある`launcherg-design-check.html`をUTF-8で保存し、ブラウザーで開く。完成JSONを貼り付けるかファイル選択して検査する。外部通信・サーバー・Node.jsは不要。`window.launchergDesignPreflight(jsonText)`でも結果を取得できる。生成JavaScriptは実行せず、構文だけを検査する。
 
@@ -32,7 +30,7 @@ links:
 
 ## 制作チェックリスト
 
-`src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。制作資料とAI依頼画面から読める。参考ありでは依頼文にも含める。
+`src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。制作資料とAI依頼画面から読める。
 
 `script/build-design-authoring.mjs`は入口から静的import・再export・文字列の遅延importを再帰追跡する。子Popover/Modal・別窓・復旧画面も部品台帳と実テンプレートへ含める。計算されたimportと未解決の依存は黙って省かず停止する。実データやscript/styleはテンプレートへ含めない。現在の部品styleは別フィールドへ抽出する。SCSS/:global()/ビルド前のスコープ記述は配置と詳細度の照合用で、完成CSSへ直接コピーしない。
 
@@ -66,21 +64,19 @@ Workspace・ホーム下部・プレイ記録・状態編集・ヒートマッ�
 
 nativeLayoutの選択に応じた完成スタイルを、ホストがlauncherg-native-foundationレイヤーへ挿入する。汎用utilityは土台より下のlauncherg-utilitiesへ、現在のSvelte部品CSSと生成CSSはレイヤー外へ配置して既存の詳細度による優先順位を保持する。生成した通常CSSで土台を上書きできるが、部品固有のCSSやinline指定には詳細度や限定的なimportantが必要な場合がある。土台から歴史的な配色変数とimportantを除き、使用中の配色を継承する。Sessionの画像位置・幅のinline指定は外し、通常CSSで変更できるようにする。画像等のデータや操作処理は変更しない。
 
-「制作資料を保存」は依頼文、出力Schema、検査HTML、チェックリストをJSON資料として保存する。参考ありでは土台CSS、実際のSvelte部品のテンプレートと構造も含め、依頼文とともに外部AIへ渡す。実装のソースから作り、スクリプト・ストア・実行中DOM・作品情報・メモ・画像・パスの実データは収集しない。参考ありのコピー文には選択した構成の部品台帳を要約して含める。
+「制作資料を保存」は依頼文、出力Schema、検査HTML、チェックリストをJSON資料として保存する。参考の有無を問わず同じ形式を使う。土台CSSとSvelte部品の台帳は開発時の検査に使う。
 
-npm run design:assetsで最終版CSSと制作資料を決定的に再生成する。src/lib/designAuthoringAssetsは生成物で、変更元は標準部品、sessionExtension.css、designSamplesのソース。テストで再生成との一致を確認する。土台は書き漏らした部品の配置・寸法を補うが、誤ったCSSを自動で直したり視覚的な完成度を保証したりはしない。外部AIに全画面の表示確認を促し、表示していない検証を成功扱いにさせない。
+`npm run design:assets` で土台CSS、部品台帳、検査HTMLを再生成する。`src/lib/designAuthoringAssets` は生成物で、変更元は標準部品、`sessionExtension.css`、`designSamples` のソース。テストで再生成との一致を確認する。
 
 ## デザインスキルと仕上げ範囲
 
 PulseはVoltAgent/awesome-design-mdの固定版Linear/PlayStation資料と、同スキル一覧で紹介されているfrontend-designから制作した独立した通常パック。資料とライセンス、制作範囲はdocs/designs/pulseに保存する。構成はnativeLayout:folioを使い、8つ目のサンプルとして選べる。本文・タイトルバーはパックのCSS、body上の共通メニュー・モーダルとメモ/Big Picture等は同梱版とJSON内容が一致するPulse使用中のメイン画面だけ同梱のCSSで仕上げる。キー順だけの違いは許容する。外部の同IDや編集版のCSSをdocumentへ挿入せず、切り替え・標準復旧・破棄で同梱CSSを取り除く。Big Pictureのworker停止と表示上の装飾は分離する。補助ウィンドウ・スマホ連携の専用画面には適用しない。
 
-「AIに作成を依頼」のコピー/手動表示には、[Anthropic frontend-design](https://github.com/anthropics/skills/tree/dbd4588f9e1033efb41dad4bef2f7947c8993d44/skills/frontend-design)を同梱する（2026-10-11取得、Apache-2.0）。固定版のSKILL.mdとLICENSE.txtはsrc/lib/designSkills/frontend-designに保持し、依頼文にもライセンス全文を含める。コピー時の外部取得・実行は不要。ユーザー要望、アプリの機能契約、単一JSON出力をスキルより優先する。
-
-制作台帳を内部で作るよう依頼し、外枠・ホーム・詳細4タブ・記録・状態編集・キー設定・AI編集・共通部品の実装を照合させる。ライト/ダークは画像フィルター・重ねる色・文字・入力・選択・スクロールまで点検する。拡張対象外の別ルートやbody上のメニューを、届かないCSSで完成扱いにしない。生成品質を自動判定する仕組みではなく、AIへの制作指示である。
+旧依頼文で使った [Anthropic frontend-design](https://github.com/anthropics/skills/tree/dbd4588f9e1033efb41dad4bef2f7947c8993d44/skills/frontend-design) の固定版とライセンスは `src/lib/designSkills/frontend-design` に保管する。
 
 Folioの詳細はfolio-detail.cssを末尾へ合成し、明色の背景画像を淡いぼかしへ変更する。見出し・ブランド・状態バッジはFolioの共有色を使い、入力補助色とスクロール色も寒色パレットへ揃える。修正版は一覧のFolioを選んで適用する。保存済みの自作JSONは自動で書き換えない。
 
-外部AIへ依頼してHTML・CSS・JavaScriptを実装させ、JSONパックを取り込む。固定部品や6案の設定項目だけに制限せず、新しい画面・計算・操作・独自保存データを作れる。mainから作成した codex/ai-extension-platform に実装する。以前の6案は編集可能な通常のJSONサンプルとして取り込み、独自UIの作成も引き続き許可する。
+`launcherg-extension` 形式はHTML・CSS・JavaScriptを使う独自の画面、計算、操作、独自保存データに対応する。「デザインを追加」から既存パックを取り込める。
 
 ## 操作と生成範囲
 

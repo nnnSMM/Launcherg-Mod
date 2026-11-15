@@ -19,11 +19,3 @@ export const designChecklist = {
   components,
   exclusions,
 };
-
-export const designChecklistGuide = `制作チェックリスト（画面・部品・条件を照合）:
-全体刷新では全項目を点検。部分変更では対象以外の機能と見た目を保持。ユーザー要望が優先です。
-${designChecklist.completionRule}
-全対象へ掛け合わせる確認軸:
-${designChecklist.axes.map(axis => "- [ ] " + axis).join("\n")}
-${areas.map(area => `- [ ] ${area.title}: ${area.scope}\n${area.checks.map(check => "  - [ ] " + check).join("\n")}`).join("\n")}
-制作資料のchecklist.componentsは入口からimportを再帰追跡した部品一覧です。各部品の実テンプレート、条件分岐、操作先、遅延描画まで点検し、一覧への掲載だけで確認済みにしません。チェックリスト自体の網羅検査と実画面での確認は別の判定です。`;

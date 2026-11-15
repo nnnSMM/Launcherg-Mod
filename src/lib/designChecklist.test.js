@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 const ts = createRequire(import.meta.url)("typescript");
 import { checklistInventory, componentSources, localImports } from "../../script/design-checklist-inventory.mjs";
-import { designChecklist, designChecklistGuide } from "./designChecklist";
+import { designChecklist } from "./designChecklist";
 import { DESIGN_SURFACES, NATIVE_LAYOUTS, designRequestPrompt, exampleDesignPack } from "./designPack";
 import { titlebarActions } from "./designTitlebar";
 import { designAuthoringKit } from "./designAuthoringKit";
-import { designComponentSources } from "./designAnatomy";
+import designComponentSources from "./designAuthoringAssets/components.json";
 
 const root = process.cwd();
 const source = path => ts.createSourceFile(path, readFileSync(join(root, path), "utf8"), ts.ScriptTarget.Latest, true);
@@ -55,16 +55,12 @@ describe("制作チェックリストの網羅と出力", () => {
     expect([...shell.actions].sort()).toEqual([...Object.keys(titlebarActions), ...typeLiterals('src/lib/designTitlebar.ts', 'TitlebarAction')].sort());
     expect([...shell.layouts].sort()).toEqual([...NATIVE_LAYOUTS].sort());
   });
-  it("依頼文・制作資料が共通のチェック項目を使い、追跡した全対象の実テンプレートを添付する", () => {
+  it("制作資料は共通のチェック項目を使い、開発用台帳は全対象の実テンプレートを持つ", () => {
     const kit = JSON.parse(designAuthoringKit('全体を刷新', exampleDesignPack));
     expect(kit.checklist).toEqual(designChecklist);
     expect(kit.request).toBe(designRequestPrompt('全体を刷新', exampleDesignPack));
-    expect(kit.request).toContain(designChecklistGuide);
-    expect(kit.request).toContain('Windows通知領域');
-    expect(kit.request).toContain('最近遊んだ最大8作品');
-    for (const area of designChecklist.areas) for (const check of area.checks) expect(kit.request).toContain(check);
     expect(designComponentSources.map(entry => entry.path).sort()).toEqual(designChecklist.components.map(entry => entry.path).sort());
-    for (const path of ['src/components/Work/SettingPopover.svelte', 'src/components/Work/DeleteElement.svelte', 'src/components/Update/UpdateDialog.svelte', 'src/components/UI/Modal.svelte', 'src/views/Memo.svelte']) expect(kit.components.some(entry => entry.path === path && entry.template.length > 0)).toBe(true);
+    for (const path of ['src/components/Work/SettingPopover.svelte', 'src/components/Work/DeleteElement.svelte', 'src/components/Update/UpdateDialog.svelte', 'src/components/UI/Modal.svelte', 'src/views/Memo.svelte']) expect(designComponentSources.some(entry => entry.path === path && entry.template.length > 0)).toBe(true);
   });
   it("新しい遅延部品・再export・循環依存を追跡し、未解決/計算importは黙って省かない", () => {
     fixture = mkdtempSync(join(tmpdir(), 'launcherg-checklist-'));

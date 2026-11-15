@@ -4,6 +4,7 @@
   import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignColorRequest } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, type DesignPack } from "@/lib/designPack";
   import { readDesignImport } from "@/lib/automaticDesign";
+  import { designColorRoles, designColors } from "@/lib/designColors";
   import { designSamples } from "@/lib/designSamples";
   import { theme } from "@/store/theme";
   import { designAuthoringKit, saveDesignAuthoringKit } from "@/lib/designAuthoringKit";
@@ -45,19 +46,8 @@
     return pack ? active && JSON.stringify(pack) === JSON.stringify(current) : !active || !current;
   }
   function swatches(pack: DesignPack | null, mode: "dark" | "light") {
-    const palette = pack?.palettes?.[mode];
-    const defaults = mode === "dark" ? ["#161b22", "#21262d", "#30363d", "#487af9"] : ["#f6f8fa", "#ffffff", "#eaeef2", "#2f6feb"];
-    if (palette) return [palette.background, palette.surface, palette.raised, palette.accent];
-    const colors: Record<string, string> = {};
-    // CSS-only packs expose their colors in host rules. Read numeric RGB values
-    // without executing the design or inserting its CSS into the catalog.
-    for (const rule of (pack?.extension.css ?? "").matchAll(/:host(?:\(\[data-theme\s*=\s*["']?(dark|light)["']?\]\))?\s*\{([^{}]*)\}/g)) {
-      if (rule[1] && rule[1] !== mode) continue;
-      for (const color of rule[2].matchAll(/--color-(bg-primary|bg-secondary|bg-tertiary|accent-accent)\s*:\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:;|$)/g)) {
-        if (color.slice(2).every(value => Number(value) <= 255)) colors[color[1]] = `rgb(${color[2]}, ${color[3]}, ${color[4]})`;
-      }
-    }
-    return ["bg-primary", "bg-secondary", "bg-tertiary", "accent-accent"].map((key, index) => colors[key] ?? defaults[index]);
+    const colors = designColors(pack, mode);
+    return designColorRoles.map(role => colors[role]);
   }
   function choose(pack: DesignPack | null) {
     error = ""; message = ""; pendingRemoval = null;
@@ -67,12 +57,7 @@
     catch (cause) { error = cause instanceof Error ? cause.message : "デザインを切り替えられませんでした。"; }
   }
   function useColors(pack: DesignPack | null) {
-    const palette = (mode: "dark" | "light") => {
-      const [background, surface, raised, accent] = swatches(pack, mode).map(color => color.startsWith("#") ? color :
-        "#" + (color.match(/\d+/g) ?? []).map(value => Number(value).toString(16).padStart(2, "0")).join(""));
-      return { background, surface, raised, accent };
-    };
-    colorRequest = { kind: "detailed", colors: { dark: palette("dark"), light: palette("light") } };
+    colorRequest = { kind: "detailed", colors: { dark: designColors(pack, "dark"), light: designColors(pack, "light") } };
   }
   function setColorMethod(method: string) {
     const pack = reference ?? ($customDesignState.active ? $customDesignState.pack : null);
@@ -110,7 +95,7 @@
     error = ""; message = "";
     try {
       const saved = await saveDesignAuthoringKit(designAuthoringKit(requestedUI, reference));
-      if (saved && !disposed) message = "制作資料を保存しました。依頼文と一緒に外部AIへ添付してください。";
+      if (saved && !disposed) message = "依頼文、JSONの形式、検査ツールを保存しました。";
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "制作資料を保存できませんでした。"; }
   }
   async function readFile(event: Event) {
@@ -170,7 +155,7 @@
     </section>
     <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
       <h2>AIに作成を依頼</h2>
-      <p>{reference ? "依頼文と制作資料をAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。" : "依頼文をチャットAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。全画面の組み立てと配色の調整はアプリが行います。"}</p>
+      <p>依頼文をチャットAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。全画面の組み立てと配色の調整はアプリが行います。</p>
       <label for="design-request">どんなUIにしたいですか？（任意）</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" placeholder="おまかせ" />
       <label for="design-reference">参考デザイン</label>
@@ -180,7 +165,7 @@
           {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
         </select>
       </div>
-      {#if reference}<p>選んだデザインのJSON全文を依頼文に含めます。</p>{/if}
+      {#if reference}<p>依頼文に参考デザインの名前、構成、取得できた配色を含めます。</p>{/if}
       <fieldset class="theme-colors">
         <legend>テーマカラー</legend>
         <label for="design-color-method">配色の決め方</label>

@@ -7,6 +7,7 @@ import { designWorkspaceHtml, workspaceScript } from "./designWorkspace";
 import { sessionTitlebar } from "./sessionTitlebar";
 import { desktopTitlebarHtml } from "./desktopTitlebar";
 import { validateDesignPack, validateDesignPackStyles } from "./validateDesignPack";
+import { designColorRoles, referenceColors, type DesignColors } from "./designColors";
 
 const format = "launcherg-design";
 const layouts: Record<NativeLayout, string> = {
@@ -18,17 +19,15 @@ const gaps = { compact: "8px", balanced: "14px", spacious: "20px" };
 const radii = { square: "0px", soft: "6px", round: "14px" };
 const fonts = { sans: "system-ui,sans-serif", serif: '"Yu Mincho",serif', mono: '"Cascadia Mono",monospace' };
 const artworkFits = { full: "contain", crop: "cover" };
-const roles = ["background", "surface", "raised", "accent"] as const;
-type Colors = Record<typeof roles[number], string>;
 type Recipe = {
   format: typeof format; version: 1; name: string; id: string; layout: NativeLayout;
   density: keyof typeof gaps; corners: keyof typeof radii; type: keyof typeof fonts; artwork: keyof typeof artworkFits;
-  dark: Colors; light: Colors;
+  dark: DesignColors; light: DesignColors;
 };
 
 const choice = (values: readonly string[]): Schema => ({type: "string", enum: values});
 const object = (properties: Record<string, Schema>): Schema => ({type: "object", properties, required: Object.keys(properties), additionalProperties: false});
-const colorsSchema = object(Object.fromEntries(roles.map(role => [role, {type: "string", pattern: "^#[0-9a-fA-F]{6}$"}])));
+const colorsSchema = object(Object.fromEntries(designColorRoles.map(role => [role, {type: "string", pattern: "^#[0-9a-fA-F]{6}$"}])));
 export const automaticDesignSchema = object({
   format: choice([format]), version: {type: "integer", enum: [1]}, name: designPackSchema.properties!.name,
   id: designPackSchema.properties!.extension.properties!.id, layout: choice(NATIVE_LAYOUTS),
@@ -36,11 +35,17 @@ export const automaticDesignSchema = object({
   artwork: choice(Object.keys(artworkFits)), dark: colorsSchema, light: colorsSchema,
 } satisfies Record<keyof Recipe, Schema>);
 
-export const designOutputInstruction = '完成したデザインJSONを、コピーしてそのまま「デザインを追加」に貼り付けられるよう、`json` のコードブロックで提示してください。';
+const designOutputInstruction = '完成したデザインJSONを、コピーしてそのまま「デザインを追加」に貼り付けられるよう、`json` のコードブロックで提示してください。';
 
-export function automaticDesignPrompt(request: string): string {
+export function automaticDesignPrompt(request: string, reference: DesignPack | null = null): string {
+  const appearance = reference ? JSON.stringify({
+    name: reference.name,
+    layout: reference.extension.view === "workspace" ? reference.extension.nativeLayout ?? "session" : undefined,
+    dark: referenceColors(reference, "dark"),
+    light: referenceColors(reference, "light"),
+  }) : "";
   return `Launcherg-Modの全画面を一貫したUIにデザインしてください。
-要望: ${request.trim() || "おまかせ"}
+要望: ${request.trim() || "おまかせ"}${appearance ? `\n参考（要望を優先し、構成と配色を参考にする）: ${appearance}` : ""}
 ゲームを探す・詳細を見る・起動する・記録を読む・状態を整理するWindowsアプリです。詳細のメモ・画像管理や設定、タイトルバー、補助画面も含め、操作と画面への接続はアプリが組み立てます。
 レイアウト・配色・文字・余白・表紙の扱いを決め、以下のJSON項目をすべて埋めてください。
 format: "${format}"、version: 1、name: デザイン名（60文字以内）、id: 英小文字で始まる英小文字・数字・ハイフンの3〜40文字
@@ -66,7 +71,7 @@ function readableColor(color: string, target: string, backgrounds: string[], min
   return target;
 }
 
-function palette(colors: Colors, mode: "dark" | "light"): DesignPalette {
+function palette(colors: DesignColors, mode: "dark" | "light"): DesignPalette {
   const [text, anchor] = mode === "dark" ? ["#FFFFFF", "#000000"] : ["#000000", "#FFFFFF"];
   const panel = (color: string) => readableColor(color, anchor, [text], 6);
   const background = panel(colors.background), surface = panel(colors.surface), raised = panel(colors.raised);

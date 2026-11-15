@@ -54,14 +54,27 @@ describe("AIデザインの検証", () => {
     expect(encoder.encode(JSON.stringify(pack, null, 2)).byteLength).toBeGreaterThan(MAX_DESIGN_LENGTH);
     expect(formatDesignPack(pack)).toBe(compact);
   });
-  it("要望と仕様・参考設定だけを外部AIへの依頼文に含める", () => {
+  it("参考ありは名前と取得できた配色だけを短い依頼文に加える", () => {
     const prompt = designRequestPrompt("表紙を大きく", exampleDesignPack);
     expect(prompt).toContain("表紙を大きく");
-    expect(prompt).toContain('"additionalProperties": false');
-    expect(prompt).toContain("workspaceはナビ");
-    expect(prompt).toContain("state.save");
+    expect(prompt).toContain('"launcherg-design"');
+    expect(prompt).toContain(JSON.stringify({name:exampleDesignPack.name,dark:{background:"#191622",surface:"#252032",raised:"#332B43",accent:"#CEB8FF"},light:{background:"#FAF7FF",surface:"#F0EAF9",raised:"#E5DBF0",accent:"#66328B"}}));
     expect(prompt).not.toContain("exePath");
-    expect(prompt).toContain(JSON.stringify(exampleDesignPack, null, 2));
+    expect(prompt).not.toContain(exampleDesignPack.extension.javascript);
+    expect(prompt.length - designRequestPrompt("表紙を大きく").length).toBeLessThan(300);
+  });
+  it("従来のCSS配色を明暗で読み分け、解析できた色だけを参考にする", () => {
+    const reference = {...exampleDesignPack, palettes:undefined, extension:{...exampleDesignPack.extension,
+      view:"workspace" as const, nativeLayout:"folio" as const,
+      css:':host([data-theme="light"]){--color-bg-primary: 246,240,234}\n:host{--color-bg-primary: 16,24,32; --color-accent-primary: 41,97,121; --ignored:";--color-bg-primary:250,251,252;";}\n@media(max-width:1px){:host{--color-bg-primary:250,251,252;}}',
+    }};
+    const prompt = designRequestPrompt("青緑を強調色に", reference);
+    expect(prompt).toContain(JSON.stringify({
+      name:reference.name, layout:"folio", dark:{background:"#101820",accent:"#296179"},
+      light:{background:"#f6f0ea",accent:"#296179"},
+    }));
+    expect(prompt).toContain("要望を優先");
+    expect(prompt).not.toContain(reference.extension.css);
   });
   it("参考なしは要望と組み立て用の項目を提示する", () => {
     for (const prompt of [designRequestPrompt("ゼロから作る", null), designRequestPrompt("ゼロから作る")]) {

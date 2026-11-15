@@ -45,10 +45,7 @@ describe("外部AIが実行するデザイン検査", () => {
     }
     expect(check({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, html: '<button data-event="open-work" data-id="101">詳細</button>' } }).staticStatus).toBe("pass");
   });
-  it("参考ありの資料と依頼文で同じ実装契約を渡す", () => {
-    const kit = JSON.parse(designAuthoringKit("既存機能を保持", exampleDesignPack));
-    expect(kit.protocol).toEqual(designAuthoringProtocol);
-    expect(kit.request).toContain(JSON.stringify(kit.protocol, null, 2));
+  it("検査用の実装契約が実際の画面対応と一致する", () => {
     for (const value of [...NATIVE_LAYOUTS, ...DESIGN_SURFACES]) expect(extensionAuthoringContract).toContain(value);
     for (const item of designAuthoringProtocol.routes) for (const route of item.routes) {
       expect(nativeViewForRoute(route.replace(":registeredId", "101"))).toBe(item.nativeView === "host-managed-design" ? "design" : item.nativeView);

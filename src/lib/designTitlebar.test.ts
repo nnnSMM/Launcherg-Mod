@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { exampleDesignPack, parseDesignPack, designRequestPrompt } from "./designPack";
+import { exampleDesignPack, parseDesignPack } from "./designPack";
 import { titlebarMarkup } from "./designTitlebar";
 import { exampleExtensionPack } from "./extensionExample";
 import { sessionTitlebar } from "./sessionTitlebar";
 const html = '<header><button data-titlebar-action="design">編集</button><div data-titlebar-drag>My Launcher</div><button data-titlebar-action="minimize">−</button><button data-titlebar-action="maximize">□</button><button data-titlebar-action="close">×</button></header>';
 describe("HTML・CSSで作るタイトルバー", () => {
-  it("任意の構成・SVG・CSSをパックと依頼文に保持し、操作を接続する", () => {
+  it("任意の構成・SVG・CSSを既存パック形式で読み込み、操作を接続する", () => {
     const titlebar = { html, css: ':host{height:64px}header{display:grid;grid-template-columns:auto 1fr auto auto auto}button{border-radius:20px}' };
     const pack = parseDesignPack(JSON.stringify({ ...exampleDesignPack, titlebar }));
     expect(pack.titlebar).toEqual(titlebar);
-    expect(designRequestPrompt("タイトルバーを変える", pack)).toContain('data-titlebar-action');
     const result = titlebarMarkup(titlebar);
     expect(result.fragment.querySelectorAll('button[type="button"]')).toHaveLength(5);
     expect(result.fragment.querySelector('[data-titlebar-action="update"]')?.textContent).toBe('更新');

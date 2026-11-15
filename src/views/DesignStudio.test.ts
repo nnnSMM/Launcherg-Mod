@@ -208,8 +208,11 @@ describe("デザイン一覧と外部AIの取込", () => {
       select.dispatchEvent(new Event('change')); await tick();
       await click('AIへの依頼文をコピー');
       const copied = writeText.mock.calls.at(-1)![0];
-      if (pack) expect(copied.slice(copied.indexOf('参考の実装'))).toContain(JSON.stringify(pack,null,2));
-      else expect(copied).not.toContain('参考の実装');
+      expect(copied).toContain('"launcherg-design"');
+      if (pack) {
+        expect(copied).toContain('"name":' + JSON.stringify(pack.name));
+        expect(copied).not.toContain(pack.extension.javascript);
+      } else expect(copied).not.toContain('参考（');
       expect(get(m.customDesignState).pack).toEqual(custom);
       expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(before);
     }
@@ -224,7 +227,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     select.value = JSON.stringify(orbit); select.dispatchEvent(new Event('change')); await tick();
     const details = document.querySelector('.prompt-preview') as HTMLDetailsElement;
     details.open = true; details.dispatchEvent(new Event('toggle')); await tick();
-    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain(JSON.stringify(orbit,null,2));
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('"layout":"orbit"');
     component!.$destroy(); component = new Studio({target:document.body}); await tick(); await click('AIに作成を依頼');
     const remounted = document.getElementById('design-reference') as HTMLSelectElement;
     expect(remounted.value).toBe(JSON.stringify(orbit));
@@ -318,12 +321,19 @@ describe("デザイン一覧と外部AIの取込", () => {
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('JSON'));
     expect(get(m.savedDesigns)).toHaveLength(1);
   });
-  it("チャット結果を貼り付けて、操作付きのデザインとして保存・適用できる", async () => {
+  it.each([[null,"session"],["Orbit","orbit"]])("参考 %s のチャット結果を操作付きのデザインとして保存・適用できる", async (referenceName, layout) => {
     const m = await import('@/store/customDesign');
     const colors = {background:"#23212B",surface:"#2E2930",raised:"#3D3345",accent:"#9030FD"};
-    const recipe = {format:"launcherg-design",version:1,id:"violet-archive",name:"Violet Archive",layout:"session",
+    const recipe = {format:"launcherg-design",version:1,id:"violet-archive",name:"Violet Archive",layout,
       density:"compact",corners:"soft",type:"serif",artwork:"full",dark:colors,light:colors};
-    await mount(); await click('デザインを追加');
+    await mount(); await click('AIに作成を依頼');
+    if (referenceName) {
+      const reference = document.querySelector<HTMLSelectElement>('#design-reference')!;
+      reference.value = [...reference.options].find(option => option.text === referenceName)!.value;
+      reference.dispatchEvent(new Event('change')); await tick();
+      expect(document.querySelector('[aria-label="AIに作成を依頼"]')?.textContent).toContain('取得できた配色');
+    }
+    await click('デザインを追加');
     await input('design-definition',JSON.stringify({...recipe, javascript:"app.render('別画面')"})); await click('一覧に追加');
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('javascript');
     expect(get(m.savedDesigns)).toEqual([]);
@@ -333,7 +343,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     expect(get(m.savedDesigns)[0].format).toBe('launcherg-extension');
     expect(get(m.customDesignState).active).toBe(false);
     await click(recipe.name);
-    expect(get(m.customDesignState).pack?.extension.nativeLayout).toBe('session');
+    expect(get(m.customDesignState).pack?.extension.nativeLayout).toBe(layout);
     expect(get(m.customDesignState).pack?.extension.nativeRoutes).toEqual(['/settings/shortcut']);
   });
   it("追加・一覧選択・Defaultの保存失敗では現在の表示と入力を維持する", async () => {
