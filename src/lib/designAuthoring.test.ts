@@ -67,16 +67,18 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).toContain('.session-bulk-apply');
     expect(prompt).toContain('参考CSSの:host色変数が残るとそちらが優先');
   });
-  it("参考なしでも接続例を渡し、ゲーム情報や他の参考を収集しない", () => {
+  it("参考なしは構成と色を指定する短い依頼文を作る", () => {
     const prompt = designRequestPrompt('新しく設計する');
-    expect(prompt).toContain(designWorkspaceScript);
-    expect(prompt).toContain('参考デザインは指定されていません');
+    expect(prompt).toContain('要望: 新しく設計する');
+    expect(prompt).toContain('launcherg-design');
+    expect(prompt).toContain('`json` のコードブロック');
+    expect(prompt).not.toContain(designWorkspaceScript);
     expect(prompt).not.toContain('参考の実装');
     expect(prompt).not.toContain(exampleDesignPack.name);
     expect(prompt).not.toContain('exePath');
   });
-  it.each([null, exampleDesignPack])("参考の有無によらず同梱スキルと許諾、全画面・両テーマの点検を渡す", reference => {
-    const prompt = designRequestPrompt('機能を保って全画面を刷新する', reference);
+  it("参考ありでは同梱スキルと許諾、全画面・両テーマの点検を渡す", () => {
+    const prompt = designRequestPrompt('機能を保って全画面を刷新する', exampleDesignPack);
     expect(prompt).toContain(frontendDesign.replace(/^---[\s\S]*?---\s*/, '').trim());
     expect(prompt).toContain(frontendDesignLicense.trim());
     expect(prompt).toContain('dbd4588f9e1033efb41dad4bef2f7947c8993d44');
@@ -89,8 +91,8 @@ describe("外部AIへ渡す制作ガイド", () => {
     expect(prompt).toContain('ユーザーの要望・このアプリの機能契約・JSON出力形式を優先');
   });
   it("frontend-designの後に短い批評指針を渡し、修正してから検証する", () => {
-    const prompt = designRequestPrompt('機能を保持して再設計');
-    const kit = JSON.parse(designAuthoringKit('機能を保持して再設計'));
+    const prompt = designRequestPrompt('機能を保持して再設計', exampleDesignPack);
+    const kit = JSON.parse(designAuthoringKit('機能を保持して再設計', exampleDesignPack));
     expect(prompt).toContain(designRefinementGuide);
     expect(kit.request).toBe(prompt);
     expect(prompt.indexOf(designRefinementGuide)).toBeGreaterThan(prompt.indexOf('--- 指針終わり ---'));

@@ -1,27 +1,11 @@
 import type { DesignPack } from "./designPack";
 import { designSkillGuide } from "./designSkill";
 import { designChecklistGuide } from "./designChecklist";
+import { designWorkspaceHtml, workspaceScript } from "./designWorkspace";
 
 // Keep this executable example aligned with nativeViewForRoute and the broker.
-export const designWorkspaceHtml = "";
-export const designWorkspaceScript = `let notice='';
-function draw(){
- const route=app.data.route;
- const view=route.startsWith('/works/')?'work':route==='/stats'?'stats':route==='/settings/play-status'?'play-status':route==='/settings/shortcut'?'shortcuts':'library';
- const links=[['ホーム','/'],['プレイ記録','/stats'],['状態編集','/settings/play-status'],['キー設定','/settings/shortcut']];
- const nav=links.map(([label,path])=>'<button data-event="navigate" data-id="'+path+'"'+(route===path?' aria-current="page"':'')+'>'+label+'</button>').join('');
- const alert=notice?'<p role="alert">'+app.escape(notice)+'</p>':'';
- app.render('<div class="ai-shell"><nav class="ai-nav" aria-label="メインナビゲーション">'+nav+alert+'</nav><main class="ai-content" data-native-view="'+view+'"></main></div>');
-}
-app.onData(draw);
-app.onEvent(async e=>{
- if(e.type==='click'&&e.name==='navigate'){
-  notice='';
-  try{await app.call('route.open',{route:e.id},e.token);}
-  catch(error){notice=String(error.message||error);draw();}
- }
-});
-draw();`;
+export { designWorkspaceHtml };
+export const designWorkspaceScript = workspaceScript(true);
 
 export const designAuthoringGuide = `
 制作方針と進め方:

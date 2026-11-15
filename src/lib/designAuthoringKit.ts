@@ -3,20 +3,25 @@ import { designComponentSources } from "./designAnatomy";
 import { nativeDesignFoundations } from "./nativeDesignFoundation";
 import { designChecklist } from "./designChecklist";
 import { designAuthoringProtocol } from "./designAuthoringProtocol";
+import { automaticDesignSchema } from "./automaticDesign";
 import validatorHtml from "./designAuthoringAssets/design-validator.html?raw";
 
 export function designAuthoringKit(request: string, reference: DesignPack | null = null): string {
   return JSON.stringify({
     format: "launcherg-design-authoring-kit", version: 1,
-    instructions: "これは外部AI用の制作資料です。protocol.workflowの順に処理し、outputSchemaを満たす完成JSONだけを返してください。components.template/styleは実部品のテンプレートと未コンパイルのスタイルであり、動作済みHTML/CSSではありません。styleにはSCSS/:global()/ビルド時のスコープ化前の記述を含みます。生成CSSへコピーせず、配置・詳細度・条件の根拠として参照してください。アプリの実データ・部品script・画像は含みません。nativeFoundationsはアプリが自動挿入する低優先度の土台です。filesの検査HTMLを保存して生成JSONを検査し、実画面の確認はprotocol.interactionChecksに従ってください。参考なしの場合は新しい見た目を要望から設計してください。",
-    protocol: designAuthoringProtocol,
+    instructions: reference
+      ? "protocol.workflowに沿って制作してください。components.template/styleは配置・詳細度・表示条件の資料です。CSSはアプリ実行用へ整えてください。"
+      : "requestとoutputSchemaに従って全画面のデザインを決めてください。アプリが画面の組み立てと検査を実行します。",
+    ...(reference ? {
+      protocol: designAuthoringProtocol,
+      nativeFoundations: nativeDesignFoundations,
+      tooltipTemplate: '<div data-tippy-root><div class="tippy-box" data-theme="default|titlebar|image-bg"><div class="tippy-content">説明</div></div></div>',
+      components: designComponentSources,
+    } : {}),
     files: [{ path: "launcherg-design-check.html", mediaType: "text/html", content: validatorHtml }],
     request: designRequestPrompt(request, reference),
     checklist: designChecklist,
-    outputSchema: designPackSchema,
-    nativeFoundations: nativeDesignFoundations,
-    tooltipTemplate: '<div data-tippy-root><div class="tippy-box" data-theme="default|titlebar|image-bg"><div class="tippy-content">説明</div></div></div>',
-    components: designComponentSources,
+    outputSchema: reference ? designPackSchema : automaticDesignSchema,
   }, null, 2);
 }
 

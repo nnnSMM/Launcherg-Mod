@@ -1,4 +1,4 @@
-import { validateDesignPack } from "./validateDesignPack";
+import { readDesignImport } from "./automaticDesign";
 import { extensionMarkup } from "./extensionRuntime";
 import { designAuthoringProtocol } from "./designAuthoringProtocol";
 
@@ -10,8 +10,8 @@ export function preflightDesignPack(text: string) {
     try { check(); checks.push({ id, status: "pass", message: "確認済み" }); }
     catch (error) { checks.push({ id, status: "fail", message: error instanceof Error ? error.message : String(error) }); }
   };
-  let pack: ReturnType<typeof validateDesignPack> | undefined;
-  run("app-import", () => { pack = validateDesignPack(text); });
+  let pack: ReturnType<typeof readDesignImport> | undefined;
+  run("app-import", () => { pack = readDesignImport(text); });
   if (pack) {
     const extension = pack.extension;
     run("javascript-syntax", () => { new Function("return async function(){\n" + extension.javascript + "\n}"); });

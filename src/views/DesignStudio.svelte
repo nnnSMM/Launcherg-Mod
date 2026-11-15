@@ -2,16 +2,16 @@
   import { onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignColorRequest } from "@/store/customDesign";
-  import { designRequestPrompt, MAX_DESIGN_LENGTH, parseDesignPack, type DesignPack } from "@/lib/designPack";
+  import { designRequestPrompt, MAX_DESIGN_LENGTH, type DesignPack } from "@/lib/designPack";
+  import { readDesignImport } from "@/lib/automaticDesign";
   import { designSamples } from "@/lib/designSamples";
   import { theme } from "@/store/theme";
   import { designAuthoringKit, saveDesignAuthoringKit } from "@/lib/designAuthoringKit";
   import { designChecklist } from "@/lib/designChecklist";
   const draft = get(designStudioDraft);
-  let request = draft?.request ?? "作品画像を魅力的に見せる独自のUIを作ってください。ライブラリ・詳細・プレイ記録・状態編集の使いやすさを整え、既存機能を保持してください。";
+  let request = draft?.request ?? "";
   let definition = draft?.definition ?? "";
-  const current = get(customDesignState);
-  let referenceValue = draft?.reference ?? (current.active && current.pack ? JSON.stringify(current.pack) : "");
+  let referenceValue = draft?.reference ?? "";
   let mode: "list" | "import" | "request" = draft?.mode ?? "list";
   let colorRequest: DesignColorRequest | null = draft?.colorRequest ?? null;
   const colorFields = [
@@ -24,7 +24,7 @@
   let fileInput: HTMLInputElement;
   let inspected: DesignPack | null = null;
   let pendingRemoval: {key:string; name:string; pack:DesignPack; sampleId?:string} | null = null;
-  $: { try { inspected = parseDesignPack(definition); } catch { inspected = null; } }
+  $: { try { inspected = definition.trim() ? readDesignImport(definition) : null; } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
   $: colorGuide = colorRequest?.kind === "single"
     ? `\nテーマカラーの希望: ${colorRequest.mode === "dark" ? "ダーク" : "ライト"}、基準色 ${colorRequest.color}。この色を起点に、色相・彩度・明度の調整や配色ルールで他の色を導き、背景・パネル・アクセント・文字色に役割を持たせた複数色のパレットを設計してください。指定色だけ、またはその濃淡だけに限定せず、調和する別の色相も組み合わせてください。指定した明暗を主に使い、反対の明暗の配色も整えてください。`
@@ -85,7 +85,7 @@
   function add() {
     error = ""; message = "";
     try {
-      const pack = parseDesignPack(definition);
+      const pack = inspected ?? readDesignImport(definition);
       const sample = designSamples.find(candidate => JSON.stringify(candidate) === JSON.stringify(pack));
       customDesign.add(pack, sample?.extension.id); definition = ""; mode = "list";
     }
@@ -119,7 +119,7 @@
     error = ""; message = ""; reading = true;
     try {
       if (file.size > MAX_DESIGN_LENGTH) throw new Error("デザインファイルは64KB以内で指定してください。");
-      const text = await file.text(); parseDesignPack(text);
+      const text = await file.text(); readDesignImport(text);
       if (!disposed) definition = text;
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "ファイルを読み込めませんでした。"; }
     finally { if (!disposed) { reading = false; fileInput.value = ""; } }
@@ -170,9 +170,9 @@
     </section>
     <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
       <h2>AIに作成を依頼</h2>
-      <p>依頼文と制作資料をChatGPTやCodexへ渡してください。資料には部品構造・スタイル・検査ツールが入っています。AIには検査ツールで完成JSONを確認してもらい、受け取ったJSONは「デザインを追加」から取り込めます。</p>
-      <label for="design-request">どんなUIにしたいですか？</label>
-      <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" />
+      <p>{reference ? "依頼文と制作資料をAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。" : "依頼文をチャットAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。全画面の組み立てと配色の調整はアプリが行います。"}</p>
+      <label for="design-request">どんなUIにしたいですか？（任意）</label>
+      <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" placeholder="おまかせ" />
       <label for="design-reference">参考デザイン</label>
       <div class="reference-select">
         <select id="design-reference" bind:value={referenceValue}>
@@ -180,7 +180,7 @@
           {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
         </select>
       </div>
-      <p>選んだデザインのJSON全文を依頼文に含めます。「なし」では含めません。</p>
+      {#if reference}<p>選んだデザインのJSON全文を依頼文に含めます。</p>{/if}
       <fieldset class="theme-colors">
         <legend>テーマカラー</legend>
         <label for="design-color-method">配色の決め方</label>
@@ -227,7 +227,7 @@
       <p>作品情報やメモは依頼文に自動で含めません。</p>
       <details class="design-checklist">
         <summary>制作チェックリスト（{designChecklist.areas.length}分類・共通の確認条件）</summary>
-        <p>依頼文と制作資料に含まれます。静的検査と実画面での確認を分け、確認できない項目は未確認として扱います。</p>
+        <p>制作資料に含まれる、実画面と操作の確認項目です。</p>
         <h3>すべての対象で確認する条件</h3>
         <ul>{#each designChecklist.axes as axis}<li>{axis}</li>{/each}</ul>
         {#each designChecklist.areas as area}

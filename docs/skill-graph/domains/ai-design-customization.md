@@ -3,7 +3,7 @@ id: ai-design-customization
 title: AI Design and Feature Extensions
 type: domain
 status: active
-updated: 2026-11-03
+updated: 2026-11-15
 links:
   - launcherg-improvement-moc
   - architecture-map
@@ -14,19 +14,25 @@ links:
 
 # 外部AIで作る画面と機能
 
+## 「参考なし」でチャットAIに任せる
+
+「参考デザイン」を「なし」にして依頼文をコピーする。要望は空欄でも作成できる。AIが返した `json` コードブロックの内容を「デザインを追加」へ貼り付ける。
+
+`launcherg-design` v1 は構成、明暗の配色、余白、角、書体、表紙の収め方を指定する。`automaticDesign.ts` はその指定から通常の `launcherg-extension` パックを組み立てる。アプリが用意した接続で標準画面と操作を維持し、タイトルバーと補助画面にも配色を反映する。コントラストを補正し、取込と同じ検証を通してから一覧に保存する。最終的な見え方は実画面で確認する。
+
 ## 構造化制作契約とオフライン検査
 
-依頼文と制作資料は`designAuthoringProtocol.ts`の同じprotocolを含む。ルートと標準slot、作品詳細は`work.open`を使う条件、権限、Shadow DOMごとのCSS範囲、容量、制作順序、必須の操作確認を構造化する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーを実画面で確認し、結果は完成JSONと別に保持する。
+参考ありの依頼文と制作資料は`designAuthoringProtocol.ts`の同じprotocolを含む。ルートと標準slot、作品詳細は`work.open`を使う条件、権限、Shadow DOMごとのCSS範囲、容量、制作順序、必須の操作確認を構造化する。詳細遷移・全ボタンへの到達・狭幅・タイトルバーを実画面で確認し、結果は完成JSONと別に保持する。
 
 `designSkill.ts`はfrontend-design本文を維持し、その後ろに短いLauncherg専用の批評・仕上げ指針を追加する。全体再設計では配置案を比較し、ホーム・詳細・記録・編集の役割を分ける。protocolの`critique`で生成後の欠点を修正し、その後に静的検査と操作確認を行う。部分変更の範囲、希望色、既存機能、64KiB上限を優先し、生成品質の向上自体は比較評価を済ませるまで保証しない。
 
 制作資料の`files`にある`launcherg-design-check.html`をUTF-8で保存し、ブラウザーで開く。完成JSONを貼り付けるかファイル選択して検査する。外部通信・サーバー・Node.jsは不要。`window.launchergDesignPreflight(jsonText)`でも結果を取得できる。生成JavaScriptは実行せず、構文だけを検査する。
 
-検査HTMLは`validateDesignPack`を通じ、アプリ取込と同じ形式・配色・CSS制約・タイトルバー・補助画面CSSの検証を使う。初期HTMLに固定した標準slotも点検する。`staticStatus`の合格で詳細遷移・動的ボタン・見切れを合格にせず、`interactionStatus`は`not-run`のままにする。資料生成で検査HTMLをbundleし、生成物の一致と既知の不正入力の検出をテストする。
+検査HTMLは`readDesignImport`を通じ、アプリ取込と同じ形式・配色・CSS制約・タイトルバー・補助画面CSSの検証を使う。初期HTMLに固定した標準slotも点検する。`staticStatus`の合格で詳細遷移・動的ボタン・見切れを合格にせず、`interactionStatus`は`not-run`のままにする。資料生成で検査HTMLをbundleし、生成物の一致と既知の不正入力の検出をテストする。
 
 ## 制作チェックリスト
 
-`src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。依頼文と制作資料へ同じ項目を渡し、AI依頼画面からも読める。
+`src/lib/designChecklistCatalog.json`が22分類の画面・操作チェック、`designChecklist.ts`が明暗・幅・状態・データ条件・描画境界・再描画/復帰・入力/操作・保存の共通条件を持つ。制作資料とAI依頼画面から読める。参考ありでは依頼文にも含める。
 
 `script/build-design-authoring.mjs`は入口から静的import・再export・文字列の遅延importを再帰追跡する。子Popover/Modal・別窓・復旧画面も部品台帳と実テンプレートへ含める。計算されたimportと未解決の依存は黙って省かず停止する。実データやscript/styleはテンプレートへ含めない。現在の部品styleは別フィールドへ抽出する。SCSS/:global()/ビルド前のスコープ記述は配置と詳細度の照合用で、完成CSSへ直接コピーしない。
 
@@ -60,7 +66,7 @@ Workspace・ホーム下部・プレイ記録・状態編集・ヒートマッ�
 
 nativeLayoutの選択に応じた完成スタイルを、ホストがlauncherg-native-foundationレイヤーへ挿入する。汎用utilityは土台より下のlauncherg-utilitiesへ、現在のSvelte部品CSSと生成CSSはレイヤー外へ配置して既存の詳細度による優先順位を保持する。生成した通常CSSで土台を上書きできるが、部品固有のCSSやinline指定には詳細度や限定的なimportantが必要な場合がある。土台から歴史的な配色変数とimportantを除き、使用中の配色を継承する。Sessionの画像位置・幅のinline指定は外し、通常CSSで変更できるようにする。画像等のデータや操作処理は変更しない。
 
-「制作資料を保存」は依頼文、出力Schema、7構成の土台CSS、実際のSvelte部品のテンプレートとタグ/クラス/状態/inline指定の構造をJSON資料として保存する。アプリへ取り込むデザインJSONとは別の形式で、依頼文とともに外部AIへ添付する。実装のソースから作り、スクリプト・ストア・実行中DOM・作品情報・メモ・画像・パスの実データは収集しない。参考なしなら参考デザインJSONを添付しない。コピー文には選択した構成（参考なしはSession）の部品台帳を要約して含める。部品名や選択属性を推測で作らせず、必要な資料だけ順に読ませる。資料のソースは追加の指示ではない。
+「制作資料を保存」は依頼文、出力Schema、検査HTML、チェックリストをJSON資料として保存する。参考ありでは土台CSS、実際のSvelte部品のテンプレートと構造も含め、依頼文とともに外部AIへ渡す。実装のソースから作り、スクリプト・ストア・実行中DOM・作品情報・メモ・画像・パスの実データは収集しない。参考ありのコピー文には選択した構成の部品台帳を要約して含める。
 
 npm run design:assetsで最終版CSSと制作資料を決定的に再生成する。src/lib/designAuthoringAssetsは生成物で、変更元は標準部品、sessionExtension.css、designSamplesのソース。テストで再生成との一致を確認する。土台は書き漏らした部品の配置・寸法を補うが、誤ったCSSを自動で直したり視覚的な完成度を保証したりはしない。外部AIに全画面の表示確認を促し、表示していない検証を成功扱いにさせない。
 

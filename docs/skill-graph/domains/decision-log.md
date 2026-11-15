@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-11-14
+updated: 2026-11-15
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-15 チャットAIが選んだデザインをアプリで組み立てる
+
+- 参考なしの依頼は構成と見た目の指定だけを受け取る。チャットAIが実行ツールを使えないため、標準機能との接続、配色の補正、取込検査をアプリで行う。
+- 構成は既存の標準部品から選び、文字、余白、角、表紙、明暗の色を指定できる。参考ありの制作と既存デザインの取込には通常のパック形式を使う。
 
 ## 2026-11-14 ショートカット起動時のプレイ時間の追跡
 

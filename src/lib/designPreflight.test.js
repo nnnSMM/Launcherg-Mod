@@ -45,8 +45,8 @@ describe("外部AIが実行するデザイン検査", () => {
     }
     expect(check({ ...exampleDesignPack, extension: { ...exampleDesignPack.extension, html: '<button data-event="open-work" data-id="101">詳細</button>' } }).staticStatus).toBe("pass");
   });
-  it("機械可読の列挙・route対応を実装と照合し、資料と依頼文へ同じ契約を渡す", () => {
-    const kit = JSON.parse(designAuthoringKit("既存機能を保持"));
+  it("参考ありの資料と依頼文で同じ実装契約を渡す", () => {
+    const kit = JSON.parse(designAuthoringKit("既存機能を保持", exampleDesignPack));
     expect(kit.protocol).toEqual(designAuthoringProtocol);
     expect(kit.request).toContain(JSON.stringify(kit.protocol, null, 2));
     for (const value of [...NATIVE_LAYOUTS, ...DESIGN_SURFACES]) expect(extensionAuthoringContract).toContain(value);

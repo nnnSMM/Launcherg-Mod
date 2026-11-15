@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-11-14
+updated: 2026-11-15
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -35,7 +35,8 @@ links:
 
 - status: pending
 - target sections: デザイン / AIに作成を依頼
-- summary: 依頼文と制作資料をAIに渡す。制作資料には機械可読の制作契約、現在の部品スタイル、単一HTMLの検査ツールを含む。AIにfilesのlauncherg-design-check.htmlを保存・実行してもらう。静的合格後も実アプリの詳細への移動やボタン表示を確認する。
+- 「参考なし」は依頼文をチャットAIに渡し、返ったJSONを「デザインを追加」へ貼り付ける。要望は任意。配置や配色の指定からアプリが全画面を組み立て、検証する。
+- 「参考あり」の制作資料は制作契約、現在の部品スタイル、検査HTMLを含む。オフラインの静的検査に加え、詳細への移動やボタン表示はアプリで確認する。
 - screenshot needed: なし。ファイル名と静的検査の範囲を説明する。
 - Links: [[ai-design-customization]]
 

@@ -7,7 +7,7 @@ export function formatDesignPack(pack: DesignPack): string {
   return new TextEncoder().encode(pretty).byteLength <= MAX_DESIGN_LENGTH ? pretty : compact;
 }
 
-type Schema = {
+export type Schema = {
   type: "object" | "string" | "integer" | "array";
   items?: Schema;
   maxItems?: number;
@@ -84,7 +84,7 @@ export const exampleDesignPack: DesignPack = {
   extension: { id: "lavender-studio", view: "page", permissions: [], html: "<h1>自分だけの画面</h1>", css: ":host{padding:32px;display:block}h1{font-size:32px}", javascript: "app.render('<h1>自分だけの画面</h1><p>AIに新しいUIや機能を依頼してください。</p>');" },
 };
 
-function validate(value: unknown, schema: Schema, path: string): void {
+export function validateDesignSchema(value: unknown, schema: Schema, path: string): void {
   if (schema.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${path}: オブジェクトが必要です。`);
     const entries = value as Record<string, unknown>;
@@ -92,10 +92,10 @@ function validate(value: unknown, schema: Schema, path: string): void {
     for (const key of schema.required!) {
       if (!Object.hasOwn(entries, key)) throw new Error(`${path}.${key}: 必須項目です。`);
     }
-    for (const key of Object.keys(entries)) validate(entries[key], schema.properties![key], `${path}.${key}`);
+    for (const key of Object.keys(entries)) validateDesignSchema(entries[key], schema.properties![key], `${path}.${key}`);
   } else if (schema.type === "array") {
     if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity) || schema.uniqueItems && new Set(value).size !== value.length) throw new Error(`${path}: 配列の件数・重複を確認してください。`);
-    value.forEach((entry, index) => validate(entry, schema.items!, `${path}[${index}]`));
+    value.forEach((entry, index) => validateDesignSchema(entry, schema.items!, `${path}[${index}]`));
   } else if (schema.type === "string") {
     if (typeof value !== "string") throw new Error(`${path}: 文字列が必要です。`);
     if (schema.minLength !== undefined && value.trim().length < schema.minLength || schema.maxLength !== undefined && value.length > schema.maxLength) throw new Error(`${path}: 文字数が範囲外です。`);
@@ -116,11 +116,17 @@ export const contrastRatio = (a: string, b: string) => {
   return (values[0] + .05) / (values[1] + .05);
 };
 
-export function parseDesignPack(text: string): DesignPack {
+export function readDesignJson(text: string): unknown {
   if (text.length > MAX_DESIGN_LENGTH || new TextEncoder().encode(text).byteLength > MAX_DESIGN_LENGTH) throw new Error("デザインは64KB以内で指定してください。");
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new Error("JSONを読み込めません。AIの説明文やコード囲みを除き、JSON全体を貼り付けてください。"); }
-  validate(value, {...designPackSchema, properties:{...designPackSchema.properties, extension:{...extensionSchema, properties:{...extensionSchema.properties, permissions:{...extensionSchema.properties!.permissions, items:choice([...EXTENSION_PERMISSIONS, ...RETIRED_PERMISSIONS])}}}}}, "design");
+  try { return JSON.parse(text); } catch { throw new Error("JSONを読み込めません。コードブロックのコピー機能でJSONをコピーして貼り付けてください。"); }
+}
+
+export function parseDesignPack(text: string): DesignPack {
+  return validateDesignPackValue(readDesignJson(text));
+}
+
+export function validateDesignPackValue(value: unknown): DesignPack {
+  validateDesignSchema(value, {...designPackSchema, properties:{...designPackSchema.properties, extension:{...extensionSchema, properties:{...extensionSchema.properties, permissions:{...extensionSchema.properties!.permissions, items:choice([...EXTENSION_PERMISSIONS, ...RETIRED_PERMISSIONS])}}}}}, "design");
   const pack = value as DesignPack;
   if (pack.titlebar && [pack.titlebar.html, pack.titlebar.css].some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("タイトルバーのHTMLとCSSはそれぞれ8KB以内にしてください。");
   if (Object.values(pack.surfaces ?? {}).some(text => new TextEncoder().encode(text).byteLength > 8192)) throw new Error("各画面のCSSは8KB以内にしてください。");

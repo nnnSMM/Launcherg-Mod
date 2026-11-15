@@ -13,16 +13,22 @@ vi.mock("@tauri-apps/plugin-fs", () => ({writeFile:platform.write}));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); platform.save.mockReset(); platform.write.mockReset(); document.body.replaceChildren(); });
 
 describe("AIの制作資料と標準部品の土台", () => {
-  it("参考なしでも実装から得た部品・全構成の土台を渡し、他のサンプルJSONは添付しない", () => {
+  it("参考なしでは依頼文・入力形式・検査だけを渡す", () => {
     const kit = JSON.parse(designAuthoringKit("画像を主役に"));
     expect(kit.format).toBe("launcherg-design-authoring-kit");
     expect(kit.request).toContain("要望: 画像を主役に");
+    expect(kit.outputSchema.properties.format.enum).toEqual(["launcherg-design"]);
+    expect(kit.files[0].path).toBe("launcherg-design-check.html");
+    expect(kit).not.toHaveProperty("components");
+    expect(kit).not.toHaveProperty("nativeFoundations");
+    expect(kit.request).not.toContain("参考の実装");
+  });
+  it("参考ありでは実装から得た部品・全構成の土台を渡す", () => {
+    const kit = JSON.parse(designAuthoringKit("画像を主役に", designSamples[0]));
     expect(kit.nativeFoundations).toEqual(nativeDesignFoundations);
     expect(kit.components).toEqual(designComponentSources);
     expect(kit.tooltipTemplate).toContain('data-tippy-root');
     expect(kit.outputSchema.properties.surfaces.properties.tooltip).toBeDefined();
-    expect(kit).not.toHaveProperty("reference");
-    expect(kit.request).not.toContain("参考の実装");
     for (const source of kit.components) {
       expect(source.template).not.toMatch(/<script\b|<style\b/);
       expect(source.template).toBeTruthy();

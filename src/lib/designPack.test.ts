@@ -63,11 +63,14 @@ describe("AIデザインの検証", () => {
     expect(prompt).not.toContain("exePath");
     expect(prompt).toContain(JSON.stringify(exampleDesignPack, null, 2));
   });
-  it("参考なしでも要望・機能仕様・JSON Schemaを残し、参考JSONを付けない", () => {
+  it("参考なしは要望と組み立て用の項目を提示する", () => {
     for (const prompt of [designRequestPrompt("ゼロから作る", null), designRequestPrompt("ゼロから作る")]) {
       expect(prompt).toContain("ゼロから作る");
-      expect(prompt).toContain("state.save");
-      expect(prompt).toContain("JSON Schema:");
+      expect(prompt).toContain("light");
+      expect(prompt).toContain("起動する");
+      expect(prompt).not.toContain("state.save");
+      expect(prompt).not.toContain("JSON Schema:");
+      expect(prompt.length).toBeLessThan(1000);
       expect(prompt).not.toContain("参考の実装");
       expect(prompt).not.toContain(exampleDesignPack.name);
     }

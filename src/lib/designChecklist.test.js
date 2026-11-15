@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 const ts = createRequire(import.meta.url)("typescript");
 import { checklistInventory, componentSources, localImports } from "../../script/design-checklist-inventory.mjs";
 import { designChecklist, designChecklistGuide } from "./designChecklist";
-import { DESIGN_SURFACES, NATIVE_LAYOUTS, designRequestPrompt } from "./designPack";
+import { DESIGN_SURFACES, NATIVE_LAYOUTS, designRequestPrompt, exampleDesignPack } from "./designPack";
 import { titlebarActions } from "./designTitlebar";
 import { designAuthoringKit } from "./designAuthoringKit";
 import { designComponentSources } from "./designAnatomy";
@@ -56,9 +56,9 @@ describe("制作チェックリストの網羅と出力", () => {
     expect([...shell.layouts].sort()).toEqual([...NATIVE_LAYOUTS].sort());
   });
   it("依頼文・制作資料が共通のチェック項目を使い、追跡した全対象の実テンプレートを添付する", () => {
-    const kit = JSON.parse(designAuthoringKit('全体を刷新'));
+    const kit = JSON.parse(designAuthoringKit('全体を刷新', exampleDesignPack));
     expect(kit.checklist).toEqual(designChecklist);
-    expect(kit.request).toBe(designRequestPrompt('全体を刷新'));
+    expect(kit.request).toBe(designRequestPrompt('全体を刷新', exampleDesignPack));
     expect(kit.request).toContain(designChecklistGuide);
     expect(kit.request).toContain('Windows通知領域');
     expect(kit.request).toContain('最近遊んだ最大8作品');
