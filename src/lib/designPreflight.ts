@@ -4,7 +4,7 @@ import { designAuthoringProtocol } from "./designAuthoringProtocol";
 
 type Check = { id: string; status: "pass" | "fail" | "not-run"; message: string };
 
-export function preflightDesignPack(text: string) {
+function inspectDesignPack(text: string) {
   const checks: Check[] = [];
   const run = (id: string, check: () => void) => {
     try { check(); checks.push({ id, status: "pass", message: "確認済み" }); }
@@ -14,7 +14,10 @@ export function preflightDesignPack(text: string) {
   run("app-import", () => { pack = readDesignImport(text); });
   if (pack) {
     const extension = pack.extension;
-    run("javascript-syntax", () => { new Function("return async function(){\n" + extension.javascript + "\n}"); });
+    run("javascript-syntax", () => {
+      try { new Function("return async function(){\n" + extension.javascript + "\n}"); }
+      catch (error) { throw new Error(`extension.javascript: ${error instanceof Error ? error.message : String(error)}`); }
+    });
     run("initial-interactions", () => {
       const template = document.createElement("template");
       template.innerHTML = extension.html;
@@ -32,6 +35,18 @@ export function preflightDesignPack(text: string) {
       if (slots.length && extension.view === "workspace") throw new Error("初期HTMLの固定slotは詳細などへの直接移動と両立しません。htmlを空にし、初回描画とapp.onDataで現在routeのslotを描いてください。");
     });
   }
+  return {pack, checks};
+}
+
+export function validateDesignImport(text: string) {
+  const {pack, checks} = inspectDesignPack(text);
+  const failure = checks.find(check => check.status === "fail" && check.id !== "initial-interactions");
+  if (failure || !pack) throw new Error(failure?.message ?? "デザインを読み込めません。");
+  return pack;
+}
+
+export function preflightDesignPack(text: string) {
+  const {checks} = inspectDesignPack(text);
   for (const check of designAuthoringProtocol.interactionChecks) checks.push({ id: check.id, status: "not-run", message: check.expected });
   return {
     format: "launcherg-design-preflight", version: 1,

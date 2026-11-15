@@ -57,7 +57,8 @@ describe("AIデザインの検証", () => {
   it("参考ありは名前と取得できた配色だけを短い依頼文に加える", () => {
     const prompt = designRequestPrompt("表紙を大きく", exampleDesignPack);
     expect(prompt).toContain("表紙を大きく");
-    expect(prompt).toContain('"launcherg-design"');
+    expect(prompt).toContain('"launcherg-extension"');
+    expect(prompt).toContain("frontend-design要約");
     expect(prompt).toContain(JSON.stringify({name:exampleDesignPack.name,dark:{background:"#191622",surface:"#252032",raised:"#332B43",accent:"#CEB8FF"},light:{background:"#FAF7FF",surface:"#F0EAF9",raised:"#E5DBF0",accent:"#66328B"}}));
     expect(prompt).not.toContain("exePath");
     expect(prompt).not.toContain(exampleDesignPack.extension.javascript);
@@ -79,11 +80,18 @@ describe("AIデザインの検証", () => {
   it("参考なしは要望と組み立て用の項目を提示する", () => {
     for (const prompt of [designRequestPrompt("ゼロから作る", null), designRequestPrompt("ゼロから作る")]) {
       expect(prompt).toContain("ゼロから作る");
-      expect(prompt).toContain("light");
-      expect(prompt).toContain("起動する");
+      expect(prompt).toContain('"launcherg-extension"');
+      expect(prompt).toContain("メモ保存・画像管理は標準部品");
+      expect(prompt).toContain("/settings/play-status → play-status");
+      expect(prompt).toContain("route.open の {route} は /、/demo、/stats");
+      expect(prompt).toContain("lastPlayedAt/launchable");
+      expect(prompt).toContain("ホームの情報配置");
+      expect(prompt).toContain("構図の異なる案");
+      expect(prompt).toContain("app.onEvent");
+      expect(prompt).not.toMatch(/session|launcherg-design|layout:/i);
       expect(prompt).not.toContain("state.save");
       expect(prompt).not.toContain("JSON Schema:");
-      expect(prompt.length).toBeLessThan(1000);
+      expect(prompt.length).toBeLessThan(2700);
       expect(prompt).not.toContain("参考の実装");
       expect(prompt).not.toContain(exampleDesignPack.name);
     }

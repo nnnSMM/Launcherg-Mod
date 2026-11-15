@@ -61,6 +61,7 @@
 
 {#if $appUpdate.isDialogOpen && updateInfo}
   <div
+    data-design-dialog
     bind:this={panelElement}
     use:presentation
     class:designed

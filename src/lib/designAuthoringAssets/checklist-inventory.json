@@ -364,9 +364,7 @@
   {
     "path": "src/components/UI/ModalBase.svelte",
     "areas": [
-      "host-shell",
-      "shell",
-      "work-overview"
+      "host-shell"
     ]
   },
   {

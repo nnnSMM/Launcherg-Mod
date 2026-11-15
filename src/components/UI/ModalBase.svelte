@@ -27,7 +27,7 @@
       leaveFrom="opacity-100 scale-100"
       leaveTo="opacity-0 scale-95"
     >
-      <div class="fixed inset-0 z-10 w-full h-full" use:presentation>
+      <div data-design-dialog class="fixed inset-0 z-10 w-full h-full" use:presentation>
         <div class="relative p-12 w-full h-full">
           <DialogOverlay
             class="absolute inset-0 z-20 bg-bg-backdrop/80"

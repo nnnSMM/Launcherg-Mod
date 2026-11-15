@@ -3,7 +3,7 @@
   import { get } from "svelte/store";
   import { customDesign, customDesignState, savedDesigns, hiddenDesignSamples, designStudioDraft, type DesignColorRequest } from "@/store/customDesign";
   import { designRequestPrompt, MAX_DESIGN_LENGTH, type DesignPack } from "@/lib/designPack";
-  import { readDesignImport } from "@/lib/automaticDesign";
+  import { validateDesignImport } from "@/lib/designPreflight";
   import { designColorRoles, designColors } from "@/lib/designColors";
   import { designSamples } from "@/lib/designSamples";
   import { theme } from "@/store/theme";
@@ -25,7 +25,7 @@
   let fileInput: HTMLInputElement;
   let inspected: DesignPack | null = null;
   let pendingRemoval: {key:string; name:string; pack:DesignPack; sampleId?:string} | null = null;
-  $: { try { inspected = definition.trim() ? readDesignImport(definition) : null; } catch { inspected = null; } }
+  $: { try { inspected = definition.trim() ? validateDesignImport(definition) : null; } catch { inspected = null; } }
   $: reference = referenceOptions.find(option => option.value === referenceValue)?.pack ?? null;
   $: colorGuide = colorRequest?.kind === "single"
     ? `\nテーマカラーの希望: ${colorRequest.mode === "dark" ? "ダーク" : "ライト"}、基準色 ${colorRequest.color}。この色を起点に、色相・彩度・明度の調整や配色ルールで他の色を導き、背景・パネル・アクセント・文字色に役割を持たせた複数色のパレットを設計してください。指定色だけ、またはその濃淡だけに限定せず、調和する別の色相も組み合わせてください。指定した明暗を主に使い、反対の明暗の配色も整えてください。`
@@ -70,7 +70,7 @@
   function add() {
     error = ""; message = "";
     try {
-      const pack = inspected ?? readDesignImport(definition);
+      const pack = inspected ?? validateDesignImport(definition);
       const sample = designSamples.find(candidate => JSON.stringify(candidate) === JSON.stringify(pack));
       customDesign.add(pack, sample?.extension.id); definition = ""; mode = "list";
     }
@@ -95,7 +95,7 @@
     error = ""; message = "";
     try {
       const saved = await saveDesignAuthoringKit(designAuthoringKit(requestedUI, reference));
-      if (saved && !disposed) message = "依頼文、JSONの形式、検査ツールを保存しました。";
+      if (saved && !disposed) message = "依頼文、実装資料、検査ツールを保存しました。";
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "制作資料を保存できませんでした。"; }
   }
   async function readFile(event: Event) {
@@ -104,7 +104,7 @@
     error = ""; message = ""; reading = true;
     try {
       if (file.size > MAX_DESIGN_LENGTH) throw new Error("デザインファイルは64KB以内で指定してください。");
-      const text = await file.text(); readDesignImport(text);
+      const text = await file.text(); validateDesignImport(text);
       if (!disposed) definition = text;
     } catch (cause) { if (!disposed) error = cause instanceof Error ? cause.message : "ファイルを読み込めませんでした。"; }
     finally { if (!disposed) { reading = false; fileInput.value = ""; } }
@@ -155,7 +155,7 @@
     </section>
     <section class="studio-panel" aria-label="AIに作成を依頼" hidden={mode !== "request"}>
       <h2>AIに作成を依頼</h2>
-      <p>依頼文をチャットAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。全画面の組み立てと配色の調整はアプリが行います。</p>
+      <p>依頼文をチャットAIへ渡し、返ってきたJSONを「デザインを追加」に貼り付けます。自由な実装と、アプリに操作の接続を任せる方式の両方を使えます。</p>
       <label for="design-request">どんなUIにしたいですか？（任意）</label>
       <textarea id="design-request" class="request-input" bind:value={request} maxlength="4000" placeholder="おまかせ" />
       <label for="design-reference">参考デザイン</label>
@@ -165,7 +165,7 @@
           {#each referenceOptions as option (option.value)}<option value={option.value}>{option.name}</option>{/each}
         </select>
       </div>
-      {#if reference}<p>依頼文に参考デザインの名前、構成、取得できた配色を含めます。</p>{/if}
+      {#if reference}<p>依頼文に名前・構成・配色を含めます。実装まで参考にする場合は制作資料も渡してください。</p>{/if}
       <fieldset class="theme-colors">
         <legend>テーマカラー</legend>
         <label for="design-color-method">配色の決め方</label>

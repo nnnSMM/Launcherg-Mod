@@ -13,15 +13,16 @@ vi.mock("@tauri-apps/plugin-fs", () => ({writeFile:platform.write}));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); platform.save.mockReset(); platform.write.mockReset(); document.body.replaceChildren(); });
 
 describe("AIの制作資料と標準部品の土台", () => {
-  it("参考なしでは依頼文・入力形式・検査だけを渡す", () => {
+  it("参考なしでも自由制作と自動組立の実装資料を使える", () => {
     const kit = JSON.parse(designAuthoringKit("画像を主役に"));
     expect(kit.format).toBe("launcherg-design-authoring-kit");
     expect(kit.request).toContain("要望: 画像を主役に");
-    expect(kit.outputSchema.properties.format.enum).toEqual(["launcherg-design"]);
+    expect(kit.outputSchema.oneOf.map((schema: {properties:{format:{enum:string[]}}}) => schema.properties.format.enum[0])).toEqual(["launcherg-design", "launcherg-extension"]);
     expect(kit.files[0].path).toBe("launcherg-design-check.html");
-    expect(kit).not.toHaveProperty("components");
-    expect(kit).not.toHaveProperty("nativeFoundations");
-    expect(kit.request).not.toContain("参考の実装");
+    expect(kit.components).toEqual(designComponentSources);
+    expect(kit.nativeFoundations).toEqual(nativeDesignFoundations);
+    expect(kit.runtimeContract).toContain("app.onEvent");
+    expect(kit).not.toHaveProperty("reference");
   });
   it("開発時の部品台帳は実装から得たテンプレートとスタイルを持つ", () => {
     for (const source of designComponentSources) {
@@ -41,8 +42,7 @@ describe("AIの制作資料と標準部品の土台", () => {
     expect(kit.files).toEqual(plain.files);
     expect(kit.request).toContain('"layout":"folio"');
     expect(kit.request).not.toContain(reference.extension.javascript);
-    expect(kit).not.toHaveProperty("components");
-    expect(kit).not.toHaveProperty("protocol");
+    expect(kit.reference).toEqual(reference);
   });
   it("土台は全構成で配色を引き継ぎ、importantを持たない", () => {
     for (const [layout, css] of Object.entries(nativeDesignFoundations)) {

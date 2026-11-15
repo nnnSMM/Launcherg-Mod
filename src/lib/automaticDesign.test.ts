@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readDesignImport } from "./automaticDesign";
 import { DESIGN_SURFACES, NATIVE_LAYOUTS, parseDesignPack } from "./designPackCore";
-import { preflightDesignPack } from "./designPreflight";
+import { preflightDesignPack, validateDesignImport } from "./designPreflight";
 import { nativeViewForRoute } from "./extensionNativeViews";
 import { extensionMarkup } from "./extensionRuntime";
 import { titlebarMarkup } from "./designTitlebar";
@@ -48,10 +48,23 @@ describe("チャット用デザインを組み立てる", () => {
     }
   });
 
+  it("ワークスペース、タイトルバー、各補助画面のCSSを置き換えても標準の操作接続と色補正を使える", () => {
+    const input = { ...recipe, css: ".ai-shell{display:flex}", titlebar: {css:""},
+      surfaces:{memo: ".CodeMirror{font-size:20px}", bigPicture:"", portals:".glass-menu-surface{border-radius:0}"} };
+    const pack = validateDesignImport(JSON.stringify(input));
+    expect(pack.extension.css).toBe(input.css);
+    expect(pack.extension.javascript).toBe(readDesignImport(JSON.stringify(recipe)).extension.javascript);
+    expect(pack.palettes?.light.background).not.toBe(colors.background);
+    expect(pack.titlebar?.css).toBe("");
+    expect(titlebarMarkup(pack.titlebar!).fragment.querySelector('[data-titlebar-action="close"]')).not.toBeNull();
+    expect(pack.surfaces).toMatchObject(input.surfaces);
+    expect(pack.surfaces?.overlay).toContain("data-theme=light");
+  });
+
   it.each([
     [{layout:"unknown"}, "design.layout"],
     [{dark:{...colors, background:"red"}}, "design.dark.background"],
-    [{css:"*{display:none}"}, "design.css"],
+    [{javascript:"app.render('unused')"}, "design.javascript"],
   ])("不正な指定を対象の項目名とともに返す", (fields, path) => {
     expect(() => readDesignImport(JSON.stringify({...recipe, ...fields}))).toThrow(path);
   });

@@ -1,11 +1,17 @@
 import { extensionCss } from "./extensionRuntime";
-import type { DesignSurface } from "./designPack";
+import type { DesignSurface } from "./designPackCore";
 
 const styleId = "launcherg-ai-surface";
 const recoveryId = "launcherg-ai-surface-recovery";
 const root = ':is(#app, #app *)';
 const tooltipRoot = ':is([data-tippy-root] .tippy-box, [data-tippy-root] .tippy-box *)';
 const tooltipStyleId = "launcherg-design-tooltip";
+const portalsStyleId = "launcherg-design-portals";
+const surfaceRoots: Partial<Record<DesignSurface, string>> = {
+  tooltip: tooltipRoot,
+  memo: ':is(#app [data-design-memo], #app [data-design-memo] *)',
+  portals: ':is(.glass-menu-surface, .glass-menu-surface *, [data-design-dialog], [data-design-dialog] *, .toastify, .toastify *)',
+};
 
 // Split only selector-list commas, not commas inside :is(), attributes or strings.
 function selectors(text: string): string[] {
@@ -23,12 +29,8 @@ function selectors(text: string): string[] {
   return result;
 }
 
-export function scopedSurfaceCss(css: string): string {
-  return scopeCss(css, root);
-}
-
-export function scopedTooltipCss(css: string): string {
-  return scopeCss(css, tooltipRoot);
+export function scopedDesignSurfaceCss(surface: DesignSurface, css: string): string {
+  return scopeCss(css, surfaceRoots[surface] ?? root);
 }
 
 function scopeCss(css: string, scope: string): string {
@@ -63,10 +65,18 @@ function scopeCss(css: string, scope: string): string {
 }
 
 export function applyTooltipStyles(css?: string | null): void {
-  const scoped = css ? scopedTooltipCss(css) : "";
-  let style = document.getElementById(tooltipStyleId);
+  applyScopedStyles(tooltipStyleId, "tooltip", css);
+}
+
+export function applyPortalStyles(css?: string | null): void {
+  applyScopedStyles(portalsStyleId, "portals", css);
+}
+
+function applyScopedStyles(id: string, surface: DesignSurface, css?: string | null): void {
+  const scoped = css ? scopedDesignSurfaceCss(surface, css) : "";
+  let style = document.getElementById(id);
   if (!scoped) { style?.remove(); return; }
-  if (!style) { style = document.createElement("style"); style.id = tooltipStyleId; document.head.append(style); }
+  if (!style) { style = document.createElement("style"); style.id = id; document.head.append(style); }
   if (style.textContent !== scoped) style.textContent = scoped;
 }
 
@@ -75,7 +85,7 @@ export function applySurfaceStyles(surface: DesignSurface | null, css?: string |
   document.getElementById(recoveryId)?.remove();
   delete document.documentElement.dataset.aiSurface;
   if (!surface || (!css && !forceRecovery)) return;
-  const scoped = css ? scopedSurfaceCss(css) : "";
+  const scoped = css ? scopedDesignSurfaceCss(surface, css) : "";
   if (!scoped && !forceRecovery) return;
   document.documentElement.dataset.aiSurface = surface;
   if (scoped) {

@@ -19,6 +19,7 @@
 
   $: isWorkDetail = isWorkDetailRoute($location);
   $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
+  $: isMemoRoute = windowLabel === "main" && /^\/memos\/[^/]+$/.test($location);
   let previousRoute = $location;
   $: if (previousRoute !== $location) {
     const leavingEditor = previousRoute === "/settings/design";
@@ -38,7 +39,7 @@
   import { isBuiltinPulse } from "@/lib/pulseDesign";
   import { applyShioriShell } from "@/lib/shioriShell";
   import { isBuiltinShiori } from "@/lib/shioriDesign";
-  import { applySurfaceStyles, applyTooltipStyles } from "@/lib/designSurfaceStyles";
+  import { applyPortalStyles, applySurfaceStyles, applyTooltipStyles } from "@/lib/designSurfaceStyles";
   import type { DesignSurface } from "@/lib/designPack";
   import ExtensionWorkspace from "@/components/UI/ExtensionWorkspace.svelte";
   import DesignStudioFrame from "@/components/UI/DesignStudioFrame.svelte";
@@ -53,7 +54,8 @@
   $: showExtension = !!activeExtension && !$extensionNativeView && !isBigPictureRoute && $location !== "/settings/design" && (activeExtension.view === "workspace" ? isExtensionWorkspaceRoute($location, activeExtension.nativeRoutes) : $location === "/extensions/current");
   $: builtinPulseActive = shouldRunMainStartup && !$extensionNativeView && $customDesignState.active && isBuiltinPulse($customDesignState.pack);
   $: builtinShioriActive = $customDesignState.active && isBuiltinShiori($customDesignState.pack) && (!shouldRunMainStartup || !$extensionNativeView);
-  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && ($location === "/settings/design" || builtinPulseActive || builtinShioriActive)) ? $effectiveCustomDesign : null;
+  $: styledMemo = isMemoRoute && $effectiveCustomDesign?.surfaces?.memo !== undefined;
+  $: shellDesign = (showExtension || shouldRunMainStartup && !isBigPictureRoute && !$extensionNativeView && ($location === "/settings/design" || styledMemo || builtinPulseActive || builtinShioriActive)) ? $effectiveCustomDesign : null;
   let editorStyleFailed = false;
   let previousEditorExtension: typeof activeExtension;
   $: if (previousEditorExtension !== activeExtension) { previousEditorExtension = activeExtension; editorStyleFailed = false; }
@@ -66,6 +68,7 @@
     applyShioriShell(false);
     applySurfaceStyles(null);
     applyTooltipStyles(null);
+    applyPortalStyles(null);
   });
   $: {
     for (const key of customVariableNames) document.documentElement.style.removeProperty(key);
@@ -111,10 +114,13 @@
     isCompanionDocument ||
     $location === "/companion" ||
     shouldOpenCompanionFromStandaloneStart;
-  $: surface = (isCompanionRoute ? "companion" : isBigPictureRoute ? "bigPicture" : windowLabel === "overlay" ? "overlay" : windowLabel === "screenshot_window" ? "screenshotWindow" : windowLabel.startsWith("screenshot_notification_") ? "screenshotNotification" : windowLabel === "tray_menu" ? "trayMenu" : null) as DesignSurface | null;
-  $: tooltipCss = !isCompanionRoute && !isLandingRoute && $customDesignState.active && (windowLabel !== "main" || !$extensionNativeView) ? $customDesignState.pack?.surfaces?.tooltip : null;
+  $: surface = (isCompanionRoute ? "companion" : isBigPictureRoute ? "bigPicture" : windowLabel === "overlay" ? "overlay" : windowLabel === "screenshot_window" ? "screenshotWindow" : windowLabel.startsWith("screenshot_notification_") ? "screenshotNotification" : windowLabel === "tray_menu" ? "trayMenu" : isMemoRoute && !$extensionNativeView ? "memo" : null) as DesignSurface | null;
+  $: auxiliaryStyles = !isCompanionRoute && !isLandingRoute && $customDesignState.active && (windowLabel !== "main" || !$extensionNativeView) ? $customDesignState.pack?.surfaces : undefined;
+  $: tooltipCss = auxiliaryStyles?.tooltip;
+  $: portalsCss = auxiliaryStyles?.portals;
   $: applyTooltipStyles(tooltipCss);
-  $: if (!isCompanionRoute) applySurfaceStyles(surface, surface && $customDesignState.active ? $customDesignState.pack?.surfaces?.[surface] : null, () => applyTooltipStyles(null), surface === "overlay" && !!tooltipCss);
+  $: applyPortalStyles(portalsCss);
+  $: if (!isCompanionRoute) applySurfaceStyles(surface, surface && $customDesignState.active ? $customDesignState.pack?.surfaces?.[surface] : null, () => { applyTooltipStyles(null); applyPortalStyles(null); }, surface === "overlay" && !!(tooltipCss || portalsCss));
   else if (document.documentElement.dataset.aiSurface !== "companion") applySurfaceStyles(null);
   $: isLandingRoute =
     isPublicDemoBuild &&

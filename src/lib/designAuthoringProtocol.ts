@@ -31,8 +31,7 @@ export const designAuthoringProtocol = {
   cssBoundaries: [
     { field: "extension.css", roots: ["外枠Shadow DOM", "標準部品の別Shadow DOM"], selector: ":host .session-posters", invalidAncestor: ".ai-shell .session-postersはShadow境界を越えない", invariant: "body/#app/:global()を使わない。外枠用:hostと部品用:hostは同じCSSを共有する。" },
     { field: "titlebar.css", roots: ["タイトルバー専用Shadow DOM"], selector: ":host([data-theme=light])", invariant: "extension.cssの外枠セレクターは届かない。必須ボタンとドラッグ余白を全幅で確保。" },
-    { field: "surfaces", roots: DESIGN_SURFACES, invariant: "各画面の#app、tooltipのみ.tippy-box。@media/@supports/@container以外の@規則を使わない。" },
-    { field: "portal", roots: ["body上のメニュー/モーダル"], invariant: "extension.cssが届く前提にしない。ホストが継承する色変数を使い、メニューを自作して既存操作を失わない。" },
+    { field: "surfaces", roots: DESIGN_SURFACES, invariant: "別画面は#app、memoは[data-design-memo]、tooltipは.tippy-box。portalsはメニュー・ダイアログ・通知。@media/@supports/@containerに対応。" },
   ],
   layoutRules: [
     "操作を隠してレイアウトを収めない。全要素へのdisplay:none/overflow:hidden、固定高さでの切捨てを避ける。",

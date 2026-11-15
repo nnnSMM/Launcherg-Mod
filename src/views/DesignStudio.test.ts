@@ -183,13 +183,13 @@ describe("デザイン一覧と外部AIの取込", () => {
     await mount(); await click('AIに作成を依頼');
     await input('design-request','寒色のライブラリと新しい記録画面');
     await click('AIへの依頼文をコピー');
-    expect(writeText.mock.calls[0][0]).toContain('"launcherg-design"');
+    expect(writeText.mock.calls[0][0]).toContain('"launcherg-extension"');
     expect(writeText.mock.calls[0][0]).toContain('寒色のライブラリ');
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toContain('デザインを追加'));
     writeText.mockRejectedValueOnce(new Error('clipboard'));
     await click('AIへの依頼文をコピー'); await tick();
     await vi.waitFor(() => expect(document.querySelector<HTMLDetailsElement>('.prompt-preview')!.open).toBe(true));
-    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('"launcherg-design"');
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="AIへの依頼文"]')!.value).toContain('"launcherg-extension"');
   });
   it("参考なし・各サンプル・自作を選んでコピーでき、使用中のデザインは変更しない", async () => {
     const {designSamples} = await import('@/lib/designSamples');
@@ -208,7 +208,7 @@ describe("デザイン一覧と外部AIの取込", () => {
       select.dispatchEvent(new Event('change')); await tick();
       await click('AIへの依頼文をコピー');
       const copied = writeText.mock.calls.at(-1)![0];
-      expect(copied).toContain('"launcherg-design"');
+      expect(copied).toContain('"launcherg-extension"');
       if (pack) {
         expect(copied).toContain('"name":' + JSON.stringify(pack.name));
         expect(copied).not.toContain(pack.extension.javascript);
@@ -294,6 +294,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     for (const text of [
       '{"css":"bad"}',
       JSON.stringify({...exampleDesignPack,extension:{...exampleDesignPack.extension,css:'@import "https://example.com";'}}),
+      JSON.stringify({...exampleDesignPack,extension:{...exampleDesignPack.extension,javascript:'const = ;'}}),
       JSON.stringify({...exampleDesignPack,titlebar:{html:'<script>bad()</script>',css:''}}),
     ]) {
       await input('design-definition',text); await click('一覧に追加');
@@ -331,7 +332,7 @@ describe("デザイン一覧と外部AIの取込", () => {
       const reference = document.querySelector<HTMLSelectElement>('#design-reference')!;
       reference.value = [...reference.options].find(option => option.text === referenceName)!.value;
       reference.dispatchEvent(new Event('change')); await tick();
-      expect(document.querySelector('[aria-label="AIに作成を依頼"]')?.textContent).toContain('取得できた配色');
+      expect(document.querySelector('[aria-label="AIに作成を依頼"]')?.textContent).toContain('名前・構成・配色');
     }
     await click('デザインを追加');
     await input('design-definition',JSON.stringify({...recipe, javascript:"app.render('別画面')"})); await click('一覧に追加');
@@ -345,6 +346,18 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click(recipe.name);
     expect(get(m.customDesignState).pack?.extension.nativeLayout).toBe(layout);
     expect(get(m.customDesignState).pack?.extension.nativeRoutes).toEqual(['/settings/shortcut']);
+  });
+  it("自由制作のワークスペースと各画面のスタイルをそのまま保存して適用する", async () => {
+    const m = await import('@/store/customDesign');
+    const pack = {...exampleDesignPack, name:"特集と目録", extension:{
+      ...exampleDesignPack.extension, view:"workspace" as const, html:"",
+      javascript:"app.render('<section class=\"feature\"><h1>作品特集</h1></section><aside>目録</aside>')",
+      css:".feature{display:grid;grid-template-columns:2fr 1fr}",
+    }, surfaces:{memo:".CodeMirror{font-size:21px}",portals:".glass-menu-surface{border-radius:2px}"}};
+    await mount(); await click('デザインを追加');
+    await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
+    await click(pack.name);
+    expect(get(m.customDesignState).pack).toEqual(pack);
   });
   it("追加・一覧選択・Defaultの保存失敗では現在の表示と入力を維持する", async () => {
     const m = await import('@/store/customDesign'); m.customDesign.apply(exampleDesignPack); await mount();

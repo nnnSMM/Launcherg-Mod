@@ -1,6 +1,8 @@
 import type { CollectionElement, CollectionElementDailyPlayTime, PlayStatus } from "./types";
 import type { DesignExtension, ExtensionPermission } from "./designPack";
 
+export const EXTENSION_NAVIGATION_ROUTES: readonly string[] = ["/", "/demo", "/stats", "/settings/play-status", "/settings/shortcut"];
+
 export function withExtensionApiDeadline<T>(operation: Promise<T>, onTimeout = () => {}): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { onTimeout(); reject(new Error("操作の応答がありません。標準画面で結果を確認し、再度お試しください。")); }, 40000); });
@@ -52,7 +54,7 @@ export async function callExtensionApi(extension: DesignExtension, host: Host, m
   if (method === "work.open") { host.openWork(workId()); return null; }
   if (method === "game.launch") { const id = workId(); if (!host.collection().some(work => work.id === id && (work.exePath || work.lnkPath))) throw new Error("実行ファイルが登録されていません。"); return host.launch(id); }
   if (method === "route.open") {
-    if (typeof input.route !== "string" || !["/", "/demo", "/stats", "/settings/play-status", "/settings/shortcut"].includes(input.route)) throw new Error("対応するアプリ画面を指定してください。");
+    if (typeof input.route !== "string" || !EXTENSION_NAVIGATION_ROUTES.includes(input.route)) throw new Error("対応するアプリ画面を指定してください。");
     host.openRoute(input.route); return null;
   }
   if (!Array.isArray(input.ids) || input.ids.length === 0 || input.ids.length > 100 || new Set(input.ids).size !== input.ids.length || input.ids.some(id => typeof id !== "number" || !Number.isSafeInteger(id) || !host.collection().some(work => work.id === id))) throw new Error("登録済みの作品を1〜100件指定してください。");
