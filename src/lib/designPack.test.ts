@@ -59,6 +59,7 @@ describe("AIデザインの検証", () => {
     expect(prompt).toContain("表紙を大きく");
     expect(prompt).toContain('"launcherg-extension"');
     expect(prompt).toContain("frontend-design要約");
+    expect(prompt).toContain('app.call("state.save",次のJSON,e.token) は state.write');
     expect(prompt).toContain(JSON.stringify({name:exampleDesignPack.name,dark:{background:"#191622",surface:"#252032",raised:"#332B43",accent:"#CEB8FF"},light:{background:"#FAF7FF",surface:"#F0EAF9",raised:"#E5DBF0",accent:"#66328B"}}));
     expect(prompt).not.toContain("exePath");
     expect(prompt).not.toContain(exampleDesignPack.extension.javascript);
@@ -89,7 +90,10 @@ describe("AIデザインの検証", () => {
       expect(prompt).toContain("構図の異なる案");
       expect(prompt).toContain("app.onEvent");
       expect(prompt).not.toMatch(/session|launcherg-design|layout:/i);
-      expect(prompt).not.toContain("state.save");
+      expect(prompt).toContain('app.call("state.save",次のJSON,e.token) は state.write');
+      expect(prompt).toContain("app.state（初回null）");
+      expect(prompt).toContain("保存成功後に保持中の状態と表示を更新");
+      expect(prompt).toContain("/、/demo、/extensions/current → library");
       expect(prompt).not.toContain("JSON Schema:");
       expect(prompt.length).toBeLessThan(2700);
       expect(prompt).not.toContain("参考の実装");

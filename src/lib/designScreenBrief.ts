@@ -12,7 +12,7 @@ const screenGoals = {
 export const designScreenBrief = [
   "各画面の目的（ルート → 標準部品の data-native-view）",
   ...designAuthoringProtocol.routes.map(({routes, nativeView}) =>
-    `${routes.join(" / ")} → ${nativeView === "host-managed-design" ? "library" : nativeView}: ${screenGoals[nativeView]}`),
+    `${routes.join("、")} → ${nativeView === "host-managed-design" ? "library" : nativeView}: ${screenGoals[nativeView]}`),
   "補助画面: Big Pictureは遠くから読める大きさとゲームパッド操作、トレイと通知は短時間で把握できる情報、一時停止は再開の導線を中心にする。メモの編集・スマホ連携・メニューやダイアログも全体の配色と文字に揃える。",
   "完成前に明暗、1280pxと640px、長い作品名、画像・記録なし、読込や失敗、キーボード操作を確認する。最下部の操作と復旧導線へ到達できる構成にする。",
 ].join("\n");

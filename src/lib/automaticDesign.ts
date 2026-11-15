@@ -61,7 +61,8 @@ ${designSkillSummary}
 ${designScreenBrief}
 出力は format:"launcherg-extension", version:1, name, extension:{id,view:"workspace",permissions,html,css,javascript,nativeLayout?,nativeRoutes?}。titlebar:{html,css} と surfaces で別領域も設計。JSONは64KiB以内。nameは60字以内、idは英小文字で始まる英小文字・数字・ハイフンの3〜40字。
 Workerは app.data.route/theme/loading/error/library を読み、app.onData(draw) と初回 draw() から app.render(html)。library.read で得る作品情報は id/title/brand/status/liked/playSeconds/lastPlayedAt/launchable など。作品名は app.escape、画像は img[data-work-id]。日別記録は history.read({}) の id/date/seconds。
-操作は data-event/data-id と app.onEvent で受け、app.call(method,args,e.token) で接続。work.open/game.launch は {id:Number(e.id)}、起動は launchable=true の作品。route.open の {route} は ${EXTENSION_NAVIGATION_ROUTES.join("、")}。library.update({ids,status?,liked?}) は1〜100件、statusは0〜3。権限はメソッド名、library.update のみ library.write。1操作のtokenは1回使います。
+操作は data-event/data-id と app.onEvent で受け、app.call(method,args,e.token) で接続。work.open/game.launch は {id:Number(e.id)}、起動は launchable=true の作品。route.open の {route} は ${EXTENSION_NAVIGATION_ROUTES.join("、")}。library.update({ids,status?,liked?}) は1〜100件、statusは0〜3（library.write）。その他の移動・起動はメソッド名と同じ権限。1操作のtokenは1回使います。
+新機能の保存データは app.state（初回null）。app.call("state.save",次のJSON,e.token) は state.write が必要。拡張固有データを全置換するので、他のキーを保持し、保存成功後に保持中の状態と表示を更新します。
 標準部品を使う画面は native.ui と library.read を指定し、上表のslotを描画に1つ。初期HTMLへslotを固定せず、キー設定は nativeRoutes に /settings/shortcut を指定します。標準部品と外枠のShadow DOMは別です。それぞれの領域に届くCSSセレクターを使ってください。
 タイトルバーには design/minimize/maximize/close を data-titlebar-action のbuttonで接続し、data-titlebar-drag を設けます。surfaces は ${DESIGN_SURFACES.join(", ")} のCSSです。明色はワークスペース・タイトルバーで :host([data-theme=light])、補助画面で :root[data-theme=light] を使います。
 任意の palettes は dark/light 各8色（background/surface/raised/text/muted/accent/actionText/border、#RRGGBB）。文字と面のコントラストを保ち、外部URLに依存しないCSSにします。
