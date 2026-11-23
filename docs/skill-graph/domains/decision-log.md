@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-11-15
+updated: 2026-11-23
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,12 @@ links:
 ---
 
 # Decision Log
+
+## 2026-11-23 Steam URLショートカット起動時のプレイ時間とショートカットの追跡
+
+- steam:// 形式の .url 起動時は、Steam のライブラリおよび appmanifest からゲームのインストール先ディレクトリを特定し、起動時刻以降に対象ディレクトリ配下で開始されたプロセスを追跡する。
+- これにより、Steam ゲームの .url 起動時にもプレイ時間の記録とポーズショートカットを有効化する。Wallpaper Engine 等の既存プロセスの誤検知は起動時刻とインストールディレクトリ限定により防止する。
+- Steam 以外の一般的な .url は従来通りブラウザ常駐等の誤検出を避けるため追跡を行わない。
 
 ## 2026-11-15 デザインの自由度と取込の確実性を両立する
 

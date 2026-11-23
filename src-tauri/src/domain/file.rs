@@ -401,6 +401,91 @@ fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
     None
 }
 
+pub fn parse_steam_library_paths(contents: &str) -> Vec<PathBuf> {
+    contents
+        .lines()
+        .filter_map(|line| {
+            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+            if quoted.len() >= 2 && quoted[0].eq_ignore_ascii_case("path") {
+                let path_str = quoted[1].replace("\\\\", "\\");
+                if !path_str.trim().is_empty() {
+                    Some(PathBuf::from(path_str))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn find_steam_game_install_dir_in_libraries(
+    app_id: u32,
+    library_paths: &[PathBuf],
+) -> Option<PathBuf> {
+    for library in library_paths {
+        let manifest_path = library
+            .join("steamapps")
+            .join(format!("appmanifest_{app_id}.acf"));
+        if let Ok(contents) = fs::read_to_string(&manifest_path) {
+            if let Some(metadata) = parse_steam_appmanifest(&contents) {
+                if let Some(install_dir) = metadata.install_dir {
+                    let full_path = library.join("steamapps").join("common").join(install_dir);
+                    if full_path.is_dir() {
+                        return Some(full_path);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn find_steam_game_install_dir(app_id: u32) -> Option<PathBuf> {
+    let mut root_candidates = Vec::new();
+
+    #[cfg(windows)]
+    {
+        use winreg::enums::*;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(steam_key) = hkcu.open_subkey(r"Software\Valve\Steam") {
+            if let Ok(steam_path) = steam_key.get_value::<String, _>("SteamPath") {
+                root_candidates.push(PathBuf::from(steam_path));
+            }
+        }
+        if let Ok(prog_files_x86) = std::env::var("ProgramFiles(x86)") {
+            root_candidates.push(PathBuf::from(prog_files_x86).join("Steam"));
+        }
+        if let Ok(prog_files) = std::env::var("ProgramFiles") {
+            root_candidates.push(PathBuf::from(prog_files).join("Steam"));
+        }
+    }
+    root_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
+    root_candidates.push(PathBuf::from(r"C:\Program Files\Steam"));
+
+    let mut all_libraries = Vec::new();
+    for root in root_candidates {
+        if !root.is_dir() {
+            continue;
+        }
+        if !all_libraries.contains(&root) {
+            all_libraries.push(root.clone());
+        }
+        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(contents) = fs::read_to_string(&vdf_path) {
+            for lib in parse_steam_library_paths(&contents) {
+                if !all_libraries.contains(&lib) {
+                    all_libraries.push(lib);
+                }
+            }
+        }
+    }
+
+    find_steam_game_install_dir_in_libraries(app_id, &all_libraries)
+}
+
 pub fn get_steam_app_metadata_by_path(path: &str) -> Option<SteamAppPathMetadata> {
     if is_internet_shortcut(path) {
         return read_internet_shortcut(path)
@@ -926,6 +1011,55 @@ mod tests {
                 .map(|(game, _)| game.id),
             Some(1)
         );
+    }
+
+    #[test]
+    fn test_parse_steam_library_paths() {
+        let contents = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+	}
+	"1"
+	{
+		"path"		"E:\\SteamLibrary"
+		"label"		""
+	}
+}
+"#;
+        let paths = parse_steam_library_paths(contents);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(paths[1], PathBuf::from(r"E:\SteamLibrary"));
+    }
+
+    #[test]
+    fn test_find_steam_game_install_dir() {
+        let temp_dir = TempDir::new("steam-game-install-dir");
+        let steam_dir = temp_dir.0.join("Steam");
+        let steamapps = steam_dir.join("steamapps");
+        let common = steamapps.join("common").join("MyGame");
+        fs::create_dir_all(&common).unwrap();
+
+        let manifest = steamapps.join("appmanifest_12345.acf");
+        fs::write(
+            &manifest,
+            r#"
+"AppState"
+{
+    "appid"     "12345"
+    "installdir"        "MyGame"
+}
+"#,
+        )
+        .unwrap();
+
+        let library_paths = vec![steam_dir.clone()];
+        let install_dir = find_steam_game_install_dir_in_libraries(12345, &library_paths);
+        assert_eq!(install_dir, Some(common));
     }
 
     #[test]

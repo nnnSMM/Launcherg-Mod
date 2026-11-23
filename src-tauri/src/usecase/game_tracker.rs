@@ -22,7 +22,10 @@ use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
         collection::CollectionElement,
-        file::{get_exe_path_from_lnk, is_internet_shortcut, open_internet_shortcut},
+        file::{
+            find_steam_game_install_dir, get_exe_path_from_lnk, get_steam_app_metadata_by_path,
+            is_internet_shortcut, open_internet_shortcut,
+        },
         repository::collection::{CollectionRepository, PlayTimeUpdate},
         Id,
     },
@@ -570,6 +573,21 @@ fn find_launched_process<'a>(
         .min_by_key(|process| (process.created_at, process.pid.as_u32()))
 }
 
+fn find_launched_steam_process<'a>(
+    snapshot: &'a [ProcessIdentity],
+    install_dir: &Path,
+    launched_at: u64,
+) -> Option<&'a ProcessIdentity> {
+    snapshot
+        .iter()
+        .filter(|process| process.created_at >= launched_at)
+        .filter(|process| {
+            fs::canonicalize(&process.exe)
+                .is_ok_and(|path| path.starts_with(install_dir))
+        })
+        .min_by_key(|process| (process.created_at, process.pid.as_u32()))
+}
+
 struct TrackedProcess {
     identity: ProcessIdentity,
     depth: usize,
@@ -695,6 +713,7 @@ pub enum LaunchResult {
 pub enum ProcessLaunch {
     Direct(LaunchedProcess),
     Search { path: String, launched_at: u64 },
+    Steam { install_dir: PathBuf, launched_at: u64 },
 }
 
 /// プロセス検索の設定
@@ -734,7 +753,18 @@ pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchRe
     };
 
     if is_internet_shortcut(&path_str) {
+        let steam_metadata = get_steam_app_metadata_by_path(&path_str);
+        let launched_at = process_timestamp_now();
         tauri::async_runtime::spawn_blocking(move || open_internet_shortcut(&path_str)).await??;
+
+        if let Some(metadata) = steam_metadata {
+            if let Some(install_dir) = find_steam_game_install_dir(metadata.app_id) {
+                return Ok(LaunchResult::Local(ProcessLaunch::Steam {
+                    install_dir,
+                    launched_at,
+                }));
+            }
+        }
         return Ok(LaunchResult::InternetShortcut);
     }
 
@@ -847,11 +877,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         config: &ProcessSearchConfig,
     ) -> Option<sysinfo::Pid> {
         let search_start_time = Instant::now();
-        let (mut tree, search) = match launch {
+        let (mut tree, search, steam_search) = match launch {
             ProcessLaunch::Direct(launched) => {
                 let mut tree = ProcessTree::new(launched.identity);
                 tree.launched_child = Some(launched.child);
-                (Some(tree), None)
+                (Some(tree), None, None)
             }
             ProcessLaunch::Search { path, launched_at } => {
                 let target = if path.to_lowercase().ends_with(".lnk") {
@@ -860,7 +890,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     path
                 };
                 let target = fs::canonicalize(target).ok()?;
-                (None, Some((target, launched_at)))
+                (None, Some((target, launched_at)), None)
+            }
+            ProcessLaunch::Steam {
+                install_dir,
+                launched_at,
+            } => {
+                let install_dir = fs::canonicalize(install_dir).ok()?;
+                (None, None, Some((install_dir, launched_at)))
             }
         };
 
@@ -877,10 +914,15 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
             let snapshot = process_snapshot(&system);
             if tree.is_none() {
-                let (target, launched_at) = search.as_ref()?;
-                tree = find_launched_process(&snapshot, target, *launched_at)
-                    .cloned()
-                    .map(ProcessTree::new);
+                if let Some((target, launched_at)) = search.as_ref() {
+                    tree = find_launched_process(&snapshot, target, *launched_at)
+                        .cloned()
+                        .map(ProcessTree::new);
+                } else if let Some((install_dir, launched_at)) = steam_search.as_ref() {
+                    tree = find_launched_steam_process(&snapshot, install_dir, *launched_at)
+                        .cloned()
+                        .map(ProcessTree::new);
+                }
             }
             if let Some(tree) = tree.as_mut() {
                 tree.refresh(&snapshot, config);
@@ -1129,6 +1171,45 @@ mod tests {
         let after_target_appears =
             find_launched_process(&snapshot, &target, launched_at).map(|process| process.pid);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        assert!(before_target_appears);
+        assert_eq!(after_target_appears, Some(sysinfo::Pid::from(3)));
+    }
+
+    #[test]
+    fn steam_shortcut_tracking_waits_for_new_process_in_install_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "launcherg-steam-tracking-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let install_dir = root.join("steamapps").join("common").join("MyGame");
+        let wallpaper_dir = root.join("steamapps").join("common").join("WallpaperEngine");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::create_dir_all(&wallpaper_dir).unwrap();
+
+        let game_exe = install_dir.join("game.exe");
+        let wallpaper_exe = wallpaper_dir.join("wallpaper.exe");
+        fs::write(&game_exe, []).unwrap();
+        fs::write(&wallpaper_exe, []).unwrap();
+
+        let install_target = install_dir.canonicalize().unwrap();
+
+        let launched_at = 100;
+        let mut old_game = identity(1, None, 99);
+        old_game.exe = game_exe.clone();
+        let mut unrelated = identity(2, None, 101);
+        unrelated.exe = wallpaper_exe;
+        let mut new_game = identity(3, None, 102);
+        new_game.exe = install_dir.join(".").join("game.exe");
+
+        let mut snapshot = vec![old_game, unrelated];
+        let before_target_appears =
+            find_launched_steam_process(&snapshot, &install_target, launched_at).is_none();
+        snapshot.push(new_game);
+        let after_target_appears =
+            find_launched_steam_process(&snapshot, &install_target, launched_at)
+                .map(|process| process.pid);
+        fs::remove_dir_all(root).unwrap();
 
         assert!(before_target_appears);
         assert_eq!(after_target_appears, Some(sysinfo::Pid::from(3)));
