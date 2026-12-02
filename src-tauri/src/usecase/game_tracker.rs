@@ -24,6 +24,7 @@ use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
         collection::CollectionElement,
+        dmm_shortcut::resolve_explicit_dmm_shortcut,
         file::{
             find_steam_game_install_dir, get_exe_path_from_lnk, get_internet_shortcut_value,
             get_lnk_metadatas, is_internet_shortcut, open_generated_steam_shortcut,
@@ -743,6 +744,7 @@ pub(crate) struct ProcessTree {
     members: Vec<TrackedProcess>,
     selected: Option<sysinfo::Pid>,
     selected_depth: usize,
+    follow_children: bool,
 }
 
 impl ProcessTree {
@@ -751,11 +753,19 @@ impl ProcessTree {
             launched_child: None,
             selected: None,
             selected_depth: 0,
+            follow_children: true,
             members: vec![TrackedProcess {
                 identity,
                 depth: 0,
                 disappeared_at: None,
             }],
+        }
+    }
+
+    fn exact_body(identity: ProcessIdentity) -> Self {
+        Self {
+            follow_children: false,
+            ..Self::new(identity)
         }
     }
 
@@ -808,6 +818,9 @@ impl ProcessTree {
             }
         }
         loop {
+            if !self.follow_children {
+                break;
+            }
             let mut added = false;
             for process in snapshot {
                 if self.members.iter().any(|p| {
@@ -883,10 +896,14 @@ pub enum LaunchResult {
 
 pub enum ProcessLaunch {
     Direct(LaunchedProcess),
-    Existing(ProcessIdentity),
+    Existing {
+        process: ProcessIdentity,
+        exact_body: bool,
+    },
     VerifiedExecutable {
         path: PathBuf,
         previous: std::collections::HashSet<ProcessKey>,
+        exact_body: bool,
     },
     Search {
         path: String,
@@ -982,7 +999,7 @@ pub async fn launch_game(
         let dmm = scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("dmmgameplayer"));
         let app_id = steam_shortcut_tracking_id(&contents);
         let target = app_id.map(find_steam_game_install_dir);
-        let preferred = match (&target, app_id) {
+        let mut preferred = match (&target, app_id) {
             (Some(SteamInstall::Matched(install)), Some(id))
                 if is_plain_steam_launch(&contents, id) =>
             {
@@ -990,12 +1007,29 @@ pub async fn launch_game(
             }
             _ => None,
         };
-        let previous = if matches!(&target, Some(SteamInstall::Matched(_))) {
+        let dmm_target = dmm.then(|| resolve_explicit_dmm_shortcut(&contents)).flatten();
+        if let Some(target) = &dmm_target {
+            preferred = target.executable.clone();
+        }
+        let exact_body = dmm && preferred.is_some();
+        let previous = if dmm_target.is_some() || matches!(&target, Some(SteamInstall::Matched(_))) {
             let snapshot = shared_snapshot(true).await?;
             if let Some(path) = preferred.as_deref() {
                 if let Some(process) = probe_exact_executable(&snapshot, path)? {
-                    return Ok(LaunchResult::Local(ProcessLaunch::Existing(process)));
+                    if exact_body {
+                        require_game_window(&process)?;
+                    }
+                    return Ok(LaunchResult::Local(ProcessLaunch::Existing {
+                        process,
+                        exact_body,
+                    }));
                 }
+            }
+            if let Some(target) = &dmm_target {
+                ensure_clear_install_directories(
+                    &snapshot,
+                    std::slice::from_ref(&target.install_dir),
+                )?;
             }
             Some(
                 snapshot
@@ -1007,9 +1041,17 @@ pub async fn launch_game(
         } else {
             None
         };
-        let shell = tauri::async_runtime::spawn_blocking(move || open_shell_shortcut(&path_str))
-            .await
-            .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))?;
+        let shell = tauri::async_runtime::spawn_blocking(move || {
+            if dmm_target.is_some() {
+                anyhow::ensure!(
+                    read_internet_shortcut(&path_str)? == contents,
+                    "STORE_LAUNCH_FAILED"
+                );
+            }
+            open_shell_shortcut(&path_str)
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))?;
         if let Err(error) = shell {
             if steam || dmm {
                 let code = if error
@@ -1024,17 +1066,20 @@ pub async fn launch_game(
             }
             return Err(error);
         }
-        if let (Some(SteamInstall::Matched(install_dir)), Some(previous)) = (target, previous) {
+        if let Some(previous) = previous {
             if let Some(path) = preferred {
                 return Ok(LaunchResult::Local(ProcessLaunch::VerifiedExecutable {
                     path,
                     previous,
+                    exact_body,
                 }));
             }
-            return Ok(LaunchResult::Local(ProcessLaunch::InstallDirectory {
-                install_dir,
-                previous,
-            }));
+            if let Some(SteamInstall::Matched(install_dir)) = target {
+                return Ok(LaunchResult::Local(ProcessLaunch::InstallDirectory {
+                    install_dir,
+                    previous,
+                }));
+            }
         }
         if dmm {
             return Ok(LaunchResult::UntrackedStore("DMM_GAME_NOT_DETECTED"));
@@ -1065,7 +1110,10 @@ pub async fn launch_game(
         if let Some(steam) = resolved {
             let snapshot = shared_snapshot(true).await?;
             if let Some(process) = probe_exact_executable(&snapshot, &steam.executable)? {
-                return Ok(LaunchResult::Local(ProcessLaunch::Existing(process)));
+                return Ok(LaunchResult::Local(ProcessLaunch::Existing {
+                    process,
+                    exact_body: false,
+                }));
             }
             let previous = snapshot
                 .processes
@@ -1088,6 +1136,7 @@ pub async fn launch_game(
             return Ok(LaunchResult::Local(ProcessLaunch::VerifiedExecutable {
                 path: steam.executable,
                 previous,
+                exact_body: false,
             }));
         }
     }
@@ -1141,6 +1190,7 @@ pub(super) async fn probe_registered_process(
 ) -> anyhow::Result<Option<ProcessLaunch>> {
     let mut possible_directories = Vec::new();
     let mut dmm = false;
+    let mut scoped_dmm = false;
     let mut special_link = false;
     let resolved = if is_internet_shortcut(path) {
         let contents = read_internet_shortcut(path).map_err(|error| {
@@ -1154,7 +1204,13 @@ pub(super) async fn probe_registered_process(
             url.split_once(':')
                 .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("dmmgameplayer"))
         });
-        if let Some(id) = steam_shortcut_tracking_id(&contents) {
+        if dmm {
+            resolve_explicit_dmm_shortcut(&contents).and_then(|target| {
+                scoped_dmm = true;
+                possible_directories.push(target.install_dir);
+                target.executable
+            })
+        } else if let Some(id) = steam_shortcut_tracking_id(&contents) {
             if let SteamInstall::Matched(install) = find_steam_game_install_dir(id) {
                 let preferred = is_plain_steam_launch(&contents, id)
                     .then(|| steam_standard_executable(id, &install))
@@ -1204,10 +1260,8 @@ pub(super) async fn probe_registered_process(
         }
     };
 
-    // A DMM shortcut currently identifies the launcher but does not prove which
-    // executable is its game. A running process in a known install directory
-    // blocks retry or mutation until the evidence can be resolved.
-    if dmm && recheck {
+    // Unknown shortcut formats still need a conservative check before retry.
+    if dmm && recheck && !scoped_dmm {
         if let Some(file) =
             dirs::config_dir().map(|root| root.join("dmmgameplayer5").join("dmmgame.cnf"))
         {
@@ -1226,29 +1280,13 @@ pub(super) async fn probe_registered_process(
         return Ok(None);
     }
     let snapshot = shared_snapshot(true).await?;
-    let could_be_related = |exe: &Path| {
-        let canonical = exe.canonicalize().ok();
-        canonical.is_some_and(|path| {
-            possible_directories
-                .iter()
-                .any(|directory| path.starts_with(directory))
-        })
+    let found = match resolved {
+        Some(target) => probe_exact_executable(&snapshot, &target)?,
+        None => None,
     };
-    anyhow::ensure!(
-        !snapshot
-            .processes
-            .iter()
-            .any(|process| could_be_related(&process.exe))
-            && !snapshot
-                .unknown
-                .values()
-                .any(|(exe, _)| could_be_related(exe)),
-        "LAUNCH_CANDIDATE_AMBIGUOUS: 起動済みの本体候補を一意に確認できません"
-    );
-    let Some(target) = resolved else {
-        return Ok(None);
-    };
-    let found = probe_exact_executable(&snapshot, &target)?;
+    if found.is_none() {
+        ensure_clear_install_directories(&snapshot, &possible_directories)?;
+    }
     if special_link {
         anyhow::ensure!(
             !recheck || found.is_none(),
@@ -1256,7 +1294,43 @@ pub(super) async fn probe_registered_process(
         );
         return Ok(None);
     }
-    Ok(found.map(ProcessLaunch::Existing))
+    if let Some(process) = found.as_ref().filter(|_| dmm) {
+        require_game_window(process)?;
+    }
+    Ok(found.map(|process| ProcessLaunch::Existing {
+        process,
+        exact_body: dmm,
+    }))
+}
+
+fn ensure_clear_install_directories(
+    snapshot: &ProcessSnapshot,
+    directories: &[PathBuf],
+) -> anyhow::Result<()> {
+    if directories.is_empty() {
+        return Ok(());
+    }
+    let related = |exe: &Path| {
+        exe.canonicalize()
+            .ok()
+            .or_else(|| exe.parent()?.canonicalize().ok())
+            .is_some_and(|path| directories.iter().any(|directory| path.starts_with(directory)))
+    };
+    anyhow::ensure!(
+        !snapshot.processes.iter().any(|process| related(&process.exe))
+            && !snapshot.unknown.values().any(|(exe, _)| related(exe)),
+        "LAUNCH_CANDIDATE_AMBIGUOUS: 起動済みの本体候補を一意に確認できません"
+    );
+    Ok(())
+}
+
+fn require_game_window(process: &ProcessIdentity) -> anyhow::Result<()> {
+    let key = process.key();
+    anyhow::ensure!(
+        crate::interface::logic::has_game_window(key.pid) && query_process_key(key.pid) == Some(key),
+        "LAUNCH_CANDIDATE_AMBIGUOUS: 起動済みの本体候補のウィンドウを確認できません"
+    );
+    Ok(())
 }
 
 fn probe_exact_executable(
@@ -1265,12 +1339,13 @@ fn probe_exact_executable(
 ) -> anyhow::Result<Option<ProcessIdentity>> {
     anyhow::ensure!(
         !snapshot.unknown.values().any(|(exe, name)| {
-            exe.canonicalize().is_ok_and(|actual| actual == target)
-                || (exe.as_os_str().is_empty()
-                    && target
-                        .file_name()
-                        .and_then(|file| file.to_str())
-                        .is_some_and(|filename| filename.eq_ignore_ascii_case(name)))
+            match exe.canonicalize() {
+                Ok(actual) => actual == target,
+                Err(_) => target
+                    .file_name()
+                    .and_then(|file| file.to_str())
+                    .is_some_and(|filename| filename.eq_ignore_ascii_case(name)),
+            }
         }),
         "LAUNCH_CANDIDATE_AMBIGUOUS: 対象プロセスの作成時刻を確認できません"
     );
@@ -1349,9 +1424,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
         let (mut tree, search, directory) = match launch {
-            ProcessLaunch::Existing(process) => {
+            ProcessLaunch::Existing { process, exact_body } => {
                 if let Ok(snapshot) = shared_snapshot(true).await {
-                    let mut tree = ProcessTree::new(process);
+                    let mut tree = if exact_body {
+                        ProcessTree::exact_body(process)
+                    } else {
+                        ProcessTree::new(process)
+                    };
                     tree.refresh(&snapshot.processes, config);
                     if tree.selected_key().is_some_and(|key| {
                         self.pause_manager.claim_process(self.tracking_owner, key)
@@ -1385,8 +1464,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 let _ = self.handle.emit("tracking-state-changed", ());
                 return None;
             }
-            ProcessLaunch::VerifiedExecutable { path, previous } => {
-                verified = Some((path, previous));
+            ProcessLaunch::VerifiedExecutable {
+                path,
+                previous,
+                exact_body,
+            } => {
+                verified = Some((path, previous, exact_body));
                 (None, None, None)
             }
             ProcessLaunch::Search { path, launched_at } => {
@@ -1427,36 +1510,45 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 self.pause_manager
                     .mark_uncertain(self.tracking_owner, retry_after);
                 let _ = self.handle.emit("tracking-state-changed", ());
-                let _ = self.handle.emit(
-                    "game-launch-notice",
-                    (self.element_id, "STORE_GAME_NOT_DETECTED"),
-                );
+                let exact_body = verified.as_ref().is_some_and(|(_, _, exact_body)| *exact_body);
+                let notice = if exact_body {
+                    "DMM_GAME_NOT_DETECTED"
+                } else {
+                    "STORE_GAME_NOT_DETECTED"
+                };
+                let _ = self.handle.emit("game-launch-notice", (self.element_id, notice));
             }
 
             if let Ok(snapshot) = shared_snapshot(requested).await {
                 if tree.is_none() {
-                    let candidate = if let Some((target, previous)) = &verified {
-                        let mut matches = snapshot.processes.iter().filter(|process| {
-                            !previous.contains(&process.key())
-                                && process.exe.canonicalize().ok().as_ref() == Some(target)
-                        });
-                        let first = matches.next();
-                        if matches.next().is_none() {
-                            first
-                        } else {
-                            None
-                        }
+                    let candidate = if let Some((target, previous, _)) = &verified {
+                        probe_exact_executable(&snapshot, target)
+                            .ok()
+                            .flatten()
+                            .filter(|process| !previous.contains(&process.key()))
                     } else if let Some((target, launched_at)) = search.as_ref() {
                         find_launched_process(&snapshot.processes, target, *launched_at)
+                            .cloned()
                     } else if let Some((target, previous)) = directory.as_ref() {
                         find_launched_steam_process(&snapshot.processes, target, |process| {
                             !previous.contains(&process.key())
                                 && crate::interface::logic::has_game_window(process.pid.as_u32())
                         })
+                        .cloned()
                     } else {
                         None
                     };
-                    tree = candidate.cloned().map(ProcessTree::new);
+                    let exact_body = verified
+                        .as_ref()
+                        .is_some_and(|(_, _, exact_body)| *exact_body);
+                    tree = candidate.and_then(|process| {
+                        if exact_body {
+                            require_game_window(&process).ok()?;
+                            Some(ProcessTree::exact_body(process))
+                        } else {
+                            Some(ProcessTree::new(process))
+                        }
+                    });
                 }
                 if let Some(candidate) = tree.as_mut() {
                     candidate.refresh(&snapshot.processes, config);
@@ -1876,6 +1968,43 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_dmm_body_blocks_only_for_processes_inside_the_matched_install() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-scope-{}", uuid::Uuid::new_v4()));
+        let install = root.join("title");
+        let other = root.join("other");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let directory = [install.canonicalize().unwrap()];
+        let mut snapshot = ProcessSnapshot {
+            observed_at: Instant::now(),
+            processes: Vec::new(),
+            unknown: std::collections::HashMap::from([(
+                23,
+                (other.join("game.exe"), "game.exe".into()),
+            )]),
+        };
+        assert!(ensure_clear_install_directories(&snapshot, &directory).is_ok());
+        snapshot
+            .unknown
+            .insert(24, (install.join("removed.exe"), "removed.exe".into()));
+        assert!(ensure_clear_install_directories(&snapshot, &directory).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exact_body_tracking_releases_on_exit_even_if_a_helper_is_alive() {
+        let game = identity(20, None, 30);
+        let helper = identity(21, Some(20), 31);
+        let mut tree = ProcessTree::exact_body(game.clone());
+        let config = ProcessSearchConfig::default();
+        tree.refresh(&[game.clone(), helper.clone()], &config);
+        assert_eq!(tree.selected_key(), Some(game.key()));
+        tree.refresh(&[helper], &config);
+        assert_eq!(tree.selected_key(), None);
+    }
+
+    #[test]
     fn existing_game_probe_rejects_related_unknown_identity_and_ignores_unrelated_pids() {
         let root =
             std::env::temp_dir().join(format!("launcherg-existing-{}", uuid::Uuid::new_v4()));
@@ -1903,10 +2032,10 @@ mod tests {
                 created_at: 30
             }
         );
-        snapshot
-            .unknown
-            .insert(101, (PathBuf::new(), "GAME.EXE".into()));
-        assert!(probe_exact_executable(&snapshot, &target).is_err());
+        for path in [PathBuf::new(), root.join("inaccessible.exe")] {
+            snapshot.unknown.insert(101, (path, "GAME.EXE".into()));
+            assert!(probe_exact_executable(&snapshot, &target).is_err());
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

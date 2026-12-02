@@ -739,39 +739,7 @@ pub(crate) fn store_import_directories() -> Vec<PathBuf> {
     directories.into_iter().collect()
 }
 
-pub(crate) fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
-    let mut bytes = Vec::new();
-    fs::File::open(path)?.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= MAX_CONFIG_BYTES, "DMM install settings exceed size limit");
-    // Do not report raw JSON or unknown settings. Only installed directories are used.
-    parse_dmm_install_dirs(&bytes)
-}
-
-fn parse_dmm_install_dirs(bytes: &[u8]) -> anyhow::Result<Vec<PathBuf>> {
-    #[derive(Deserialize)]
-    struct Config {
-        contents: Vec<serde_json::Value>,
-    }
-    #[derive(Deserialize)]
-    struct Content {
-        detail: Detail,
-    }
-    #[derive(Deserialize)]
-    struct Detail {
-        installed: bool,
-        path: PathBuf,
-    }
-
-    let config: Config = serde_json::from_slice(bytes)
-        .map_err(|error| anyhow::anyhow!("DMM install settings could not be parsed ({:?})", error.classify()))?;
-    Ok(config.contents.into_iter()
-        .filter_map(|entry| serde_json::from_value::<Content>(entry).ok())
-        .filter(|entry| entry.detail.installed && entry.detail.path.is_absolute())
-        .filter_map(|entry| entry.detail.path.canonicalize().ok())
-        .filter(|path| path.is_dir() && path.parent().is_some())
-        .collect())
-}
+pub(crate) use super::dmm_shortcut::read_dmm_install_dirs;
 
 pub fn get_steam_app_metadata_by_path(path: &str) -> Option<SteamAppPathMetadata> {
     if is_internet_shortcut(path) {
@@ -1451,22 +1419,6 @@ mod tests {
         let contents = "[InternetShortcut]\r\nURL=steam://run/42//-novel\r\n";
         assert_eq!(steam_shortcut_tracking_id(contents), Some(42));
         assert_eq!(steam_shortcut_tracking_id(&format!("{contents}URL=steam://run/43")), None);
-    }
-
-    #[test]
-    fn dmm_discovery_skips_malformed_uninstalled_and_missing_entries() {
-        let temp = TempDir::new("dmm-install-discovery");
-        let installed = temp.0.join("game");
-        fs::create_dir_all(&installed).unwrap();
-        let settings = serde_json::json!({ "contents": [
-            { "detail": { "installed": true, "path": installed, "shortcut": "" } },
-            { "detail": { "installed": "wrong" } },
-            { "detail": { "installed": false, "path": installed } },
-            { "detail": { "installed": true, "path": installed.join("missing") } }
-        ]});
-        assert_eq!(parse_dmm_install_dirs(settings.to_string().as_bytes()).unwrap(), [installed.canonicalize().unwrap()]);
-        assert!(parse_dmm_install_dirs(br#"{"unknown":[]}"#).is_err());
-        assert!(parse_dmm_install_dirs(b"{").is_err());
     }
 
     #[test]
