@@ -1345,11 +1345,17 @@ pub async fn create_elements_in_pc(
     }));
 
     let explored_caches = modules.explored_cache_use_case().get_cache().await?;
+    let generated_steam = handle.path().app_config_dir().ok()
+        .and_then(|dir| dir.join("shortcuts").join("steam").canonicalize().ok());
     let explore_files: Vec<String> = modules
         .file_use_case()
         .concurrency_get_file_paths(explore_dir_paths)
         .await?
         .into_iter()
+        .filter(|path| {
+            !generated_steam.as_ref().is_some_and(|root| is_internet_shortcut(path)
+                && std::path::Path::new(path).canonicalize().is_ok_and(|actual| actual.starts_with(root)))
+        })
         .filter_map(|v| match use_cache && explored_caches.contains(&v) {
             true => None,
             false => Some(v),
@@ -2453,25 +2459,31 @@ pub async fn update_screenshots_order(
 
 #[tauri::command]
 pub async fn update_collection_element_path(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     id: i32,
     path: String,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    modules
         .collection_use_case()
         .update_collection_element_path(&Id::new(id), path)
-        .await?)
+        .await?;
+    let _ = handle.emit("tracking-state-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn delete_collection_element_logical(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     id: i32,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    modules
         .collection_use_case()
         .delete_collection_element_logical(&Id::new(id))
-        .await?)
+        .await?;
+    let _ = handle.emit("tracking-state-changed", ());
+    Ok(())
 }
 
 #[tauri::command]

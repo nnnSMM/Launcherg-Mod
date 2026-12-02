@@ -22,9 +22,9 @@ use tokio::time::{Duration, Instant};
 use super::error::UseCaseError;
 use super::game_tracker::{
     launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
-    ProcessSearchConfig,
+    probe_registered_process, LATE_DISCOVERY_LIMIT, ProcessSearchConfig,
 };
-use super::pause_manager::PauseManager;
+use super::pause_manager::{PauseManager, TrackingOwner, TrackingPhase, UncertainRegistration};
 use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
@@ -1116,6 +1116,16 @@ impl<R: RepositoriesExt> Clone for CollectionUseCase<R> {
             active_replacements: self.active_replacements.clone(),
         }
     }
+}
+
+fn supervise_game_launch<F, Fut>(run: F) -> tokio::sync::oneshot::Receiver<anyhow::Result<()>>
+where
+    F: FnOnce(tokio::sync::oneshot::Sender<anyhow::Result<()>>) -> Fut,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (accepted, result) = tokio::sync::oneshot::channel();
+    tauri::async_runtime::spawn(run(accepted));
+    result
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
@@ -2229,15 +2239,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         element_id: i32,
     ) -> anyhow::Result<()> {
         use crate::interface::logic::focus_tracking_game;
-        use super::pause_manager::TrackingPhase;
 
         if self.pause_manager.is_shutting_down() {
             anyhow::bail!("アプリの終了処理中です");
         }
         if self.pause_manager.has_session(element_id) {
             focus_tracking_game(&self.pause_manager, element_id);
-            self.pause_manager.request_uncertain_probe(element_id);
-            return Ok(());
+            return self.recheck_uncertain_launch(handle, element_id).await;
         }
 
         let game_guards = self.acquire_game_mutations([element_id]).await?;
@@ -2250,28 +2258,87 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         drop(owner_guard);
         drop(game_guards);
-        let _ = handle.emit("tracking-state-changed", ());
+        self.launch_reserved(handle, element, element_id, owner, false).await
+    }
 
-        let this = self.clone();
-        let (accepted, result) = tokio::sync::oneshot::channel();
+    async fn recheck_uncertain_launch(&self, handle: Arc<AppHandle>, game_id: i32) -> anyhow::Result<()> {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        let Some(previous) = self.pause_manager.uncertain_owner(game_id) else {
+            return Ok(());
+        };
+        let element = self.get_element_by_element_id(&Id::new(game_id)).await?;
+        let path = registered_launch_path(&element)?;
+        if let Some(running) = probe_registered_process(path, true).await? {
+            self.attach_running_game(handle, game_id, previous, running);
+            return Ok(());
+        }
+        self.pause_manager.request_uncertain_probe(game_id);
+        let Some(confirmation) = self.pause_manager.begin_retry_confirmation(previous) else {
+            return Ok(());
+        };
+        let (confirmed, result) = tokio::sync::oneshot::channel();
+        handle.dialog().message("前回の起動要求が残っている可能性があります。公式ランチャーの認証や更新が終わっていることを確認し、もう一度起動しますか？")
+            .title("ゲームの起動を再試行")
+            .kind(MessageDialogKind::Warning)
+            .ok_button_label("再試行")
+            .cancel_button_label("キャンセル")
+            .show(move |accepted| { let _ = confirmed.send(accepted); });
+        if !result.await.unwrap_or(false) {
+            return Ok(());
+        }
+        // Keep registration stable while resolving the approved retry. The new
+        // reservation receives a new owner, invalidating every old observer.
+        let guards = self.acquire_game_mutations([game_id]).await?;
+        let current = self.get_element_by_element_id(&Id::new(game_id)).await?;
+        let current_path = registered_launch_path(&current)?;
+        if current_path != path {
+            return Ok(());
+        }
+        if let Some(running) = probe_registered_process(current_path, true).await? {
+            drop(guards);
+            self.attach_running_game(handle, game_id, previous, running);
+            return Ok(());
+        }
+        let Some(owner) = self.pause_manager.reserve_retry(&confirmation) else {
+            return Ok(());
+        };
+        drop(guards);
+        drop(confirmation);
+        self.launch_reserved(handle, current, game_id, owner, true).await
+    }
+
+    fn monitor_for(&self, handle: Arc<AppHandle>, game_id: i32, owner: TrackingOwner) -> Arc<GameProcessMonitor<R>> {
+        Arc::new(GameProcessMonitor::new(handle, self.clone(), self.repositories.clone(), self.pause_manager.clone(), game_id, owner))
+    }
+
+    fn attach_running_game(&self, handle: Arc<AppHandle>, game_id: i32, owner: TrackingOwner, running: super::game_tracker::ProcessLaunch) {
+        let monitor = self.monitor_for(handle.clone(), game_id, owner);
+        let manager = self.pause_manager.clone();
         tauri::async_runtime::spawn(async move {
-            let monitor = Arc::new(GameProcessMonitor::new(
-                handle.clone(),
-                this.clone(),
-                this.repositories.clone(),
-                this.pause_manager.clone(),
-                element_id,
-                owner,
-            ));
+            if let Some((tree, started_at, _)) = monitor.find_game_process(running, &ProcessSearchConfig::default()).await {
+                crate::interface::logic::focus_tracking_game(&manager, game_id);
+                monitor.monitor_process(tree, started_at).await;
+            }
+        });
+    }
+
+    async fn launch_reserved(
+        &self, handle: Arc<AppHandle>, element: CollectionElement, element_id: i32, owner: TrackingOwner, confirmed_retry: bool,
+    ) -> anyhow::Result<()> {
+        use crate::interface::logic::focus_tracking_game;
+        let _ = handle.emit("tracking-state-changed", ());
+        let this = self.clone();
+        supervise_game_launch(|accepted| async move {
+            let monitor = this.monitor_for(handle.clone(), element_id, owner);
             let launch = std::panic::AssertUnwindSafe(async {
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
                 let path = registered_launch_path(&element)?;
                 std::fs::metadata(path).map_err(anyhow::Error::from)?;
-                if let Some(existing) = monitor.find_existing_process(path).await? {
+                if let Some(existing) = probe_registered_process(path, confirmed_retry).await? {
                     return Ok(LaunchResult::Local(existing));
                 }
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
-                launch_game(&element).await
+                launch_game(&handle, &element).await
             });
             use futures::FutureExt;
             match launch.catch_unwind().await {
@@ -2296,7 +2363,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 Ok(Ok(launch)) => {
                     if let LaunchResult::UntrackedStore(code) = launch {
                         let _ = handle.emit("game-launch-notice", (element_id, code));
-                        this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                        this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
                     } else {
                         if let Ok(_guard) = this.acquire_game_mutations([element_id]).await {
                             let _ = this.repositories.collection_repository()
@@ -2310,7 +2377,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 }
                 Ok(Err(error)) => {
                     if error.to_string() == "LAUNCH_RESULT_UNCERTAIN" {
-                        this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                        this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
+                    } else if confirmed_retry && (error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
+                        || error.to_string().starts_with("LAUNCH_CANDIDATE_AMBIGUOUS")) {
+                        this.pause_manager.mark_uncertain(owner, Instant::now());
                     } else {
                         this.pause_manager.finish_tracking_if_owner(owner);
                     }
@@ -2318,14 +2388,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     let _ = accepted.send(Err(error));
                 }
                 Err(_) => {
-                    this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                    this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります")));
                 }
             }
-        });
-
-        result.await?
+        }).await?
     }
 
     #[allow(dead_code)]
@@ -3300,6 +3368,37 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await
     }
 
+    async fn reserve_explicit_registration_change(&self, id: &Id<CollectionElement>, replacement: Option<&str>) -> anyhow::Result<Option<UncertainRegistration<'_>>> {
+        if !self.pause_manager.has_session(id.value) {
+            return Ok(None);
+        }
+        let owner = self.pause_manager.uncertain_owner(id.value)
+            .ok_or_else(|| anyhow::anyhow!("GAME_REGISTRATION_BUSY: ゲームの起動・計測・保存が終わってから変更してください"))?;
+        let element = self.get_element_by_element_id(id).await?;
+        let path = registered_launch_path(&element)?;
+        let change = self.pause_manager.begin_uncertain_registration(owner)
+            .ok_or_else(|| anyhow::anyhow!("GAME_REGISTRATION_BUSY: 起動状態が切り替わりました"))?;
+        let missing = is_internet_shortcut(path) && matches!(Path::new(path).try_exists(), Ok(false));
+        let observation = if missing {
+            Err(anyhow::anyhow!("LAUNCH_SCOPE_UNAVAILABLE: 元のショートカットが消失しています"))
+        } else {
+            probe_registered_process(path, true).await
+        };
+        match observation {
+            Ok(None) => {}
+            Ok(Some(_)) => anyhow::bail!("GAME_REGISTRATION_BUSY: ゲーム本体が起動中です"),
+            Err(error) if error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE") => {
+                let replacement = replacement.filter(|file| Path::new(file).is_file()).ok_or(error)?;
+                anyhow::ensure!(self.pause_manager.uncertainty_expired(owner),
+                    "GAME_REGISTRATION_BUSY: 前回の外部起動が落ち着いてから別の起動先を設定してください");
+                anyhow::ensure!(probe_registered_process(replacement, true).await?.is_none(),
+                    "GAME_REGISTRATION_BUSY: 新しいパスのゲームが起動中です");
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(Some(change))
+    }
+
     pub async fn update_collection_element_path(
         &self,
         id: &Id<CollectionElement>,
@@ -3307,7 +3406,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        self.ensure_registration_idle(id.value)?;
+        let reservation = self.reserve_explicit_registration_change(id, Some(&path)).await?;
+        if reservation.is_some() {
+            let old = self.get_element_by_element_id(id).await?;
+            let previous = registered_launch_path(&old)?;
+            let same = previous.eq_ignore_ascii_case(&path)
+                || fs::canonicalize(previous).ok().is_some_and(|old| fs::canonicalize(&path).ok() == Some(old));
+            anyhow::ensure!(!same, "GAME_REGISTRATION_BUSY: 前回の起動先と同じパスです");
+        }
         let is_shortcut = path.to_ascii_lowercase().ends_with(".lnk") || is_internet_shortcut(&path);
         let (exe_path, lnk_path) = if is_shortcut {
             (None, Some(path))
@@ -3317,7 +3423,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, exe_path, lnk_path)
-            .await
+            .await?;
+        if let Some(reservation) = reservation {
+            reservation.commit();
+        }
+        Ok(())
     }
 
     pub async fn delete_collection_element_logical(
@@ -3326,11 +3436,15 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        self.ensure_registration_idle(id.value)?;
+        let reservation = self.reserve_explicit_registration_change(id, None).await?;
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, None, None)
-            .await
+            .await?;
+        if let Some(reservation) = reservation {
+            reservation.commit();
+        }
+        Ok(())
     }
 }
 
@@ -4986,5 +5100,42 @@ mod staged_removal_tests {
         assert_eq!(calls.load(Ordering::Acquire), 3);
         assert_eq!(peak.load(Ordering::Acquire), 1);
         worker.abort();
+    }
+}
+
+#[cfg(test)]
+mod launch_supervisor_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn shell_continues_to_own_reservation_after_ipc_cancellation() {
+        let registry = Arc::new(PauseManager::new());
+        let owner = registry.begin_tracking(37).unwrap().0;
+        let (issued, did_issue) = oneshot::channel();
+        let (allow_return, blocked_shell) = oneshot::channel();
+        let (finished, did_finish) = oneshot::channel();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen = requests.clone();
+        let tracked = registry.clone();
+
+        let ipc = supervise_game_launch(|accepted| async move {
+            seen.fetch_add(1, Ordering::SeqCst);
+            issued.send(()).unwrap();
+            blocked_shell.await.unwrap();
+            drop(tracked.finish_tracking_if_owner(owner));
+            let _ = accepted.send(Err(anyhow::anyhow!("definite shell failure")));
+            finished.send(()).unwrap();
+        });
+
+        did_issue.await.unwrap();
+        drop(ipc);
+        assert!(registry.begin_tracking(37).is_none());
+        assert!(registry.begin_tracking(38).is_some());
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        allow_return.send(()).unwrap();
+        did_finish.await.unwrap();
+        assert!(registry.begin_tracking(37).is_some());
     }
 }

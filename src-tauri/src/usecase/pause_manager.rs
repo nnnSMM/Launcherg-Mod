@@ -124,6 +124,9 @@ struct Session {
     paused: bool,
     transitions: VecDeque<PauseTransition>,
     probe: Arc<tokio::sync::Notify>,
+    retry_after: Option<Instant>,
+    confirming_retry: bool,
+    changing_registration: bool,
 }
 
 impl Session {
@@ -282,6 +285,9 @@ impl PauseManager {
                 paused: false,
                 transitions: VecDeque::new(),
                 probe: Arc::new(tokio::sync::Notify::new()),
+                retry_after: None,
+                confirming_retry: false,
+                changing_registration: false,
             },
         );
         state.revision += 1;
@@ -305,17 +311,142 @@ impl PauseManager {
         }
     }
 
-    pub(crate) fn mark_discovery_failed(&self, owner: TrackingOwner) {
+    pub(crate) fn mark_uncertain(&self, owner: TrackingOwner, retry_after: Instant) {
         let _guard = self.transition();
         let mut state = lock(&self.state);
-        if let Some(session) = state
-            .sessions
-            .get_mut(&owner.0)
-            .filter(|session| session.owner == owner && session.phase == TrackingPhase::Discovering)
-        {
-            session.phase = TrackingPhase::LaunchUncertain;
+        let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner
+                && matches!(
+                    session.phase,
+                    TrackingPhase::Launching
+                        | TrackingPhase::Discovering
+                        | TrackingPhase::LaunchUncertain
+                )
+        }) else {
+            return;
+        };
+        let changed = session.phase != TrackingPhase::LaunchUncertain
+            || session.retry_after != Some(retry_after);
+        session.phase = TrackingPhase::LaunchUncertain;
+        session.retry_after = Some(retry_after);
+        if changed {
             state.revision += 1;
         }
+    }
+
+    pub(crate) fn uncertain_owner(&self, game_id: i32) -> Option<TrackingOwner> {
+        let state = lock(&self.state);
+        let session = state.sessions.get(&game_id)?;
+        (session.phase == TrackingPhase::LaunchUncertain
+            && !session.changing_registration
+            && session.retry_after.is_some())
+        .then_some(session.owner)
+    }
+
+    pub(crate) fn can_discover(&self, owner: TrackingOwner) -> bool {
+        let state = lock(&self.state);
+        state.sessions.get(&owner.0).is_some_and(|session| {
+            session.owner == owner
+                && matches!(
+                    session.phase,
+                    TrackingPhase::Discovering | TrackingPhase::LaunchUncertain
+                )
+        })
+    }
+
+    pub(crate) fn release_unissued_discovery(&self, owner: TrackingOwner) -> bool {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        if !state.sessions.get(&owner.0).is_some_and(|session| {
+            session.owner == owner
+                && session.phase == TrackingPhase::Discovering
+                && session.process.is_none()
+        }) {
+            return false;
+        }
+        state.sessions.remove(&owner.0);
+        state.revision += 1;
+        true
+    }
+
+    pub(crate) fn uncertainty_expired(&self, owner: TrackingOwner) -> bool {
+        let state = lock(&self.state);
+        state.sessions.get(&owner.0).is_some_and(|session| {
+            session.owner == owner
+                && session.phase == TrackingPhase::LaunchUncertain
+                && session
+                    .retry_after
+                    .is_some_and(|after| Instant::now() >= after)
+        })
+    }
+
+    pub(crate) fn begin_retry_confirmation(
+        &self,
+        owner: TrackingOwner,
+    ) -> Option<RetryConfirmation<'_>> {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        let session = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner
+                && session.phase == TrackingPhase::LaunchUncertain
+                && !session.confirming_retry
+                && !session.changing_registration
+                && session
+                    .retry_after
+                    .is_some_and(|after| Instant::now() >= after)
+        })?;
+        session.confirming_retry = true;
+        Some(RetryConfirmation {
+            manager: self,
+            owner,
+        })
+    }
+
+    pub(crate) fn reserve_retry(
+        &self,
+        confirmation: &RetryConfirmation<'_>,
+    ) -> Option<TrackingOwner> {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        let owner = confirmation.owner;
+        if state.shutting_down {
+            return None;
+        }
+        state.sessions.get(&owner.0).filter(|session| {
+            session.owner == owner
+                && session.phase == TrackingPhase::LaunchUncertain
+                && session.confirming_retry
+                && !session.changing_registration
+        })?;
+        state.next_owner += 1;
+        let next = TrackingOwner(owner.0, state.next_owner);
+        let session = state.sessions.get_mut(&owner.0)?;
+        session.owner = next;
+        session.phase = TrackingPhase::Launching;
+        session.retry_after = None;
+        session.confirming_retry = false;
+        session.probe = Arc::new(tokio::sync::Notify::new());
+        state.revision += 1;
+        Some(next)
+    }
+
+    pub(crate) fn begin_uncertain_registration(
+        &self,
+        owner: TrackingOwner,
+    ) -> Option<UncertainRegistration<'_>> {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        let session = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner
+                && session.phase == TrackingPhase::LaunchUncertain
+                && !session.confirming_retry
+                && !session.changing_registration
+        })?;
+        session.changing_registration = true;
+        Some(UncertainRegistration {
+            manager: self,
+            owner,
+        })
     }
 
     pub fn set_phase(&self, owner: TrackingOwner, phase: TrackingPhase) {
@@ -335,6 +466,14 @@ impl PauseManager {
     }
 
     pub fn set_process_if_owner(&self, owner: TrackingOwner, process: ProcessKey) -> bool {
+        self.update_process(owner, process, false)
+    }
+
+    pub(crate) fn claim_process(&self, owner: TrackingOwner, process: ProcessKey) -> bool {
+        self.update_process(owner, process, true)
+    }
+
+    fn update_process(&self, owner: TrackingOwner, process: ProcessKey, initial: bool) -> bool {
         let _guard = self.transition();
         let mut state = lock(&self.state);
         if state
@@ -344,11 +483,12 @@ impl PauseManager {
         {
             return false;
         }
-        let Some(session) = state
-            .sessions
-            .get_mut(&owner.0)
-            .filter(|session| session.owner == owner && session.phase != TrackingPhase::Finishing)
-        else {
+        let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner
+                && session.phase != TrackingPhase::Finishing
+                && !session.changing_registration
+                && (!initial || session.phase != TrackingPhase::Tracking)
+        }) else {
             return false;
         };
         if session.process == Some(process) && session.phase == TrackingPhase::Tracking {
@@ -510,6 +650,50 @@ impl PauseManager {
     }
 }
 
+pub(crate) struct RetryConfirmation<'a> {
+    manager: &'a PauseManager,
+    owner: TrackingOwner,
+}
+
+impl Drop for RetryConfirmation<'_> {
+    fn drop(&mut self) {
+        let _guard = self.manager.transition();
+        let mut state = lock(&self.manager.state);
+        if let Some(session) = state
+            .sessions
+            .get_mut(&self.owner.0)
+            .filter(|session| session.owner == self.owner)
+        {
+            session.confirming_retry = false;
+        }
+    }
+}
+
+pub(crate) struct UncertainRegistration<'a> {
+    manager: &'a PauseManager,
+    owner: TrackingOwner,
+}
+
+impl UncertainRegistration<'_> {
+    pub(crate) fn commit(self) {
+        self.manager.finish_tracking_if_owner(self.owner);
+    }
+}
+
+impl Drop for UncertainRegistration<'_> {
+    fn drop(&mut self) {
+        let _guard = self.manager.transition();
+        let mut state = lock(&self.manager.state);
+        if let Some(session) = state
+            .sessions
+            .get_mut(&self.owner.0)
+            .filter(|session| session.owner == self.owner)
+        {
+            session.changing_registration = false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,4 +748,118 @@ mod tests {
         assert!(manager.tracking_game_guard(1, Some(10)).is_some());
         assert!(manager.tracking_game_guard(2, Some(20)).is_some());
     }
+}
+
+#[cfg(test)]
+mod uncertain_launch_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_body_preempts_confirmation_and_expired_retry_replaces_owner() {
+        let registry = PauseManager::new();
+        let previous = registry.begin_tracking(42).unwrap().0;
+        let probe = registry.probe_signal(previous).unwrap();
+        registry.set_phase(previous, TrackingPhase::Discovering);
+        let expires = Instant::now() + Duration::from_secs(780);
+        registry.mark_uncertain(previous, expires);
+        assert!(registry.begin_retry_confirmation(previous).is_none());
+        registry.request_uncertain_probe(42);
+        probe.notified().await;
+        tokio::time::advance(Duration::from_secs(780)).await;
+        let consent = registry.begin_retry_confirmation(previous).unwrap();
+        assert!(registry.begin_retry_confirmation(previous).is_none());
+
+        let process = ProcessKey {
+            pid: 20,
+            created_at: 200,
+        };
+        assert!(registry.claim_process(previous, process));
+        assert!(!registry.claim_process(previous, process));
+        assert!(registry.reserve_retry(&consent).is_none());
+        drop(consent);
+        drop(registry.finish_tracking_if_owner(previous));
+
+        let uncertain = registry.begin_tracking(42).unwrap().0;
+        registry.mark_uncertain(uncertain, Instant::now());
+        let first_dialog = registry.begin_retry_confirmation(uncertain).unwrap();
+        drop(first_dialog);
+        let consent = registry.begin_retry_confirmation(uncertain).unwrap();
+        let retried = registry.reserve_retry(&consent).unwrap();
+        assert_ne!(retried, uncertain);
+        assert!(!registry.claim_process(uncertain, process));
+        assert!(registry.claim_process(retried, process));
+    }
+
+    #[test]
+    fn manual_registration_change_is_pinned_to_owner_until_database_outcome() {
+        let registry = PauseManager::new();
+        let owner = registry.begin_tracking(42).unwrap().0;
+        let active = registry.begin_tracking(43).unwrap().0;
+        let process = ProcessKey {
+            pid: 20,
+            created_at: 200,
+        };
+        assert!(registry.claim_process(active, process));
+        assert!(registry.begin_uncertain_registration(owner).is_none());
+        registry.mark_uncertain(owner, Instant::now());
+        let changing = registry.begin_uncertain_registration(owner).unwrap();
+        assert!(registry.begin_retry_confirmation(owner).is_none());
+        assert!(registry.begin_tracking(42).is_none());
+        assert!(!registry.claim_process(
+            owner,
+            ProcessKey {
+                pid: 50,
+                created_at: 300
+            }
+        ));
+        drop(changing); // Persistence failed, the old reservation stays intact.
+        assert!(registry.has_session(42));
+        registry
+            .begin_uncertain_registration(owner)
+            .unwrap()
+            .commit();
+        assert!(!registry.has_session(42));
+        assert!(registry.tracking_game_guard(43, Some(20)).is_some());
+    }
+
+    #[test]
+    fn shutdown_waits_for_every_active_or_finishing_session() {
+        let registry = PauseManager::new();
+        let a = registry.begin_tracking(100).unwrap().0;
+        let b = registry.begin_tracking(200).unwrap().0;
+        registry.set_phase(a, TrackingPhase::Finishing);
+        registry.set_phase(b, TrackingPhase::Finishing);
+        assert!(registry.begin_shutdown());
+        assert!(!registry.shutdown_ready());
+        assert!(registry.begin_tracking(300).is_none());
+        drop(registry.finish_tracking_if_owner(a));
+        assert!(!registry.shutdown_ready());
+        drop(registry.finish_tracking_if_owner(b));
+        assert!(registry.shutdown_ready());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn initial_attach_failure_releases_only_unissued_reservation() {
+    let registry = PauseManager::new();
+    let already_tracking = registry.begin_tracking(3).unwrap().0;
+    let process = ProcessKey {
+        pid: 17,
+        created_at: 12,
+    };
+    assert!(registry.claim_process(already_tracking, process));
+    let first = registry.begin_tracking(7).unwrap().0;
+    registry.set_phase(first, TrackingPhase::Discovering);
+    assert!(!registry.claim_process(first, process));
+    assert!(registry.release_unissued_discovery(first));
+    assert!(registry.tracking_game_guard(3, Some(17)).is_some());
+    let previous = registry.begin_tracking(7).unwrap().0;
+    registry.mark_uncertain(previous, Instant::now());
+    assert!(!registry.release_unissued_discovery(previous));
+    let change = registry.begin_uncertain_registration(previous).unwrap();
+    assert!(registry.can_discover(previous));
+    drop(change);
+    assert!(registry.can_discover(previous));
 }

@@ -33,6 +33,15 @@ describe("classifyError", () => {
 });
 
 describe("getFriendlyErrorMessage", () => {
+  it("ストアの確認不能とゲーム本体候補の曖昧さを区別する", () => {
+    const unavailable = "LAUNCH_SCOPE_UNAVAILABLE: Steam install not found";
+    expect(classifyError(unavailable)).toBe("busy");
+    expect(getFriendlyErrorMessage(unavailable, "起動失敗")).toContain("前回の起動先を確認できません");
+    expect(
+      getFriendlyErrorMessage("LAUNCH_CANDIDATE_AMBIGUOUS", "起動失敗"),
+    ).toContain("ゲーム本体を一意に確認できません");
+  });
+
   it("見つからないエラーではパス再設定を促す", () => {
     expect(
       getFriendlyErrorMessage(

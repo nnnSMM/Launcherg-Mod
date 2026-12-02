@@ -2,6 +2,7 @@ pub struct File {}
 pub struct LnkMetadata {
     pub path: String,
     pub icon: String,
+    pub has_arguments: bool,
     #[allow(dead_code)]
     pub icon_index: i32,
 }
@@ -286,6 +287,7 @@ pub fn get_internet_shortcut_metadata(path: &str) -> anyhow::Result<LnkMetadata>
         path: path.to_owned(),
         icon,
         icon_index: 0,
+        has_arguments: false,
     })
 }
 
@@ -453,7 +455,7 @@ pub enum SteamInstall {
     Unavailable,
 }
 
-fn safe_steam_install_name(name: &str) -> bool {
+pub(super) fn safe_steam_install_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
     !name.is_empty()
         && !name.ends_with([' ', '.'])
@@ -518,7 +520,7 @@ pub fn find_steam_game_install_dir_in_libraries(app_id: u32, libraries: &[PathBu
     }
 }
 
-pub fn steam_libraries() -> Vec<PathBuf> {
+fn steam_roots() -> Vec<PathBuf> {
     let mut root_candidates = Vec::new();
 
     #[cfg(windows)]
@@ -541,8 +543,18 @@ pub fn steam_libraries() -> Vec<PathBuf> {
     root_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
     root_candidates.push(PathBuf::from(r"C:\Program Files\Steam"));
 
+    let mut roots: Vec<_> = root_candidates.into_iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .filter(|root| root.is_dir())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+pub fn steam_libraries() -> Vec<PathBuf> {
     let mut all_libraries = Vec::new();
-    for root in root_candidates {
+    for root in steam_roots() {
         if !root.is_dir() {
             continue;
         }
@@ -566,6 +578,142 @@ pub fn find_steam_game_install_dir(app_id: u32) -> SteamInstall {
     find_steam_game_install_dir_in_libraries(app_id, &steam_libraries())
 }
 
+
+pub(crate) struct SteamLaunch {
+    pub app_id: u32,
+    pub executable: PathBuf,
+    pub client: PathBuf,
+}
+
+fn installed_app_ids(steamapps: &Path) -> impl Iterator<Item = u32> {
+    fs::read_dir(steamapps).into_iter().flatten().flatten().filter_map(|entry| {
+        let name = entry.file_name();
+        name.to_str()?.strip_prefix("appmanifest_")?.strip_suffix(".acf")?.parse().ok()
+    })
+}
+
+fn steam_client_root() -> Option<PathBuf> {
+    let mut clients = steam_roots().into_iter().filter(|root| root.join("steam.exe").is_file());
+    let root = clients.next()?;
+    clients.next().is_none().then_some(root)
+}
+
+pub(crate) fn steam_standard_executable(app_id: u32, install: &Path) -> Option<PathBuf> {
+    let client = steam_client_root()?;
+    if !super::steam_appinfo::without_user_override(&client, app_id).ok()? {
+        return None;
+    }
+    let value = super::steam_appinfo::cached_executable(&client, app_id).ok()??;
+    super::steam_appinfo::executable_in(install, &value)
+}
+
+pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
+    let executable = executable.canonicalize().ok()?;
+    let steamapps = executable.ancestors().find(|ancestor| {
+        ancestor.file_name().is_some_and(|part| part.eq_ignore_ascii_case("common"))
+            && ancestor.parent().and_then(Path::file_name).is_some_and(|part| part.eq_ignore_ascii_case("steamapps"))
+    })?.parent()?;
+    let client = steam_client_root()?;
+    let locations = fs::read_to_string(client.join("steamapps").join("libraryfolders.vdf")).ok()?;
+    let mut libraries = parse_steam_library_paths(&locations);
+    if libraries.is_empty() || libraries.iter().any(|root| !root.is_absolute()) {
+        return None;
+    }
+    libraries.push(client.clone());
+    if !libraries.iter().any(|root| root.join("steamapps").canonicalize().ok().as_deref() == Some(steamapps)) {
+        return None;
+    }
+    let mut matching = installed_app_ids(steamapps).filter(|id| {
+        steam_install_dir(steamapps, *id).is_ok_and(|directory| executable.starts_with(directory))
+    });
+    let app_id = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let SteamInstall::Matched(install) = find_steam_game_install_dir_in_libraries(app_id, &libraries) else {
+        return None;
+    };
+    let standard = super::steam_appinfo::cached_executable(&client, app_id).ok()??;
+    if super::steam_appinfo::executable_in(&install, &standard)? != executable ||
+        !super::steam_appinfo::without_user_override(&client, app_id).ok()?
+    {
+        return None;
+    }
+    Some(SteamLaunch { app_id, executable, client })
+}
+
+fn prepare_generated_steam_shortcut(config: &Path, app_id: u32) -> anyhow::Result<PathBuf> {
+    use crate::infrastructure::util::atomic_move_replace;
+    use std::io::Write;
+    anyhow::ensure!(app_id > 0, "Invalid Steam AppID");
+    fs::create_dir_all(config)?;
+    let root = config.canonicalize()?;
+    let mut directory = root.clone();
+    for segment in ["shortcuts", "steam"] {
+        let child = directory.join(segment);
+        match fs::create_dir(&child) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        let actual = child.canonicalize()?;
+        anyhow::ensure!(actual == child && actual.is_dir(), "Invalid Steam shortcut directory");
+        directory = actual;
+    }
+    let destination = directory.join(format!("{app_id}.url"));
+    let contents = format!("[InternetShortcut]\r\nURL=steam://rungameid/{app_id}\r\n");
+    let valid = || {
+        fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_file() && meta.len() == contents.len() as u64)
+            && destination.canonicalize().ok().as_ref() == Some(&destination)
+            && fs::read(&destination).is_ok_and(|current| current == contents.as_bytes())
+    };
+    if !valid() {
+        if let Ok(metadata) = fs::symlink_metadata(&destination) {
+            anyhow::ensure!(metadata.is_file() && destination.canonicalize()? == destination, "Invalid generated shortcut");
+        }
+        let temporary = directory.join(format!(".{}-{}.tmp", app_id, uuid::Uuid::new_v4()));
+        let written = (|| -> anyhow::Result<()> {
+            let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)?;
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            atomic_move_replace(&temporary, &destination)
+        })();
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    }
+    anyhow::ensure!(valid(), "Generated Steam shortcut changed before launch");
+    Ok(destination)
+}
+
+#[cfg(windows)]
+pub(crate) fn steam_handler_matches(client: &Path) -> bool {
+    use windows::{core::{PCWSTR, PWSTR}, Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE}};
+    let scheme = "steam".to_wide_null_terminated();
+    let mut buffer = vec![0u16; 32_768];
+    let mut length = buffer.len() as u32;
+    let result = unsafe {
+        AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, PCWSTR::from_raw(scheme.as_ptr()),
+            PCWSTR::null(), PWSTR::from_raw(buffer.as_mut_ptr()), &mut length)
+    };
+    if result.0 != 0 {
+        return false;
+    }
+    let Some(end) = buffer.iter().position(|character| *character == 0) else { return false };
+    let Ok(executable) = String::from_utf16(&buffer[..end]) else { return false };
+    std::fs::canonicalize(executable).ok().zip(client.join("steam.exe").canonicalize().ok())
+        .is_some_and(|(handler, expected)| handler == expected)
+}
+
+pub(crate) fn open_generated_steam_shortcut(config: &Path, client: &Path, app_id: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(steam_handler_matches(client), "STORE_LAUNCHER_UNAVAILABLE");
+    let destination = prepare_generated_steam_shortcut(config, app_id)?;
+    let path = destination.to_str().context("Invalid shortcut path encoding")?;
+    let path = path.strip_prefix(r"\\?\").filter(|path| path.as_bytes().get(1) == Some(&b':')).unwrap_or(path);
+    open_shell_shortcut(path)
+}
 
 pub(crate) fn store_import_directories() -> Vec<PathBuf> {
     let mut directories = std::collections::BTreeSet::new();
@@ -591,7 +739,7 @@ pub(crate) fn store_import_directories() -> Vec<PathBuf> {
     directories.into_iter().collect()
 }
 
-fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
     let mut bytes = Vec::new();
     fs::File::open(path)?.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
@@ -832,6 +980,8 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                 let path =
                     expand_env_vars(&PCWSTR::from_raw(target_path_vec.as_mut_ptr()).to_string()?);
 
+                let mut arguments = [0; 2];
+                let has_arguments = shell_link.GetArguments(&mut arguments).is_err() || arguments[0] != 0;
                 let mut icon_index = 0i32;
                 shell_link.GetIconLocation(target_path_slice, &mut icon_index)?;
                 let icon =
@@ -843,6 +993,7 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                         path,
                         icon,
                         icon_index,
+                        has_arguments,
                     },
                 );
             } else {
@@ -1173,6 +1324,80 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert_eq!(paths[0], PathBuf::from(r"C:\Program Files (x86)\Steam"));
         assert_eq!(paths[1], PathBuf::from(r"E:\SteamLibrary"));
+    }
+
+    #[test]
+    fn generated_steam_shortcut_is_reused_and_repairs_corruption() {
+        let temp = TempDir::new("steam-generated-shortcut");
+        let path = prepare_generated_steam_shortcut(&temp.0, 42).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[InternetShortcut]\r\nURL=steam://rungameid/42\r\n");
+        assert_eq!(prepare_generated_steam_shortcut(&temp.0, 42).unwrap(), path);
+        fs::write(&path, "broken").unwrap();
+        assert_eq!(prepare_generated_steam_shortcut(&temp.0, 42).unwrap(), path);
+        assert_eq!(steam_shortcut_tracking_id(&read_internet_shortcut(path.to_str().unwrap()).unwrap()), Some(42));
+        assert!(prepare_generated_steam_shortcut(&temp.0, 0).is_err());
+    }
+
+    #[test]
+    #[ignore = "reads the current Windows Steam installation without launching or editing games"]
+    fn inspect_local_steam_launch_equivalence() {
+        let client = steam_client_root().expect("one Steam client");
+        let libraries = steam_libraries();
+        let ids: std::collections::BTreeSet<_> = libraries.iter()
+            .flat_map(|root| installed_app_ids(&root.join("steamapps"))).collect();
+        assert!(!ids.is_empty());
+        println!("Steam protocol handler matches cache client: {}", steam_handler_matches(&client));
+        let mut ready = 0;
+        for id in &ids {
+            let result = match super::super::steam_appinfo::cached_executable(&client, *id) {
+                Ok(Some(exe)) => match find_steam_game_install_dir_in_libraries(*id, &libraries) {
+                    SteamInstall::Matched(install) => match super::super::steam_appinfo::executable_in(&install, &exe) {
+                        Some(exe) if resolve_steam_launch(&exe).is_some_and(|launch| launch.app_id == *id) => {
+                            ready += 1;
+                            "verified equivalent"
+                        }
+                        Some(_) => "user settings or install identity unverified",
+                        None => "standard executable unavailable",
+                    },
+                    _ => "install identity unavailable",
+                },
+                Ok(None) => "nonstandard launch",
+                Err(_) => "cache record unavailable or invalid",
+            };
+            println!("Steam AppID {id}: {result}");
+        }
+        println!("Steam local equivalence: {ready}/{} apps", ids.len());
+    }
+
+    #[test]
+    #[ignore = "opens one user-selected installed game through the official Steam client"]
+    fn windows_generated_steam_shortcut_starts_verified_process() {
+        use sysinfo::{ProcessExt, System, SystemExt};
+        let id: u32 = std::env::var("LAUNCHERG_SMOKE_STEAM_APPID").expect("selected test AppID")
+            .parse().expect("numeric test AppID");
+        let SteamInstall::Matched(install) = find_steam_game_install_dir(id) else {
+            panic!("test title needs a verified installation");
+        };
+        let path = steam_standard_executable(id, &install).expect("test title needs a standard EXE");
+        let matched = resolve_steam_launch(&path).expect("test title needs equivalent launch");
+        assert_eq!(matched.app_id, id);
+        let mut system = System::new();
+        let is_running = |system: &mut System| {
+            system.refresh_processes();
+            system.processes().values().any(|process| process.exe().canonicalize().ok().as_ref() == Some(&path))
+        };
+        assert!(!is_running(&mut system), "test title is already running");
+        let config = TempDir::new("steam-runtime-smoke");
+        open_generated_steam_shortcut(&config.0, &matched.client, id).expect("official shortcut was not accepted");
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(40) {
+            if is_running(&mut system) {
+                println!("AppID {id}: verified game process observed in {:.1}s", start.elapsed().as_secs_f64());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        panic!("Windows accepted the shortcut, but the Steam game process was not observed");
     }
 
     #[test]

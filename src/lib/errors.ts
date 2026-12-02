@@ -35,6 +35,8 @@ const trackingNotices: ReadonlyMap<string, string> = new Map([
   ["STORE_GAME_NOT_DETECTED", "ゲーム本体を確認できませんでした。公式ランチャーの状態を確認してください。"],
   ["DMM_GAME_NOT_DETECTED", "ゲーム本体を確認できず計測していません。紹介ページが表示された場合は DMM GAMES PLAYER でショートカットを再作成してください。"],
   ["LAUNCH_RESULT_UNCERTAIN", "起動結果を確認できません。前回の起動要求が残っている可能性があります。"],
+  ["LAUNCH_SCOPE_UNAVAILABLE", "前回の起動先を確認できません。公式ランチャーを確認してください。元のパスが使えない場合は、時間を置いて別のパスを設定してください。"],
+  ["LAUNCH_CANDIDATE_AMBIGUOUS", "起動中のゲーム本体を一意に確認できません。関連するゲームウィンドウを確認してください。"],
   ["GAME_REGISTRATION_BUSY", "ゲームの起動・計測・保存が終わってから変更してください。"],
   ["PLAYTIME_PERSISTENCE_PENDING", "未保存のプレイ時間が残っています。保存が完了するまでお待ちください。"],
   ["PROCESS_OBSERVATION_UNAVAILABLE", "ゲームの稼働状況を確認できないため、プレイ時間の加算を保留しています。"],
