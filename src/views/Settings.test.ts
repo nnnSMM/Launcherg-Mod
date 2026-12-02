@@ -34,6 +34,7 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 import Settings from "./Settings.svelte";
+import SettingPopover from "@/components/Work/SettingPopover.svelte";
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -45,6 +46,7 @@ const deferred = <T>() => {
 
 describe("Settings lifecycle", () => {
   beforeEach(() => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", true);
     document.body.innerHTML = "";
     mocks.mountCleanups.length = 0;
   });
@@ -53,7 +55,41 @@ describe("Settings lifecycle", () => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     vi.clearAllMocks();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("復旧保留中でも古い画面から全体停止でき、解除未確認を区別する", async () => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    const status = { enabled: true, revision: 4, recovery: true, saving: false,
+      saveFailed: false, guardedWrites: false, available: true, titleSharing: false,
+      connection: "clearUnconfirmed" };
+    mocks.invoke.mockImplementation(async (command: string) =>
+      command === "discord_presence_status" ? status : command === "get_all_elements" ? [] : null);
+    const component = new Settings({ target: document.body });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("送信停止・解除未確認"));
+    const off = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("共有をオフのままにする"));
+    expect(off).toBeDefined();
+    off?.click();
+    expect(mocks.invoke).toHaveBeenCalledWith("discord_presence_set_enabled", { enabled: false, revision: 4, resume: false });
+    component.$destroy();
+  });
+
+  it("作品メニューでは現在の作品トークンで失敗したモードだけを再試行できる", async () => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    const token = { gameId: 12, registration: 7, revision: 9 };
+    mocks.invoke.mockImplementation(async (command: string) => command === "discord_presence_game" ? {
+      token, title: "作品名", mode: "off", canShare: false, approvalCurrent: false, failedMode: "off",
+    } : null);
+    const popover = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("保存を再試行"));
+    const select = document.querySelector("select")!;
+    expect(select.value).toBe("off");
+    expect(select.querySelector<HTMLOptionElement>('option[value="share"]')?.disabled).toBe(true);
+    const retry = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("保存を再試行"));
+    retry?.click();
+    expect(mocks.invoke).toHaveBeenCalledWith("discord_presence_set_game", { token, mode: "off" });
+    popover.$destroy();
   });
 
   it("画面破棄後は残りの設定取得とstate更新を続けない", async () => {

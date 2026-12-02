@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-02
+updated: 2026-12-03
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,12 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-03 Discord活動共有の公開境界
+
+- 作品の選択と採用時間は既存の起動予約・プロセス所有権・計測から取得する。通常作品の自動共有は匿名とし、Steam・DMMの自動共有は抑制する。作品名は登録名と承認の完全一致で扱い、名前変更・登録実体の変更で承認を失効させる。
+- 配布ビルドの `LAUNCHERG_DISCORD_APPLICATION_ID` には Launcherg-Mod が所有する登録アプリの ID を指定する。共通画像を登録した場合は `LAUNCHERG_DISCORD_COMMON_ASSET` に登録キーを指定する。全年齢向けのタイトル公開を配布レビューで確認したビルドだけ `LAUNCHERG_DISCORD_TITLE_SHARING_REVIEWED=true` を指定する。実クライアントの互換性を確認するまでは Discord の登録アプリ名と `details` を使う。
+- カスタムデザインで設定を見つけられない場合は、Ctrl+Shift+D で標準のデザイン編集を開き、Defaultを選択すると設定と作品詳細へ戻れる。OS上のWebViewでの到達性、Discordの一般アカウントでの表示・解除と各ストアとの共存は実機の確認項目に含める。
 
 ## 2026-12-02 DMM公式ショートカットの自動取得
 

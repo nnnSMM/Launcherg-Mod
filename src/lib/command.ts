@@ -48,6 +48,43 @@ const invoke = async <T>(cmd: string, args?: InvokeArgs): Promise<T> => {
   }
 };
 
+export type DiscordMode = "auto" | "share" | "anonymous" | "off";
+
+export type DiscordPresenceStatus = {
+  enabled: boolean;
+  revision: number;
+  recovery: boolean;
+  saving: boolean;
+  saveFailed: boolean;
+  guardedWrites: boolean;
+  available: boolean;
+  titleSharing: boolean;
+  connection: "idle" | "waitingForGame" | "connecting" | "connected" | "disconnected"
+    | "rejected" | "clearing" | "clearUnconfirmed" | "settingsUnavailable";
+};
+
+export type DiscordWorkSettings = {
+  token: { gameId: number; registration: number; revision: number };
+  mode: DiscordMode;
+  canShare: boolean;
+  approvalCurrent: boolean;
+  failedMode: DiscordMode | null;
+};
+
+export const commandDiscordPresenceStatus = () =>
+  invoke<DiscordPresenceStatus>("discord_presence_status");
+
+export const commandSetDiscordPresenceEnabled = (enabled: boolean, revision: number, resume = false) =>
+  invoke<void>("discord_presence_set_enabled", { enabled, revision, resume });
+
+export const commandDiscordWorkSettings = (gameId: number) =>
+  invoke<DiscordWorkSettings>("discord_presence_game", { gameId });
+
+export const commandSetDiscordWorkMode = (token: DiscordWorkSettings["token"], mode: DiscordMode) =>
+  invoke<void>("discord_presence_set_game", { token, mode });
+
+export const commandRetryDiscordPresence = () => invoke<void>("discord_presence_retry");
+
 export const commandCreateElementsInPc = async (
   exploreDirPaths: string[],
   useCache: boolean

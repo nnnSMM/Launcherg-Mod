@@ -232,7 +232,8 @@
             ariaLabel="その他の操作"
             slot="button"
           />
-          <SettingPopover
+          {#key id}
+          <SettingPopover gameId={id}
             on:close={() => close(null)}
             on:selectChange={() => (isOpenImportManually = true)}
             on:selectDelete={() => (isOpenDelete = true)}
@@ -243,6 +244,7 @@
             on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
             on:selectShortcut={setAsShortcutGame}
           />
+          {/key}
         </APopover>
         {#if sticky}
           <ButtonCancel

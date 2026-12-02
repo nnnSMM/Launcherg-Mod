@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "../lib/types";
   import Button from "../components/UI/Button.svelte";
@@ -15,6 +16,10 @@
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import {
+    commandDiscordPresenceStatus,
+    commandRetryDiscordPresence,
+    commandSetDiscordPresenceEnabled,
+    type DiscordPresenceStatus,
     commandGetAllElements,
     commandGetAppSetting,
     commandSetAppSetting,
@@ -30,6 +35,60 @@
   let pauseShortcutKey: string = "";
   let screenshotShortcutKey: string = "";
   let isLoading = true;
+  let discord: DiscordPresenceStatus | undefined;
+  let discordError = "";
+  let discordRevision = 0;
+  let discordDisposed = false;
+  const isPublicDemo = __PUBLIC_DEMO_BUILD__;
+
+  const discordStatusText: Record<DiscordPresenceStatus["connection"], string> = {
+    idle: "共有対象の作品なし",
+    waitingForGame: "ゲーム本体の起動確認待ち",
+    connecting: "Discordに接続中",
+    connected: "Discordに接続済み",
+    disconnected: "Discordに接続できません",
+    rejected: "Discordが接続を拒否しました",
+    clearing: "送信停止・Discordの活動を解除中",
+    clearUnconfirmed: "送信停止・解除未確認",
+    settingsUnavailable: "作品の共有設定を確認できないため送信停止",
+  };
+
+  async function refreshDiscord() {
+    const revision = ++discordRevision;
+    try {
+      const status = await commandDiscordPresenceStatus();
+      if (!discordDisposed && revision === discordRevision) discord = status;
+    } catch {
+      if (!discordDisposed && revision === discordRevision) discordError = "Discord設定を読み込めませんでした";
+    }
+  }
+
+  async function setDiscord(enabled: boolean) {
+    const current = discord;
+    discordError = "";
+    try {
+      await commandSetDiscordPresenceEnabled(enabled, current?.revision ?? 0, enabled && !!current?.recovery);
+    } catch (error) {
+      if (!discordDisposed) discordError = getFriendlyErrorMessage(error, "Discord設定を保存できませんでした");
+    }
+    if (!discordDisposed) await refreshDiscord();
+  }
+
+  async function retryDiscord() {
+    discordError = "";
+    try { await commandRetryDiscordPresence(); }
+    catch { if (!discordDisposed) discordError = "Discordとの接続を再試行できませんでした"; }
+  }
+
+  onMount(() => {
+    if (isPublicDemo) return;
+    let unlisten: (() => void) | undefined;
+    void listen("discord-presence-changed", () => void refreshDiscord())
+      .then((stop) => { if (discordDisposed) stop(); else unlisten = stop; })
+      .catch(() => {});
+    void refreshDiscord();
+    return () => { discordDisposed = true; unlisten?.(); };
+  });
 
   const AUTO_SAVE_DEBOUNCE_MS = 350;
   type SettingKey =
@@ -293,6 +352,43 @@
     <div class="i-material-symbols-settings-outline w-6 h-6" />
     <h1 class="text-2xl font-bold">ショートカット設定</h1>
   </div>
+
+  {#if !isPublicDemo}
+    <Card className="space-y-2">
+      <h2 class="text-lg font-medium">Discordにプレイ中の作品を表示</h2>
+      <p class="text-body2">通常作品の自動共有は匿名です。Steam・DMMと出自を確認できない作品は自動では共有しません。一部のストア作品は出自を識別できない場合があります。ゲーム独自のDiscord連携を使う場合は作品ごとに「送信しない」を選んでください。Discord側の活動共有設定は別に適用されます。</p>
+      {#if discord}
+        {#if !discord.available}<p class="text-body2">このビルドにはDiscordのApplication IDが設定されていません。</p>{/if}
+        {#if discord.available && !discord.titleSharing}<p class="text-body2">このビルドでは匿名共有を利用できます。</p>{/if}
+        {#if discord.recovery}
+          <p role="status" class="text-body2">前回の終了時に設定変更が保存されなかった可能性があります。送信は停止しています。再開前に、各作品のメニューから保存済みの共有設定を確認してください。</p>
+        {:else if discord.saveFailed}
+          <p role="status" class="text-body2">設定の保存に失敗しました。送信は停止しています。</p>
+        {:else if discord.saving}
+          <p role="status" class="text-body2">送信停止・設定を保存中</p>
+        {:else if discord.guardedWrites}
+          <p role="status" class="text-body2">未確定の作品設定があります。対象作品のメニューから設定を確認してください。</p>
+        {/if}
+        {#if discord.enabled || discord.connection === "clearing" || discord.connection === "clearUnconfirmed"}
+          <p role="status" class="text-body2">{discordStatusText[discord.connection]}</p>
+        {:else}<p role="status" class="text-body2">共有停止</p>{/if}
+        <div class="flex flex-wrap gap-2">
+          {#if !discord.enabled || discord.recovery || discord.saveFailed}
+            <Button text={discord.recovery ? "設定を確認して再開" : "有効にする"} disabled={!discord.available || discord.saving} on:click={() => void setDiscord(true)} />
+          {/if}
+          {#if discord.enabled || discord.recovery || discord.saveFailed || discord.saving}
+            <Button text={discord.recovery ? "共有をオフのままにする" : "共有を停止"} on:click={() => void setDiscord(false)} />
+          {/if}
+          {#if ["clearUnconfirmed", "disconnected", "rejected", "settingsUnavailable"].includes(discord.connection)}
+            <Button text="再試行" on:click={() => void retryDiscord()} />
+          {/if}
+        </div>
+      {:else}
+        <Button text="共有を停止" on:click={() => void setDiscord(false)} />
+      {/if}
+      {#if discordError}<p role="alert" class="text-body2">{discordError}</p>{/if}
+    </Card>
+  {/if}
 
   {#if isLoading}
     <div class="space-y-6" role="status" aria-label="設定を読み込み中">
