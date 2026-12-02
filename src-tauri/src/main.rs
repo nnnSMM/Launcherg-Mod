@@ -433,6 +433,11 @@ fn main() {
             command::update_game_image,
             command::get_app_setting,
             command::set_app_setting,
+            command::discord_presence_status,
+            command::discord_presence_set_enabled,
+            command::discord_presence_game,
+            command::discord_presence_set_game,
+            command::discord_presence_retry,
             command::get_game_screenshot_cache,
             command::upsert_game_screenshot_cache,
             command::launch_shortcut_game,
@@ -463,8 +468,15 @@ fn main() {
             command::quit_app,
             launch_mode::get_launch_request,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                if let Some(modules) = app.try_state::<Arc<Modules>>() {
+                    modules.discord_presence.begin_shutdown();
+                }
+            }
+        });
 }
 
 fn show_main_window(app_handle: &AppHandle) -> tauri::Result<()> {

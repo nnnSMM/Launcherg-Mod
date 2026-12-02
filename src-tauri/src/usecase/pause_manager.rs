@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 use chrono::{DateTime, Local};
@@ -8,6 +9,7 @@ use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::domain::dmm_shortcut::DmmLaunchScope;
+use tokio::sync::watch;
 
 #[derive(Clone, Debug)]
 pub(crate) struct PauseTransition {
@@ -30,9 +32,39 @@ pub struct ProcessKey {
 pub struct TrackingOwner(i32, u64);
 
 impl TrackingOwner {
+    pub(crate) fn game_id(self) -> i32 {
+        self.0
+    }
+
     pub fn session_id(self) -> String {
         self.1.to_string()
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PresenceOrigin {
+    Ordinary,
+    Store,
+    #[default]
+    Unresolved,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PresenceClock {
+    pub observed_at: Instant,
+    pub elapsed: Duration,
+    pub running: bool,
+    pub start: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PresenceSelection {
+    pub owner: TrackingOwner,
+    pub phase: TrackingPhase,
+    pub origin: PresenceOrigin,
+    pub clock: Option<PresenceClock>,
+    pub registration: u64,
+    pub blocked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,12 +140,16 @@ impl Drop for PauseToggleGuard<'_> {
         let session = state.sessions.get_mut(&self.owner.0).unwrap();
         if session.paused != self.is_paused {
             session.paused = self.is_paused;
+            if let Some(clock) = session.presence_clock.as_mut() {
+                clock.running = false;
+            }
             session.transitions.push_back(PauseTransition {
                 at: Instant::now(),
                 wall_time: Local::now(),
                 is_paused: self.is_paused,
             });
             state.revision += 1;
+            state.presence_changed();
         }
     }
 }
@@ -130,6 +166,8 @@ struct Session {
     dmm_launch_scope: Option<DmmLaunchScope>,
     confirming_retry: bool,
     changing_registration: bool,
+    presence_origin: PresenceOrigin,
+    presence_clock: Option<PresenceClock>,
 }
 
 impl Session {
@@ -146,6 +184,15 @@ impl Session {
     }
 }
 
+#[derive(Debug)]
+struct PresenceChanges(watch::Sender<()>);
+
+impl Default for PresenceChanges {
+    fn default() -> Self {
+        Self(watch::channel(()).0)
+    }
+}
+
 #[derive(Debug, Default)]
 struct TrackingRegistry {
     sessions: HashMap<i32, Session>,
@@ -156,14 +203,45 @@ struct TrackingRegistry {
     overlay_owner: Option<TrackingOwner>,
     shutting_down: bool,
     pause_shortcut: Option<tauri_plugin_global_shortcut::Shortcut>,
+    presence_changes: PresenceChanges,
+    presence_owner: Option<TrackingOwner>,
+    foreground_observed: bool,
+    registration_serial: u64,
+    registrations: HashMap<i32, (u64, bool)>,
+    resolve_presence_origin: bool,
 }
 
 impl TrackingRegistry {
+    fn foreground_owner(&self) -> Option<TrackingOwner> {
+        self.overlay_owner.or_else(|| {
+            self.foreground.and_then(|key| self.process_owners.get(&key).copied())
+        })
+    }
+
+    fn live_owner(&self, owner: TrackingOwner) -> Option<&Session> {
+        self.sessions.get(&owner.0).filter(|session| {
+            session.owner == owner && session.phase != TrackingPhase::Finishing
+        })
+    }
+
+    fn presence_changed(&mut self) {
+        if self.presence_owner.and_then(|owner| self.live_owner(owner)).is_none() {
+            self.presence_owner = self.foreground_owner()
+                .filter(|owner| self.live_owner(*owner).and_then(Session::tracking).is_some())
+                .or_else(|| self.sessions.values()
+                    .filter(|session| session.phase != TrackingPhase::Finishing)
+                    .map(|session| session.owner)
+                    .max_by_key(|owner| owner.1));
+        }
+        self.presence_changes.0.send_replace(());
+    }
+
+    fn registration(&self, game_id: i32) -> (u64, bool) {
+        self.registrations.get(&game_id).copied().unwrap_or_default()
+    }
+
     fn control(&self, fallback: bool) -> Option<TrackingSession> {
-        let owner = self.overlay_owner.or_else(|| {
-            self.foreground
-                .and_then(|key| self.process_owners.get(&key).copied())
-        });
+        let owner = self.foreground_owner();
         if let Some(target) = owner.and_then(|owner| {
             self.sessions
                 .get(&owner.0)
@@ -190,6 +268,76 @@ pub struct PauseManager {
 impl PauseManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn presence_changes(&self) -> watch::Receiver<()> {
+        lock(&self.state).presence_changes.0.subscribe()
+    }
+
+    pub(crate) fn set_resolve_presence_origin(&self, enabled: bool) {
+        lock(&self.state).resolve_presence_origin = enabled;
+    }
+
+    pub(crate) fn resolve_presence_origin(&self) -> bool {
+        lock(&self.state).resolve_presence_origin
+    }
+
+    // The worker also uses this boundary to linearize approval of a SET with settings changes.
+    pub(crate) fn with_presence_context<T>(
+        &self,
+        previous_game: Option<i32>,
+        f: impl FnOnce(Option<PresenceSelection>, Option<(u64, bool)>) -> T,
+    ) -> T {
+        let state = lock(&self.state);
+        let selected = state.presence_owner.and_then(|owner| {
+            let session = state.live_owner(owner)?;
+            let (registration, blocked) = state.registration(owner.0);
+            (!state.shutting_down).then_some(PresenceSelection {
+                owner,
+                phase: session.phase,
+                origin: session.presence_origin,
+                clock: session.presence_clock,
+                registration,
+                blocked,
+            })
+        });
+        f(selected, previous_game.map(|id| state.registration(id)))
+    }
+
+    pub(crate) fn presence_registration(&self, game_id: i32) -> (u64, bool) {
+        lock(&self.state).registration(game_id)
+    }
+
+    pub(crate) fn changing_presence_registration(&self, ids: &[i32]) -> PresenceRegistrationGuard {
+        let mut state = lock(&self.state);
+        for id in ids {
+            state.registration_serial += 1;
+            let serial = state.registration_serial;
+            state.registrations.insert(*id, (serial, true));
+        }
+        state.presence_changed();
+        PresenceRegistrationGuard { manager: self.clone(), ids: ids.to_vec() }
+    }
+
+    pub(crate) fn observe_presence(&self, owner: TrackingOwner, process: Option<ProcessKey>, mut clock: Option<PresenceClock>) {
+        let mut state = lock(&self.state);
+        let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner && session.phase == TrackingPhase::Tracking && session.process == process
+        }) else { return; };
+        // A toggle can be committed after the tracker drained the transitions.
+        if session.paused || !session.transitions.is_empty() {
+            if let Some(value) = clock.as_mut() { value.running = false; }
+        }
+        session.presence_clock = clock;
+        state.presence_changed();
+    }
+
+    pub(crate) fn set_presence_origin(&self, owner: TrackingOwner, origin: PresenceOrigin) {
+        let mut state = lock(&self.state);
+        if let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| session.owner == owner) {
+            session.presence_origin = origin;
+            state.presence_changed();
+        }
     }
 
     pub(crate) fn transition(&self) -> TrackingOwnerGuard<'_> {
@@ -256,12 +404,15 @@ impl PauseManager {
             return false;
         }
         state.shutting_down = true;
+        state.presence_changed();
         true
     }
 
     pub fn cancel_shutdown(&self) {
         let _guard = self.transition();
-        lock(&self.state).shutting_down = false;
+        let mut state = lock(&self.state);
+        state.shutting_down = false;
+        state.presence_changed();
     }
 
     pub fn shutdown_ready(&self) -> bool {
@@ -292,9 +443,13 @@ impl PauseManager {
                 dmm_launch_scope: None,
                 confirming_retry: false,
                 changing_registration: false,
+                presence_origin: PresenceOrigin::Unresolved,
+                presence_clock: None,
             },
         );
         state.revision += 1;
+        state.presence_owner = Some(owner);
+        state.presence_changed();
         Some((owner, guard))
     }
 
@@ -363,6 +518,7 @@ impl PauseManager {
         session.retry_after = Some(retry_after);
         if changed {
             state.revision += 1;
+            state.presence_changed();
         }
     }
 
@@ -398,6 +554,7 @@ impl PauseManager {
         }
         state.sessions.remove(&owner.0);
         state.revision += 1;
+        state.presence_changed();
         true
     }
 
@@ -458,7 +615,11 @@ impl PauseManager {
         session.retry_after = None;
         session.confirming_retry = false;
         session.probe = Arc::new(tokio::sync::Notify::new());
+        session.presence_origin = PresenceOrigin::Unresolved;
+        session.presence_clock = None;
         state.revision += 1;
+        state.presence_owner = Some(next);
+        state.presence_changed();
         Some(next)
     }
 
@@ -494,6 +655,7 @@ impl PauseManager {
         if session.phase != phase {
             session.phase = phase;
             state.revision += 1;
+            state.presence_changed();
         }
     }
 
@@ -528,11 +690,15 @@ impl PauseManager {
         }
         let old = session.process.replace(process);
         session.phase = TrackingPhase::Tracking;
+        if initial || old.is_none() {
+            session.presence_clock = None;
+        }
         if let Some(old) = old {
             state.process_owners.remove(&old);
         }
         state.process_owners.insert(process, owner);
         state.revision += 1;
+        state.presence_changed();
         true
     }
 
@@ -590,6 +756,7 @@ impl PauseManager {
             state.overlay_owner = None;
         }
         state.revision += 1;
+        state.presence_changed();
         Some(guard)
     }
 
@@ -601,8 +768,22 @@ impl PauseManager {
     ) -> bool {
         let mut state = lock(&self.state);
         let previous = state.control(true);
+        let previous_foreground_owner = state.foreground_owner();
+        let raw_changed = (state.foreground, state.overlay_owner) != (foreground, overlay_owner);
         state.foreground = foreground;
         state.overlay_owner = overlay_owner;
+        if state.foreground_observed && raw_changed {
+            if let Some(owner) = state.foreground_owner().filter(|owner| {
+                Some(*owner) != previous_foreground_owner
+                    && state.live_owner(*owner).and_then(Session::tracking).is_some()
+            }) {
+                state.presence_owner = Some(owner);
+            }
+        }
+        state.foreground_observed = true;
+        if raw_changed {
+            state.presence_changed();
+        }
         let changed = state.control(true) != previous;
         if changed {
             state.revision += 1;
@@ -679,6 +860,23 @@ impl PauseManager {
             rolled_back: false,
             _owner_guard: guard,
         })
+    }
+}
+
+pub(crate) struct PresenceRegistrationGuard {
+    manager: PauseManager,
+    ids: Vec<i32>,
+}
+
+impl Drop for PresenceRegistrationGuard {
+    fn drop(&mut self) {
+        let mut state = lock(&self.manager.state);
+        for id in &self.ids {
+            if let Some((_, blocked)) = state.registrations.get_mut(id) {
+                *blocked = false;
+            }
+        }
+        state.presence_changed();
     }
 }
 

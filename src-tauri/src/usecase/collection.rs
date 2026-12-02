@@ -22,9 +22,9 @@ use tokio::time::{Duration, Instant};
 use super::error::UseCaseError;
 use super::game_tracker::{
     launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
-    probe_registered_process, LATE_DISCOVERY_LIMIT, ProcessSearchConfig,
+    probe_registered_process, probe_registered_process_for_owner, LATE_DISCOVERY_LIMIT, ProcessSearchConfig,
 };
-use super::pause_manager::{PauseManager, TrackingOwner, TrackingPhase, UncertainRegistration};
+use super::pause_manager::{PauseManager, PresenceRegistrationGuard, TrackingOwner, TrackingPhase, UncertainRegistration};
 use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
@@ -943,6 +943,7 @@ impl ReplacementOperationCoordinator {
 struct ActiveReplacement {
     expires_at: Instant,
     target_id: i32,
+    _presence_guard: PresenceRegistrationGuard,
     _game_guards: GameMutationGuards,
 }
 
@@ -1149,11 +1150,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         )?;
         self.ensure_registration_idle(target_id)?;
         let mut active = self.active_replacements.lock().await;
+        let presence_guard = self.pause_manager.changing_presence_registration(&game_ids);
         active.insert(
             operation_id.to_string(),
             ActiveReplacement {
                 expires_at: Instant::now() + REPLACEMENT_OWNER_LEASE,
                 target_id,
+                _presence_guard: presence_guard,
                 _game_guards: game_guards,
             },
         );
@@ -2222,7 +2225,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         self.ensure_recovery_worker_started();
     }
 
-    fn ensure_recovery_ready(&self) -> anyhow::Result<()> {
+    pub(crate) fn ensure_recovery_ready(&self) -> anyhow::Result<()> {
         ensure_recovery_gate_ready(&self.game_mutation_context.recovery_gate)
     }
 
@@ -2269,7 +2272,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let element = self.get_element_by_element_id(&Id::new(game_id)).await?;
         let path = registered_launch_path(&element)?;
         if let Some(running) =
-            probe_registered_process(path, true, self.pause_manager.dmm_launch_scope(previous)).await?
+            probe_registered_process_for_owner(path, true, self.pause_manager.dmm_launch_scope(previous), Some((&self.pause_manager, previous))).await?
         {
             self.attach_running_game(handle, game_id, previous, running);
             return Ok(());
@@ -2296,8 +2299,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         if current_path != path {
             return Ok(());
         }
-        if let Some(running) = probe_registered_process(
-            current_path, true, self.pause_manager.dmm_launch_scope(previous),
+        if let Some(running) = probe_registered_process_for_owner(
+            current_path, true, self.pause_manager.dmm_launch_scope(previous), Some((&self.pause_manager, previous)),
         ).await? {
             drop(guards);
             self.attach_running_game(handle, game_id, previous, running);
@@ -2319,9 +2322,15 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let monitor = self.monitor_for(handle.clone(), game_id, owner);
         let manager = self.pause_manager.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some((tree, started_at, _)) = monitor.find_game_process(running, &ProcessSearchConfig::default()).await {
-                crate::interface::logic::focus_tracking_game(&manager, game_id);
-                monitor.monitor_process(tree, started_at).await;
+            use futures::FutureExt;
+            let tracking = std::panic::AssertUnwindSafe(async {
+                if let Some((tree, started_at, _)) = monitor.find_game_process(running, &ProcessSearchConfig::default()).await {
+                    crate::interface::logic::focus_tracking_game(&manager, game_id);
+                    monitor.monitor_process(tree, started_at).await;
+                }
+            });
+            if tracking.catch_unwind().await.is_err() {
+                monitor.handle_tracking_failure();
             }
         });
     }
@@ -2338,8 +2347,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
                 let path = registered_launch_path(&element)?;
                 std::fs::metadata(path).map_err(anyhow::Error::from)?;
-                if let Some(existing) = probe_registered_process(
-                    path, confirmed_retry, this.pause_manager.dmm_launch_scope(owner),
+                if let Some(existing) = probe_registered_process_for_owner(
+                    path, confirmed_retry, this.pause_manager.dmm_launch_scope(owner), Some((&this.pause_manager, owner)),
                 ).await? {
                     return Ok(LaunchResult::Local(existing));
                 }
@@ -2417,6 +2426,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         source: &NewCollectionElement,
     ) -> anyhow::Result<()> {
+        // Replacement owns its suppression for the lifetime of the journal.
+        let _presence_guard = (!self.pause_manager.presence_registration(source.id.value).1)
+            .then(|| self.pause_manager.changing_presence_registration(&[source.id.value]));
         self.repositories
             .collection_repository()
             .upsert_collection_element(source)
@@ -2562,13 +2574,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         id: &Id<CollectionElement>,
         previous: Option<&NewCollectionElement>,
+        discord_approval: Option<&str>,
         icon_existed: bool,
         thumbnail_existed: bool,
     ) -> anyhow::Result<()> {
         if let Some(previous) = previous {
             self.repositories
                 .collection_repository()
-                .upsert_collection_element(previous)
+                .restore_collection_element_registration(previous, discord_approval)
                 .await?;
         } else if self
             .repositories
@@ -2730,6 +2743,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         handle: &Arc<AppHandle>,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
+        let _presence_guard = (!self.pause_manager.presence_registration(id.value).1)
+            .then(|| self.pause_manager.changing_presence_registration(&[id.value]));
         let existed = self
             .repositories
             .collection_repository()
@@ -3015,6 +3030,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     }
 
     pub async fn set_app_setting(&self, key: String, value: Option<String>) -> anyhow::Result<()> {
+        use crate::infrastructure::repositoryimpl::collection::{DISCORD_ENABLED, DISCORD_GUARD};
+        anyhow::ensure!(key != DISCORD_ENABLED && key != DISCORD_GUARD, "Discord設定は専用の設定から変更してください");
         self.repositories
             .collection_repository()
             .set_app_setting(key, value)
@@ -3427,6 +3444,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         } else {
             (Some(path), None)
         };
+        let _presence_guard = self.pause_manager.changing_presence_registration(&[id.value]);
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, exe_path, lnk_path)
@@ -3444,6 +3462,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
         let reservation = self.reserve_explicit_registration_change(id, None).await?;
+        let _presence_guard = self.pause_manager.changing_presence_registration(&[id.value]);
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, None, None)
@@ -4431,6 +4450,7 @@ mod staged_removal_tests {
         let owned = ActiveReplacement {
             expires_at: now + REPLACEMENT_OWNER_LEASE,
             target_id: 1,
+            _presence_guard: PauseManager::new().changing_presence_registration(&[1]),
             _game_guards: context.acquire([1]).await.unwrap(),
         };
         assert!(replacement_owner_is_unexpired(&owned, now));
@@ -4450,6 +4470,7 @@ mod staged_removal_tests {
             ActiveReplacement {
                 expires_at: now + Duration::from_secs(1),
                 target_id: 10,
+                _presence_guard: PauseManager::new().changing_presence_registration(&[10]),
                 _game_guards: context.acquire([10]).await.unwrap(),
             },
         )]);
@@ -4480,6 +4501,7 @@ mod staged_removal_tests {
             ActiveReplacement {
                 expires_at: Instant::now() + REPLACEMENT_OWNER_LEASE,
                 target_id: 10,
+                _presence_guard: PauseManager::new().changing_presence_registration(&[10]),
                 _game_guards: context.acquire([10]).await.unwrap(),
             },
         );

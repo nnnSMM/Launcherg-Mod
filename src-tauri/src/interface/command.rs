@@ -54,6 +54,7 @@ pub struct WindowScreenshot {
 }
 
 use crate::usecase::pause_manager::TrackingState;
+use crate::usecase::discord_presence::{Mode as DiscordMode, PresenceView, WorkToken, WorkView};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1562,11 +1563,15 @@ pub async fn upsert_collection_element(
         .acquire_game_mutations([new_element.id.value])
         .await?;
     modules.collection_use_case().ensure_registration_idle(new_element.id.value)?;
+    let _presence_guard = modules.pause_manager().changing_presence_registration(&[new_element.id.value]);
     let previous = modules
         .collection_use_case()
         .get_collection_element_registration(&new_element.id)
         .await?;
     let created = previous.is_none();
+    let discord_approval = if created { None } else {
+        modules.discord_presence.registration_approval(new_element.id.value).await.unwrap_or(None)
+    };
     let icon_existed = std::path::Path::new(&get_icon_path(&handle, &new_element.id)).exists();
     let thumbnail_existed =
         std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
@@ -1598,6 +1603,7 @@ pub async fn upsert_collection_element(
                 &handle,
                 &new_element.id,
                 previous.as_ref(),
+                discord_approval.as_deref(),
                 icon_existed,
                 thumbnail_existed,
             )
@@ -1816,6 +1822,56 @@ pub async fn set_app_setting(
             .map_err(anyhow::Error::from)?;
     }
 
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn discord_presence_status(window: WebviewWindow, modules: State<'_, Arc<Modules>>) -> Result<PresenceView, CommandError> {
+    ensure_discord_settings_window(&window)?;
+    Ok(modules.discord_presence.view())
+}
+
+fn ensure_discord_settings_window(window: &WebviewWindow) -> anyhow::Result<()> {
+    anyhow::ensure!(window.label() == "main", "Discord設定はメイン画面から操作してください");
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules: State<'_, Arc<Modules>>, enabled: bool, revision: u64, resume: bool) -> Result<(), CommandError> {
+    ensure_discord_settings_window(&window)?;
+    if enabled {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        let message = if resume {
+            "前回の終了時、設定の変更が保存されなかった可能性があります。各作品のメニューで保存済みの共有設定を確認してから、Discordへの送信を再開してください。"
+        } else {
+            "通常作品の自動共有は匿名です。作品名と経過時間は作品メニューで明示承認した場合にDiscordの他の利用者へ表示されます。ゲーム独自の活動表示と重複する場合があります。Discord側の活動共有設定も適用されます。"
+        };
+        let (accepted, answer) = tokio::sync::oneshot::channel();
+        window.dialog().message(message).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
+            .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })
+            .cancel_button_label("キャンセル")
+            .show(move |confirmed| { let _ = accepted.send(confirmed); });
+        if !answer.await.unwrap_or(false) { return Ok(()); }
+    }
+    Ok(modules.discord_presence.set_enabled(enabled, revision, resume).await?)
+}
+
+#[tauri::command]
+pub(crate) async fn discord_presence_game(window: WebviewWindow, modules: State<'_, Arc<Modules>>, game_id: i32) -> Result<WorkView, CommandError> {
+    ensure_discord_settings_window(&window)?;
+    Ok(modules.discord_presence.work_view(game_id).await?)
+}
+
+#[tauri::command]
+pub(crate) async fn discord_presence_set_game(window: WebviewWindow, modules: State<'_, Arc<Modules>>, token: WorkToken, mode: DiscordMode) -> Result<(), CommandError> {
+    ensure_discord_settings_window(&window)?;
+    Ok(modules.discord_presence.set_work(token, mode).await?)
+}
+
+#[tauri::command]
+pub(crate) fn discord_presence_retry(window: WebviewWindow, modules: State<'_, Arc<Modules>>) -> Result<(), CommandError> {
+    ensure_discord_settings_window(&window)?;
+    modules.discord_presence.retry();
     Ok(())
 }
 
@@ -2530,6 +2586,7 @@ pub async fn quit_app(
     if !manager.begin_shutdown() {
         return Ok(());
     }
+    modules.discord_presence.begin_shutdown();
     let result = tokio::time::timeout(Duration::from_secs(15), async {
         while !manager.shutdown_ready() {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2537,9 +2594,11 @@ pub async fn quit_app(
     }).await;
     if result.is_err() {
         manager.cancel_shutdown();
+        modules.discord_presence.cancel_shutdown();
         let _ = handle.emit("game-launch-notice", (0, "PLAYTIME_PERSISTENCE_PENDING"));
         return Err(anyhow::anyhow!("PLAYTIME_PERSISTENCE_PENDING").into());
     }
+    modules.discord_presence.finish_shutdown().await;
     let _ = save_current_window_state(&handle);
     handle.exit(0);
     Ok(())

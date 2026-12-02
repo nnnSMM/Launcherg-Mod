@@ -227,26 +227,61 @@ impl DmmExecutableLaunch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DmmMembership {
+    Unmatched,
+    Registered,
+    Ambiguous,
+}
+
+fn membership(executable: &Path, entries: &[Installation]) -> DmmMembership {
+    let count = entries.iter().filter_map(|entry| existing_directory(&entry.detail.path))
+        .filter(|directory| executable.starts_with(directory)).take(2).count();
+    match count {
+        0 => DmmMembership::Unmatched,
+        1 => DmmMembership::Registered,
+        _ => DmmMembership::Ambiguous,
+    }
+}
+
+fn installed_games() -> Option<Vec<Installation>> {
+    let config = dirs::config_dir()?.join("dmmgameplayer5").join("dmmgame.cnf");
+    read_installations(&config).ok()
+}
+
+pub(crate) fn dmm_membership(executable: &Path) -> DmmMembership {
+    installed_games().map_or(DmmMembership::Unmatched, |entries| membership(executable, &entries))
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_dmm_executable_launch(path: &Path) -> Option<DmmExecutableLaunch> {
+    inspect_dmm_executable(path, false).0
+}
+
+pub(crate) fn inspect_dmm_executable(path: &Path, classify: bool) -> (Option<DmmExecutableLaunch>, DmmMembership) {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
     {
-        return None;
+        return (None, DmmMembership::Unmatched);
     }
-    let config = dirs::config_dir()?
-        .join("dmmgameplayer5")
-        .join("dmmgame.cnf");
-    let entries = read_installations(&config).ok()?;
-    let executable = path.canonicalize().ok()?;
+    let Some(entries) = installed_games() else {
+        return (None, DmmMembership::Unmatched);
+    };
+    let Ok(executable) = path.canonicalize() else {
+        return (None, DmmMembership::Unmatched);
+    };
+    let membership = if classify { membership(&executable, &entries) } else { DmmMembership::Unmatched };
     if super::file::steamapps_ancestor(path).is_some()
         || super::file::steamapps_ancestor(&executable).is_some()
     {
-        return None;
+        return (None, membership);
     }
-    dmm_executable_scope(&executable, &entries)?;
+    if dmm_executable_scope(&executable, &entries).is_none() {
+        return (None, membership);
+    }
     let folders = super::dmm_player::shortcut_folders();
-    find_launch_in_shortcut_folders(&executable, &entries, folders)
+    (find_launch_in_shortcut_folders(&executable, &entries, folders), membership)
 }
 
 pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<PathBuf> {

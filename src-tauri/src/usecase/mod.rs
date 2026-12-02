@@ -1,5 +1,6 @@
 pub mod all_game_cache;
 pub mod collection;
+pub(crate) mod discord_presence;
 pub mod error;
 pub mod explored_cache;
 pub mod file;

@@ -26,15 +26,15 @@ use crate::{
         collection::CollectionElement,
         dmm_player::VerifiedDmmPlayer,
         dmm_shortcut::{
-            registered_dmm_executable_scope, resolve_dmm_executable_launch,
-            resolve_explicit_dmm_shortcut, DmmLaunchScope,
+            dmm_membership, inspect_dmm_executable, registered_dmm_executable_scope,
+            resolve_explicit_dmm_shortcut, DmmLaunchScope, DmmMembership,
         },
         file::{
             find_steam_game_install_dir, get_exe_path_from_lnk, get_internet_shortcut_value,
             get_lnk_metadatas, is_internet_shortcut, open_generated_steam_shortcut,
             open_shell_shortcut, read_internet_shortcut, resolve_steam_launch,
             steam_handler_matches, steam_shortcut_tracking_id, steam_standard_executable,
-            SteamInstall,
+            steamapps_ancestor, SteamInstall,
         },
         repository::collection::{CollectionRepository, PlayTimeUpdate},
         Id,
@@ -44,9 +44,11 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use super::collection::CollectionUseCase;
 use super::pause_manager::{
-    PauseManager, PauseTransition, ProcessKey, TrackingOwner, TrackingPhase,
+    PauseManager, PauseTransition, PresenceClock, PresenceOrigin, ProcessKey, TrackingOwner, TrackingPhase,
 };
 use crate::infrastructure::util::{atomic_move_no_clobber, get_save_root_abs_dir};
+#[cfg(test)]
+use crate::domain::dmm_shortcut::resolve_dmm_executable_launch;
 
 const PLAY_TIME_JOURNAL_DIR: &str = ".pending-play-time";
 const PLAY_TIME_QUARANTINE_DIR: &str = "quarantine";
@@ -72,6 +74,7 @@ struct ActivityClock {
     observed_until: Instant,
     paused: bool,
     fractional_seconds: Duration,
+    accepted_elapsed: Duration,
 }
 
 impl ActivityClock {
@@ -80,6 +83,7 @@ impl ActivityClock {
             observed_until: started_at,
             paused: false,
             fractional_seconds: Duration::ZERO,
+            accepted_elapsed: Duration::ZERO,
         }
     }
 }
@@ -99,8 +103,9 @@ fn enqueue_elapsed_play_time(
     end_time: DateTime<Local>,
 ) {
     if !clock.paused {
-        let elapsed =
-            now.saturating_duration_since(clock.observed_until) + clock.fractional_seconds;
+        let interval = now.saturating_duration_since(clock.observed_until);
+        clock.accepted_elapsed += interval;
+        let elapsed = interval + clock.fractional_seconds;
         let seconds = elapsed.as_secs().min(i32::MAX as u64) as i32;
         clock.fractional_seconds = elapsed - Duration::from_secs(seconds as u64);
         if seconds > 0 {
@@ -129,6 +134,29 @@ fn enqueue_activity_intervals(
         clock.paused = transition.is_paused;
     }
     enqueue_elapsed_play_time(pending, clock, now, end_time);
+}
+
+#[cfg(test)]
+#[test]
+fn discord_elapsed_projection_does_not_change_three_overlapping_saved_totals() {
+    let start = Instant::now();
+    let wall = Local::now();
+    for read_projection in [false, true] {
+        let mut clocks = [ActivityClock::new(start), ActivityClock::new(start), ActivityClock::new(start)];
+        let mut pending = [VecDeque::new(), VecDeque::new(), VecDeque::new()];
+        for tick in 1..=160 {
+            let at = start + Duration::from_millis(tick * 500);
+            for (index, finish) in [160, 120, 90].into_iter().enumerate() {
+                if tick <= finish {
+                    enqueue_elapsed_play_time(&mut pending[index], &mut clocks[index], at, wall);
+                    if read_projection {
+                        assert_eq!(clocks[index].accepted_elapsed, Duration::from_millis(tick * 500));
+                    }
+                }
+            }
+        }
+        assert_eq!(pending.map(|entries| entries.iter().map(|entry| entry.seconds).sum::<i32>()), [80, 60, 45]);
+    }
 }
 
 async fn flush_pending_play_time_with_retries<F, Fut>(
@@ -1005,6 +1033,7 @@ pub async fn launch_game(
         let dmm = scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("dmmgameplayer"));
         let app_id = steam_shortcut_tracking_id(&contents);
         let target = app_id.map(find_steam_game_install_dir);
+        pause_manager.set_presence_origin(owner, shortcut_origin(steam, dmm, &target));
         let mut preferred = match (&target, app_id) {
             (Some(SteamInstall::Matched(install)), Some(id))
                 if is_plain_steam_launch(&contents, id) =>
@@ -1109,13 +1138,21 @@ pub async fn launch_game(
     };
     if !is_link {
         let candidate = path.to_path_buf();
-        let (dmm, steam) = tokio::task::spawn_blocking(move || {
-            (
-                resolve_dmm_executable_launch(&candidate),
-                resolve_steam_launch(&candidate).filter(|target| steam_handler_matches(&target.client)),
-            )
+        let classify = pause_manager.resolve_presence_origin();
+        let (dmm, steam, origin) = tokio::task::spawn_blocking(move || {
+            let (dmm, membership) = inspect_dmm_executable(&candidate, classify);
+            let steam = resolve_steam_launch(&candidate);
+            let origin = if classify {
+                executable_origin(&candidate, membership, dmm.is_some(), steam.is_some())
+            } else if dmm.is_some() || steam.is_some() {
+                PresenceOrigin::Store
+            } else {
+                PresenceOrigin::Unresolved
+            };
+            (dmm, steam.filter(|target| steam_handler_matches(&target.client)), origin)
         })
         .await?;
+        pause_manager.set_presence_origin(owner, origin);
         let (dmm, steam) = match (dmm, steam) {
             (Some(_), Some(_)) => (None, None),
             unambiguous => unambiguous,
@@ -1230,11 +1267,49 @@ fn is_plain_steam_launch(contents: &str, id: u32) -> bool {
     })
 }
 
+fn shortcut_origin(steam: bool, dmm: bool, install: &Option<SteamInstall>) -> PresenceOrigin {
+    if matches!(install, Some(SteamInstall::Ambiguous | SteamInstall::Unavailable)) {
+        PresenceOrigin::Unresolved
+    } else if steam || dmm {
+        PresenceOrigin::Store
+    } else {
+        PresenceOrigin::Unresolved
+    }
+}
+
+fn path_origin(steam: bool, dmm: DmmMembership) -> PresenceOrigin {
+    match (steam, dmm) {
+        (_, DmmMembership::Ambiguous) | (true, DmmMembership::Registered) => PresenceOrigin::Unresolved,
+        (true, _) | (_, DmmMembership::Registered) => PresenceOrigin::Store,
+        _ => PresenceOrigin::Ordinary,
+    }
+}
+
+fn executable_origin(path: &Path, mut membership: DmmMembership, dmm: bool, steam: bool) -> PresenceOrigin {
+    let Ok(canonical) = path.canonicalize() else { return PresenceOrigin::Unresolved; };
+    if dmm && membership == DmmMembership::Unmatched {
+        membership = DmmMembership::Registered;
+    }
+    path_origin(steam || steamapps_ancestor(path).is_some() || steamapps_ancestor(&canonical).is_some(), membership)
+}
+
 pub(super) async fn probe_registered_process(
     path: &str,
     recheck: bool,
     previous_dmm_scope: Option<DmmLaunchScope>,
 ) -> anyhow::Result<Option<ProcessLaunch>> {
+    probe_registered_process_for_owner(path, recheck, previous_dmm_scope, None).await
+}
+
+pub(super) async fn probe_registered_process_for_owner(
+    path: &str,
+    recheck: bool,
+    previous_dmm_scope: Option<DmmLaunchScope>,
+    presence: Option<(&PauseManager, TrackingOwner)>,
+) -> anyhow::Result<Option<ProcessLaunch>> {
+    let classify = presence.is_some_and(|(manager, _)| manager.resolve_presence_origin());
+    let mut origin = PresenceOrigin::Unresolved;
+    let mut evidence_path = None;
     let mut possible_directories: Vec<_> = previous_dmm_scope
         .iter()
         .map(|scope| scope.install_dir.clone())
@@ -1257,6 +1332,10 @@ pub(super) async fn probe_registered_process(
             url.split_once(':')
                 .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("dmmgameplayer"))
         });
+        let steam = get_internet_shortcut_value(&contents, "URL").is_some_and(|url| {
+            url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("steam"))
+        });
+        origin = shortcut_origin(steam, dmm, &None);
         if dmm {
             resolve_explicit_dmm_shortcut(&contents).and_then(|target| {
                 scoped_dmm = true;
@@ -1264,7 +1343,9 @@ pub(super) async fn probe_registered_process(
                 target.executable
             })
         } else if let Some(id) = steam_shortcut_tracking_id(&contents) {
-            if let SteamInstall::Matched(install) = find_steam_game_install_dir(id) {
+            let install = Some(find_steam_game_install_dir(id));
+            origin = shortcut_origin(steam, dmm, &install);
+            if let Some(SteamInstall::Matched(install)) = install {
                 let preferred = is_plain_steam_launch(&contents, id)
                     .then(|| steam_standard_executable(id, &install))
                     .flatten();
@@ -1308,8 +1389,10 @@ pub(super) async fn probe_registered_process(
                 anyhow::bail!("LAUNCH_SCOPE_UNAVAILABLE: 前回のDMM起動先と登録実体が一致しません");
             }
             Ok(Some(canonical)) => {
+                evidence_path = Some(canonical.clone());
                 if let Some(notice) = store_launcher_notice(&canonical) {
                     dmm = notice == "DMM_GAME_NOT_DETECTED";
+                    origin = PresenceOrigin::Store;
                     None
                 } else {
                     if recheck && !scoped_dmm && registered_exe {
@@ -1337,6 +1420,20 @@ pub(super) async fn probe_registered_process(
             _ => None,
         }
     };
+
+    // A link's already resolved target is the only origin evidence needed by this path.
+    if classify && !registered_exe && !is_internet_shortcut(path) {
+        if let Some(canonical) = evidence_path.clone() {
+            let steam = steamapps_ancestor(&canonical).is_some();
+            let membership = tokio::task::spawn_blocking(move || dmm_membership(&canonical)).await?;
+            if origin != PresenceOrigin::Store {
+                origin = path_origin(steam, membership);
+            }
+        }
+    }
+    if !registered_exe || origin == PresenceOrigin::Store {
+        if let Some((manager, owner)) = presence { manager.set_presence_origin(owner, origin); }
+    }
 
     // Unknown shortcut formats still need a conservative check before retry.
     if dmm && recheck && !scoped_dmm {
@@ -1375,12 +1472,20 @@ pub(super) async fn probe_registered_process(
     if let Some(process) = found.as_ref() {
         if !dmm && registered_exe {
             let path = PathBuf::from(path);
-            dmm = tokio::task::spawn_blocking(move || resolve_dmm_executable_launch(&path).is_some())
-                .await?;
+            (dmm, origin) = tokio::task::spawn_blocking(move || {
+                let (launch, membership) = inspect_dmm_executable(&path, classify);
+                let origin = if classify {
+                    executable_origin(&path, membership, launch.is_some(), false)
+                } else if launch.is_some() { PresenceOrigin::Store } else { PresenceOrigin::Unresolved };
+                (launch.is_some(), origin)
+            }).await?;
+        } else if dmm && registered_exe {
+            origin = PresenceOrigin::Store;
         }
         if dmm {
             require_game_window(process)?;
         }
+        if let Some((manager, owner)) = presence { manager.set_presence_origin(owner, origin); }
     }
     Ok(found.map(|process| ProcessLaunch::Existing {
         process,
@@ -1832,6 +1937,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
         let mut interval = interval(Duration::from_secs(1));
         let mut clock = ActivityClock::new(tracking_started_at);
+        let mut presence_start = None;
         let mut continuous = true;
         let mut warned = false;
         let mut unknown_since = None;
@@ -1850,6 +1956,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
         loop {
             interval.tick().await;
+            let mut presence_observation = None;
             let observation = match shared_snapshot(false).await {
                 Ok(snapshot) => {
                     let old = tree.selected_key();
@@ -1862,8 +1969,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     } else {
                         tree.refresh(&snapshot.processes, &ProcessSearchConfig::default());
                         Some(tree.selected_key().is_some_and(|key| {
-                            self.pause_manager
-                                .set_process_if_owner(self.tracking_owner, key)
+                            let owned = self.pause_manager.set_process_if_owner(self.tracking_owner, key);
+                            if owned { presence_observation = Some((key, snapshot.observed_at)); }
+                            owned
                         }))
                     }
                 }
@@ -1928,9 +2036,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             } else {
                 end_time
             };
-            if observation_allows_counting(continuous, observation, elapsed)
-                && capacity > transitions.len() + 1
-            {
+            let accepted = observation_allows_counting(continuous, observation, elapsed)
+                && capacity > transitions.len() + 1;
+            if accepted {
                 if clock_changed {
                     for transition in &mut transitions {
                         let delta = transition
@@ -1956,6 +2064,23 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 if observation == Some(true) {
                     last_wall = end_time;
                 }
+            }
+            if let Some((process, observed_at)) = presence_observation {
+                let running = accepted && !clock.paused;
+                if !running || clock_changed || !transitions.is_empty() {
+                    presence_start = None;
+                }
+                let start = *presence_start.get_or_insert_with(|| {
+                    (end_time - chrono::Duration::from_std(clock.accepted_elapsed)
+                        .unwrap_or(chrono::Duration::zero())).timestamp()
+                });
+                self.pause_manager.observe_presence(self.tracking_owner, Some(process), Some(PresenceClock {
+                    observed_at, elapsed: clock.accepted_elapsed, running, start,
+                }));
+                if !running { presence_start = None; }
+            } else {
+                presence_start = None;
+                self.pause_manager.observe_presence(self.tracking_owner, tree.selected_key(), None);
             }
             clock_wall = end_time;
             continuous = observation == Some(true);

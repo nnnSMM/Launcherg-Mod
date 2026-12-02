@@ -610,7 +610,7 @@ pub(crate) fn steam_standard_executable(app_id: u32, install: &Path) -> Option<P
     super::steam_appinfo::executable_in(install, &value)
 }
 
-pub(super) fn steamapps_ancestor(executable: &Path) -> Option<&Path> {
+pub(crate) fn steamapps_ancestor(executable: &Path) -> Option<&Path> {
     executable.ancestors().find(|ancestor| {
         ancestor.file_name().is_some_and(|part| part.eq_ignore_ascii_case("common"))
             && ancestor.parent().and_then(Path::file_name).is_some_and(|part| part.eq_ignore_ascii_case("steamapps"))
