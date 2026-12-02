@@ -7,6 +7,8 @@ use chrono::{DateTime, Local};
 use serde::Serialize;
 use tokio::time::Instant;
 
+use crate::domain::dmm_shortcut::DmmLaunchScope;
+
 #[derive(Clone, Debug)]
 pub(crate) struct PauseTransition {
     pub at: Instant,
@@ -125,6 +127,7 @@ struct Session {
     transitions: VecDeque<PauseTransition>,
     probe: Arc<tokio::sync::Notify>,
     retry_after: Option<Instant>,
+    dmm_launch_scope: Option<DmmLaunchScope>,
     confirming_retry: bool,
     changing_registration: bool,
 }
@@ -286,6 +289,7 @@ impl PauseManager {
                 transitions: VecDeque::new(),
                 probe: Arc::new(tokio::sync::Notify::new()),
                 retry_after: None,
+                dmm_launch_scope: None,
                 confirming_retry: false,
                 changing_registration: false,
             },
@@ -301,6 +305,34 @@ impl PauseManager {
             .get(&owner.0)
             .filter(|session| session.owner == owner)?;
         Some(entry.probe.clone())
+    }
+
+    pub(crate) fn dmm_launch_scope(&self, owner: TrackingOwner) -> Option<DmmLaunchScope> {
+        lock(&self.state)
+            .sessions
+            .get(&owner.0)
+            .filter(|session| session.owner == owner)?
+            .dmm_launch_scope
+            .clone()
+    }
+
+    pub(crate) fn remember_dmm_launch_scope(
+        &self,
+        owner: TrackingOwner,
+        scope: &DmmLaunchScope,
+    ) -> bool {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        if state.shutting_down {
+            return false;
+        }
+        let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner && session.phase == TrackingPhase::Launching
+        }) else {
+            return false;
+        };
+        let recorded = session.dmm_launch_scope.get_or_insert_with(|| scope.clone());
+        &*recorded == scope
     }
 
     pub fn request_uncertain_probe(&self, game_id: i32) {
@@ -754,6 +786,32 @@ mod tests {
 mod uncertain_launch_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn dmm_scope_stays_with_the_uncertain_request_across_retry() {
+        let registry = PauseManager::new();
+        let original = registry.begin_tracking(42).unwrap().0;
+        let scope = DmmLaunchScope {
+            install_dir: "C:/Games/Dmm/Example".into(),
+            executable: "C:/Games/Dmm/Example/Game.exe".into(),
+            product_id: "synthetic-game".into(),
+            game_type: "GMAIN".into(),
+        };
+        assert!(registry.remember_dmm_launch_scope(original, &scope));
+        registry.mark_uncertain(original, Instant::now());
+        let consent = registry.begin_retry_confirmation(original).unwrap();
+        let replacement = registry.reserve_retry(&consent).unwrap();
+        assert_eq!(registry.dmm_launch_scope(replacement), Some(scope.clone()));
+        assert!(registry.dmm_launch_scope(original).is_none());
+        assert!(!registry.remember_dmm_launch_scope(original, &scope));
+        let mut changed = scope.clone();
+        changed.executable = changed.install_dir.join("Other.exe");
+        assert!(!registry.remember_dmm_launch_scope(replacement, &changed));
+        changed = scope.clone();
+        changed.product_id = "other-game".into();
+        assert!(!registry.remember_dmm_launch_scope(replacement, &changed));
+        assert!(registry.remember_dmm_launch_scope(replacement, &scope));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn delayed_body_preempts_confirmation_and_expired_retry_replaces_owner() {

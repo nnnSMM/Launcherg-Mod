@@ -70,6 +70,7 @@ fn install_directories(entries: Vec<Installation>) -> Vec<PathBuf> {
 }
 
 struct PlayLink<'a> {
+    uri: &'a str,
     product_id: &'a str,
     game_type: &'a str,
     icon_file: Option<&'a str>,
@@ -107,7 +108,8 @@ fn parse_play_link(contents: &str) -> Option<PlayLink<'_>> {
         }
     }
 
-    let (scheme, route) = url?.split_once("://")?;
+    let uri = url?;
+    let (scheme, route) = uri.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("dmmgameplayer") {
         return None;
     }
@@ -142,6 +144,7 @@ fn parse_play_link(contents: &str) -> Option<PlayLink<'_>> {
     }
 
     Some(PlayLink {
+        uri,
         product_id,
         game_type,
         icon_file,
@@ -204,68 +207,165 @@ pub(crate) fn resolve_explicit_dmm_shortcut(contents: &str) -> Option<DmmShortcu
     Some(target)
 }
 
+/// An existing official launch request whose body matches the registered EXE.
+pub(crate) struct DmmExecutableLaunch {
+    pub scope: DmmLaunchScope,
+    uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DmmLaunchScope {
+    pub executable: PathBuf,
+    pub install_dir: PathBuf,
+    pub product_id: String,
+    pub game_type: String,
+}
+
+impl DmmExecutableLaunch {
+    pub(crate) fn open(self, player: super::dmm_player::VerifiedDmmPlayer) -> anyhow::Result<()> {
+        player.open(&self.uri)
+    }
+}
+
+pub(crate) fn resolve_dmm_executable_launch(path: &Path) -> Option<DmmExecutableLaunch> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return None;
+    }
+    let config = dirs::config_dir()?
+        .join("dmmgameplayer5")
+        .join("dmmgame.cnf");
+    let entries = read_installations(&config).ok()?;
+    let executable = path.canonicalize().ok()?;
+    if super::file::steamapps_ancestor(path).is_some()
+        || super::file::steamapps_ancestor(&executable).is_some()
+    {
+        return None;
+    }
+    dmm_executable_scope(&executable, &entries)?;
+    let folders = super::dmm_player::shortcut_folders();
+    find_launch_in_shortcut_folders(&executable, &entries, folders)
+}
+
+pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<PathBuf> {
+    if super::file::steamapps_ancestor(executable).is_some() {
+        return None;
+    }
+    let config = dirs::config_dir()?
+        .join("dmmgameplayer5")
+        .join("dmmgame.cnf");
+    dmm_executable_scope(executable, &read_installations(&config).ok()?)
+}
+
+fn dmm_executable_scope(executable: &Path, entries: &[Installation]) -> Option<PathBuf> {
+    let mut directories = entries.iter().filter_map(|entry| {
+        let directory = existing_directory(&entry.detail.path)?;
+        executable
+            .starts_with(&directory)
+            .then_some((directory, entry))
+    });
+    let (directory, entry) = directories.next()?;
+    if directories.next().is_some()
+        || entry.game_type.as_ref().and_then(serde_json::Value::as_str) != Some("GMAIN")
+        || !is_kirikiri_game(executable)
+    {
+        return None;
+    }
+    Some(directory)
+}
+
+fn find_launch_in_shortcut_folders(
+    executable: &Path,
+    entries: &[Installation],
+    folders: impl IntoIterator<Item = PathBuf>,
+) -> Option<DmmExecutableLaunch> {
+    const MAX_ENTRIES_PER_FOLDER: usize = 512;
+    const MAX_SHORTCUT_BYTES: usize = 16 * 1024;
+    let mut chosen: Option<DmmExecutableLaunch> = None;
+    for folder in folders {
+        let Ok(folder) = folder.canonicalize() else {
+            continue;
+        };
+        let paths = walkdir::WalkDir::new(&folder)
+            .max_depth(4)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| {
+                !entry.file_type().is_dir()
+                    || entry
+                        .path()
+                        .canonicalize()
+                        .is_ok_and(|path| path.starts_with(&folder))
+            });
+        for (index, entry) in paths.enumerate() {
+            if index >= MAX_ENTRIES_PER_FOLDER {
+                return None;
+            }
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_file()
+                || !entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
+            {
+                continue;
+            }
+            let Ok(path) = entry.path().canonicalize() else {
+                continue;
+            };
+            let Some(path_string) = path.to_str().filter(|_| path.starts_with(&folder)) else {
+                continue;
+            };
+            let Ok(contents) =
+                super::file::read_internet_shortcut_with_limit(path_string, MAX_SHORTCUT_BYTES)
+            else {
+                continue;
+            };
+            let Some(link) = parse_play_link(&contents) else {
+                continue;
+            };
+            let uri = link.uri;
+            let product_id = link.product_id;
+            let game_type = link.game_type;
+            let Some(target) = select_target(link, entries) else {
+                continue;
+            };
+            if target.executable.as_deref() != Some(executable) {
+                continue;
+            }
+            if let Some(current) = &chosen {
+                if current.uri != uri {
+                    return None;
+                }
+            } else {
+                chosen = Some(DmmExecutableLaunch {
+                    scope: DmmLaunchScope {
+                        executable: executable.to_path_buf(),
+                        install_dir: target.install_dir,
+                        product_id: product_id.to_owned(),
+                        game_type: game_type.to_owned(),
+                    },
+                    uri: uri.to_owned(),
+                });
+            }
+        }
+    }
+    chosen
+}
+
 // The icon path is also used by setup tools and launchers. Require engine
 // metadata observed on the actual game binary before using it for tracking.
 #[cfg(windows)]
 fn is_kirikiri_game(path: &Path) -> bool {
-    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr, slice};
-    use windows::{
-        core::PCWSTR,
-        Win32::Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
-        },
-    };
-
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let path = PCWSTR(path.as_ptr());
-    let size = unsafe { GetFileVersionInfoSizeW(path, None) };
-    if size == 0 || size > 256 * 1024 {
-        return false;
-    }
-    let mut buffer = vec![0_u32; (size as usize).div_ceil(4)];
-    let data = buffer.as_mut_ptr().cast::<c_void>();
-    if unsafe { GetFileVersionInfoW(path, 0, size, data) }.is_err() {
-        return false;
-    }
-
-    // The API returns offsets into the version block. Keep every read within that block.
-    let bytes = unsafe { slice::from_raw_parts(data.cast::<u8>(), size as usize) };
-    let query = |key: &str, unit_bytes: usize| {
-        let key: Vec<u16> = key.encode_utf16().chain(Some(0)).collect();
-        let mut value: *mut c_void = ptr::null_mut();
-        let mut length = 0;
-        let found = unsafe { VerQueryValueW(data, PCWSTR(key.as_ptr()), &mut value, &mut length) };
-        if !found.as_bool() || length == 0 {
-            return None;
-        }
-        let offset = (value as usize).checked_sub(data as usize)?;
-        let length = (length as usize).checked_mul(unit_bytes)?;
-        bytes.get(offset..offset.checked_add(length)?)
-    };
-    let Some(translations) = query(r"\VarFileInfo\Translation", 1) else {
-        return false;
-    };
-    if translations.len() > 256 || translations.len() % 4 != 0 {
-        return false;
-    }
-    translations.chunks_exact(4).any(|entry| {
-        let language = u16::from_le_bytes([entry[0], entry[1]]);
-        let code_page = u16::from_le_bytes([entry[2], entry[3]]);
-        let field_matches = |name, expected: &str| {
-            let key = format!(r"\StringFileInfo\{language:04x}{code_page:04x}\{name}");
-            query(&key, 2).is_some_and(|value| {
-                value.strip_suffix(&[0, 0]).is_some_and(|text| {
-                    text.len() == expected.len() * 2
-                        && text
-                            .chunks_exact(2)
-                            .zip(expected.bytes())
-                            .all(|(a, b)| a[1] == 0 && a[0].eq_ignore_ascii_case(&b))
-                })
-            })
-        };
-        field_matches("OriginalFilename", "tvpwin32.exe")
-            && field_matches("InternalName", "tvp2/win32")
-    })
+    super::windows::version_fields_match(
+        path,
+        &[
+            ("OriginalFilename", "tvpwin32.exe"),
+            ("InternalName", "tvp2/win32"),
+        ],
+    )
 }
 
 #[cfg(not(windows))]
@@ -344,6 +444,54 @@ mod tests {
         assert!(
             target.executable.is_some(),
             "no supported game executable was identified"
+        );
+    }
+
+    #[test]
+    fn existing_shortcut_must_match_the_registered_executable_and_agree_with_copies() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-discovery-{}", uuid::Uuid::new_v4()));
+        let desktop = root.join("Desktop");
+        let game = root.join("Game");
+        fs::create_dir_all(&desktop).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        let executable = game.join("Game.exe");
+        let other = game.join("Other.exe");
+        fs::write(&executable, []).unwrap();
+        fs::write(&other, []).unwrap();
+        let executable = executable.canonicalize().unwrap();
+        let other = other.canonicalize().unwrap();
+        let catalog = serde_json::json!({"contents":[{"productId":"synthetic_title","gameType":"GMAIN",
+            "detail":{"installed":true,"path":game}}]});
+        let entries = parse_installations(catalog.to_string().as_bytes()).unwrap();
+        let contents = format!("{LINK}IconFile={}\r\n", executable.display());
+        fs::write(desktop.join("a.url"), &contents).unwrap();
+        fs::write(desktop.join("b.url"), &contents).unwrap();
+        let resolve =
+            |exe: &Path| find_launch_in_shortcut_folders(exe, &entries, [desktop.clone()]);
+        assert_eq!(resolve(&executable).unwrap().scope.executable, executable);
+        assert!(resolve(&other).is_none());
+
+        fs::write(desktop.join("b.url"), contents.replace("/abcd/", "/wxyz/")).unwrap();
+        assert!(resolve(&executable).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a locally installed DMM game and explicit LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    fn finds_local_official_shortcut_from_its_executable() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let contents =
+            super::super::file::read_internet_shortcut(&path).expect("read the official shortcut");
+        let expected = parse_play_link(&contents).expect("supported official shortcut");
+        let game = resolve_explicit_dmm_shortcut(&contents)
+            .and_then(|target| target.executable)
+            .expect("locate the real game executable");
+        let discovered =
+            resolve_dmm_executable_launch(&game).expect("find the shortcut in a known folder");
+        assert!(
+            discovered.uri == expected.uri,
+            "the request from the official link must stay intact"
         );
     }
 

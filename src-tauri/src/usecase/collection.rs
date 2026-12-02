@@ -2268,7 +2268,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         let element = self.get_element_by_element_id(&Id::new(game_id)).await?;
         let path = registered_launch_path(&element)?;
-        if let Some(running) = probe_registered_process(path, true).await? {
+        if let Some(running) =
+            probe_registered_process(path, true, self.pause_manager.dmm_launch_scope(previous)).await?
+        {
             self.attach_running_game(handle, game_id, previous, running);
             return Ok(());
         }
@@ -2294,7 +2296,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         if current_path != path {
             return Ok(());
         }
-        if let Some(running) = probe_registered_process(current_path, true).await? {
+        if let Some(running) = probe_registered_process(
+            current_path, true, self.pause_manager.dmm_launch_scope(previous),
+        ).await? {
             drop(guards);
             self.attach_running_game(handle, game_id, previous, running);
             return Ok(());
@@ -2334,11 +2338,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
                 let path = registered_launch_path(&element)?;
                 std::fs::metadata(path).map_err(anyhow::Error::from)?;
-                if let Some(existing) = probe_registered_process(path, confirmed_retry).await? {
+                if let Some(existing) = probe_registered_process(
+                    path, confirmed_retry, this.pause_manager.dmm_launch_scope(owner),
+                ).await? {
                     return Ok(LaunchResult::Local(existing));
                 }
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
-                launch_game(&handle, &element).await
+                launch_game(&handle, &element, &this.pause_manager, owner).await
             });
             use futures::FutureExt;
             match launch.catch_unwind().await {
@@ -2378,7 +2384,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 Ok(Err(error)) => {
                     if error.to_string() == "LAUNCH_RESULT_UNCERTAIN" {
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
-                    } else if confirmed_retry && (error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
+                    } else if confirmed_retry && (this.pause_manager.dmm_launch_scope(owner).is_some()
+                        || error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
                         || error.to_string().starts_with("LAUNCH_CANDIDATE_AMBIGUOUS")) {
                         this.pause_manager.mark_uncertain(owner, Instant::now());
                     } else {
@@ -3382,7 +3389,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let observation = if missing {
             Err(anyhow::anyhow!("LAUNCH_SCOPE_UNAVAILABLE: 元のショートカットが消失しています"))
         } else {
-            probe_registered_process(path, true).await
+            probe_registered_process(path, true, self.pause_manager.dmm_launch_scope(owner)).await
         };
         match observation {
             Ok(None) => {}
@@ -3391,7 +3398,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 let replacement = replacement.filter(|file| Path::new(file).is_file()).ok_or(error)?;
                 anyhow::ensure!(self.pause_manager.uncertainty_expired(owner),
                     "GAME_REGISTRATION_BUSY: 前回の外部起動が落ち着いてから別の起動先を設定してください");
-                anyhow::ensure!(probe_registered_process(replacement, true).await?.is_none(),
+                anyhow::ensure!(probe_registered_process(replacement, true, None).await?.is_none(),
                     "GAME_REGISTRATION_BUSY: 新しいパスのゲームが起動中です");
             }
             Err(error) => return Err(error),

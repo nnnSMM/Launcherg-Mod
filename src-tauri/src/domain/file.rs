@@ -236,17 +236,20 @@ pub fn open_shell_shortcut(path: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn read_internet_shortcut(path: &str) -> anyhow::Result<String> {
+    read_internet_shortcut_with_limit(path, 1024 * 1024)
+}
+
+pub(crate) fn read_internet_shortcut_with_limit(path: &str, max_bytes: usize) -> anyhow::Result<String> {
     use windows::Win32::Globalization::{
         MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
     };
 
-    const MAX_SHORTCUT_BYTES: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
     fs::File::open(path)?
-        .take(MAX_SHORTCUT_BYTES + 1)
+        .take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)?;
     anyhow::ensure!(
-        bytes.len() as u64 <= MAX_SHORTCUT_BYTES,
+        bytes.len() <= max_bytes,
         "インターネットショートカットを読み取れません: {path}"
     );
     if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
@@ -607,12 +610,16 @@ pub(crate) fn steam_standard_executable(app_id: u32, install: &Path) -> Option<P
     super::steam_appinfo::executable_in(install, &value)
 }
 
-pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
-    let executable = executable.canonicalize().ok()?;
-    let steamapps = executable.ancestors().find(|ancestor| {
+pub(super) fn steamapps_ancestor(executable: &Path) -> Option<&Path> {
+    executable.ancestors().find(|ancestor| {
         ancestor.file_name().is_some_and(|part| part.eq_ignore_ascii_case("common"))
             && ancestor.parent().and_then(Path::file_name).is_some_and(|part| part.eq_ignore_ascii_case("steamapps"))
-    })?.parent()?;
+    })?.parent()
+}
+
+pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
+    let executable = executable.canonicalize().ok()?;
+    let steamapps = steamapps_ancestor(&executable)?;
     let client = steam_client_root()?;
     let locations = fs::read_to_string(client.join("steamapps").join("libraryfolders.vdf")).ok()?;
     let mut libraries = parse_steam_library_paths(&locations);

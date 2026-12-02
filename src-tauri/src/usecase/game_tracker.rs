@@ -24,7 +24,11 @@ use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
         collection::CollectionElement,
-        dmm_shortcut::resolve_explicit_dmm_shortcut,
+        dmm_player::VerifiedDmmPlayer,
+        dmm_shortcut::{
+            registered_dmm_executable_scope, resolve_dmm_executable_launch,
+            resolve_explicit_dmm_shortcut, DmmLaunchScope,
+        },
         file::{
             find_steam_game_install_dir, get_exe_path_from_lnk, get_internet_shortcut_value,
             get_lnk_metadatas, is_internet_shortcut, open_generated_steam_shortcut,
@@ -988,6 +992,8 @@ pub fn registered_launch_path(element: &CollectionElement) -> anyhow::Result<&st
 pub async fn launch_game(
     app: &AppHandle,
     element: &CollectionElement,
+    pause_manager: &PauseManager,
+    owner: TrackingOwner,
 ) -> anyhow::Result<LaunchResult> {
     let path_str = registered_launch_path(element)?.to_owned();
     if is_internet_shortcut(&path_str) {
@@ -1103,11 +1109,51 @@ pub async fn launch_game(
     };
     if !is_link {
         let candidate = path.to_path_buf();
-        let resolved = tokio::task::spawn_blocking(move || {
-            resolve_steam_launch(&candidate).filter(|target| steam_handler_matches(&target.client))
+        let (dmm, steam) = tokio::task::spawn_blocking(move || {
+            (
+                resolve_dmm_executable_launch(&candidate),
+                resolve_steam_launch(&candidate).filter(|target| steam_handler_matches(&target.client)),
+            )
         })
         .await?;
-        if let Some(steam) = resolved {
+        let (dmm, steam) = match (dmm, steam) {
+            (Some(_), Some(_)) => (None, None),
+            unambiguous => unambiguous,
+        };
+        if let Some(previous) = pause_manager.dmm_launch_scope(owner) {
+            anyhow::ensure!(
+                dmm.as_ref().is_some_and(|launch| launch.scope == previous),
+                "LAUNCH_SCOPE_UNAVAILABLE: DMMの公式ショートカットを再確認できません"
+            );
+        }
+        if let Some(dmm) = dmm {
+            let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare).await?;
+            let snapshot = shared_snapshot(true).await?;
+            if let Some(process) = probe_exact_executable(&snapshot, &dmm.scope.executable)? {
+                require_game_window(&process)?;
+                return Ok(LaunchResult::Local(ProcessLaunch::Existing {
+                    process,
+                    exact_body: true,
+                }));
+            }
+            ensure_clear_install_directories(&snapshot, std::slice::from_ref(&dmm.scope.install_dir))?;
+            let previous = snapshot.processes.iter().map(ProcessIdentity::key).collect();
+            let executable = dmm.scope.executable.clone();
+            let player = player?;
+            anyhow::ensure!(
+                pause_manager.remember_dmm_launch_scope(owner, &dmm.scope),
+                "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
+            );
+            tauri::async_runtime::spawn_blocking(move || dmm.open(player))
+                .await
+                .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))??;
+            return Ok(LaunchResult::Local(ProcessLaunch::VerifiedExecutable {
+                path: executable,
+                previous,
+                exact_body: true,
+            }));
+        }
+        if let Some(steam) = steam {
             let snapshot = shared_snapshot(true).await?;
             if let Some(process) = probe_exact_executable(&snapshot, &steam.executable)? {
                 return Ok(LaunchResult::Local(ProcessLaunch::Existing {
@@ -1187,11 +1233,18 @@ fn is_plain_steam_launch(contents: &str, id: u32) -> bool {
 pub(super) async fn probe_registered_process(
     path: &str,
     recheck: bool,
+    previous_dmm_scope: Option<DmmLaunchScope>,
 ) -> anyhow::Result<Option<ProcessLaunch>> {
-    let mut possible_directories = Vec::new();
-    let mut dmm = false;
-    let mut scoped_dmm = false;
+    let mut possible_directories: Vec<_> = previous_dmm_scope
+        .iter()
+        .map(|scope| scope.install_dir.clone())
+        .collect();
+    let mut scoped_dmm = previous_dmm_scope.is_some();
+    let mut dmm = scoped_dmm;
     let mut special_link = false;
+    let registered_exe = Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
     let resolved = if is_internet_shortcut(path) {
         let contents = read_internet_shortcut(path).map_err(|error| {
             if recheck {
@@ -1245,15 +1298,40 @@ pub(super) async fn probe_registered_process(
             Some(PathBuf::from(path))
         };
         match executable.map(|exe| exe.canonicalize()).transpose() {
+            Ok(Some(canonical))
+                if previous_dmm_scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.executable != canonical) =>
+            {
+                let snapshot = shared_snapshot(true).await?;
+                ensure_clear_install_directories(&snapshot, &possible_directories)?;
+                anyhow::bail!("LAUNCH_SCOPE_UNAVAILABLE: 前回のDMM起動先と登録実体が一致しません");
+            }
             Ok(Some(canonical)) => {
                 if let Some(notice) = store_launcher_notice(&canonical) {
                     dmm = notice == "DMM_GAME_NOT_DETECTED";
                     None
                 } else {
+                    if recheck && !scoped_dmm && registered_exe {
+                        let executable = canonical.clone();
+                        if let Some(directory) = tokio::task::spawn_blocking(move || {
+                            registered_dmm_executable_scope(&executable)
+                        })
+                        .await?
+                        {
+                            dmm = true;
+                            scoped_dmm = true;
+                            possible_directories.push(directory);
+                        }
+                    }
                     Some(canonical)
                 }
             }
             Err(_) if recheck => {
+                if scoped_dmm {
+                    let snapshot = shared_snapshot(true).await?;
+                    ensure_clear_install_directories(&snapshot, &possible_directories)?;
+                }
                 anyhow::bail!("LAUNCH_SCOPE_UNAVAILABLE: 実行ファイルの実体を確認できません")
             }
             _ => None,
@@ -1294,8 +1372,15 @@ pub(super) async fn probe_registered_process(
         );
         return Ok(None);
     }
-    if let Some(process) = found.as_ref().filter(|_| dmm) {
-        require_game_window(process)?;
+    if let Some(process) = found.as_ref() {
+        if !dmm && registered_exe {
+            let path = PathBuf::from(path);
+            dmm = tokio::task::spawn_blocking(move || resolve_dmm_executable_launch(&path).is_some())
+                .await?;
+        }
+        if dmm {
+            require_game_window(process)?;
+        }
     }
     Ok(found.map(|process| ProcessLaunch::Existing {
         process,
@@ -1973,7 +2058,7 @@ mod tests {
     async fn running_dmm_shortcut_matches_live_game_window() {
         let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
         let Some(ProcessLaunch::Existing { process, exact_body: true }) =
-            probe_registered_process(&path, false)
+            probe_registered_process(&path, false, None)
                 .await
                 .expect("resolve the running game from its official shortcut")
         else {
@@ -1985,6 +2070,49 @@ mod tests {
         let mut tree = ProcessTree::exact_body(process);
         tree.refresh(&snapshot.processes, &ProcessSearchConfig::default());
         assert_eq!(tree.selected_key(), Some(key));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "opens the verified DMM launcher; requires a closed installed game and LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    async fn locally_discovered_dmm_shortcut_launches_the_game() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let contents = read_internet_shortcut(&path).expect("read the official shortcut");
+        let game = resolve_explicit_dmm_shortcut(&contents)
+            .and_then(|target| target.executable)
+            .expect("resolve the main EXE for this local case");
+        let launch = resolve_dmm_executable_launch(&game).expect("discover the verified launch route from the EXE");
+        let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare)
+            .await
+            .expect("verify the official player")
+            .expect("find the signed official player");
+        let before = shared_snapshot(true).await.expect("read running processes");
+        assert!(
+            probe_exact_executable(&before, &game)
+                .expect("resolve existing process scope")
+                .is_none(),
+            "close the test game before running the launch smoke test"
+        );
+        ensure_clear_install_directories(&before, std::slice::from_ref(&launch.scope.install_dir))
+            .expect("the chosen install is clear of running processes");
+        tauri::async_runtime::spawn_blocking(move || launch.open(player))
+            .await
+            .expect("complete the official launch call")
+            .expect("hand the discovered request to the signed DMM player");
+
+        let result = tokio::time::timeout(Duration::from_secs(120), async {
+            loop {
+                let snapshot = shared_snapshot(true).await.expect("read running processes");
+                if let Ok(Some(process)) = probe_exact_executable(&snapshot, &game) {
+                    if require_game_window(&process).is_ok() {
+                        assert!(!before.processes.iter().any(|old| old.key() == process.key()));
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }).await;
+        assert!(result.is_ok(), "Windows accepted the request, but no matching game window was observed");
     }
 
     #[test]
