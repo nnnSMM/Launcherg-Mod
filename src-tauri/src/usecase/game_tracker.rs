@@ -1967,6 +1967,26 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires a running DMM game and LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    async fn running_dmm_shortcut_matches_live_game_window() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let Some(ProcessLaunch::Existing { process, exact_body: true }) =
+            probe_registered_process(&path, false)
+                .await
+                .expect("resolve the running game from its official shortcut")
+        else {
+            panic!("Play must recognize the existing game before issuing a new launch request");
+        };
+        let snapshot = shared_snapshot(true).await.expect("read Windows processes");
+        require_game_window(&process).expect("the game process owns a visible window");
+        let key = process.key();
+        let mut tree = ProcessTree::exact_body(process);
+        tree.refresh(&snapshot.processes, &ProcessSearchConfig::default());
+        assert_eq!(tree.selected_key(), Some(key));
+    }
+
     #[test]
     fn unresolved_dmm_body_blocks_only_for_processes_inside_the_matched_install() {
         let root =
