@@ -9,10 +9,11 @@ use std::{
     future::Future,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use sysinfo::{PidExt, ProcessExt, System, SystemExt};
 use tauri::{AppHandle, Emitter, Manager};
@@ -23,8 +24,9 @@ use crate::{
     domain::{
         collection::CollectionElement,
         file::{
-            find_steam_game_install_dir, get_exe_path_from_lnk, get_steam_app_metadata_by_path,
-            is_internet_shortcut, open_internet_shortcut,
+            find_steam_game_install_dir, get_exe_path_from_lnk, get_internet_shortcut_value,
+            is_internet_shortcut, open_shell_shortcut, read_internet_shortcut,
+            steam_shortcut_tracking_id, SteamInstall,
         },
         repository::collection::{CollectionRepository, PlayTimeUpdate},
         Id,
@@ -32,9 +34,11 @@ use crate::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-use super::pause_manager::{PauseManager, PauseTransition, TrackingOwner};
-use super::screenshot_watcher::ScreenshotWatcher;
-use crate::infrastructure::util::get_save_root_abs_dir;
+use super::collection::CollectionUseCase;
+use super::pause_manager::{
+    PauseManager, PauseTransition, ProcessKey, TrackingOwner, TrackingPhase,
+};
+use crate::infrastructure::util::{atomic_move_no_clobber, get_save_root_abs_dir};
 
 const PLAY_TIME_JOURNAL_DIR: &str = ".pending-play-time";
 const PLAY_TIME_QUARANTINE_DIR: &str = "quarantine";
@@ -42,7 +46,7 @@ const PLAY_TIME_RECOVERY_BATCH_LIMIT: usize = 64;
 const FINAL_FLUSH_ATTEMPTS: usize = 3;
 const FINAL_FLUSH_RETRY_DELAY: Duration = Duration::from_millis(100);
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PendingPlayTime {
     operation_id: String,
     seconds: i32,
@@ -50,7 +54,7 @@ struct PendingPlayTime {
     last_play_at: Option<DateTime<Local>>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct PendingPlayTimeJournalEntry {
     element_id: i32,
     update: PendingPlayTime,
@@ -240,8 +244,16 @@ fn persist_pending_play_time(
             update: update.clone(),
         };
         let final_path = journal_dir.join(format!("{}.json", update.operation_id));
-        if final_path.exists() {
-            continue;
+        match fs::read(&final_path) {
+            Ok(bytes) => {
+                anyhow::ensure!(
+                    serde_json::from_slice::<PendingPlayTimeJournalEntry>(&bytes)? == entry,
+                    "play time journal operation ID already has different contents"
+                );
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
         let staging_path = journal_dir.join(format!(
             ".{}.{}.tmp",
@@ -249,10 +261,22 @@ fn persist_pending_play_time(
             uuid::Uuid::new_v4()
         ));
         let write_result = (|| -> anyhow::Result<()> {
-            let mut file = fs::File::create(&staging_path)?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&staging_path)?;
             file.write_all(&serde_json::to_vec(&entry)?)?;
             file.sync_all()?;
-            fs::rename(&staging_path, &final_path)?;
+            drop(file);
+            if let Err(error) = atomic_move_no_clobber(&staging_path, &final_path) {
+                let existing = fs::read(&final_path).ok().and_then(|bytes| {
+                    serde_json::from_slice::<PendingPlayTimeJournalEntry>(&bytes).ok()
+                });
+                if existing.as_ref() != Some(&entry) {
+                    return Err(error);
+                }
+                let _ = fs::remove_file(&staging_path);
+            }
             Ok(())
         })();
         if let Err(error) = write_result {
@@ -457,7 +481,7 @@ pub(crate) fn split_play_time_by_local_date(
 
 /// ゲームプロセスの起動結果
 #[derive(Clone, Debug)]
-struct ProcessIdentity {
+pub struct ProcessIdentity {
     pid: sysinfo::Pid,
     parent: Option<sysinfo::Pid>,
     created_at: u64,
@@ -465,6 +489,7 @@ struct ProcessIdentity {
 }
 
 pub struct LaunchedProcess {
+    started_at: Instant,
     identity: ProcessIdentity,
     child: std::process::Child,
 }
@@ -503,6 +528,7 @@ fn launched_process_identity(child: std::process::Child, path: &Path) -> Option<
             .start_time()
     };
     Some(LaunchedProcess {
+        started_at: Instant::now(),
         identity: ProcessIdentity {
             pid: sysinfo::Pid::from(child.id() as usize),
             parent: None,
@@ -550,6 +576,100 @@ fn process_snapshot(system: &System) -> Vec<ProcessIdentity> {
         .collect()
 }
 
+impl ProcessIdentity {
+    fn key(&self) -> ProcessKey {
+        ProcessKey {
+            pid: self.pid.as_u32(),
+            created_at: self.created_at,
+        }
+    }
+}
+
+struct ProcessSnapshot {
+    observed_at: Instant,
+    processes: Vec<ProcessIdentity>,
+    unknown: std::collections::HashSet<u32>,
+}
+
+static SHARED_PROCESSES: OnceLock<Mutex<(System, Option<Arc<ProcessSnapshot>>)>> = OnceLock::new();
+
+async fn shared_snapshot(fresh: bool) -> anyhow::Result<Arc<ProcessSnapshot>> {
+    let requested_at = Instant::now();
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut state = SHARED_PROCESSES
+            .get_or_init(|| Mutex::new((System::new(), None)))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(snapshot) = &state.1 {
+            if snapshot.observed_at >= requested_at
+                || (!fresh && snapshot.observed_at.elapsed() < Duration::from_millis(900))
+            {
+                return snapshot.clone();
+            }
+        }
+        state.0.refresh_processes();
+        let observed_at = Instant::now();
+        let processes = process_snapshot(&state.0);
+        let mut unknown: std::collections::HashSet<_> =
+            state.0.processes().keys().map(|pid| pid.as_u32()).collect();
+        for identity in &processes {
+            unknown.remove(&identity.pid.as_u32());
+        }
+        let snapshot = Arc::new(ProcessSnapshot {
+            observed_at,
+            processes,
+            unknown,
+        });
+        state.1 = Some(snapshot.clone());
+        snapshot
+    })
+    .await?)
+}
+
+#[cfg(windows)]
+pub(crate) fn query_process_key(pid: u32) -> Option<ProcessKey> {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let times = process_times(handle);
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    let (created_at, exit) = times?;
+    (exit == 0).then_some(ProcessKey { pid, created_at })
+}
+
+#[cfg(windows)]
+fn process_may_still_exist(key: ProcessKey) -> bool {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, key.pid) } {
+        Ok(handle) => {
+            let times = process_times(handle);
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            times.is_none_or(|(created_at, exit)| created_at == key.created_at && exit == 0)
+        }
+        // ERROR_INVALID_PARAMETER: this PID has no process object.
+        Err(error) => error.code().0 as u32 != 0x80070057,
+    }
+}
+
+#[cfg(not(windows))]
+fn process_may_still_exist(_key: ProcessKey) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub(crate) fn query_process_key(_pid: u32) -> Option<ProcessKey> {
+    None
+}
+
 fn process_timestamp_now() -> u64 {
     let since_unix_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -566,26 +686,25 @@ fn find_launched_process<'a>(
     target: &Path,
     launched_at: u64,
 ) -> Option<&'a ProcessIdentity> {
-    snapshot
-        .iter()
-        .filter(|process| process.created_at >= launched_at)
-        .filter(|process| fs::canonicalize(&process.exe).is_ok_and(|path| path == target))
-        .min_by_key(|process| (process.created_at, process.pid.as_u32()))
+    let mut candidates = snapshot.iter().filter(|process| {
+        process.created_at >= launched_at
+            && fs::canonicalize(&process.exe).is_ok_and(|path| path == target)
+    });
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
 }
 
 fn find_launched_steam_process<'a>(
     snapshot: &'a [ProcessIdentity],
     install_dir: &Path,
-    launched_at: u64,
+    is_game_candidate: impl Fn(&ProcessIdentity) -> bool,
 ) -> Option<&'a ProcessIdentity> {
-    snapshot
-        .iter()
-        .filter(|process| process.created_at >= launched_at)
-        .filter(|process| {
-            fs::canonicalize(&process.exe)
-                .is_ok_and(|path| path.starts_with(install_dir))
-        })
-        .min_by_key(|process| (process.created_at, process.pid.as_u32()))
+    let mut candidates = snapshot.iter().filter(|process| {
+        fs::canonicalize(&process.exe).is_ok_and(|path| path.starts_with(install_dir))
+            && is_game_candidate(process)
+    });
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
 }
 
 struct TrackedProcess {
@@ -594,7 +713,7 @@ struct TrackedProcess {
     disappeared_at: Option<u64>,
 }
 
-struct ProcessTree {
+pub(crate) struct ProcessTree {
     launched_child: Option<std::process::Child>,
     members: Vec<TrackedProcess>,
     selected: Option<sysinfo::Pid>,
@@ -613,6 +732,32 @@ impl ProcessTree {
                 disappeared_at: None,
             }],
         }
+    }
+
+    #[cfg(windows)]
+    fn root_exit_timestamp(&self) -> Option<u64> {
+        use std::os::windows::io::AsRawHandle;
+        if self.selected_depth != 0 {
+            return None;
+        }
+        let child = self.launched_child.as_ref()?;
+        let (_, exit) = process_times(windows::Win32::Foundation::HANDLE(
+            child.as_raw_handle() as isize
+        ))?;
+        (exit != 0).then_some(exit)
+    }
+
+    #[cfg(not(windows))]
+    fn root_exit_timestamp(&self) -> Option<u64> {
+        None
+    }
+
+    fn selected_key(&self) -> Option<ProcessKey> {
+        let pid = self.selected?;
+        self.members
+            .iter()
+            .find(|member| member.identity.pid == pid && member.disappeared_at.is_none())
+            .map(|member| member.identity.key())
     }
 
     fn refresh(&mut self, snapshot: &[ProcessIdentity], config: &ProcessSearchConfig) {
@@ -707,13 +852,21 @@ impl ProcessTree {
 
 pub enum LaunchResult {
     InternetShortcut,
+    UntrackedStore(&'static str),
     Local(ProcessLaunch),
 }
 
 pub enum ProcessLaunch {
     Direct(LaunchedProcess),
-    Search { path: String, launched_at: u64 },
-    Steam { install_dir: PathBuf, launched_at: u64 },
+    Existing(ProcessIdentity),
+    Search {
+        path: String,
+        launched_at: u64,
+    },
+    InstallDirectory {
+        install_dir: PathBuf,
+        previous: std::collections::HashSet<ProcessKey>,
+    },
 }
 
 /// プロセス検索の設定
@@ -733,6 +886,40 @@ impl Default for ProcessSearchConfig {
     }
 }
 
+fn store_launcher_notice(path: &Path) -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CLASSES_ROOT, RegKey};
+        let actual = path.canonicalize().ok()?;
+        let classes = RegKey::predef(HKEY_CLASSES_ROOT);
+        for (scheme, notice) in [
+            ("steam", "STORE_GAME_NOT_DETECTED"),
+            ("dmmgameplayer", "DMM_GAME_NOT_DETECTED"),
+        ] {
+            let Ok(key) = classes.open_subkey(format!(r"{scheme}\shell\open\command")) else {
+                continue;
+            };
+            let Ok(command) = key.get_value::<String, _>("") else {
+                continue;
+            };
+            let command = command.trim_start();
+            let executable = if let Some(quoted) = command.strip_prefix('"') {
+                quoted.split('"').next()
+            } else {
+                command.split_whitespace().next()
+            };
+            if executable
+                .and_then(|path| Path::new(path).canonicalize().ok())
+                .as_ref()
+                == Some(&actual)
+            {
+                return Some(notice);
+            }
+        }
+    }
+    None
+}
+
 /// ゲームを起動する
 ///
 /// # Arguments
@@ -741,40 +928,88 @@ impl Default for ProcessSearchConfig {
 /// # Returns
 /// * `Ok(LaunchResult)` - 起動成功時
 /// * `Err` - 起動失敗時
-pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> {
-    let path_str = match (&element.exe_path, &element.lnk_path) {
-        (Some(p), _) => p.clone(),
-        (None, Some(p)) => p.clone(),
+pub fn registered_launch_path(element: &CollectionElement) -> anyhow::Result<&str> {
+    match (&element.exe_path, &element.lnk_path) {
+        (Some(p), _) | (None, Some(p)) => Ok(p),
         (None, None) => {
             return Err(anyhow::anyhow!(
                 "実行ファイルまたはショートカットが見つかりません"
             ))
         }
-    };
+    }
+}
 
+pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchResult> {
+    let path_str = registered_launch_path(element)?.to_owned();
     if is_internet_shortcut(&path_str) {
-        let steam_metadata = get_steam_app_metadata_by_path(&path_str);
-        let launched_at = process_timestamp_now();
-        tauri::async_runtime::spawn_blocking(move || open_internet_shortcut(&path_str)).await??;
-
-        if let Some(metadata) = steam_metadata {
-            if let Some(install_dir) = find_steam_game_install_dir(metadata.app_id) {
-                return Ok(LaunchResult::Local(ProcessLaunch::Steam {
-                    install_dir,
-                    launched_at,
-                }));
+        let contents = read_internet_shortcut(&path_str)?;
+        let scheme = get_internet_shortcut_value(&contents, "URL")
+            .and_then(|url| url.split_once(':'))
+            .map(|(scheme, _)| scheme);
+        let steam = scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("steam"));
+        let dmm = scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("dmmgameplayer"));
+        let target = steam_shortcut_tracking_id(&contents).map(find_steam_game_install_dir);
+        let previous = if matches!(&target, Some(SteamInstall::Matched(_))) {
+            Some(
+                shared_snapshot(true)
+                    .await?
+                    .processes
+                    .iter()
+                    .map(ProcessIdentity::key)
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let shell = tauri::async_runtime::spawn_blocking(move || open_shell_shortcut(&path_str))
+            .await
+            .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))?;
+        if let Err(error) = shell {
+            if steam || dmm {
+                let code = if error
+                    .downcast_ref::<windows::core::Error>()
+                    .is_some_and(|error| error.code().0 as u32 == 0x80070483)
+                {
+                    "STORE_LAUNCHER_UNAVAILABLE"
+                } else {
+                    "STORE_LAUNCH_FAILED"
+                };
+                return Err(anyhow::anyhow!("{code}"));
             }
+            return Err(error);
+        }
+        if let (Some(SteamInstall::Matched(install_dir)), Some(previous)) = (target, previous) {
+            return Ok(LaunchResult::Local(ProcessLaunch::InstallDirectory {
+                install_dir,
+                previous,
+            }));
+        }
+        if dmm {
+            return Ok(LaunchResult::UntrackedStore("DMM_GAME_NOT_DETECTED"));
+        }
+        if steam {
+            return Ok(LaunchResult::UntrackedStore("STORE_GAME_NOT_DETECTED"));
         }
         return Ok(LaunchResult::InternetShortcut);
     }
 
     let path = std::path::Path::new(&path_str);
     let launched_at = process_timestamp_now();
-    let launched = if path_str.to_lowercase().ends_with(".lnk") {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", &path_str])
-            .spawn()
-            .map(|_| None)
+    let is_link = path_str.to_ascii_lowercase().ends_with(".lnk");
+    let launcher_notice = if is_link {
+        get_exe_path_from_lnk(&path_str)
+            .await
+            .ok()
+            .and_then(|path| store_launcher_notice(Path::new(&path)))
+    } else {
+        store_launcher_notice(path)
+    };
+    let launched = if is_link {
+        let shortcut = path_str.clone();
+        tauri::async_runtime::spawn_blocking(move || open_shell_shortcut(&shortcut))
+            .await
+            .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))??;
+        Ok(None)
     } else {
         let parent_dir = path
             .parent()
@@ -784,8 +1019,13 @@ pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchRe
             .spawn()
             .map(|child| launched_process_identity(child, path))
     }
-    .map_err(|error| anyhow::anyhow!("Failed to launch game: {}", error))?;
+    .map_err(|error: std::io::Error| {
+        anyhow::anyhow!("ゲームを起動できませんでした ({:?})", error.kind())
+    })?;
 
+    if let Some(notice) = launcher_notice {
+        return Ok(LaunchResult::UntrackedStore(notice));
+    }
     Ok(LaunchResult::Local(match launched {
         Some(launched) => ProcessLaunch::Direct(launched),
         None => ProcessLaunch::Search {
@@ -795,24 +1035,6 @@ pub async fn launch_game(element: &CollectionElement) -> anyhow::Result<LaunchRe
     }))
 }
 
-/// 起動エラーがパス関連かどうかを判定
-///
-/// # Arguments
-/// * `error` - 発生したエラー
-///
-/// # Returns
-/// パス関連のエラー(ファイルが見つからない等)の場合true
-pub fn is_path_related_error(error: &std::io::Error) -> bool {
-    if let Some(code) = error.raw_os_error() {
-        // 2: ERROR_FILE_NOT_FOUND
-        // 3: ERROR_PATH_NOT_FOUND
-        // 267: ERROR_DIRECTORY
-        code == 2 || code == 3 || code == 267
-    } else {
-        false
-    }
-}
-
 /// ゲームプロセスモニター
 ///
 /// ゲームプロセスを監視し、プレイ時間を記録する責務を持つ構造体
@@ -820,18 +1042,17 @@ pub struct GameProcessMonitor<R: RepositoriesExt + Send + Sync + 'static> {
     handle: Arc<AppHandle>,
     repositories: Arc<R>,
     pause_manager: Arc<PauseManager>,
-    screenshot_watcher: Arc<ScreenshotWatcher<R>>,
+    collection: CollectionUseCase<R>,
     element_id: i32,
     tracking_owner: TrackingOwner,
-    process_tree: Mutex<Option<ProcessTree>>,
 }
 
 impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     pub fn new(
         handle: Arc<AppHandle>,
+        collection: CollectionUseCase<R>,
         repositories: Arc<R>,
         pause_manager: Arc<PauseManager>,
-        screenshot_watcher: Arc<ScreenshotWatcher<R>>,
         element_id: i32,
         tracking_owner: TrackingOwner,
     ) -> Self {
@@ -839,291 +1060,550 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             handle,
             repositories,
             pause_manager,
-            screenshot_watcher,
+            collection,
             element_id,
             tracking_owner,
-            process_tree: Mutex::new(None),
         }
     }
 
-    /// ポーズショートカットを登録
-    pub async fn register_pause_shortcut(&self) -> Option<Shortcut> {
-        if let Ok(Some(pause_shortcut_key)) = self
+    async fn register_pause_shortcut(&self) {
+        let setting = self
             .repositories
             .collection_repository()
             .get_app_setting("pause_shortcut_key".to_string())
-            .await
-        {
-            if !pause_shortcut_key.is_empty() {
-                if let Ok(shortcut) = pause_shortcut_key.parse::<Shortcut>() {
-                    let _owner_guard = self
-                        .pause_manager
-                        .current_owner_guard(self.tracking_owner)?;
-                    if self.handle.global_shortcut().is_registered(shortcut)
-                        || self.handle.global_shortcut().register(shortcut).is_ok()
-                    {
-                        return Some(shortcut);
-                    }
-                }
-            }
-        }
-        None
+            .await;
+        let Ok(Some(key)) = setting else { return };
+        let Ok(shortcut) = key.parse::<Shortcut>() else {
+            return;
+        };
+        let Some(guard) = self.pause_manager.current_owner_guard(self.tracking_owner) else {
+            return;
+        };
+        self.pause_manager
+            .register_pause_shortcut(&guard, self.tracking_owner, shortcut, || {
+                self.handle.global_shortcut().is_registered(shortcut)
+                    || self.handle.global_shortcut().register(shortcut).is_ok()
+            });
     }
 
-    /// ゲームプロセスを検索
-    pub async fn find_game_process(
+    pub async fn find_existing_process(&self, path: &str) -> anyhow::Result<Option<ProcessLaunch>> {
+        if is_internet_shortcut(path) {
+            return Ok(None);
+        }
+        let target = if path.to_ascii_lowercase().ends_with(".lnk") {
+            let Ok(target) = get_exe_path_from_lnk(path).await else {
+                return Ok(None);
+            };
+            target
+        } else {
+            path.to_string()
+        };
+        let Ok(target) = fs::canonicalize(target) else {
+            return Ok(None);
+        };
+        if store_launcher_notice(&target).is_some() {
+            return Ok(None);
+        }
+        let snapshot = shared_snapshot(true).await?;
+        let mut candidates = snapshot
+            .processes
+            .iter()
+            .filter(|process| fs::canonicalize(&process.exe).is_ok_and(|path| path == target));
+        let first = candidates.next().cloned();
+        anyhow::ensure!(
+            candidates.next().is_none(),
+            "起動済みのゲーム本体を一意に確認できません"
+        );
+        Ok(first.map(ProcessLaunch::Existing))
+    }
+
+    pub(crate) async fn find_game_process(
         &self,
         launch: ProcessLaunch,
         config: &ProcessSearchConfig,
-    ) -> Option<sysinfo::Pid> {
-        let search_start_time = Instant::now();
-        let (mut tree, search, steam_search) = match launch {
+    ) -> Option<(ProcessTree, Instant, bool)> {
+        let search_start = Instant::now();
+        let mut uncertain = false;
+        let mut requested = false;
+        let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
+        let already_running = matches!(&launch, ProcessLaunch::Existing(_));
+        let (mut tree, search, directory) = match launch {
+            ProcessLaunch::Existing(process) => (Some(ProcessTree::new(process)), None, None),
             ProcessLaunch::Direct(launched) => {
+                let process = launched.identity.key();
                 let mut tree = ProcessTree::new(launched.identity);
+                tree.selected = Some(sysinfo::Pid::from(process.pid as usize));
                 tree.launched_child = Some(launched.child);
-                (Some(tree), None, None)
+                if self
+                    .pause_manager
+                    .set_process_if_owner(self.tracking_owner, process)
+                {
+                    let _ = self.handle.emit("tracking-state-changed", ());
+                    return Some((tree, launched.started_at, false));
+                }
+                self.pause_manager
+                    .set_phase(self.tracking_owner, TrackingPhase::LaunchUncertain);
+                let _ = self.handle.emit("tracking-state-changed", ());
+                return None;
             }
             ProcessLaunch::Search { path, launched_at } => {
                 let target = if path.to_lowercase().ends_with(".lnk") {
-                    get_exe_path_from_lnk(&path).await.ok()?
+                    get_exe_path_from_lnk(&path).await.ok()
                 } else {
-                    path
+                    Some(path)
                 };
-                let target = fs::canonicalize(target).ok()?;
-                (None, Some((target, launched_at)), None)
+                (
+                    None,
+                    target
+                        .and_then(|path| fs::canonicalize(path).ok())
+                        .map(|path| (path, launched_at)),
+                    None,
+                )
             }
-            ProcessLaunch::Steam {
+            ProcessLaunch::InstallDirectory {
                 install_dir,
-                launched_at,
-            } => {
-                let install_dir = fs::canonicalize(install_dir).ok()?;
-                (None, None, Some((install_dir, launched_at)))
-            }
+                previous,
+            } => (None, None, Some((install_dir, previous))),
         };
 
         loop {
             self.pause_manager
                 .current_owner_guard(self.tracking_owner)?;
-            if search_start_time.elapsed() > config.search_timeout {
-                println!("[WARN] Game process search timed out. Play time may not be recorded.");
+            let elapsed = search_start.elapsed();
+            if self.pause_manager.is_shutting_down() {
+                self.pause_manager
+                    .set_phase(self.tracking_owner, TrackingPhase::LaunchUncertain);
                 return None;
             }
+            if !requested && elapsed >= config.search_timeout + Duration::from_secs(600) {
+                probe.notified().await;
+                requested = true;
+            }
+            if !uncertain && elapsed >= config.search_timeout {
+                uncertain = true;
+                self.pause_manager
+                    .set_phase(self.tracking_owner, TrackingPhase::LaunchUncertain);
+                let _ = self.handle.emit("tracking-state-changed", ());
+                let _ = self.handle.emit(
+                    "game-launch-notice",
+                    (self.element_id, "STORE_GAME_NOT_DETECTED"),
+                );
+            }
 
-            let mut system = System::new();
-            system.refresh_processes();
-
-            let snapshot = process_snapshot(&system);
-            if tree.is_none() {
-                if let Some((target, launched_at)) = search.as_ref() {
-                    tree = find_launched_process(&snapshot, target, *launched_at)
-                        .cloned()
-                        .map(ProcessTree::new);
-                } else if let Some((install_dir, launched_at)) = steam_search.as_ref() {
-                    tree = find_launched_steam_process(&snapshot, install_dir, *launched_at)
-                        .cloned()
-                        .map(ProcessTree::new);
+            if let Ok(snapshot) = shared_snapshot(requested).await {
+                if tree.is_none() {
+                    let candidate = if let Some((target, launched_at)) = search.as_ref() {
+                        find_launched_process(&snapshot.processes, target, *launched_at)
+                    } else if let Some((target, previous)) = directory.as_ref() {
+                        find_launched_steam_process(&snapshot.processes, target, |process| {
+                            !previous.contains(&process.key())
+                                && crate::interface::logic::has_game_window(process.pid.as_u32())
+                        })
+                    } else {
+                        None
+                    };
+                    tree = candidate.cloned().map(ProcessTree::new);
+                }
+                if let Some(candidate) = tree.as_mut() {
+                    candidate.refresh(&snapshot.processes, config);
+                    if let Some(process) = candidate.selected_key() {
+                        if self
+                            .pause_manager
+                            .set_process_if_owner(self.tracking_owner, process)
+                        {
+                            let _ = self.handle.emit("tracking-state-changed", ());
+                            return tree.map(|tree| {
+                                (tree, snapshot.observed_at, already_running || requested)
+                            });
+                        }
+                    } else if search.is_some() || directory.is_some() {
+                        tree = None;
+                    }
                 }
             }
-            if let Some(tree) = tree.as_mut() {
-                tree.refresh(&snapshot, config);
+            requested = false;
+            if uncertain && elapsed < config.search_timeout + Duration::from_secs(600) {
+                tokio::select! {
+                    _ = probe.notified() => {
+                        requested = true;
+                    }
+                    _ = tokio::time::sleep(config.search_interval) => {}
+                }
+            } else if !uncertain {
+                tokio::time::sleep(config.search_interval).await;
             }
-
-            if let Some(pid) = tree.as_ref().and_then(|tree| tree.selected) {
-                *self.process_tree.lock().unwrap() = tree;
-                return Some(pid);
-            }
-            tokio::time::sleep(config.search_interval).await;
         }
     }
 
     async fn commit_play_time(&self, play_time: PendingPlayTime) -> anyhow::Result<()> {
-        let id = Id::new(self.element_id);
-        let game_mutation_context = self.screenshot_watcher.game_mutation_context();
-        let _game_guards = game_mutation_context.acquire([self.element_id]).await?;
-        let applied_seconds = self
-            .repositories
-            .collection_repository()
-            .apply_play_time_update(
-                &id,
-                PlayTimeUpdate {
-                    operation_id: Some(play_time.operation_id),
-                    retain_operation_marker: false,
-                    total_delta_seconds: play_time.seconds,
-                    first_play_at_if_null: (play_time.seconds > 0).then_some(play_time.end_time),
-                    last_play_at: play_time.last_play_at,
-                    daily_increments: split_play_time_by_local_date(
-                        play_time.end_time,
-                        play_time.seconds,
-                    ),
-                },
-            )
+        let _guards = self
+            .collection
+            .acquire_game_mutations([self.element_id])
             .await?;
+        anyhow::ensure!(self
+            .pause_manager
+            .current_owner_guard(self.tracking_owner)
+            .is_some());
+        let root = get_save_root_abs_dir(&self.handle);
+        let operation_id = play_time.operation_id.clone();
+        let journal = play_time_journal_dir(&root).join(format!("{operation_id}.json"));
+        let element_id = self.element_id;
+        let staged = play_time.clone();
+        let mut journal_published = false;
+        let mut journal_retired = false;
+        let result = std::panic::AssertUnwindSafe(async {
+            tokio::task::spawn_blocking(move || {
+                persist_pending_play_time(root, element_id, &VecDeque::from([staged]))
+            })
+            .await??;
+            journal_published = true;
 
-        if applied_seconds != 0 {
-            let _ = self
-                .handle
-                .emit("collection-element-updated", self.element_id);
-        }
-        Ok(())
-    }
-
-    /// プロセスを監視してプレイ時間を記録
-    pub async fn monitor_process(
-        &self,
-        pid: sysinfo::Pid,
-        registered_shortcut: Option<Shortcut>,
-        tracking_started_at: Instant,
-    ) {
-        println!("Start monitoring process (PID: {}) for game", pid);
-
-        // スクリーンショットウォッチャーを開始
-        if let Some(_owner_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
-            if let Err(e) = self.screenshot_watcher.start_watching(
-                self.handle.clone(),
-                self.element_id,
-                self.tracking_owner,
-            ) {
-                eprintln!("Failed to start screenshot watcher: {}", e);
+            let applied = self
+                .repositories
+                .collection_repository()
+                .apply_play_time_update(
+                    &Id::new(element_id),
+                    PlayTimeUpdate {
+                        operation_id: Some(operation_id.clone()),
+                        retain_operation_marker: true,
+                        total_delta_seconds: play_time.seconds,
+                        first_play_at_if_null: (play_time.seconds > 0)
+                            .then_some(play_time.end_time),
+                        last_play_at: play_time.last_play_at,
+                        daily_increments: split_play_time_by_local_date(
+                            play_time.end_time,
+                            play_time.seconds,
+                        ),
+                    },
+                )
+                .await?;
+            remove_play_time_journal(journal.clone()).await?;
+            journal_retired = true;
+            if let Err(error) = self
+                .repositories
+                .collection_repository()
+                .remove_applied_play_time_operation(&operation_id)
+                .await
+            {
+                eprintln!("Failed to remove applied play time marker: {error}");
+            }
+            if applied != 0 || play_time.last_play_at.is_some() {
+                let _ = self.handle.emit("collection-element-updated", element_id);
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .catch_unwind()
+        .await;
+        match result {
+            Ok(Ok(())) => Ok(()),
+            _ if journal_retired => Ok(()),
+            failure => {
+                match fs::read(&journal) {
+                    Ok(bytes) => {
+                        self.collection.mark_recovery_required();
+                        let entry: PendingPlayTimeJournalEntry = serde_json::from_slice(&bytes)?;
+                        anyhow::ensure!(
+                            entry.element_id == element_id && entry.update == play_time,
+                            "Published play time update conflicts with the in-memory update"
+                        );
+                        Ok(())
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => match failure {
+                        Ok(result) => result,
+                        Err(_) => anyhow::bail!("Play time save task panicked"),
+                    },
+                    Err(error) => {
+                        self.collection.mark_recovery_required();
+                        if journal_published {
+                            // This exact update was published before access to the file failed.
+                            // The recovery worker is its sole owner even if it must wait for access.
+                            Ok(())
+                        } else {
+                            Err(error.into())
+                        }
+                    }
+                }
             }
         }
+    }
 
-        // Sample descendants more often than the DB flush, including before a short-lived
-        // launcher exits. The validated tree is retained across process refreshes.
+    async fn save_queue(
+        self: Arc<Self>,
+        mut queue: tokio::sync::mpsc::Receiver<PendingPlayTime>,
+        finish: Arc<tokio::sync::Notify>,
+    ) {
+        let mut next = interval(Duration::from_secs(10));
+        next.tick().await;
+        let mut finishing = false;
+        let mut pending = VecDeque::new();
+        loop {
+            if !finishing {
+                tokio::select! {
+                    _ = next.tick() => {},
+                    _ = finish.notified() => { finishing = true; }
+                }
+            }
+            finishing |= queue.is_closed();
+            // Limit each batch and leave queued intervals in the bounded channel.
+            while pending.len() < 64 {
+                match queue.try_recv() {
+                    Ok(update) => pending.push_back(update),
+                    Err(_) => break,
+                }
+            }
+            let result = if finishing {
+                flush_pending_play_time_with_retries(
+                    &mut pending,
+                    FINAL_FLUSH_ATTEMPTS,
+                    FINAL_FLUSH_RETRY_DELAY,
+                    |update| self.commit_play_time(update),
+                )
+                .await
+            } else {
+                flush_pending_play_time(&mut pending, |update| self.commit_play_time(update)).await
+            };
+            if let Err(error) = result {
+                eprintln!("PLAYTIME_PERSISTENCE_PENDING: {error}");
+                let _ = self.handle.emit(
+                    "game-launch-notice",
+                    (self.element_id, "PLAYTIME_PERSISTENCE_PENDING"),
+                );
+            }
+            if finishing {
+                if queue.is_closed() && queue.is_empty() && pending.is_empty() {
+                    self.pause_manager
+                        .set_phase(self.tracking_owner, TrackingPhase::Finishing);
+                    self.release_shared_controls();
+                    self.pause_manager
+                        .finish_tracking_if_owner(self.tracking_owner);
+                    let _ = self.handle.emit("tracking-state-changed", ());
+                    let _ = self.handle.emit("recent-games-changed", ());
+                    return;
+                }
+                tokio::time::sleep(if pending.is_empty() {
+                    FINAL_FLUSH_RETRY_DELAY
+                } else {
+                    Duration::from_secs(10)
+                })
+                .await;
+            }
+        }
+    }
+
+    pub(crate) async fn monitor_process(
+        self: &Arc<Self>,
+        mut tree: ProcessTree,
+        tracking_started_at: Instant,
+    ) {
+        const QUEUE_LIMIT: usize = 86_400;
+        let (queue, pending) = tokio::sync::mpsc::channel(QUEUE_LIMIT);
+        let finish = Arc::new(tokio::sync::Notify::new());
+        let saver = tauri::async_runtime::spawn(self.clone().save_queue(pending, finish.clone()));
+        let shortcuts = self.clone();
+        tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
         let mut interval = interval(Duration::from_secs(1));
-        let mut system = System::new();
-        let mut tree = self.process_tree.lock().unwrap().take();
         let mut clock = ActivityClock::new(tracking_started_at);
-        let mut last_flush = tracking_started_at;
-        let mut pending_play_time = VecDeque::new();
+        let mut continuous = true;
+        let mut warned = false;
+        let mut unknown_since = None;
+        let mut unknown_notified = false;
+        let mut last_wall = Local::now()
+            - chrono::Duration::from_std(tracking_started_at.elapsed())
+                .unwrap_or(chrono::Duration::zero());
+        let mut clock_wall = last_wall;
+        let mut activity = VecDeque::new();
+        activity.push_back(PendingPlayTime {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            seconds: 0,
+            end_time: last_wall,
+            last_play_at: Some(last_wall),
+        });
 
         loop {
             interval.tick().await;
-            system.refresh_processes();
-            let process_alive = if let Some(tree) = tree.as_mut() {
-                tree.refresh(&process_snapshot(&system), &ProcessSearchConfig::default());
-                if let Some(next_pid) = tree.selected {
-                    self.pause_manager.set_tracking_session_if_owner(
-                        self.tracking_owner,
-                        self.element_id,
-                        next_pid.as_u32(),
-                    );
+            let observation = match shared_snapshot(false).await {
+                Ok(snapshot) => {
+                    let old = tree.selected_key();
+                    if old.is_some_and(|key| {
+                        snapshot.unknown.contains(&key.pid)
+                            || (!snapshot.processes.iter().any(|entry| entry.key() == key)
+                                && process_may_still_exist(key))
+                    }) {
+                        None
+                    } else {
+                        tree.refresh(&snapshot.processes, &ProcessSearchConfig::default());
+                        Some(tree.selected_key().is_some_and(|key| {
+                            self.pause_manager
+                                .set_process_if_owner(self.tracking_owner, key)
+                        }))
+                    }
                 }
-                tree.selected.is_some()
-            } else {
-                false // No validated identity: never fall back to PID-only monitoring.
+                Err(_) => None,
             };
-
-            let Some((transitions, now, end_time)) = self
+            crate::interface::logic::refresh_control_target(&self.handle, &self.pause_manager);
+            let Some((mut transitions, mut now, mut end_time)) = self
                 .pause_manager
                 .take_pause_transitions(self.tracking_owner)
             else {
-                // A superseded monitor may flush only its own previously observed intervals.
-                let _ = flush_pending_play_time_with_retries(
-                    &mut pending_play_time,
-                    FINAL_FLUSH_ATTEMPTS,
-                    FINAL_FLUSH_RETRY_DELAY,
-                    |play_time| self.commit_play_time(play_time),
-                )
-                .await
-                .map_err(|error| {
-                    eprintln!("Failed to flush superseded tracking: {error}");
-                    let _ = persist_pending_play_time(
-                        get_save_root_abs_dir(&self.handle),
-                        self.element_id,
-                        &pending_play_time,
-                    );
-                });
-                self.cleanup(registered_shortcut).await;
                 break;
             };
-            let pending_count_before_observation = pending_play_time.len();
-            enqueue_activity_intervals(
-                &mut pending_play_time,
-                &mut clock,
-                &transitions,
-                now,
-                end_time,
-            );
-
-            // プロセスが終了したか確認
-            if !process_alive {
-                if pending_play_time.len() > pending_count_before_observation {
-                    if let Some(final_update) = pending_play_time.back_mut() {
-                        final_update.last_play_at = Some(end_time);
-                    }
-                } else {
-                    pending_play_time.push_back(PendingPlayTime {
-                        operation_id: uuid::Uuid::new_v4().to_string(),
-                        seconds: 0,
-                        end_time,
-                        last_play_at: Some(end_time),
-                    });
-                }
-
-                if let Err(error) = flush_pending_play_time_with_retries(
-                    &mut pending_play_time,
-                    FINAL_FLUSH_ATTEMPTS,
-                    FINAL_FLUSH_RETRY_DELAY,
-                    |play_time| self.commit_play_time(play_time),
-                )
-                .await
-                {
-                    eprintln!(
-                        "Failed to commit final play time after retries; journaling it: {}",
-                        error
+            if observation.is_none() {
+                let since = unknown_since.get_or_insert(now);
+                if now.duration_since(*since) >= Duration::from_secs(30) && !unknown_notified {
+                    unknown_notified = true;
+                    let _ = self.handle.emit(
+                        "game-launch-notice",
+                        (self.element_id, "PROCESS_OBSERVATION_UNAVAILABLE"),
                     );
-                    if let Err(journal_error) = persist_pending_play_time(
-                        get_save_root_abs_dir(&self.handle),
-                        self.element_id,
-                        &pending_play_time,
-                    ) {
-                        eprintln!(
-                            "Failed to persist pending play time recovery journal: {}",
-                            journal_error
-                        );
+                }
+                continuous = false;
+            } else {
+                unknown_since = None;
+                unknown_notified = false;
+            }
+            if observation == Some(false) {
+                if let Some(exit) = tree.root_exit_timestamp() {
+                    let elapsed = Duration::from_nanos(
+                        process_timestamp_now()
+                            .saturating_sub(exit)
+                            .saturating_mul(100),
+                    );
+                    if let Some(finished_at) = now.checked_sub(elapsed) {
+                        if finished_at >= clock.observed_until && elapsed <= Duration::from_secs(2)
+                        {
+                            now = finished_at;
+                            end_time -= chrono::Duration::from_std(elapsed)
+                                .unwrap_or(chrono::Duration::zero());
+                            transitions.retain(|transition| transition.at <= now);
+                        }
                     }
                 }
-                self.cleanup(registered_shortcut).await;
+            }
+            let capacity = queue.capacity().saturating_sub(activity.len());
+            if capacity < QUEUE_LIMIT / 5 && !warned {
+                warned = true;
+                let _ = self.handle.emit(
+                    "game-launch-notice",
+                    (self.element_id, "PLAYTIME_PERSISTENCE_PENDING"),
+                );
+            } else if capacity >= QUEUE_LIMIT / 5 {
+                warned = false;
+            }
+            let elapsed = now.saturating_duration_since(clock.observed_until);
+            let expected_wall = clock_wall
+                + chrono::Duration::from_std(elapsed).unwrap_or(chrono::Duration::zero());
+            let clock_changed = expected_wall.offset() != end_time.offset()
+                || (end_time - expected_wall).num_milliseconds().unsigned_abs() > 1_000;
+            let interval_end = if clock_changed {
+                expected_wall
+            } else {
+                end_time
+            };
+            if continuous
+                && observation.is_some()
+                && capacity > transitions.len() + 1
+                && elapsed <= Duration::from_secs(2)
+            {
+                if clock_changed {
+                    for transition in &mut transitions {
+                        let delta = transition
+                            .at
+                            .saturating_duration_since(clock.observed_until);
+                        transition.wall_time = clock_wall
+                            + chrono::Duration::from_std(delta).unwrap_or(chrono::Duration::zero());
+                    }
+                }
+                enqueue_activity_intervals(
+                    &mut activity,
+                    &mut clock,
+                    &transitions,
+                    now,
+                    interval_end,
+                );
+                last_wall = interval_end;
+            } else {
+                clock.observed_until = now;
+                if let Some(last) = transitions.last() {
+                    clock.paused = last.is_paused;
+                }
+                if observation == Some(true) {
+                    last_wall = end_time;
+                }
+            }
+            clock_wall = end_time;
+            continuous = observation == Some(true);
+            while let Some(update) = activity.pop_front() {
+                match queue.try_send(update) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(update)) => {
+                        activity.push_front(update);
+                        break;
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        self.pause_manager
+                            .set_phase(self.tracking_owner, TrackingPhase::Finishing);
+                        return;
+                    }
+                }
+            }
+            if observation == Some(false) || self.pause_manager.is_shutting_down() {
                 break;
             }
+        }
 
-            if now.duration_since(last_flush) < Duration::from_secs(10) {
-                continue;
+        self.pause_manager
+            .set_phase(self.tracking_owner, TrackingPhase::Finishing);
+        let _ = self.handle.emit("tracking-state-changed", ());
+        self.release_shared_controls();
+        finish.notify_one();
+        activity.push_back(PendingPlayTime {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            seconds: 0,
+            end_time: last_wall,
+            last_play_at: Some(last_wall),
+        });
+        for update in activity {
+            if queue.send(update).await.is_err() {
+                eprintln!("PLAYTIME_PERSISTENCE_PENDING: save queue closed");
+                return;
             }
-            last_flush = now;
-            if let Err(error) = flush_pending_play_time(&mut pending_play_time, |play_time| {
-                self.commit_play_time(play_time)
-            })
-            .await
-            {
-                eprintln!("Failed to commit play time; it will be retried: {}", error);
-            }
+        }
+        drop(queue);
+        if saver.await.is_ok() {
+            self.pause_manager
+                .finish_tracking_if_owner(self.tracking_owner);
+            let _ = self.handle.emit("tracking-state-changed", ());
+            let _ = self.handle.emit("recent-games-changed", ());
         }
     }
 
-    /// 監視終了時のクリーンアップ
-    async fn cleanup(&self, registered_shortcut: Option<Shortcut>) {
-        // スクリーンショットウォッチャーを停止
-        self.screenshot_watcher
-            .stop_watching_if_owner(self.tracking_owner);
-
-        // 現在の追跡所有者だけが共有状態とオーバーレイを片付ける
-        if let Some(_owner_guard) = self
+    pub(crate) fn handle_tracking_failure(&self) {
+        if self
             .pause_manager
-            .finish_tracking_if_owner(self.tracking_owner)
+            .tracking_game_guard(self.element_id, None)
+            .is_some()
         {
-            if let Err(e) = hide_pause_overlay(&self.handle) {
-                eprintln!("Failed to hide pause overlay during cleanup: {}", e);
-            }
+            self.pause_manager
+                .set_phase(self.tracking_owner, TrackingPhase::Finishing);
+            self.release_shared_controls();
+            let _ = self.handle.emit(
+                "game-launch-notice",
+                (self.element_id, "PLAYTIME_PERSISTENCE_PENDING"),
+            );
+        } else {
+            self.pause_manager
+                .mark_discovery_failed(self.tracking_owner);
+        }
+        let _ = self.handle.emit("tracking-state-changed", ());
+    }
 
-            // ポーズショートカットを解除
-            if let Some(shortcut) = registered_shortcut {
+    fn release_shared_controls(&self) {
+        if let Some(guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
+            crate::interface::logic::dismiss_bound_overlay(&self.handle, self.tracking_owner);
+            if let Some(shortcut) = self.pause_manager.take_unused_pause_shortcut(&guard) {
                 let _ = self.handle.global_shortcut().unregister(shortcut);
             }
         }
-
-        // トレイメニューの「最近プレイしたゲーム」を更新
-        let _ = self.handle.emit("recent-games-changed", ());
     }
 }
 
@@ -1178,12 +1658,13 @@ mod tests {
 
     #[test]
     fn steam_shortcut_tracking_waits_for_new_process_in_install_dir() {
-        let root = std::env::temp_dir().join(format!(
-            "launcherg-steam-tracking-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("launcherg-steam-tracking-{}", uuid::Uuid::new_v4()));
         let install_dir = root.join("steamapps").join("common").join("MyGame");
-        let wallpaper_dir = root.join("steamapps").join("common").join("WallpaperEngine");
+        let wallpaper_dir = root
+            .join("steamapps")
+            .join("common")
+            .join("WallpaperEngine");
         fs::create_dir_all(&install_dir).unwrap();
         fs::create_dir_all(&wallpaper_dir).unwrap();
 
@@ -1204,11 +1685,16 @@ mod tests {
 
         let mut snapshot = vec![old_game, unrelated];
         let before_target_appears =
-            find_launched_steam_process(&snapshot, &install_target, launched_at).is_none();
+            find_launched_steam_process(&snapshot, &install_target, |candidate| {
+                candidate.created_at >= launched_at
+            })
+            .is_none();
         snapshot.push(new_game);
         let after_target_appears =
-            find_launched_steam_process(&snapshot, &install_target, launched_at)
-                .map(|process| process.pid);
+            find_launched_steam_process(&snapshot, &install_target, |candidate| {
+                candidate.created_at >= launched_at
+            })
+            .map(|process| process.pid);
         fs::remove_dir_all(root).unwrap();
 
         assert!(before_target_appears);
@@ -1336,6 +1822,72 @@ mod tests {
         assert!(validate_play_time_journal_entry(&path, &entry).is_err());
         entry.update.seconds = -1;
         assert!(validate_play_time_journal_entry(&path, &entry).is_err());
+    }
+
+    #[test]
+    fn simultaneous_sessions_sum_their_own_active_seconds() {
+        let time = Instant::now();
+        let wall = Local::now();
+        let cases: &[(&[(u64, u64, Option<(u64, u64)>)], &[i32])] = &[
+            (
+                &[(0, 40, None), (10, 30, None), (20, 40, None)],
+                &[40, 20, 20],
+            ),
+            (&[(0, 40, Some((20, 30))), (10, 40, None)], &[30, 30]),
+            (&[(0, 30, None), (10, 40, Some((20, 35)))], &[30, 15]),
+        ];
+        for (sessions, expected) in cases {
+            let results: Vec<i32> = sessions
+                .iter()
+                .map(|&(start, end, pause)| {
+                    let mut pending = VecDeque::new();
+                    let mut clock = ActivityClock::new(time + Duration::from_secs(start));
+                    let transitions: Vec<_> = pause
+                        .into_iter()
+                        .flat_map(|(pause, resume)| {
+                            [
+                                PauseTransition {
+                                    at: time + Duration::from_secs(pause),
+                                    wall_time: wall + chrono::Duration::seconds(pause as i64),
+                                    is_paused: true,
+                                },
+                                PauseTransition {
+                                    at: time + Duration::from_secs(resume),
+                                    wall_time: wall + chrono::Duration::seconds(resume as i64),
+                                    is_paused: false,
+                                },
+                            ]
+                        })
+                        .collect();
+                    enqueue_activity_intervals(
+                        &mut pending,
+                        &mut clock,
+                        &transitions,
+                        time + Duration::from_secs(end),
+                        wall + chrono::Duration::seconds(end as i64),
+                    );
+                    pending.iter().map(|update| update.seconds).sum()
+                })
+                .collect();
+            assert_eq!(&results, expected);
+            assert_eq!(results.iter().sum::<i32>(), expected.iter().sum::<i32>());
+        }
+    }
+
+    #[test]
+    fn persist_uses_immutable_operation_ids() {
+        let root = std::env::temp_dir().join(format!("journal-content-{}", uuid::Uuid::new_v4()));
+        let mut update = PendingPlayTime {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            seconds: 2,
+            end_time: Local::now(),
+            last_play_at: None,
+        };
+        persist_pending_play_time(&root, 42, &VecDeque::from([update.clone()])).unwrap();
+        persist_pending_play_time(&root, 42, &VecDeque::from([update.clone()])).unwrap();
+        update.seconds = 3;
+        assert!(persist_pending_play_time(&root, 42, &VecDeque::from([update])).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1809,20 +2361,5 @@ mod tests {
         );
         assert!(!has_pending_play_time_updates(&root).await.unwrap());
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn test_is_path_related_error() {
-        // ERROR_FILE_NOT_FOUND (2)
-        let error = std::io::Error::from_raw_os_error(2);
-        assert!(is_path_related_error(&error));
-
-        // ERROR_PATH_NOT_FOUND (3)
-        let error = std::io::Error::from_raw_os_error(3);
-        assert!(is_path_related_error(&error));
-
-        // Other error
-        let error = std::io::Error::from_raw_os_error(1);
-        assert!(!is_path_related_error(&error));
     }
 }

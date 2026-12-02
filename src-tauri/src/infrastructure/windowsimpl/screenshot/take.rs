@@ -222,10 +222,9 @@ fn save_bits_to_file(bits: Vec<u8>, item_size: SizeInt32, filepath: &str) -> any
     Ok(())
 }
 
-pub fn take_screenshot_by_process_id(process_id: u32, filepath: &str) -> anyhow::Result<()> {
+pub fn take_screenshot_by_window(hwnd: HWND, filepath: &str) -> anyhow::Result<()> {
     let _winrt_guard = initialize_winrt()?;
 
-    let hwnd = capture::find_capture_hwnd(process_id)?;
     let (item_size, bits) = get_screenshot_data(hwnd)?;
 
     save_bits_to_file(bits, item_size, filepath)?;

@@ -4,6 +4,7 @@
   import { routes } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
   import { onMount, onDestroy } from "svelte";
+  import { listenForTrackingState } from "@/store/startProcessMap";
   import { setupHistoryTracker } from "@/lib/historyTrack";
   import { backgroundState } from "@/store/background";
   import { location, replace } from "svelte-spa-router";
@@ -303,6 +304,7 @@
       }
     });
 
+    const stopTrackingSync = shouldRunMainStartup ? listenForTrackingState() : undefined;
     if (shouldRunMainStartup) {
       initializeMainApp();
       initializeAppUpdate();
@@ -365,6 +367,7 @@
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
       }
+      stopTrackingSync?.();
       cleanupGlobalErrorLogging();
       cleanupLaunchModeRouting();
       cleanupTooltips();

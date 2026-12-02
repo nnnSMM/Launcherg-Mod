@@ -1,38 +1,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+  import { convertFileSrc } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { reportError } from "@/lib/errors";
 
   const win = getCurrentWindow();
   const params = new URLSearchParams(window.location.search);
 
-  const restoreHwnd = params.get("restoreHwnd") ?? "";
   const filePath = params.get("path") ?? "";
 
   let screenshotUrl: string | null = filePath ? convertFileSrc(filePath) : null;
   let visible = true;
   let didImageFail = false;
-  let didRestoreForeground = false;
   let isClosing = false;
-  let restoreTimer: number | null = null;
   let autoCloseTimer: number | null = null;
   let closeTimer: number | null = null;
-
-  const restoreForeground = () => {
-    if (didRestoreForeground || !restoreHwnd || restoreHwnd === "0") {
-      return;
-    }
-    didRestoreForeground = true;
-    void invoke("restore_foreground_window", { hwnd: restoreHwnd }).catch(
-      (error) => reportError("screenshot.notification.restore", error),
-    );
-  };
 
   const closeAfterFade = () => {
     if (isClosing) return;
     isClosing = true;
-    restoreForeground();
     visible = false;
     if (autoCloseTimer !== null) {
       window.clearTimeout(autoCloseTimer);
@@ -49,18 +35,11 @@
   };
 
   onMount(() => {
-    restoreTimer = window.setTimeout(() => {
-      restoreTimer = null;
-      restoreForeground();
-    }, 0);
     autoCloseTimer = window.setTimeout(() => {
       autoCloseTimer = null;
       closeAfterFade();
     }, 3600);
     return () => {
-      if (restoreTimer !== null) {
-        window.clearTimeout(restoreTimer);
-      }
       if (autoCloseTimer !== null) {
         window.clearTimeout(autoCloseTimer);
       }
@@ -78,7 +57,6 @@
       type="button"
       tabindex="-1"
       class="notification-shell"
-      on:pointerdown|preventDefault={restoreForeground}
       on:click={closeAfterFade}
       aria-label="スクリーンショット保存通知を閉じる"
     >

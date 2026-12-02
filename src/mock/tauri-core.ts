@@ -574,7 +574,7 @@ export const invoke = async <T = unknown>(
         : element,
     );
     saveCollectionElements();
-    return Math.floor(Math.random() * 100000) as T;
+    return undefined as T;
   }
 
   if (cmd === "get_play_time_minutes") {
@@ -696,8 +696,11 @@ export const invoke = async <T = unknown>(
   if (cmd === "get_pause_state") return pauseState as T;
   if (cmd === "is_main_window_fullscreen") return false as T;
   if (cmd === "set_main_window_fullscreen" || cmd === "restore_main_window_fullscreen") return undefined as T;
+  if (cmd === "get_store_import_dirs") return [] as T;
   if (cmd === "get_tracking_state") {
     return {
+      revision: pauseState ? 1 : 0,
+      sessions: [{ gameId: 1, sessionId: "demo", processId: 1000, phase: "tracking", isPaused: pauseState }],
       isTracking: true,
       isPaused: pauseState,
       activeGameId: 1,

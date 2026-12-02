@@ -9,4 +9,6 @@ pub mod models;
 
 pub mod pause_manager;
 pub mod process;
+// Windows screenshot folder events cannot identify the source game.
+#[allow(dead_code)]
 pub mod screenshot_watcher;

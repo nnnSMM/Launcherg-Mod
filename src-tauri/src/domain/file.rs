@@ -209,7 +209,7 @@ pub fn is_internet_shortcut(path: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
 }
 
-pub fn open_internet_shortcut(path: &str) -> anyhow::Result<()> {
+pub fn open_shell_shortcut(path: &str) -> anyhow::Result<()> {
     let path = std::path::absolute(path)?;
     anyhow::ensure!(
         path.is_file(),
@@ -229,12 +229,12 @@ pub fn open_internet_shortcut(path: &str) -> anyhow::Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)?;
         let _com_guard = CoUninitializeGuard;
-        ShellExecuteExW(&mut execute).context("インターネットショートカットを開けませんでした")?;
+        ShellExecuteExW(&mut execute).context("ショートカットを開けませんでした")?;
     }
     Ok(())
 }
 
-fn read_internet_shortcut(path: &str) -> anyhow::Result<String> {
+pub(crate) fn read_internet_shortcut(path: &str) -> anyhow::Result<String> {
     use windows::Win32::Globalization::{
         MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
     };
@@ -320,7 +320,7 @@ fn internet_shortcut_icon(shortcut: &Path, value: &str) -> Option<String> {
     }
 }
 
-fn get_internet_shortcut_value<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn get_internet_shortcut_value<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
     contents
         .trim_start_matches('\u{feff}')
         .lines()
@@ -376,6 +376,31 @@ fn get_steam_url_app_id(contents: &str) -> Option<u32> {
     id_and_args[..end].parse().ok()
 }
 
+pub(crate) fn steam_shortcut_tracking_id(contents: &str) -> Option<u32> {
+    let mut sections = 0;
+    let mut urls = 0;
+    let mut in_shortcut = false;
+    for line in contents.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_shortcut = line.eq_ignore_ascii_case("[InternetShortcut]");
+            sections += usize::from(in_shortcut);
+        } else if in_shortcut {
+            if let Some((name, url)) = line.split_once('=') {
+                if name.trim().eq_ignore_ascii_case("URL") {
+                    if url.trim().chars().any(char::is_control) {
+                        return None;
+                    }
+                    urls += 1;
+                }
+            }
+        }
+    }
+    if sections != 1 || urls != 1 {
+        return None;
+    }
+    get_steam_url_app_id(contents).filter(|id| *id > 0)
+}
+
 fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
     let normalized = path.replace('\\', "/");
     let parts: Vec<&str> = normalized
@@ -420,29 +445,80 @@ pub fn parse_steam_library_paths(contents: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-pub fn find_steam_game_install_dir_in_libraries(
-    app_id: u32,
-    library_paths: &[PathBuf],
-) -> Option<PathBuf> {
-    for library in library_paths {
-        let manifest_path = library
-            .join("steamapps")
-            .join(format!("appmanifest_{app_id}.acf"));
-        if let Ok(contents) = fs::read_to_string(&manifest_path) {
-            if let Some(metadata) = parse_steam_appmanifest(&contents) {
-                if let Some(install_dir) = metadata.install_dir {
-                    let full_path = library.join("steamapps").join("common").join(install_dir);
-                    if full_path.is_dir() {
-                        return Some(full_path);
-                    }
-                }
-            }
-        }
-    }
-    None
+#[derive(Debug, PartialEq, Eq)]
+pub enum SteamInstall {
+    Matched(PathBuf),
+    Ambiguous,
+    Unmatched,
+    Unavailable,
 }
 
-pub fn find_steam_game_install_dir(app_id: u32) -> Option<PathBuf> {
+fn safe_steam_install_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    !name.is_empty()
+        && !name.ends_with([' ', '.'])
+        && !name.chars().any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
+        && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")
+            })
+        })
+}
+
+fn steam_install_dir(steamapps: &Path, app_id: u32) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let manifest = steamapps.join(format!("appmanifest_{app_id}.acf"));
+    let contents = fs::read_to_string(manifest)?;
+    let name = parse_steam_appmanifest(&contents)
+        .filter(|metadata| metadata.app_id == app_id && app_id > 0)
+        .and_then(|metadata| metadata.install_dir)
+        .filter(|name| safe_steam_install_name(name))
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Invalid Steam appmanifest"))?;
+    let steamapps = steamapps.canonicalize()?;
+    let common = steamapps.join("common").canonicalize()?;
+    let install = common.join(name).canonicalize()?;
+    if !common.starts_with(&steamapps) || common == steamapps
+        || !install.starts_with(&common) || common == install || !install.is_dir()
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "Steam install directory outside library"));
+    }
+    Ok(install)
+}
+
+pub fn find_steam_game_install_dir_in_libraries(app_id: u32, libraries: &[PathBuf]) -> SteamInstall {
+    let mut found = None;
+    let mut incomplete = false;
+    for library in libraries {
+        let steamapps = library.join("steamapps");
+        if !steamapps.is_dir() {
+            incomplete = true;
+            continue;
+        }
+        match steam_install_dir(&steamapps, app_id) {
+            Ok(path) => {
+                if found.as_ref().is_some_and(|previous| *previous != path) {
+                    return SteamInstall::Ambiguous;
+                }
+                found = Some(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A missing appmanifest is normal. A present manifest with a missing
+                // install path cannot establish a unique, healthy installation.
+                let manifest = steamapps.join(format!("appmanifest_{app_id}.acf"));
+                incomplete |= !matches!(manifest.try_exists(), Ok(false));
+            }
+            Err(_) => incomplete = true,
+        }
+    }
+    if incomplete {
+        SteamInstall::Unavailable
+    } else {
+        found.map_or(SteamInstall::Unmatched, SteamInstall::Matched)
+    }
+}
+
+pub fn steam_libraries() -> Vec<PathBuf> {
     let mut root_candidates = Vec::new();
 
     #[cfg(windows)]
@@ -483,7 +559,70 @@ pub fn find_steam_game_install_dir(app_id: u32) -> Option<PathBuf> {
         }
     }
 
-    find_steam_game_install_dir_in_libraries(app_id, &all_libraries)
+    all_libraries
+}
+
+pub fn find_steam_game_install_dir(app_id: u32) -> SteamInstall {
+    find_steam_game_install_dir_in_libraries(app_id, &steam_libraries())
+}
+
+
+pub(crate) fn store_import_directories() -> Vec<PathBuf> {
+    let mut directories = std::collections::BTreeSet::new();
+    for library in steam_libraries() {
+        let steamapps = library.join("steamapps");
+        let Ok(entries) = fs::read_dir(&steamapps) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(app_id) = name.to_str()
+                .and_then(|name| name.strip_prefix("appmanifest_"))
+                .and_then(|name| name.strip_suffix(".acf"))
+                .and_then(|id| id.parse::<u32>().ok()) else { continue };
+            if let Ok(directory) = steam_install_dir(&steamapps, app_id) {
+                directories.insert(directory);
+            }
+        }
+    }
+    if let Some(config) = dirs::config_dir().map(|root| root.join("dmmgameplayer5").join("dmmgame.cnf")) {
+        if let Ok(dmm) = read_dmm_install_dirs(&config) {
+            directories.extend(dmm);
+        }
+    }
+    directories.into_iter().collect()
+}
+
+fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() as u64 <= MAX_CONFIG_BYTES, "DMM install settings exceed size limit");
+    // Do not report raw JSON or unknown settings. Only installed directories are used.
+    parse_dmm_install_dirs(&bytes)
+}
+
+fn parse_dmm_install_dirs(bytes: &[u8]) -> anyhow::Result<Vec<PathBuf>> {
+    #[derive(Deserialize)]
+    struct Config {
+        contents: Vec<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Content {
+        detail: Detail,
+    }
+    #[derive(Deserialize)]
+    struct Detail {
+        installed: bool,
+        path: PathBuf,
+    }
+
+    let config: Config = serde_json::from_slice(bytes)
+        .map_err(|error| anyhow::anyhow!("DMM install settings could not be parsed ({:?})", error.classify()))?;
+    Ok(config.contents.into_iter()
+        .filter_map(|entry| serde_json::from_value::<Content>(entry).ok())
+        .filter(|entry| entry.detail.installed && entry.detail.path.is_absolute())
+        .filter_map(|entry| entry.detail.path.canonicalize().ok())
+        .filter(|path| path.is_dir() && path.parent().is_some())
+        .collect())
 }
 
 pub fn get_steam_app_metadata_by_path(path: &str) -> Option<SteamAppPathMetadata> {
@@ -1059,7 +1198,50 @@ mod tests {
 
         let library_paths = vec![steam_dir.clone()];
         let install_dir = find_steam_game_install_dir_in_libraries(12345, &library_paths);
-        assert_eq!(install_dir, Some(common));
+        assert_eq!(install_dir, SteamInstall::Matched(common.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn steam_install_rejects_invalid_and_ambiguous_manifests() {
+        let temp = TempDir::new("steam-strict-install-dirs");
+        let libraries = [temp.0.join("A"), temp.0.join("B")];
+        let manifest = |library: &Path, id, name| {
+            let steamapps = library.join("steamapps");
+            fs::create_dir_all(steamapps.join("common/Game")).unwrap();
+            fs::write(steamapps.join("appmanifest_42.acf"),
+                format!("\"appid\" \"{id}\"\n\"installdir\" \"{name}\"")).unwrap();
+        };
+        manifest(&libraries[0], 99, "Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries[..1]), SteamInstall::Unavailable);
+        manifest(&libraries[0], 42, "../Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries[..1]), SteamInstall::Unavailable);
+        manifest(&libraries[0], 42, "Game");
+        assert!(matches!(find_steam_game_install_dir_in_libraries(42, &[libraries[0].clone(), libraries[0].clone()]), SteamInstall::Matched(_)));
+        manifest(&libraries[1], 42, "Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries), SteamInstall::Ambiguous);
+    }
+
+    #[test]
+    fn store_tracking_rejects_multiple_url_keys_and_accepts_explicit_arguments() {
+        let contents = "[InternetShortcut]\r\nURL=steam://run/42//-novel\r\n";
+        assert_eq!(steam_shortcut_tracking_id(contents), Some(42));
+        assert_eq!(steam_shortcut_tracking_id(&format!("{contents}URL=steam://run/43")), None);
+    }
+
+    #[test]
+    fn dmm_discovery_skips_malformed_uninstalled_and_missing_entries() {
+        let temp = TempDir::new("dmm-install-discovery");
+        let installed = temp.0.join("game");
+        fs::create_dir_all(&installed).unwrap();
+        let settings = serde_json::json!({ "contents": [
+            { "detail": { "installed": true, "path": installed, "shortcut": "" } },
+            { "detail": { "installed": "wrong" } },
+            { "detail": { "installed": false, "path": installed } },
+            { "detail": { "installed": true, "path": installed.join("missing") } }
+        ]});
+        assert_eq!(parse_dmm_install_dirs(settings.to_string().as_bytes()).unwrap(), [installed.canonicalize().unwrap()]);
+        assert!(parse_dmm_install_dirs(br#"{"unknown":[]}"#).is_err());
+        assert!(parse_dmm_install_dirs(b"{").is_err());
     }
 
     #[test]

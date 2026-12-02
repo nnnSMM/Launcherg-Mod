@@ -177,18 +177,10 @@ describe('command.ts', () => {
     });
 
     describe('commandPlayGame', () => {
-        it('引数によって異なる結果を返す', async () => {
-            (invoke as ReturnType<typeof vi.fn>).mockImplementation(
-                (cmd: string, args: { elementId: number }) => {
-                    if (args.elementId === 1) {
-                        return Promise.resolve(12345);
-                    }
-                    return Promise.resolve(null);
-                }
-            );
-
-            expect(await commandPlayGame(1, false)).toBe(12345);
-            expect(await commandPlayGame(999, false)).toBeNull();
+        it("起動受付の戻り値を PID として扱わない", async () => {
+            vi.mocked(invoke).mockResolvedValue(undefined);
+            await expect(commandPlayGame(1, false)).resolves.toBeUndefined();
+            expect(invoke).toHaveBeenCalledWith("play_game", { elementId: 1, isRunAsAdmin: false });
         });
     });
 

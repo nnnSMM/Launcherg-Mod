@@ -53,14 +53,7 @@ pub struct WindowScreenshot {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackingState {
-    pub is_tracking: bool,
-    pub is_paused: bool,
-    pub active_game_id: Option<i32>,
-    pub active_process_id: Option<u32>,
-}
+use crate::usecase::pause_manager::TrackingState;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -467,9 +460,9 @@ mod tests {
     fn tracking_game_input_rejects_wrong_game_process_and_foreground_before_input() {
         use crate::usecase::pause_manager::PauseManager;
         let manager = PauseManager::new();
-        let (owner, guard) = manager.begin_tracking(42);
+        let (owner, guard) = manager.begin_tracking(42).unwrap();
         drop(guard);
-        assert!(manager.set_tracking_session_if_owner(owner, 42, 100));
+        assert!(manager.set_process_if_owner(owner, crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }));
         let sent = AtomicUsize::new(0);
         for (game_id, expected_process_id, foreground_id) in [
             (43, None, 100),
@@ -480,7 +473,8 @@ mod tests {
                 &manager,
                 game_id,
                 expected_process_id,
-                || Ok(foreground_id),
+                None,
+                || Ok(crate::usecase::pause_manager::ProcessKey { pid: foreground_id, created_at: 1 }),
                 || {
                     sent.fetch_add(1, Ordering::SeqCst);
                     Ok(())
@@ -492,7 +486,8 @@ mod tests {
             &manager,
             42,
             Some(100),
-            || Ok(100),
+            None,
+            || Ok(crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }),
             || {
                 sent.fetch_add(1, Ordering::SeqCst);
                 Ok(())
@@ -504,7 +499,8 @@ mod tests {
             &manager,
             42,
             Some(100),
-            || Ok(100),
+            None,
+            || Ok(crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }),
             || panic!("input must not be sent after tracking ends"),
         ).is_err());
     }
@@ -1178,7 +1174,7 @@ pub async fn update_pause_shortcut_registration(
     }
 
     ensure_pause_shortcut_change_allowed(
-        modules.pause_manager().is_tracking(),
+        modules.pause_manager().has_reservations(),
         new_shortcut,
         old_shortcut,
     )?;
@@ -1376,6 +1372,8 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
+    let store_dirs = tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories)
+        .await.map_err(anyhow::Error::from)?;
     let (new_elements, _game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
@@ -1384,22 +1382,33 @@ pub async fn create_elements_in_pc(
             all_game_cache,
             emit_progress,
             process_each_game_file_callback,
-            |game_ids, internet_shortcut_ids| async {
+            |candidates| async {
                 let collection = modules.collection_use_case();
-                let guards = collection.acquire_game_mutations(game_ids).await?;
-                let mut registered_local_launch_ids = HashSet::new();
-                for id in internet_shortcut_ids {
-                    let registration = collection
-                        .get_collection_element_registration(&Id::new(id))
-                        .await?;
-                    let current_path = registration.and_then(|game| game.exe_path.or(game.lnk_path));
-                    if current_path
-                        .is_some_and(|path| !path.is_empty() && !is_internet_shortcut(&path))
+                let guards = collection.acquire_game_mutations(candidates.iter().map(|(id, _)| *id)).await?;
+                let mut protected = HashSet::new();
+                for (id, candidate) in candidates {
+                    if collection.ensure_registration_idle(id).is_err() {
+                        protected.insert(id);
+                        continue;
+                    }
+                    let registration = collection.get_collection_element_registration(&Id::new(id)).await?;
+                    let Some(path) = registration.and_then(|game| game.exe_path.or(game.lnk_path))
+                        .filter(|path| !path.is_empty()) else { continue };
+                    // Either side can be an alternate store edition of the existing game.
+                    let store_path = |path: &str| {
+                        std::path::Path::new(path).canonicalize().is_ok_and(|actual| {
+                            store_dirs.iter().any(|root| actual.starts_with(root))
+                        })
+                    };
+                    if is_internet_shortcut(&candidate) || is_internet_shortcut(&path)
+                        || path.to_ascii_lowercase().ends_with(".lnk")
+                        || path.to_ascii_lowercase().contains("steamapps")
+                        || store_path(&path) || store_path(&candidate)
                     {
-                        registered_local_launch_ids.insert(id);
+                        protected.insert(id);
                     }
                 }
-                Ok((guards, registered_local_launch_ids))
+                Ok((guards, protected))
             },
         )
         .await?;
@@ -1546,6 +1555,7 @@ pub async fn upsert_collection_element(
         .collection_use_case()
         .acquire_game_mutations([new_element.id.value])
         .await?;
+    modules.collection_use_case().ensure_registration_idle(new_element.id.value)?;
     let previous = modules
         .collection_use_case()
         .get_collection_element_registration(&new_element.id)
@@ -1729,6 +1739,13 @@ pub async fn get_default_import_dirs() -> Result<Vec<String>, CommandError> {
     let system_menu = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs";
 
     Ok(vec![user_menu, system_menu.to_string()])
+}
+
+#[tauri::command]
+pub async fn get_store_import_dirs() -> Result<Vec<String>, CommandError> {
+    let dirs = tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories)
+        .await.map_err(anyhow::Error::from)?;
+    Ok(dirs.into_iter().map(|path| path.to_string_lossy().into_owned()).collect())
 }
 
 #[tauri::command]
@@ -2054,18 +2071,8 @@ pub async fn save_screenshot_by_pid(
     work_id: i32,
     process_id: u32,
 ) -> Result<String, CommandError> {
-    let _game_guards = modules
-        .collection_use_case()
-        .acquire_game_mutations([work_id])
-        .await?;
-    let upload_path = modules
-        .file_use_case()
-        .get_new_upload_image_path(&Arc::new(handle.clone()), work_id)?;
-    modules
-        .process_use_case()
-        .save_screenshot_by_pid(process_id, &upload_path)
-        .await?;
-    Ok(upload_path)
+    let (target, hwnd) = tracking_capture_target(&modules, work_id, Some(process_id))?;
+    Ok(capture_tracking_game(handle, &modules, target, hwnd, false).await?)
 }
 
 // The current chunk wire format has an 8-bit index; keep memo images below 256 chunks.
@@ -2124,26 +2131,45 @@ pub async fn save_fullscreen_screenshot(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     work_id: i32,
+    session_id: Option<String>,
 ) -> Result<String, CommandError> {
-    let tracking_session = modules.pause_manager().tracking_session();
-    if tracking_session.as_ref().map(|session| session.game_id) != Some(work_id) {
-        return Err(
-            anyhow::anyhow!("対象ゲームがLauncherg-Modで起動中として記録されていません").into(),
-        );
+    let (target, hwnd) = tracking_capture_target(&modules, work_id, None)?;
+    if session_id.is_some_and(|id| id != target.owner.session_id()) {
+        return Err(anyhow::anyhow!("撮影対象の追跡セッションが変更されました").into());
     }
-    let _game_guards = modules
-        .collection_use_case()
-        .acquire_game_mutations([work_id])
-        .await?;
+    Ok(capture_tracking_game(handle, &modules, target, hwnd, true).await?)
+}
 
+fn tracking_capture_target(
+    modules: &Modules,
+    work_id: i32,
+    pid: Option<u32>,
+) -> anyhow::Result<(crate::usecase::pause_manager::TrackingSession, isize)> {
+    let (target, _guard) = modules.pause_manager().tracking_game_guard(work_id, pid)
+        .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションを確認できません"))?;
+    let (hwnd, process) = super::logic::foreground_game_window()
+        .ok_or_else(|| anyhow::anyhow!("撮影対象の前面ウィンドウを確認できません"))?;
+    anyhow::ensure!(target.process == process, "対象ゲームを前面にしてください");
+    Ok((target, hwnd))
+}
+
+pub(crate) async fn capture_tracking_game(
+    handle: AppHandle,
+    modules: &Modules,
+    target: crate::usecase::pause_manager::TrackingSession,
+    hwnd: isize,
+    fullscreen: bool,
+) -> anyhow::Result<String> {
+    let work_id = target.game_id;
+    let _guards = modules.collection_use_case().acquire_game_mutations([work_id]).await?;
     let handle = Arc::new(handle);
-    let upload_path = modules
-        .file_use_case()
-        .get_new_upload_image_path(&handle, work_id)?;
-    modules
-        .process_use_case()
-        .save_fullscreen_screenshot(&upload_path)
-        .await?;
+    let upload_path = modules.file_use_case().get_new_upload_image_path(&handle, work_id)?;
+    modules.process_use_case().save_game_screenshot(
+        &upload_path, modules.pause_manager().clone(), target, hwnd, fullscreen,
+    ).await?;
+    if !fullscreen {
+        return Ok(upload_path);
+    }
     let filename = std::path::Path::new(&upload_path)
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Invalid screenshot filename"))?
@@ -2203,18 +2229,20 @@ fn send_tracking_game_input<F, I>(
     pause_manager: &crate::usecase::pause_manager::PauseManager,
     game_id: i32,
     expected_process_id: Option<u32>,
+    session_id: Option<&str>,
     foreground_process_id: F,
     send_input: I,
 ) -> anyhow::Result<u32>
 where
-    F: FnOnce() -> anyhow::Result<u32>,
+    F: FnOnce() -> anyhow::Result<crate::usecase::pause_manager::ProcessKey>,
     I: FnOnce() -> anyhow::Result<()>,
 {
     // Keep the tracking owner stable through validation and synchronous input delivery.
     let (session, _owner_guard) = pause_manager
         .tracking_game_guard(game_id, expected_process_id)
         .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションが終了または変更されました"))?;
-    if foreground_process_id()? != session.process_id {
+    anyhow::ensure!(session_id.is_none_or(|id| id == session.owner.session_id()), "対象ゲームの追跡セッションが変更されました");
+    if foreground_process_id()? != session.process {
         anyhow::bail!("対象ゲームが前面にないため、右クリック入力を送信しませんでした");
     }
     send_input()?;
@@ -2226,31 +2254,19 @@ pub async fn send_right_click_for_tracking_game(
     modules: State<'_, Arc<Modules>>,
     game_id: i32,
     expected_process_id: Option<u32>,
+    session_id: Option<String>,
 ) -> Result<u32, CommandError> {
     send_tracking_game_input(
         modules.pause_manager(),
         game_id,
         expected_process_id,
+        session_id.as_deref(),
         || {
-            #[cfg(target_os = "windows")]
-            {
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    GetForegroundWindow, GetWindowThreadProcessId,
-                };
-                let hwnd = unsafe { GetForegroundWindow() };
-                let mut process_id = 0;
-                if hwnd.0 == 0
-                    || unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) } == 0
-                    || process_id == 0
-                {
-                    anyhow::bail!("前面ウィンドウのプロセスを確認できませんでした");
-                }
-                Ok(process_id)
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                anyhow::bail!("右クリック入力はWindowsでのみ利用できます");
-            }
+            let (hwnd, process) = super::logic::foreground_game_window()
+                .ok_or_else(|| anyhow::anyhow!("前面ウィンドウを確認できません"))?;
+            anyhow::ensure!(super::logic::cursor_is_over_game(hwnd), "カーソルが対象ゲーム外にあります");
+            anyhow::ensure!(super::logic::foreground_game_window() == Some((hwnd, process)), "前面ウィンドウが変わりました");
+            Ok(process)
         },
         send_right_click_input,
     )
@@ -2338,15 +2354,11 @@ pub async fn get_pause_state(modules: State<'_, Arc<Modules>>) -> Result<bool, C
 
 #[tauri::command]
 pub async fn get_tracking_state(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<TrackingState, CommandError> {
-    let session = modules.pause_manager().tracking_session();
-    Ok(TrackingState {
-        is_tracking: modules.pause_manager().is_tracking(),
-        is_paused: modules.pause_manager().is_paused(),
-        active_game_id: session.as_ref().map(|session| session.game_id),
-        active_process_id: session.as_ref().map(|session| session.process_id),
-    })
+    super::logic::refresh_control_target(&handle, modules.pause_manager());
+    Ok(modules.pause_manager().snapshot())
 }
 use crate::domain::repository::screenshot::Screenshot;
 
@@ -2498,27 +2510,48 @@ pub fn hide_tray_menu(handle: AppHandle) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
-pub fn quit_app(handle: AppHandle) {
+pub async fn quit_app(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<(), CommandError> {
+    let manager = modules.pause_manager();
+    if !manager.begin_shutdown() {
+        return Ok(());
+    }
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        while !manager.shutdown_ready() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await;
+    if result.is_err() {
+        manager.cancel_shutdown();
+        let _ = handle.emit("game-launch-notice", (0, "PLAYTIME_PERSISTENCE_PENDING"));
+        return Err(anyhow::anyhow!("PLAYTIME_PERSISTENCE_PENDING").into());
+    }
     let _ = save_current_window_state(&handle);
     handle.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn restore_foreground_window(hwnd: String) -> Result<(), CommandError> {
-    let hwnd = hwnd.parse::<isize>().unwrap_or(0);
-    if hwnd == 0 {
+pub fn restore_foreground_window(
+    window: tauri::WebviewWindow,
+    hwnd: String,
+    game_id: Option<i32>,
+    session_id: Option<String>,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<(), CommandError> {
+    let (Ok(hwnd), Some(game_id), Some(session_id)) = (hwnd.parse::<isize>(), game_id, session_id) else {
+        return Ok(());
+    };
+    if !is_screenshot_notification_label(window.label()) {
         return Ok(());
     }
-
-    #[cfg(target_os = "windows")]
-    {
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                windows::Win32::Foundation::HWND(hwnd),
-            )
-        };
+    if let Some((target, _guard)) = modules.pause_manager().tracking_game_guard(game_id, None) {
+        if target.owner.session_id() == session_id {
+            super::logic::return_from_notification(&window, hwnd, target.process);
+        }
     }
-
     Ok(())
 }
 
@@ -2600,11 +2633,6 @@ pub fn spawn_screenshot_notification(
     let handle_clone = handle.clone();
     let filename = filename.to_string();
     let file_path = file_path.to_string();
-    #[cfg(target_os = "windows")]
-    let restore_hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 };
-    #[cfg(not(target_os = "windows"))]
-    let restore_hwnd = 0;
-
     let _ = handle.run_on_main_thread(move || {
         let mut can_show_notification = true;
         for (existing_label, window) in handle_clone.webview_windows() {
@@ -2630,12 +2658,10 @@ pub fn spawn_screenshot_notification(
             return;
         }
 
-        let restore_hwnd_string = restore_hwnd.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("gameId", &game_id.to_string())
             .append_pair("filename", &filename)
             .append_pair("path", &file_path)
-            .append_pair("restoreHwnd", &restore_hwnd_string)
             .finish();
         let url = format!("index.html?{}", query);
         let label = new_screenshot_notification_label();
@@ -2647,6 +2673,7 @@ pub fn spawn_screenshot_notification(
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
+                .focused(false)
                 .focusable(false)
                 .resizable(false)
                 .shadow(false);
@@ -2694,21 +2721,5 @@ pub fn spawn_screenshot_notification(
             }
         }
 
-        #[cfg(target_os = "windows")]
-        if restore_hwnd != 0 {
-            let _ = unsafe {
-                windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                    windows::Win32::Foundation::HWND(restore_hwnd),
-                )
-            };
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                let _ = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                        windows::Win32::Foundation::HWND(restore_hwnd),
-                    )
-                };
-            });
-        }
     });
 }

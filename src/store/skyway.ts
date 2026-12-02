@@ -346,16 +346,22 @@ const createSkyWay = () => {
             break;
           case "take_screenshot": {
             let hiddenTextProcessId: number | undefined;
+            let sessionId: string | undefined;
             try {
+              const state = await commandGetTrackingState();
+              const session = state.sessions.find((entry) => entry.gameId === message.gameId && entry.phase === "tracking");
+              if (!session || session.processId === null) throw new Error("対象ゲームを確認できません");
+              sessionId = session.sessionId;
               if (message.hideText) {
                 ensureConnectionIsActive(connection);
-                hiddenTextProcessId = await commandSendRightClickForTrackingGame(message.gameId);
+                hiddenTextProcessId = await commandSendRightClickForTrackingGame(message.gameId, session.processId, sessionId);
                 ensureConnectionIsActive(connection);
                 await wait(400);
               }
               ensureConnectionIsActive(connection);
               const imagePath = await commandSaveFullscreenScreenshot(
                 message.gameId,
+                sessionId,
               );
               ensureConnectionIsActive(connection);
               sendMessage(
@@ -388,7 +394,7 @@ const createSkyWay = () => {
                 await wait(120);
                 try {
                   ensureConnectionIsActive(connection);
-                  await commandSendRightClickForTrackingGame(message.gameId, hiddenTextProcessId);
+                  await commandSendRightClickForTrackingGame(message.gameId, hiddenTextProcessId, sessionId);
                 } catch (e) {
                   reportError("skyway.screenshot.restore_text", e);
                 }

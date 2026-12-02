@@ -5,6 +5,7 @@
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
   import { createEventDispatcher } from "svelte";
+  import { trackingState } from "@/store/trackingState";
 
   export let collectionElement: CollectionElement;
   export let isLaunching = false;
@@ -16,6 +17,8 @@
   $: src = `${convertFileSrc(collectionElement.thumbnail)}?v=${
     collectionElement.updatedAt
   }`;
+  $: session = $trackingState?.sessions.find((entry) => entry.gameId === collectionElement.id);
+  $: busy = isLaunching || session?.phase === "launching" || session?.phase === "discovering";
   $: isInstalled = !!(collectionElement.exePath || collectionElement.lnkPath);
 </script>
 
@@ -78,7 +81,11 @@
       {/if}
     </div>
 
-    {#if collectionElement.playStatus === 2}
+    {#if session?.phase === "tracking"}
+      <div class="absolute top-2 right-2 rounded bg-black/75 px-2 py-1 text-xs text-white">
+        {session.isPaused ? "一時停止中" : "起動中"}
+      </div>
+    {:else if collectionElement.playStatus === 2}
       <div
         class="absolute top-2 right-2 px-2 py-1 rounded bg-accent-success/90 text-white text-xs font-bold opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
       >
@@ -91,16 +98,18 @@
     <div class="game-card-launch pointer-events-none absolute inset-0 z-20 grid place-items-center">
       <button
         type="button"
-        disabled={isLaunching}
-        aria-label={isLaunching
+        disabled={busy}
+        aria-label={busy
           ? `${collectionElement.gamename}を起動中`
-          : `${collectionElement.gamename}を起動`}
+          : session?.phase === "tracking"
+            ? `${collectionElement.gamename}を前面に表示`
+            : `${collectionElement.gamename}を起動`}
         class="pointer-events-none grid h-12 w-12 place-items-center rounded-full border border-white/30 bg-black/70 color-text-white opacity-0 shadow-xl backdrop-blur-sm transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:scale-110 hover:bg-accent-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-ring disabled:cursor-wait disabled:hover:scale-100"
         on:click|stopPropagation={() =>
           dispatch("play", { id: collectionElement.id })}
       >
         <div
-          class={isLaunching
+          class={busy
             ? "i-material-symbols-progress-activity h-7 w-7 animate-spin"
             : "i-material-symbols-play-arrow-rounded h-7 w-7"}
         />

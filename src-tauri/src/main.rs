@@ -405,6 +405,7 @@ fn main() {
             command::get_collection_element_replacement_status,
             command::update_collection_element_icon,
             command::get_default_import_dirs,
+            command::get_store_import_dirs,
             command::play_game,
             command::get_play_time_minutes,
             command::get_collection_element,

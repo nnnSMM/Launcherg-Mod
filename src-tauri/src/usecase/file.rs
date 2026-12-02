@@ -38,6 +38,7 @@ pub struct FileUseCase<R: ExplorersExt> {
 
 type FilePathString = String;
 type ErogamescapeID = i32;
+type IdPathPairs = Vec<(ErogamescapeID, FilePathString)>;
 
 const IGNORE_WORD_WHEN_CONFLICT: [&str; 29] = [
     "設定",
@@ -296,7 +297,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
     ) -> anyhow::Result<(Vec<NewCollectionElement>, G)>
     where
         F: Fn() -> anyhow::Result<()> + Send + 'static,
-        A: FnOnce(Vec<i32>, Vec<i32>) -> AFut,
+        A: FnOnce(IdPathPairs) -> AFut,
         AFut: Future<Output = anyhow::Result<(G, HashSet<i32>)>>,
     {
         let start = Instant::now();
@@ -367,7 +368,6 @@ impl<R: ExplorersExt> FileUseCase<R> {
             }
         }
 
-        type IdPathPairs = Vec<(i32, String)>;
         let (exe_id_path_vec, lnk_id_path_vec): (IdPathPairs, IdPathPairs) = self
             .concurrency_get_path_game_map(
                 normalized_all_games,
@@ -383,22 +383,16 @@ impl<R: ExplorersExt> FileUseCase<R> {
             start,
             ".exe / .lnk / .url ファイルのゲームとの紐づけが完了しました。",
         )?;
-        let (game_guards, registered_local_launch_ids) = acquire_game_guards(
-            exe_id_path_vec
-                .iter()
-                .chain(&lnk_id_path_vec)
-                .map(|(id, _)| *id)
-                .collect(),
-            lnk_id_path_vec
-                .iter()
-                .filter_map(|(id, path)| is_internet_shortcut(path).then_some(*id))
-                .collect(),
-        )
-        .await?;
+        let (game_guards, protected_ids) = acquire_game_guards(
+            exe_id_path_vec.iter().chain(&lnk_id_path_vec).cloned().collect()
+        ).await?;
 
         let mut collection_elements = vec![];
         let mut save_icon_jobs = vec![];
         for (id, exe_path) in exe_id_path_vec.into_iter() {
+            if protected_ids.contains(&id) {
+                continue;
+            }
             // icon
             save_icon_jobs.push((exe_path.clone(), Id::new(id)));
 
@@ -416,7 +410,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
         }
         for (id, lnk_path) in lnk_id_path_vec.iter() {
             let id = Id::new(*id);
-            if registered_local_launch_ids.contains(&id.value) {
+            if protected_ids.contains(&id.value) {
                 continue;
             }
             let install_at;

@@ -26,6 +26,7 @@
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
   import { completeCollectionElementReplacement } from "@/lib/completeCollectionElementReplacement";
   import { launchGame, startingGameIds } from "@/store/startProcessMap";
+  import { trackingState } from "@/store/trackingState";
 
   export let id: number;
   export let sticky = false;
@@ -38,7 +39,8 @@
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
-  $: isLaunching = $startingGameIds.has(id);
+  $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
+  $: isLaunching = $startingGameIds.has(id) || session?.phase === "launching" || session?.phase === "discovering";
   $: stickyImageSrc = element?.icon
     ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
     : element?.thumbnail
@@ -176,7 +178,7 @@
       >
         {#if isInstalled}
           <PlayButton
-            text="Play"
+            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "起動中") : "Play"}
             icon="i-material-symbols-power-rounded"
             variant="success"
             wrapperClass="shrink-0"

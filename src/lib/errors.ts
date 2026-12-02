@@ -28,11 +28,28 @@ export const getErrorDetail = (error: unknown): string => {
   }
 };
 
+const trackingNotices: ReadonlyMap<string, string> = new Map([
+  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーでショートカットを作成し、パス再設定から選択してください。"],
+  ["STORE_LAUNCHER_UNAVAILABLE", "公式ランチャーのインストールと起動状態を確認してください。"],
+  ["STORE_LAUNCH_FAILED", "公式ショートカットを開けませんでした。ランチャーの状態を確認してください。"],
+  ["STORE_GAME_NOT_DETECTED", "ゲーム本体を確認できませんでした。公式ランチャーの状態を確認してください。"],
+  ["DMM_GAME_NOT_DETECTED", "ゲーム本体を確認できず計測していません。紹介ページが表示された場合は DMM GAMES PLAYER でショートカットを再作成してください。"],
+  ["LAUNCH_RESULT_UNCERTAIN", "起動結果を確認できません。前回の起動要求が残っている可能性があります。"],
+  ["GAME_REGISTRATION_BUSY", "ゲームの起動・計測・保存が終わってから変更してください。"],
+  ["PLAYTIME_PERSISTENCE_PENDING", "未保存のプレイ時間が残っています。保存が完了するまでお待ちください。"],
+  ["PROCESS_OBSERVATION_UNAVAILABLE", "ゲームの稼働状況を確認できないため、プレイ時間の加算を保留しています。"],
+]);
+
+export const trackingNotice = (detail: string) =>
+  trackingNotices.get(detail.match(/\b[A-Z][A-Z_]+\b/)?.[0] ?? "");
+
 const includesAny = (value: string, patterns: string[]) =>
   patterns.some((pattern) => value.includes(pattern));
 
 export const classifyError = (error: unknown): AppErrorCategory => {
-  const detail = getErrorDetail(error).toLowerCase();
+  const message = getErrorDetail(error);
+  if (trackingNotice(message)) return "busy";
+  const detail = message.toLowerCase();
 
   if (
     includesAny(detail, [
@@ -141,6 +158,8 @@ export const getFriendlyErrorMessage = (
   error: unknown,
   fallbackMessage: string,
 ): string => {
+  const notice = trackingNotice(getErrorDetail(error));
+  if (notice) return notice;
   switch (classifyError(error)) {
     case "permission":
       return `${fallbackMessage}。ファイルやフォルダへのアクセス権限を確認してください。`;

@@ -12,9 +12,7 @@ use std::{
 
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use sysinfo::PidExt;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use tokio::sync::{
     Mutex, Notify, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore,
@@ -23,7 +21,7 @@ use tokio::time::{Duration, Instant};
 
 use super::error::UseCaseError;
 use super::game_tracker::{
-    hide_pause_overlay, is_path_related_error, launch_game, GameProcessMonitor, LaunchResult,
+    launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
     ProcessSearchConfig,
 };
 use super::pause_manager::PauseManager;
@@ -1137,8 +1135,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         ensure_replacement_source_not_active(
             current_id,
             target_id,
-            self.pause_manager.active_game_id(),
+            self.pause_manager.has_session(current_id).then_some(current_id),
         )?;
+        self.ensure_registration_idle(target_id)?;
         let mut active = self.active_replacements.lock().await;
         active.insert(
             operation_id.to_string(),
@@ -2208,7 +2207,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         request_recovery_cycle(&self.game_mutation_context.recovery_gate);
     }
 
-    fn mark_recovery_required(&self) {
+    pub(crate) fn mark_recovery_required(&self) {
         mark_recovery_gate_required(&self.game_mutation_context.recovery_gate);
         self.ensure_recovery_worker_started();
     }
@@ -2217,96 +2216,116 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         ensure_recovery_gate_ready(&self.game_mutation_context.recovery_gate)
     }
 
-    /// ゲームを起動し、プレイ時間を追跡する
-    ///
-    /// この関数は以下の処理を行います:
-    /// 1. ゲームの起動
-    /// 2. ゲームプロセスの検索
-    /// 3. プレイ時間の記録
-    /// 4. スクリーンショットの監視
+    pub(crate) fn ensure_registration_idle(&self, game_id: i32) -> anyhow::Result<()> {
+        if self.pause_manager.has_session(game_id) {
+            anyhow::bail!("GAME_REGISTRATION_BUSY: ゲームの起動・計測・保存が終わってから変更してください");
+        }
+        Ok(())
+    }
+
     pub async fn play_game_and_track(
         &self,
         handle: Arc<AppHandle>,
         element_id: i32,
     ) -> anyhow::Result<()> {
-        self.ensure_recovery_ready()?;
-        let _game_guards = self.acquire_game_mutations([element_id]).await?;
+        use crate::interface::logic::focus_tracking_game;
+        use super::pause_manager::TrackingPhase;
+
+        if self.pause_manager.is_shutting_down() {
+            anyhow::bail!("アプリの終了処理中です");
+        }
+        if self.pause_manager.has_session(element_id) {
+            focus_tracking_game(&self.pause_manager, element_id);
+            self.pause_manager.request_uncertain_probe(element_id);
+            return Ok(());
+        }
+
+        let game_guards = self.acquire_game_mutations([element_id]).await?;
         let element = self.get_element_by_element_id(&Id::new(element_id)).await?;
-
-        self.repositories
-            .collection_repository()
-            .update_element_last_play_at_by_id(&Id::new(element_id), Local::now())
-            .await?;
-
-        let tracking_started_at = Instant::now();
-
-        // ゲームを起動
-        let launch_result = match launch_game(&element).await {
-            Ok(result) => result,
-            Err(e) => {
-                // パス関連のエラーの場合、未インストール状態にする
-                if let Some(io_error) = e.downcast_ref::<std::io::Error>() {
-                    if is_path_related_error(io_error) {
-                        self.repositories
-                            .collection_repository()
-                            .update_collection_element_path(&Id::new(element_id), None, None)
-                            .await?;
-                    }
-                }
-                return Err(e);
-            }
-        };
-
-        let LaunchResult::Local(launch) = launch_result else {
+        let Some((owner, owner_guard)) = self.pause_manager.begin_tracking(element_id) else {
+            drop(game_guards);
+            focus_tracking_game(&self.pause_manager, element_id);
+            self.pause_manager.request_uncertain_probe(element_id);
             return Ok(());
         };
-        let repositories = self.repositories.clone();
-        let pause_manager = self.pause_manager.clone();
-        let screenshot_watcher = self.screenshot_watcher.clone();
-        let (tracking_owner, owner_guard) = pause_manager.begin_tracking(element_id);
-        if let Err(e) = hide_pause_overlay(&handle) {
-            eprintln!("Failed to hide pause overlay for new tracking owner: {}", e);
-        }
         drop(owner_guard);
+        drop(game_guards);
+        let _ = handle.emit("tracking-state-changed", ());
 
+        let this = self.clone();
+        let (accepted, result) = tokio::sync::oneshot::channel();
         tauri::async_runtime::spawn(async move {
-            let monitor = GameProcessMonitor::new(
+            let monitor = Arc::new(GameProcessMonitor::new(
                 handle.clone(),
-                repositories,
-                pause_manager.clone(),
-                screenshot_watcher,
+                this.clone(),
+                this.repositories.clone(),
+                this.pause_manager.clone(),
                 element_id,
-                tracking_owner,
-            );
-
-            // ポーズショートカットを登録
-            let registered_shortcut = monitor.register_pause_shortcut().await;
-
-            // ゲームプロセスを検索
-            let config = ProcessSearchConfig::default();
-            if let Some(pid) = monitor.find_game_process(launch, &config).await {
-                pause_manager.set_tracking_session_if_owner(
-                    tracking_owner,
-                    element_id,
-                    pid.as_u32(),
-                );
-                // プロセスを監視
-                monitor
-                    .monitor_process(pid, registered_shortcut, tracking_started_at)
-                    .await;
-            } else if let Some(_owner_guard) =
-                pause_manager.finish_tracking_if_owner(tracking_owner)
-            {
-                if let Err(e) = hide_pause_overlay(&handle) {
-                    eprintln!("Failed to hide pause overlay after process search: {}", e);
+                owner,
+            ));
+            let launch = std::panic::AssertUnwindSafe(async {
+                anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
+                let path = registered_launch_path(&element)?;
+                std::fs::metadata(path).map_err(anyhow::Error::from)?;
+                if let Some(existing) = monitor.find_existing_process(path).await? {
+                    return Ok(LaunchResult::Local(existing));
                 }
-                if let Some(shortcut) = registered_shortcut {
-                    let _ = handle.global_shortcut().unregister(shortcut);
+                anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
+                launch_game(&element).await
+            });
+            use futures::FutureExt;
+            match launch.catch_unwind().await {
+                Ok(Ok(LaunchResult::Local(launch))) => {
+                    this.pause_manager.set_phase(owner, TrackingPhase::Discovering);
+                    let _ = handle.emit("tracking-state-changed", ());
+                    let _ = accepted.send(Ok(()));
+                    let tracking = std::panic::AssertUnwindSafe(async {
+                        if let Some((tree, started_at, already_running)) =
+                            monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
+                        {
+                            if already_running {
+                                focus_tracking_game(&this.pause_manager, element_id);
+                            }
+                            monitor.monitor_process(tree, started_at).await;
+                        }
+                    });
+                    if tracking.catch_unwind().await.is_err() {
+                        monitor.handle_tracking_failure();
+                    }
+                }
+                Ok(Ok(launch)) => {
+                    if let LaunchResult::UntrackedStore(code) = launch {
+                        let _ = handle.emit("game-launch-notice", (element_id, code));
+                        this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                    } else {
+                        if let Ok(_guard) = this.acquire_game_mutations([element_id]).await {
+                            let _ = this.repositories.collection_repository()
+                                .update_element_last_play_at_by_id(&Id::new(element_id), Local::now())
+                                .await;
+                        }
+                        this.pause_manager.finish_tracking_if_owner(owner);
+                    }
+                    let _ = handle.emit("tracking-state-changed", ());
+                    let _ = accepted.send(Ok(()));
+                }
+                Ok(Err(error)) => {
+                    if error.to_string() == "LAUNCH_RESULT_UNCERTAIN" {
+                        this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                    } else {
+                        this.pause_manager.finish_tracking_if_owner(owner);
+                    }
+                    let _ = handle.emit("tracking-state-changed", ());
+                    let _ = accepted.send(Err(error));
+                }
+                Err(_) => {
+                    this.pause_manager.set_phase(owner, TrackingPhase::LaunchUncertain);
+                    let _ = handle.emit("tracking-state-changed", ());
+                    let _ = accepted.send(Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります")));
                 }
             }
         });
 
-        Ok(())
+        result.await?
     }
 
     #[allow(dead_code)]
@@ -2626,6 +2645,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.ensure_registration_idle(id.value)?;
         self.delete_collection_element_by_id_unchecked(handle, id)
             .await
     }
@@ -3287,6 +3307,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.ensure_registration_idle(id.value)?;
         let is_shortcut = path.to_ascii_lowercase().ends_with(".lnk") || is_internet_shortcut(&path);
         let (exe_path, lnk_path) = if is_shortcut {
             (None, Some(path))
@@ -3305,6 +3326,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
+        self.ensure_registration_idle(id.value)?;
         self.repositories
             .collection_repository()
             .update_collection_element_path(id, None, None)
@@ -4651,7 +4673,7 @@ mod staged_removal_tests {
             .recovery_gate
             .ready
             .store(true, Ordering::Release);
-        pause_manager.begin_tracking(10);
+        assert!(pause_manager.begin_tracking(10).is_some());
 
         assert!(use_case
             .reserve_replacement("must-not-be-recorded", 10, 20)

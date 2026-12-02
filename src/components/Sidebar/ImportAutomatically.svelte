@@ -5,6 +5,7 @@
   import {
     commandCreateElementsInPc,
     commandGetDefaultImportDirs,
+    commandGetStoreImportDirs,
   } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -41,6 +42,10 @@
     isDemoBuild
       ? [{ id: 1, path: "C:\\Program Files (x86)\\demo-games" }]
       : [{ id: Math.floor(Math.random() * 100000), path: "" }],
+  );
+
+  const [presentedStorePaths] = createLocalStorageWritable<string[]>(
+    "auto-import-presented-store-paths", [],
   );
 
   const updatePath = (index: number, value: string) => {
@@ -167,6 +172,22 @@
     if (isDemoBuild) {
       return;
     }
+    let mounted = true;
+    void commandGetStoreImportDirs().then((storePaths) => {
+      if (!mounted) return;
+      const presented = new Set(get(presentedStorePaths));
+      const normalizePath = (value: string) => value.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
+      const current = new Set(getPaths().map((entry) => normalizePath(entry.path)));
+      const additions = storePaths.flatMap((path) => {
+        const key = normalizePath(path);
+        if (presented.has(key)) return [];
+        presented.add(key);
+        return current.has(key) ? [] : [{ id: Math.floor(Math.random() * 100000), path }];
+      });
+      if (additions.length) paths.update((items) => [...additions, ...items]);
+      presentedStorePaths.set([...presented]);
+    }).catch((error) => reportError("import.auto.storePaths", error));
+
     void commandGetDefaultImportDirs()
       .then((defaultPaths) => {
         paths.update((v) => {
@@ -185,6 +206,7 @@
       .catch((error) => {
         reportError("import.auto.defaultPaths", error);
       });
+    return () => { mounted = false; };
   });
 </script>
 

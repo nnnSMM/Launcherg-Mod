@@ -152,11 +152,13 @@ export const commandGetDefaultImportDirs = async () => {
   return await invoke<string[]>("get_default_import_dirs", {});
 };
 
+export const commandGetStoreImportDirs = () => invoke<string[]>("get_store_import_dirs");
+
 export const commandPlayGame = async (
   collectionElementId: number,
   isRunAsAdmin: boolean
 ) => {
-  return await invoke<number | null>("play_game", {
+  return await invoke<void>("play_game", {
     elementId: collectionElementId,
     isRunAsAdmin,
   });
@@ -316,8 +318,8 @@ export const commandSaveScreenshotByPid = async (
   });
 };
 
-export const commandSaveFullscreenScreenshot = async (workId: number) => {
-  return await invoke<string>("save_fullscreen_screenshot", { workId });
+export const commandSaveFullscreenScreenshot = async (workId: number, sessionId?: string) => {
+  return await invoke<string>("save_fullscreen_screenshot", { workId, ...(sessionId === undefined ? {} : { sessionId }) });
 };
 
 export const commandSendRightClick = async () => {
@@ -327,10 +329,12 @@ export const commandSendRightClick = async () => {
 export const commandSendRightClickForTrackingGame = async (
   gameId: number,
   expectedProcessId?: number,
+  sessionId?: string,
 ) => {
   return await invoke<number>("send_right_click_for_tracking_game", {
     gameId,
     expectedProcessId,
+    ...(sessionId === undefined ? {} : { sessionId }),
   });
 };
 
@@ -391,7 +395,17 @@ export const commandGetPauseState = async () => {
   return await invoke<boolean>("get_pause_state");
 };
 
+export type TrackingSession = {
+  gameId: number;
+  sessionId: string;
+  processId: number | null;
+  phase: "launching" | "discovering" | "launchUncertain" | "tracking" | "finishing";
+  isPaused: boolean;
+};
+
 export type TrackingState = {
+  sessions: TrackingSession[];
+  revision: number;
   isTracking: boolean;
   isPaused: boolean;
   activeGameId: number | null;

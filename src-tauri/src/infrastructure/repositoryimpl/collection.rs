@@ -489,18 +489,23 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             query(
                 "UPDATE collection_elements
                  SET first_play_at = ?
-                 WHERE id = ? AND first_play_at IS NULL",
+                 WHERE id = ? AND (first_play_at IS NULL OR (? AND first_play_at > ?))",
             )
             .bind(first_play_at.naive_utc())
             .bind(id.value)
+            .bind(update.retain_operation_marker)
+            .bind(first_play_at.naive_utc())
             .execute(&mut transaction)
             .await?;
         }
 
         if let Some(last_play_at) = update.last_play_at {
-            query("UPDATE collection_elements SET last_play_at = ? WHERE id = ?")
+            query("UPDATE collection_elements SET last_play_at = ? WHERE id = ?
+                AND (last_play_at IS NULL OR NOT ? OR last_play_at < ?)")
                 .bind(last_play_at.naive_utc())
                 .bind(id.value)
+                .bind(update.retain_operation_marker)
+                .bind(last_play_at.naive_utc())
                 .execute(&mut transaction)
                 .await?;
         }
