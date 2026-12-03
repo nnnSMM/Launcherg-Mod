@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   playGame: vi.fn(),
   getTrackingState: vi.fn(),
   listen: vi.fn(),
+  showInfoToast: vi.fn(),
 }));
 
 vi.mock("@/lib/command", () => ({
@@ -13,6 +14,7 @@ vi.mock("@/lib/command", () => ({
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@/lib/toast", () => ({ showInfoToast: mocks.showInfoToast }));
 
 import type { TrackingState } from "@/lib/command";
 import {
@@ -94,4 +96,36 @@ it("購読後に取得し、新しい応答のあとに届く古い応答と同�
   await vi.waitFor(() => expect(get(startProcessMap)).toEqual({}));
   dispose();
   expect(unsub).toHaveBeenCalledTimes(2);
+});
+
+it("ゲーム追加時にも既存の通知で公式ショートカットを案内する", async () => {
+  let notify: ((event: { payload: [number, string] }) => void) | undefined;
+  mocks.showInfoToast.mockClear();
+  mocks.listen.mockImplementation(async (
+    name: string,
+    callback: (event: { payload: [number, string] }) => void,
+  ) => {
+    if (name === "game-launch-notice") notify = callback;
+    return vi.fn();
+  });
+  mocks.getTrackingState.mockResolvedValue({
+    revision: 0,
+    isTracking: false,
+    isPaused: false,
+    activeGameId: null,
+    activeProcessId: null,
+    sessions: [],
+  } satisfies TrackingState);
+  const previousLaunchRequests = mocks.playGame.mock.calls.length;
+  const dispose = listenForTrackingState();
+  try {
+    await vi.waitFor(() => expect(notify).toBeDefined());
+    notify?.({ payload: [7, "STORE_SHORTCUT_REQUIRED"] });
+    expect(mocks.showInfoToast).toHaveBeenCalledWith(
+      expect.stringContaining("ショートカットを作成してからPlay"),
+    );
+    expect(mocks.playGame).toHaveBeenCalledTimes(previousLaunchRequests);
+  } finally {
+    dispose();
+  }
 });

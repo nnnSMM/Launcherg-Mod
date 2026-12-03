@@ -29,7 +29,7 @@ export const getErrorDetail = (error: unknown): string => {
 };
 
 const trackingNotices: ReadonlyMap<string, string> = new Map([
-  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーで対象作品のショートカットを作成し、もう一度Playしてください。自動で見つからない場合は、パス再設定から選択してください。"],
+  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーで対象作品のショートカットを作成してからPlayしてください。自動で見つからない場合は、パス再設定から選択してください。"],
   ["STORE_LAUNCHER_UNAVAILABLE", "公式ランチャーのインストールと起動状態を確認してください。"],
   ["STORE_LAUNCH_FAILED", "公式ショートカットを開けませんでした。ランチャーの状態を確認してください。"],
   ["STORE_GAME_NOT_DETECTED", "ゲーム本体を確認できませんでした。公式ランチャーの状態を確認してください。"],

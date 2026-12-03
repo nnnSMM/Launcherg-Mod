@@ -10,7 +10,7 @@ use crate::{
     domain::{
         collection::NewCollectionElement,
         distance::find_nearest,
-        dmm_shortcut::StoreShortcutRequired,
+        dmm_shortcut::{DmmInstallations, StoreShortcutRequired},
         file::{
             get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
             get_thumbnail_candidate_urls, get_thumbnail_path, is_internet_shortcut, normalize,
@@ -422,6 +422,51 @@ where
     update_thumbnail_size.await?;
 
     Ok(())
+}
+
+async fn notify_missing_dmm_shortcuts(
+    handle: &AppHandle,
+    modules: &Modules,
+    added: &[NewCollectionElement],
+    dmm_installations: Option<DmmInstallations>,
+) {
+    let executables: Vec<_> = added
+        .iter()
+        .filter_map(|game| {
+            let path = game.exe_path.as_ref()?;
+            std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                .then(|| (game.id.value, path.clone()))
+        })
+        .collect();
+    if executables.is_empty() {
+        return;
+    }
+
+    let missing = tauri::async_runtime::spawn_blocking(move || {
+        let dmm_installations = dmm_installations.unwrap_or_else(DmmInstallations::read_current);
+        executables
+            .into_iter()
+            .filter(|(_, path)| {
+                dmm_installations.registration_needs_shortcut(std::path::Path::new(path))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    for (id, path) in missing {
+        let current = modules
+            .collection_use_case()
+            .get_collection_element_registration(&Id::new(id))
+            .await
+            .ok()
+            .flatten();
+        if current.as_ref().and_then(|game| game.exe_path.as_deref()) == Some(path.as_str()) {
+            let _ = handle.emit("game-launch-notice", (id, StoreShortcutRequired.to_string()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1384,9 +1429,11 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
-    let store_dirs = tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories)
-        .await.map_err(anyhow::Error::from)?;
-    let (new_elements, _game_guards) = modules
+    let (store_dirs, dmm_installations) =
+        tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories_with_dmm)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let (new_elements, game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
             &handle,
@@ -1468,6 +1515,14 @@ pub async fn create_elements_in_pc(
         .add_cache(explore_files)
         .await?;
 
+    drop(game_guards);
+    notify_missing_dmm_shortcuts(
+        &handle,
+        modules.inner(),
+        &new_elements,
+        Some(dmm_installations),
+    )
+    .await;
     Ok(new_elements.into_iter().map(|v| v.gamename).collect())
 }
 
@@ -1563,7 +1618,7 @@ pub async fn upsert_collection_element(
     );
     let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
     let handle = Arc::new(handle);
-    let _game_guards = modules
+    let game_guards = modules
         .collection_use_case()
         .acquire_game_mutations([new_element.id.value])
         .await?;
@@ -1616,6 +1671,16 @@ pub async fn upsert_collection_element(
         return Err(CommandError::Anyhow(upsert_error));
     }
 
+    drop(game_guards);
+    if previous.as_ref().and_then(|game| game.exe_path.as_ref()) != new_element.exe_path.as_ref() {
+        notify_missing_dmm_shortcuts(
+            &handle,
+            modules.inner(),
+            std::slice::from_ref(&new_element),
+            None,
+        )
+        .await;
+    }
     Ok(created)
 }
 

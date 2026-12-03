@@ -7,7 +7,7 @@ use std::{
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Installations {
+struct DmmConfigFile {
     contents: Vec<serde_json::Value>,
 }
 
@@ -26,7 +26,7 @@ struct InstallDetail {
 }
 
 fn parse_installations(bytes: &[u8]) -> anyhow::Result<Vec<Installation>> {
-    let config: Installations = serde_json::from_slice(bytes).map_err(|error| {
+    let config: DmmConfigFile = serde_json::from_slice(bytes).map_err(|error| {
         anyhow::anyhow!(
             "DMM install settings could not be parsed ({:?})",
             error.classify()
@@ -59,14 +59,61 @@ fn existing_directory(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    Ok(install_directories(read_installations(path)?))
+    Ok(install_directories(&read_installations(path)?))
 }
 
-fn install_directories(entries: Vec<Installation>) -> Vec<PathBuf> {
+fn install_directories(entries: &[Installation]) -> Vec<PathBuf> {
     entries
         .iter()
         .filter_map(|entry| existing_directory(&entry.detail.path))
         .collect()
+}
+
+fn dmm_config_path() -> Option<PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("dmmgameplayer5")
+            .join("dmmgame.cnf"),
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct DmmInstallations(Vec<Installation>);
+
+impl DmmInstallations {
+    pub(crate) fn read_current() -> Self {
+        Self(
+            dmm_config_path()
+                .and_then(|path| read_installations(&path).ok())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn directories(&self) -> Vec<PathBuf> {
+        install_directories(&self.0)
+    }
+
+    pub(crate) fn registration_needs_shortcut(&self, path: &Path) -> bool {
+        self.registration_needs_shortcut_in(path, super::dmm_player::shortcut_folders)
+    }
+
+    fn registration_needs_shortcut_in(
+        &self,
+        path: &Path,
+        folders: impl FnOnce() -> Vec<PathBuf>,
+    ) -> bool {
+        if !is_dmm_executable_path(path) || !self.0.iter().any(is_player_required_edition) {
+            return false;
+        }
+        let Some(executable) = canonical_dmm_executable(path) else {
+            return false;
+        };
+        if !has_known_required_dmm_executable_name(&executable) {
+            return false;
+        }
+        resolve_installed_dmm_executable(&executable, &self.0, folders)
+            .is_err_and(|error| error.is::<StoreShortcutRequired>())
+    }
 }
 
 struct PlayLink<'a> {
@@ -199,9 +246,7 @@ fn select_target(link: PlayLink<'_>, entries: &[Installation]) -> Option<DmmShor
 
 pub(crate) fn resolve_explicit_dmm_shortcut(contents: &str) -> Option<DmmShortcutTarget> {
     let link = parse_play_link(contents)?;
-    let config = dirs::config_dir()?
-        .join("dmmgameplayer5")
-        .join("dmmgame.cnf");
+    let config = dmm_config_path()?;
     let mut target = select_target(link, &read_installations(&config).ok()?)?;
     target.executable = target.executable.filter(|path| is_kirikiri_game(path));
     Some(target)
@@ -234,29 +279,52 @@ pub(crate) struct StoreShortcutRequired;
 pub(crate) fn resolve_dmm_executable_launch(
     path: &Path,
 ) -> anyhow::Result<Option<DmmExecutableLaunch>> {
-    if !path
-        .extension()
+    if !is_dmm_executable_path(path) {
+        return Ok(None);
+    }
+    let installations = DmmInstallations::read_current();
+    if installations.0.is_empty() {
+        return Ok(None);
+    }
+    let Some(executable) = canonical_dmm_executable(path) else {
+        return Ok(None);
+    };
+    resolve_installed_dmm_executable(
+        &executable,
+        &installations.0,
+        super::dmm_player::shortcut_folders,
+    )
+}
+
+fn is_dmm_executable_path(path: &Path) -> bool {
+    path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Ok(None);
-    }
-    let Some(config) =
-        dirs::config_dir().map(|root| root.join("dmmgameplayer5").join("dmmgame.cnf"))
-    else {
-        return Ok(None);
-    };
-    let Ok(entries) = read_installations(&config) else {
-        return Ok(None);
-    };
-    let Ok(executable) = path.canonicalize() else {
-        return Ok(None);
-    };
-    if super::file::steamapps_ancestor(path).is_some()
-        || super::file::steamapps_ancestor(&executable).is_some()
-    {
-        return Ok(None);
-    }
-    resolve_installed_dmm_executable(&executable, &entries, super::dmm_player::shortcut_folders)
+        && super::file::steamapps_ancestor(path).is_none()
+}
+
+fn canonical_dmm_executable(path: &Path) -> Option<PathBuf> {
+    let executable = path.canonicalize().ok()?;
+    super::file::steamapps_ancestor(&executable)
+        .is_none()
+        .then_some(executable)
+}
+
+fn has_known_required_dmm_executable_name(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("Kinsenka.exe"))
+}
+
+fn is_player_required_edition(entry: &Installation) -> bool {
+    // The public product page requires the Player, and its local ID was
+    // confirmed against a shortcut produced by the Player.
+    // https://dlsoft.dmm.com/detail/fwing_0045/
+    entry
+        .product_id
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        == Some("gp_fw87m55i")
+        && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some("GMAIN")
 }
 
 fn resolve_installed_dmm_executable(
@@ -271,18 +339,9 @@ fn resolve_installed_dmm_executable(
         .then(|| find_launch_in_shortcut_folders(executable, entries, folders()))
         .flatten();
 
-    // DMM documents the Player requirement for this edition and its local
-    // product ID was confirmed against a shortcut produced by the Player.
-    // https://dlsoft.dmm.com/detail/fwing_0045/
-    let official_required = entry
-        .product_id
-        .as_ref()
-        .and_then(serde_json::Value::as_str)
-        == Some("gp_fw87m55i")
+    let official_required = is_player_required_edition(entry)
         && executable.parent() == Some(directory.as_path())
-        && executable
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("Kinsenka.exe"));
+        && has_known_required_dmm_executable_name(executable);
     if launch.is_none() && official_required {
         return Err(StoreShortcutRequired.into());
     }
@@ -293,9 +352,7 @@ pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<PathB
     if super::file::steamapps_ancestor(executable).is_some() {
         return None;
     }
-    let config = dirs::config_dir()?
-        .join("dmmgameplayer5")
-        .join("dmmgame.cnf");
+    let config = dmm_config_path()?;
     let entries = read_installations(&config).ok()?;
     let (directory, _) = dmm_executable_installation(executable, &entries)?;
     is_kirikiri_game(executable).then_some(directory)
@@ -545,7 +602,9 @@ mod tests {
         let directory = root.canonicalize().unwrap();
         let game = directory.join("Kinsenka.exe");
         let setup = directory.join("SupportTools.exe");
-        for path in [&game, &setup] {
+        let url = directory.join("Game.url");
+        let lnk = directory.join("Game.lnk");
+        for path in [&game, &setup, &url, &lnk] {
             fs::write(path, []).unwrap();
         }
         let entries = |product_id| {
@@ -574,6 +633,14 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        let installations = DmmInstallations(confirmed);
+        assert!(installations.registration_needs_shortcut_in(&game, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&setup, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&url, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&lnk, Vec::new));
+        assert!(!DmmInstallations(entries("different-edition"))
+            .registration_needs_shortcut_in(&game, Vec::new));
+        assert!(!DmmInstallations::default().registration_needs_shortcut_in(&game, Vec::new));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -596,6 +663,9 @@ mod tests {
             .expect("a verified official link is required");
         assert!(error.is::<StoreShortcutRequired>());
         assert_eq!(error.to_string(), "STORE_SHORTCUT_REQUIRED");
+        let installations = DmmInstallations(entries);
+        assert!(installations.registration_needs_shortcut_in(&executable, Vec::new));
+        assert!(!installations.registration_needs_shortcut(&executable));
         assert!(resolve_dmm_executable_launch(&executable)
             .unwrap()
             .is_some());
@@ -613,7 +683,10 @@ mod tests {
             { "detail": { "installed": true, "path": root.join("missing") } }
         ]});
         let entries = parse_installations(settings.to_string().as_bytes()).unwrap();
-        assert_eq!(install_directories(entries), [root.canonicalize().unwrap()]);
+        assert_eq!(
+            install_directories(&entries),
+            [root.canonicalize().unwrap()]
+        );
         assert!(parse_installations(br#"{"unknown":[]}"#).is_err());
         assert!(parse_installations(b"{").is_err());
         fs::remove_dir_all(root).unwrap();

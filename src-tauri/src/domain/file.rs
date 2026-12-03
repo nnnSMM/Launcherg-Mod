@@ -723,6 +723,10 @@ pub(crate) fn open_generated_steam_shortcut(config: &Path, client: &Path, app_id
 }
 
 pub(crate) fn store_import_directories() -> Vec<PathBuf> {
+    store_import_directories_with_dmm().0
+}
+
+pub(crate) fn store_import_directories_with_dmm() -> (Vec<PathBuf>, super::dmm_shortcut::DmmInstallations) {
     let mut directories = std::collections::BTreeSet::new();
     for library in steam_libraries() {
         let steamapps = library.join("steamapps");
@@ -738,12 +742,9 @@ pub(crate) fn store_import_directories() -> Vec<PathBuf> {
             }
         }
     }
-    if let Some(config) = dirs::config_dir().map(|root| root.join("dmmgameplayer5").join("dmmgame.cnf")) {
-        if let Ok(dmm) = read_dmm_install_dirs(&config) {
-            directories.extend(dmm);
-        }
-    }
-    directories.into_iter().collect()
+    let dmm = super::dmm_shortcut::DmmInstallations::read_current();
+    directories.extend(dmm.directories());
+    (directories.into_iter().collect(), dmm)
 }
 
 pub(crate) use super::dmm_shortcut::read_dmm_install_dirs;

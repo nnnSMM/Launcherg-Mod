@@ -33,10 +33,10 @@ describe("classifyError", () => {
 });
 
 describe("getFriendlyErrorMessage", () => {
-  it("公式ショートカットの作成後にPlayを再試行できることを案内する", () => {
+  it("公式ショートカットを作成してからPlayするよう案内する", () => {
     expect(
       getFriendlyErrorMessage("STORE_SHORTCUT_REQUIRED", "起動失敗"),
-    ).toContain("ショートカットを作成し、もう一度Play");
+    ).toContain("ショートカットを作成してからPlay");
   });
 
   it("ストアの確認不能とゲーム本体候補の曖昧さを区別する", () => {
