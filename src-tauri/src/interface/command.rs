@@ -10,6 +10,7 @@ use crate::{
     domain::{
         collection::NewCollectionElement,
         distance::find_nearest,
+        dmm_shortcut::StoreShortcutRequired,
         file::{
             get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
             get_thumbnail_candidate_urls, get_thumbnail_path, is_internet_shortcut, normalize,
@@ -1304,10 +1305,15 @@ pub async fn launch_shortcut_game(
         .await
     {
         if let Ok(game_id) = game_id_str.parse::<i32>() {
-            modules
+            let launch = modules
                 .collection_use_case()
-                .play_game_and_track(handle.into(), game_id)
-                .await?;
+                .play_game_and_track(handle.clone().into(), game_id)
+                .await;
+            if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
+                super::shortcut::show_store_shortcut_required(&handle);
+                return Ok(());
+            }
+            launch?;
         }
     }
     Ok(())
@@ -1757,14 +1763,23 @@ pub async fn get_store_import_dirs() -> Result<Vec<String>, CommandError> {
 #[tauri::command]
 pub async fn play_game(
     handle: AppHandle,
+    window: WebviewWindow,
     modules: State<'_, Arc<Modules>>,
     element_id: i32,
     _is_admin: Option<bool>,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    let launch = modules
         .collection_use_case()
-        .play_game_and_track(handle.into(), element_id)
-        .await?)
+        .play_game_and_track(handle.clone().into(), element_id)
+        .await;
+    if window.label() == "tray_menu"
+        && launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>())
+    {
+        super::shortcut::show_store_shortcut_required(&handle);
+        return Ok(());
+    }
+    launch?;
+    Ok(())
 }
 
 #[tauri::command]

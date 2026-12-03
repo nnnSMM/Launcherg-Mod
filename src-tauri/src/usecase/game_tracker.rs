@@ -1116,7 +1116,7 @@ pub async fn launch_game(
             )
         })
         .await?;
-        let (dmm, steam) = match (dmm, steam) {
+        let (dmm, steam) = match (dmm?, steam) {
             (Some(_), Some(_)) => (None, None),
             unambiguous => unambiguous,
         };
@@ -1375,8 +1375,10 @@ pub(super) async fn probe_registered_process(
     if let Some(process) = found.as_ref() {
         if !dmm && registered_exe {
             let path = PathBuf::from(path);
-            dmm = tokio::task::spawn_blocking(move || resolve_dmm_executable_launch(&path).is_some())
-                .await?;
+            dmm = tokio::task::spawn_blocking(move || {
+                resolve_dmm_executable_launch(&path).is_ok_and(|launch| launch.is_some())
+            })
+            .await?;
         }
         if dmm {
             require_game_window(process)?;
@@ -2081,7 +2083,9 @@ mod tests {
         let game = resolve_explicit_dmm_shortcut(&contents)
             .and_then(|target| target.executable)
             .expect("resolve the main EXE for this local case");
-        let launch = resolve_dmm_executable_launch(&game).expect("discover the verified launch route from the EXE");
+        let launch = resolve_dmm_executable_launch(&game)
+            .expect("resolve the registered executable")
+            .expect("discover the verified launch route from the EXE");
         let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare)
             .await
             .expect("verify the official player")

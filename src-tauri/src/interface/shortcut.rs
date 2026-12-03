@@ -1,8 +1,20 @@
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
 
+use crate::domain::dmm_shortcut::StoreShortcutRequired;
+
 use super::module::{Modules, ModulesExt};
+
+pub(super) fn show_store_shortcut_required(app_handle: &AppHandle) {
+    app_handle
+        .dialog()
+        .message("公式ランチャーで対象作品のショートカットを作成し、再度起動してください。自動で見つからない場合は、パス再設定から選択してください。")
+        .title("公式ショートカットが必要です")
+        .kind(MessageDialogKind::Info)
+        .show(|_| {});
+}
 
 pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
     let modules = app_handle.state::<Arc<Modules>>().inner().clone();
@@ -33,7 +45,11 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
                             .play_game_and_track(app_handle.clone().into(), game_id)
                             .await
                         {
-                            eprintln!("Error playing game: {}", e);
+                            if e.is::<StoreShortcutRequired>() {
+                                show_store_shortcut_required(&app_handle);
+                            } else {
+                                eprintln!("Error playing game: {}", e);
+                            }
                         }
                     }
                 }

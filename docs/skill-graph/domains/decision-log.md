@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-02
+updated: 2026-12-03
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-03 DMMで公式起動が必須と確認した作品の案内
+
+- 『花束を君に贈ろう-Kinsenka-』DMM版は商品説明にDMM GAMES PLAYERの利用が必須と記載され、登録EXEの直接起動では認証できないことをユーザーが確認した。実物の公式リンクとインストール設定で一致した商品・種別と本体EXEを判定に使う。
+- 該当版のPlayで公式リンクが見つからなければ、直接起動の前に既存のエラー識別子 STORE_SHORTCUT_REQUIRED で、公式ショートカットの作成とPlayの再試行を案内する。トレイとグローバルキーの起動は、メイン画面が非表示でも表示できる既存の汎用ダイアログを使う。商品・種別・本体を照合できるDMM設定が必要。DMMへの所属情報だけでは他作品の起動方法を切り替えない。
 
 ## 2026-12-02 DMM公式ショートカットの自動取得
 

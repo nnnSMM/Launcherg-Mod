@@ -33,6 +33,12 @@ describe("classifyError", () => {
 });
 
 describe("getFriendlyErrorMessage", () => {
+  it("公式ショートカットの作成後にPlayを再試行できることを案内する", () => {
+    expect(
+      getFriendlyErrorMessage("STORE_SHORTCUT_REQUIRED", "起動失敗"),
+    ).toContain("ショートカットを作成し、もう一度Play");
+  });
+
   it("ストアの確認不能とゲーム本体候補の曖昧さを区別する", () => {
     const unavailable = "LAUNCH_SCOPE_UNAVAILABLE: Steam install not found";
     expect(classifyError(unavailable)).toBe("busy");
