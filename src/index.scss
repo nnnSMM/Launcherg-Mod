@@ -826,45 +826,6 @@ html[data-theme="light"] {
   }
   [role="tab"] { scroll-margin-top: 56px; }
   [role="tabpanel"] { scroll-margin-top: 64px; }
-  // 概要以外は作品を識別できる大きさに抑え、タブの本文に高さを譲る。
-  &:has([data-detail-page]:not([data-detail-page="overview"])) .session-work-hero {
-    --summary-inset: 32px;
-    background: rgb(var(--color-bg-secondary));
-    .work-hero-content {
-      width: 100%;
-      max-width: calc(1440px + 2 * var(--summary-inset));
-      margin-inline: auto;
-      padding: clamp(14px, 2.5vh, 24px) var(--summary-inset);
-      flex-direction: row;
-      gap: clamp(14px, 2cqw, 26px);
-      justify-content: flex-start;
-    }
-    .work-hero-cover-row {
-      margin: 0;
-      width: min(26cqw, 224px, clamp(80px, 13vh, 128px) * var(--cover-ratio), var(--cover-limit, 100%));
-    }
-    .work-hero-cover > div { border-radius: 7px; box-shadow: 0 2px 10px var(--art-shade); }
-    .work-hero-cover::after { inset: calc(50% - 16px) auto auto calc(50% - 16px); width: 32px; height: 32px; }
-    .session-art-backdrop { opacity: .18; }
-    .work-hero-heading {
-      width: auto;
-      padding: 0;
-      gap: 6px;
-      h1 { font-size: clamp(19px, 2.25cqw, 28px); color: rgb(var(--color-text-primary)); }
-      p { font-size: 14px; color: rgb(var(--color-text-secondary)); }
-      p:empty { display: none; }
-    }
-    @media (max-width: 1023px) { --summary-inset: 24px; }
-    @media (max-width: 639px) { --summary-inset: 16px; }
-  }
-  [data-detail-page]:not([data-detail-page="overview"]) {
-    margin-top: 22px;
-    min-width: 0;
-    > section { padding: 0; border: 0; background: none; box-shadow: none; transition: none; }
-  }
-  @container work (max-width: 500px) {
-    .record-summary section:first-child dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
   [data-detail-page="overview"] {
     margin-top: 24px;
     > div {
@@ -927,7 +888,7 @@ body:has(.desktop-shell) .glass-menu-surface {
   .shortcut-settings-fields .ui-card + .ui-card { margin-top: 16px; }
   .shortcut-settings-fields h2 { font-weight: 650; font-size: 16px; }
   .shortcut-settings-fields p { color: rgb(var(--color-text-tertiary)); line-height: 1.7; }
-  .play-heatmap:not(.journal-heatmap) {
+  .stats-page .play-heatmap:not(.journal-heatmap) {
     margin-top: 0;
     border: none;
     padding-top: 0;
@@ -996,7 +957,7 @@ body:has(.desktop-shell) .glass-menu-surface {
       .work-information [role="tablist"] { gap: 0; justify-content: space-between; button { padding-inline: 5px; font-size: 13px; } }
     }
   }
-  :is(#work-memo .markdown-body, [data-design-memo] .editor-preview, [data-design-memo] .editor-preview-side) {
+  :is([data-design-memo] .editor-preview, [data-design-memo] .editor-preview-side) {
     ul { list-style: disc; }
     ol { list-style: decimal; }
     table {

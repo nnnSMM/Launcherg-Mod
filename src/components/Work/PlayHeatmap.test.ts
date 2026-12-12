@@ -175,6 +175,25 @@ describe("PlayHeatmap daily play time refresh", () => {
     component.$destroy();
   });
 
+  it("全体の記録だけに選択年の合計と記録日平均を表示する", async () => {
+    const component = new PlayHeatmap({
+      target: document.body,
+      props: { isTotalHeatmap: true, totalPlayTimes: [
+        { collectionElementId: 1, playDate: "2000-01-01", playTimeSeconds: 120 },
+        { collectionElementId: 1, playDate: "2000-02-01", playTimeSeconds: 240 },
+      ] },
+    });
+    try {
+      const select = document.querySelector<HTMLSelectElement>('select[aria-label="表示期間"]')!;
+      select.value = "2000";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+      const summary = document.querySelector(".heatmap-footer")?.textContent;
+      expect(summary).toContain("合計 6分");
+      expect(summary).toContain("記録日平均 3分");
+    } finally { component.$destroy(); }
+  });
+
   it("allows every recorded year to be selected", async () => {
     const today = formatLocalDateKey(new Date());
     mocks.getDailyPlayTimes.mockResolvedValue([
@@ -205,9 +224,7 @@ describe("PlayHeatmap daily play time refresh", () => {
 
     await vi.waitFor(() => {
       expect(periodSelect.value).toBe("2000");
-      const summary = document.querySelector(".heatmap-footer")?.textContent;
-      expect(summary).toContain("合計 6分");
-      expect(summary).toContain("記録日平均 3分");
+      expect(document.querySelector(".heatmap-footer")?.textContent).toContain("2日の記録");
       expect(document.querySelector('[title*="2分"]')).not.toBeNull();
     });
     component.$destroy();

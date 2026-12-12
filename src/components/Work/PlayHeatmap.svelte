@@ -141,10 +141,7 @@
             const imageData = context.getImageData(0, 0, size, size);
             const color = calculateDominantColorFromImageData(imageData.data);
             if (requestId === colorRequestId && color) {
-                // Keep the darkest covers legible against the empty cells.
-                const lift = Math.max(0, 166 - (color.r * .21 + color.g * .72 + color.b * .07));
-                const channel = (value: number) => Math.min(255, Math.round(value + lift));
-                baseColor = { r: channel(color.r), g: channel(color.g), b: channel(color.b) };
+                baseColor = color;
             }
         } catch (e) {
             console.error("Failed to extract thumbnail color", e);
@@ -263,7 +260,7 @@
                             <option value={year}>{year}年</option>
                         {/each}
                     </select>
-                    {#if viewportWidth && calendarWidth > viewportWidth + 1}
+                    {#if isTotalHeatmap && viewportWidth && calendarWidth > viewportWidth + 1}
                         <div class="calendar-controls">
                             <button type="button" aria-label="前の期間" disabled={scrollLeft < 1} on:click={() => scrollWeeks(-1)}>
                                 <span class="i-material-symbols-chevron-left-rounded" />
@@ -373,6 +370,9 @@
                 {:else if isDailyDataUnavailable}
                     <div class="i-material-symbols-error-outline-rounded w-3.5 h-3.5 opacity-60" />
                     <span>読み込み失敗</span>
+                {:else if !isTotalHeatmap}
+                    <div class="i-material-symbols-check-circle-outline-rounded w-3.5 h-3.5 opacity-60" />
+                    <span>{heatmap.activeDays > 0 ? `${heatmap.activeDays}日の記録` : "記録なし"}</span>
                 {:else if focusedLabel}
                     <span>{focusedLabel}</span>
                 {:else if heatmap.activeDays > 0}

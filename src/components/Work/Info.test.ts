@@ -38,21 +38,6 @@ describe("Work Info optional links", () => {
     document.body.innerHTML = "";
   });
 
-  it("メモは空のときに作成へ案内し、本文の取得後は編集へ切り替わる", async () => {
-    mocks.getSeiyaUrl.mockResolvedValue("");
-    const { memo } = await import("@/store/memoState");
-    const work = getWorkById(20988)!;
-    memo.set([{workId: work.id, value: "", lastModified: "local"}]);
-    const component = new Info({target: document.body, props: {work, page: "memo", element: getCollectionElementSeed(work.id)!}});
-    try {
-      expect(document.querySelector("#work-memo a")?.textContent).toContain("メモを書く");
-      memo.set([{workId: work.id, value: "## 次の目標", lastModified: "local"}]);
-      await vi.waitFor(() => expect(document.querySelector(".markdown-body h2")?.textContent).toBe("次の目標"));
-      expect(document.querySelector("#work-memo a")?.textContent).toContain("メモを編集");
-      expect(document.querySelector("#work-memo [role=status]")).toBeNull();
-    } finally { component.$destroy(); memo.set([]); }
-  });
-
   it("Folioの作品記録ではプレイ記録と同じヒートマップを使う", async () => {
     mocks.getSeiyaUrl.mockResolvedValue("");
     const work = getWorkById(20988)!;

@@ -31,9 +31,10 @@
     let gridWidth = 0;
     let viewportHeight = 0;
     let currentPage = 1;
-    const TILE_GAP = 12;
+    const TILE_GAP = 6;
     const APP_CHROME_HEIGHT = 80;
     const GALLERY_HEADER_HEIGHT = 58;
+    const GALLERY_FOOTER_HEIGHT = 58;
     const GRID_VERTICAL_PADDING = 32;
     const BOTTOM_BREATHING_ROOM = 44;
     const MIN_PREVIEW_ROWS = 2;
@@ -52,7 +53,6 @@
 
     const choosePreviewColumns = (width: number, height: number) => {
         if (!width || !height) return 2;
-        if (width < 420) return 1;
 
         const minColumns = Math.max(
             2,
@@ -222,14 +222,12 @@
         );
     };
 
-    const timestamp = new Intl.DateTimeFormat("ja-JP", {
-        year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    });
-    const formatCreatedAt = (value: string) => {
-        const date = new Date(value);
-        return Number.isNaN(date.getTime()) ? "日時不明" : timestamp.format(date);
-    };
+    const formatCreatedAt = (value: string) =>
+        new Date(value).toLocaleDateString("ja-JP", {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        });
 
     $: sortedScreenshots = [...screenshots].sort(
         (a, b) =>
@@ -246,7 +244,18 @@
     );
     $: previewColumns = choosePreviewColumns(gridWidth, availableGalleryHeight);
     $: tileHeight = getTileHeight(gridWidth, previewColumns);
-    $: previewRows = getFitRows(availableGalleryHeight, tileHeight);
+    $: rowsWithoutFooter = Math.max(
+        1,
+        Math.floor((availableGalleryHeight + TILE_GAP) / (tileHeight + TILE_GAP)),
+    );
+    $: needsFooter = screenshots.length > previewColumns * rowsWithoutFooter;
+    $: availableRowsHeight = needsFooter
+        ? Math.max(tileHeight, availableGalleryHeight - GALLERY_FOOTER_HEIGHT)
+        : availableGalleryHeight;
+    $: previewRows = Math.max(
+        1,
+        Math.floor((availableRowsHeight + TILE_GAP) / (tileHeight + TILE_GAP)),
+    );
     $: pageSize = previewColumns * previewRows;
     $: pageCount = Math.max(1, Math.ceil(screenshots.length / pageSize));
     $: if (currentPage > pageCount) currentPage = pageCount;
@@ -255,9 +264,10 @@
     $: pageEnd = Math.min(pageStart + pageSize, screenshots.length);
     $: previewScreenshots = sortedScreenshots.slice(pageStart, pageEnd);
     $: hasMultiplePages = pageCount > 1;
-    $: visibleRangeText = hasMultiplePages
-        ? `${pageStart + 1}–${pageEnd} / ${screenshots.length}枚`
-        : `${screenshots.length}枚`;
+    $: visibleRangeText =
+        screenshots.length === 0
+            ? "0"
+            : `${pageStart + 1}-${pageEnd} / ${screenshots.length}`;
 
     const goToPrevPage = () => {
         currentPage = Math.max(1, currentPage - 1);
@@ -270,22 +280,22 @@
 
 <svelte:window bind:innerHeight={viewportHeight} />
 
-<div class="shot-gallery">
+<div class="w-full rounded-lg border border-border-primary bg-bg-primary/56 shadow-sm backdrop-blur-md">
     <div
-        class="shot-tools"
+        class="flex flex-col gap-3 border-b border-border-primary/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-5"
     >
         <div class="flex min-w-0 items-center gap-2">
             <div class="i-material-symbols-image-outline h-5 w-5 shrink-0 color-ui-tertiary" />
             <h2 class="truncate text-h3 font-bold text-text-primary">
-                スクリーンショット
+                最近のスクリーンショット
             </h2>
             <span
-                class="shot-count" aria-live="polite"
+                class="rounded border border-border-primary bg-bg-secondary/30 px-2 py-0.5 text-caption font-semibold text-text-secondary"
             >
                 {visibleRangeText}
             </span>
         </div>
-        <div class="shot-actions">
+        <div class="flex items-center gap-2">
             {#if hasMultiplePages}
                 <div class="mr-1 flex items-center gap-1">
                     <button
@@ -297,6 +307,9 @@
                     >
                         <div class="i-material-symbols-chevron-left-rounded h-5 w-5" />
                     </button>
+                    <div class="min-w-12 text-center text-caption font-semibold text-text-secondary">
+                        {currentPage} / {pageCount}
+                    </div>
                     <button
                         type="button"
                         on:click={goToNextPage}
@@ -313,8 +326,7 @@
                 on:click={handleImport}
                 aria-label="スクリーンショットをインポート"
                 class="inline-flex h-8 items-center gap-1.5 rounded border border-border-primary bg-bg-button/25 px-2.5 text-body3 font-medium text-text-primary transition-colors hover:bg-bg-button-hover focus-visible:ring-2 focus-visible:ring-accent-accent"
-                disabled={isDemoBuild}
-                title={isDemoBuild ? "アプリで利用できます" : "画像ファイルから追加"}
+                title="インポート"
             >
                 <div class="i-material-symbols-upload h-4 w-4" />
                 インポート
@@ -326,7 +338,7 @@
                 class="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded bg-accent-accent px-2.5 text-body3 font-medium text-white transition-colors hover:bg-accent-accent/80 focus-visible:ring-2 focus-visible:ring-accent-accent"
             >
                 <div class="i-material-symbols-open-in-new h-4 w-4" />
-                一覧を開く
+                一覧
             </button>
         </div>
     </div>
@@ -375,20 +387,19 @@
         <div
             class="m-4 rounded-lg border border-dashed border-border-primary bg-bg-secondary/20 px-4 py-12 text-center text-body3 text-text-secondary lg:m-5"
         >
-            スクリーンショットはまだありません。
-            {#if !isDemoBuild}<p class="mt-2">インポートから保存済みの画像を追加できます。</p>{/if}
+            まだスクリーンショットはありません。
         </div>
         {:else}
         <div
             bind:clientWidth={gridWidth}
-            class="grid" style:gap={TILE_GAP + "px"}
+            class="grid gap-1.5 p-3 lg:p-4"
             style="grid-template-columns: repeat({previewColumns}, minmax(0, 1fr));"
         >
             {#each previewScreenshots as screenshot (screenshot.id)}
                 <div class="min-w-0">
                     <button
                         type="button"
-                        class="shot-tile"
+                        class="group relative aspect-video w-full cursor-pointer overflow-hidden rounded border border-border-primary/60 bg-bg-secondary/20 shadow-sm transition-all hover:-translate-y-0.5 hover:border-accent-accent/70 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-accent-accent"
                         on:click={() => openViewer(screenshot)}
                         aria-label={`${screenshot.filename}を開く`}
                     >
@@ -398,59 +409,37 @@
                                     screenshot.filename,
                             )}
                             alt={screenshot.filename}
+                            class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                             loading="lazy"
-                            decoding="async"
                         />
-                        <span class="shot-caption">
-                            {formatCreatedAt(screenshot.createdAt)}
-                            <span class="i-material-symbols-open-in-new-rounded" aria-hidden="true" />
-                        </span>
+                        <div
+                            class="absolute inset-0 bg-gradient-to-t from-black/65 via-black/0 to-black/0 opacity-75 transition-opacity group-hover:opacity-100"
+                        />
+                        <div
+                            class="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2"
+                        >
+                            <div
+                                class="min-w-0 truncate text-left text-[11px] font-medium leading-tight text-white/90"
+                            >
+                                {formatCreatedAt(screenshot.createdAt)}
+                            </div>
+                            <div
+                                class="i-material-symbols-open-in-new-rounded h-4 w-4 shrink-0 text-white/90 opacity-0 transition-opacity group-hover:opacity-100"
+                            />
+                        </div>
                     </button>
                 </div>
             {/each}
         </div>
+        {#if hasMultiplePages}
+            <div
+                class="flex flex-col gap-2 border-t border-border-primary/70 px-4 py-3 text-body3 text-text-secondary sm:flex-row sm:items-center sm:justify-between lg:px-5"
+            >
+                <span>
+                    {pageStart + 1}-{pageEnd} 件目を表示中です。
+                </span>
+            </div>
+        {/if}
         {/if}
     {/if}
 </div>
-
-<style>
-    .shot-gallery { font-variant-numeric: tabular-nums; }
-    .shot-tools, .shot-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .shot-tools { justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-    .shot-tools h2 { font-size: 18px; font-weight: 650; }
-    .shot-count { color: rgb(var(--color-text-tertiary)); font-size: 13px; white-space: nowrap; }
-    .shot-actions button { border-radius: 7px; height: 36px; min-width: 36px; font-size: 13px; }
-    .shot-actions button:disabled { opacity: .45; cursor: default; }
-    .shot-actions button:not(:last-child):enabled:hover { background: rgb(var(--color-bg-tertiary)); }
-    .shot-gallery button:focus-visible { outline: 2px solid rgb(var(--color-text-link)); outline-offset: 2px; }
-    .shot-tile {
-        position: relative;
-        display: block;
-        width: 100%;
-        aspect-ratio: 16/9;
-        border-radius: 8px;
-        overflow: hidden;
-        background: rgb(var(--color-bg-secondary));
-    }
-    .shot-tile img { width: 100%; height: 100%; object-fit: contain; }
-    .shot-caption {
-        display: flex;
-        position: absolute;
-        inset: auto 0 0;
-        justify-content: space-between;
-        align-items: center;
-        padding: 32px 12px 10px;
-        background: linear-gradient(transparent, #050914bf 82%);
-        font-size: 12px;
-        font-weight: 600;
-        color: white;
-    }
-    .shot-caption span { font-size: 16px; }
-    @media (hover: hover) {
-        .shot-tile:not(:hover, :focus-visible) .shot-caption { opacity: 0; }
-    }
-    @media (max-width: 900px) {
-        .shot-actions { width: 100%; }
-        .shot-actions > div { margin-right: auto; }
-    }
-</style>
