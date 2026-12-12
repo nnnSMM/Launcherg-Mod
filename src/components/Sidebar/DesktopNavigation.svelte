@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import { link, location } from "svelte-spa-router";
   import { openStatsTab, openSettingsTab, openShortcutSettingsTab } from "@/store/tabs";
   import { handleMarkdownClick } from "@/lib/utils";
@@ -26,15 +27,15 @@
 {:else}
   <nav class="library-navigation" aria-label="メインナビゲーション">
     <a href={homePath} use:link aria-label="ゲームライブラリ" class:nav-current={$location === homePath} aria-current={$location === homePath ? "page" : undefined}>
-      <span class="i-material-symbols-home-rounded h-5 w-5" aria-hidden="true" />
+      <LibraryIcon name="library" size={20} />
       {compact ? "ホーム" : "ゲームライブラリ"}
     </a>
     <button type="button" class:nav-current={$location === "/stats"} aria-current={$location === "/stats" ? "page" : undefined} on:click={openStatsTab}>
-      <span class="i-material-symbols-bar-chart-rounded h-5 w-5" aria-hidden="true" />
+      <LibraryIcon name="history" size={20} />
       プレイ記録
     </button>
     <button type="button" class:nav-current={$location === "/settings/play-status"} aria-current={$location === "/settings/play-status" ? "page" : undefined} aria-label="プレイ状態一括編集" on:click={openSettingsTab}>
-      <span class="i-material-symbols-checklist h-5 w-5" aria-hidden="true" />
+      <LibraryIcon name="edit" size={20} />
       {compact ? "状態編集" : "プレイ状態の一括編集"}
     </button>
     {#if includeShortcuts}

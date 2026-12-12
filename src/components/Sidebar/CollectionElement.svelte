@@ -22,10 +22,11 @@
   const withCacheBuster = (src: string, updatedAt: string) =>
     /^(blob:|data:)/.test(src) ? src : `${src}?v=${updatedAt}`;
 
-  $: iconSrc = withCacheBuster(
+  let failedIcon = "";
+  $: iconSrc = collectionElement.icon ? withCacheBuster(
     convertFileSrc(collectionElement.icon),
     collectionElement.updatedAt,
-  );
+  ) : "";
 
   $: isActive = $location === `/works/${collectionElement.id}`;
   $: lastPlayedText = formatLastPlayed(collectionElement.lastPlayAt);
@@ -106,18 +107,14 @@
     on:mouseleave={handleMouseLeave}
     use:link
   >
-    <img
-      alt="{collectionElement.gamename}_icon"
-      src={iconSrc}
-      class="h-5 w-5 rounded-sm object-cover shadow-sm"
-      loading="lazy"
-      on:error={(e) => {
-        const img = e.currentTarget;
-        if (img instanceof HTMLImageElement) {
-          img.src = "/images/dummy_thumbnail.svg";
-        }
-      }}
-    />
+    {#if iconSrc && failedIcon !== iconSrc}
+      <img alt="" src={iconSrc} class="h-5 w-5 rounded-sm object-cover shadow-sm shrink-0"
+        loading="lazy" on:error={() => failedIcon = iconSrc} />
+    {:else}
+      <span class="initial h-5 w-5 rounded-sm bg-bg-tertiary text-xs grid place-items-center shrink-0" aria-hidden="true">
+        {Array.from(collectionElement.gamename.trim())[0] || "–"}
+      </span>
+    {/if}
     <div class="min-w-0 flex-1">
       <div
         class="text-xs font-medium text-text-secondary group-hover:text-text-primary truncate transition-colors"

@@ -1,4 +1,5 @@
 [
+  {"path":"src/components/UI/IconButton.svelte","reason":"最近のプレイを専用アイコンに変更したため未参照。再接続時は対象台帳へ戻す。"},
   {"path":"src/components/Work/WorkMain.svelte","reason":"現在のアプリ入口から未参照の旧構成。再接続時は対象台帳へ戻す。"},
   {"path":"src/components/Work/WorkImage.svelte","reason":"現在のアプリ入口から未参照の旧画像部品。再接続時は対象台帳へ戻す。"},
   {"path":"src/components/Work/DetailRow.svelte","reason":"現在のアプリ入口から未参照の旧情報行。再接続時は対象台帳へ戻す。"},

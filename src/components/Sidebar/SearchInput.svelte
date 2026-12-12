@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import { createEventDispatcher } from "svelte";
 
   export let value: string;
@@ -7,10 +8,12 @@
 
   export let globalSearch = false;
   export let showSubmit = false;
-  const dispatch = createEventDispatcher<{ submit: void }>();
+  const dispatch = createEventDispatcher<{ submit: void; results: KeyboardEvent }>();
   function keydown(event: KeyboardEvent) {
     if (!globalSearch || event.isComposing) return;
-    if (event.key === "Enter") {
+    if (event.key === "ArrowDown" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      dispatch("results", event);
+    } else if (event.key === "Enter") {
       event.preventDefault();
       dispatch("submit");
     } else if (event.key === "Escape") {
@@ -33,11 +36,9 @@
       )) {
         return;
       }
-      setTimeout(() => {
-        if (input?.isConnected && input.getClientRects().length) {
-          input.focus();
-        }
-      }, 20);
+      e.preventDefault();
+      input.focus();
+      input.select();
     }
   }}
 />
@@ -45,17 +46,18 @@
   class="relative min-w-0 w-full"
 >
   <label
-    class="group cursor-text w-full flex items-center gap-2 px-2 py-1 border border-border-primary rounded bg-transparent focus-within:border-accent-accent focus-within:ring-2 focus-within:ring-accent-accent/20 focus-within:bg-transparent transition-all relative min-w-0"
+    class="group cursor-text w-full flex items-center gap-2 px-2 py-1 border border-border-primary rounded bg-transparent focus-within:border-accent-accent focus-within:ring-2 focus-within:ring-accent-accent/20 focus-within:bg-transparent transition-colors relative min-w-0"
   >
-    <div class="w-5 h-5 i-material-symbols-search color-text-primary shrink-0" />
+    <LibraryIcon name="search" />
     <input
       bind:this={input}
       on:keydown={keydown}
       bind:value
       {placeholder}
       aria-label={ariaLabel || placeholder}
+      aria-keyshortcuts={globalSearch ? "/" : undefined}
       type="search"
-      class="w-full min-w-0 flex-1 text-body2 text-text-primary bg-transparent placeholder-text-placeholder transition-all outline-none"
+      class="w-full min-w-0 flex-1 text-body2 text-text-primary bg-transparent placeholder-text-placeholder outline-none"
     />
     {#if value && globalSearch}
       <span class="shrink-0" class:w-5={!showSubmit} class:w-14={showSubmit}></span>
@@ -69,8 +71,8 @@
         on:click={() => { value = ""; input?.focus(); }}
         aria-label={clearLabel}
         title={clearLabel}
-        class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 i-material-symbols-cancel-outline-rounded color-text-primary"
-      />
+        class="clear-search"
+      ><LibraryIcon name="close" /></button>
     {#if globalSearch && showSubmit}
       <button class="submit-search" type="button" aria-label="ライブラリで検索" on:click={() => dispatch("submit")}>
         <span class="i-material-symbols-keyboard-return-rounded"></span>
@@ -79,6 +81,8 @@
   {/if}
 </div>
 <style>
-  .submit-search { position:absolute; right:36px; top:50%; transform:translateY(-50%); height:24px; width:28px; border-radius:5px; display:grid; place-items:center; background:var(--selection); color:var(--highlight); }
+  .clear-search { background: transparent; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: rgb(var(--color-text-tertiary)); }
+  .clear-search:hover { background: rgb(var(--color-bg-button-hover)); color: rgb(var(--color-text-primary)); }
+  .submit-search { position:absolute; right:36px; top:50%; transform:translateY(-50%); height:28px; width:28px; border-radius:5px; display:grid; place-items:center; background:var(--selection); color:var(--highlight); }
   .submit-search span { font-size:17px; }
 </style>

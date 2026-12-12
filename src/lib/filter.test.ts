@@ -138,3 +138,15 @@ describe('useFilter', () => {
         expect(queryUnsubscribeCount).toBe(1);
     });
 });
+
+it("待ち時間がゼロなら、入力直後のキー操作でも新しい検索結果を参照できる", () => {
+    const query = writable("");
+    const options = writable([{ label: "作品A", value: 1 }, { label: "作品B", value: 2 }]);
+    const { filtered } = useFilter(query, options, () => get(options), 0);
+    const unsubscribe = filtered.subscribe(() => {});
+    query.set("B");
+    expect(get(filtered).map(option => option.value)).toEqual([2]);
+    query.set("");
+    expect(get(filtered)).toHaveLength(2);
+    unsubscribe();
+});

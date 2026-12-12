@@ -49,7 +49,7 @@ it("最近の各作品は選択操作なしで直接起動でき、起動先未�
   picks.$on("play", e => play(e.detail.id));
   const cards = document.querySelectorAll(".recent article");
   expect(cards[0].querySelector("button")).toBeNull();
-  expect(cards[0].querySelector("a")?.textContent).toBe("作品1");
+  expect(cards[0].querySelector("a strong")?.textContent).toBe("作品1");
   expect(cards[1].querySelector("button")?.disabled).toBe(true);
   picks.$set({ startingIds: new Set() });
   await tick();
@@ -71,6 +71,61 @@ it.each(["絞り込み", "ゲームの並べ替え"])("%s をキーボードで�
   key("ArrowDown");
   expect(document.activeElement).toBe(buttons[1]);
   key("Escape");
+  await tick();
+  expect(document.activeElement).toBe(trigger);
+  expect(document.querySelector(".glass-menu-surface")).toBeNull();
+});
+
+it("表紙では列数に合わせて移動し、リストでは一行ずつ移動する", async () => {
+  const shelf = new LibraryShelf({
+    target: document.body,
+    props: {
+      games, list: false, setVirtualHeight: vi.fn(), contentsWidth: writable(800),
+      contentsScrollY: writable(0), containerHeight: writable(640),
+    },
+  });
+  component = shelf;
+  const key = (key: string) => document.activeElement!.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+  );
+  const links = document.querySelectorAll<HTMLAnchorElement>(".shelf a");
+  links[0].focus();
+  key("ArrowDown");
+  expect(document.activeElement).toBe(links[3]);
+  key("ArrowRight");
+  expect(document.activeElement).toBe(links[4]);
+  shelf.$set({ list: true });
+  await tick();
+  key("ArrowUp");
+  expect(document.activeElement).toBe(links[3]);
+});
+
+it("初回読み込み時の表紙と実データで列数と行高が変わらない", async () => {
+  const shelf = new LibraryShelf({
+    target: document.body,
+    props: {
+      games: [], loading: true, list: false, setVirtualHeight: vi.fn(), contentsWidth: writable(800),
+      contentsScrollY: writable(0), containerHeight: writable(640),
+    },
+  });
+  component = shelf;
+  const grid = document.querySelector<HTMLElement>(".shelf")!;
+  const style = grid.style.cssText;
+  expect(grid.querySelectorAll(".placeholder")).toHaveLength(6);
+  shelf.$set({ loading: false, games: [{ ...games[0], gamename: "𠮷野" }] });
+  await tick();
+  expect(grid.style.cssText).toEqual(style);
+  expect(grid.querySelector(".placeholder")).toBeNull();
+  expect(grid.querySelector(".fallback")?.textContent).toBe("𠮷");
+});
+
+it("メニューを開く途中で Esc を押しても後からフォーカスが移らない", async () => {
+  component = new LibraryToolbar({ target: document.body, props: { count: 12, list: false } });
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="絞り込み"]')!;
+  trigger.focus();
+  trigger.click();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
   await tick();
   expect(document.activeElement).toBe(trigger);
   expect(document.querySelector(".glass-menu-surface")).toBeNull();

@@ -11,10 +11,10 @@
 {#if src && failed !== src}
   <img {src} alt="" loading="lazy" decoding="async" on:error={() => failed = src} />
 {:else}
-  <span class="fallback" aria-hidden="true">{game.gamename.slice(0, 1)}</span>
+  <span class="fallback" aria-hidden="true">{Array.from(game.gamename.trim())[0] || "–"}</span>
 {/if}
 
 <style>
   img, .fallback { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .fallback { display: grid; place-items: center; font-size: 2rem; font-weight: 700; color: rgb(var(--color-text-tertiary)); background: rgb(var(--color-bg-tertiary)); }
+  .fallback { display: grid; place-items: center; font-size: 1.5rem; font-weight: 700; color: rgb(var(--color-text-tertiary)); background: rgb(var(--color-bg-tertiary)); }
 </style>

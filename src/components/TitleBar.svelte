@@ -266,6 +266,14 @@
   function actionIcon(action: TitlebarAction, sidebarVisible: boolean, mode: AppTheme) {
     return ({ sidebar: sidebarVisible ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", shortcuts: "i-material-symbols:keyboard-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: mode === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded", stats: "i-material-symbols-bar-chart-rounded", "play-status": "i-material-symbols:fact-check-outline-rounded", help: "i-material-symbols:help-outline-rounded" })[action];
   }
+  function focusResults({ detail }: CustomEvent<KeyboardEvent>) {
+    const result = document.querySelector<HTMLAnchorElement>(".library-page .shelf a");
+    if (!result?.getClientRects().length) return;
+    detail.preventDefault();
+    if (window.matchMedia?.("(max-width: 760px)").matches) showSidebar.set(false);
+    result.focus();
+  }
+
   function runAction(action: TitlebarAction) {
     if (action === "add") {
       isOpenImportPanel = !isOpenImportPanel;
@@ -293,7 +301,8 @@
       {#if side === "right"}
         <div class="bar-center flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative">{#if variant === "main"}
           <div class="global-search">
-            <SearchInput globalSearch bind:value={$query} placeholder="タイトル・ブランドで検索"
+            <SearchInput globalSearch bind:value={$query} placeholder={innerWidth < 380 ? "ゲームを検索" : "タイトル・ブランドで検索"} ariaLabel="タイトル・ブランドで検索"
+              on:results={focusResults}
               showSubmit={!["/", "/demo", "/settings/play-status"].includes($location)}
               on:submit={() => { if ($location !== "/settings/play-status") runAction("home"); }} />
           </div>
@@ -303,7 +312,7 @@
         {#if variant === "main"}
           {#each visibleActions(regions[side], !$showSidebar && innerWidth > 570) as action (action)}
             {#if action === "add"}
-              <APopover panelClass="right-0" let:close>
+              <APopover focusOptions panelClass="right-0" let:close>
                 <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:add-rounded text-[18px]" /><span class="add-label">ゲームを追加</span></button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
@@ -399,7 +408,7 @@
   .global-search :global(input) { font-size: 13px; }
   .global-search :global(input:focus-visible) { outline: none; }
   .global-search :global(input::-webkit-search-cancel-button) { display: none; }
-  .global-search :global(input::placeholder), .global-search :global(.group > div) { color: rgb(var(--color-text-tertiary)); }
+  .global-search :global(input::placeholder), .global-search :global(.group > svg) { color: rgb(var(--color-text-tertiary)); }
   .global-search :global(kbd) { font: 12px/18px monospace; width: 20px; text-align: center; border: 1px solid rgb(var(--color-text-tertiary), .35); color: rgb(var(--color-text-tertiary)); border-radius: 4px; }
   .global-search :global(.group:focus-within) { border-color: var(--highlight); }
   [data-standard-add] { width: auto; padding-inline: 11px; gap: 5px; border-radius: 7px; margin-right: 8px; background: rgb(var(--color-bg-tertiary)); color: rgb(var(--color-text-primary)); }
@@ -425,6 +434,6 @@
   @media(max-width:570px) {
     .main-bar .bar-center { width: calc(100% - 108px); }
     .main-bar .titlebar-right { position: absolute; top: 41px; right: 0; height: 46px; padding: 0 9px 0 0; }
-    .main-bar .titlebar-right :global([data-standard-add]) { position: fixed; right: 116px; top: 7px; }
+    .main-bar .titlebar-right :global(.relative:has([data-standard-add])) { position: fixed; right: 116px; top: 7px; }
   }
 </style>

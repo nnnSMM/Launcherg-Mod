@@ -108,6 +108,32 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     },
   );
 
+  it("狭い画面で検索結果に移動するときだけ、重なったサイドバーを閉じる", async () => {
+    const { showSidebar } = await import("@/store/showSidebar");
+    const { get } = await import("svelte/store");
+    showSidebar.set(true);
+    const root = await mount();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const page = document.createElement("div");
+    page.className = "library-page";
+    page.innerHTML = '<div class="shelf"><a href="#game">作品</a></div>';
+    document.body.append(page);
+    const result = page.querySelector("a")!;
+    vi.spyOn(result, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    try {
+      const input = root.querySelector("input")!;
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", isComposing: true }));
+      expect(get(showSidebar)).toBe(true);
+      expect(document.activeElement).toBe(input);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+      expect(get(showSidebar)).toBe(false);
+      expect(document.activeElement).toBe(result);
+    } finally {
+      page.remove();
+      showSidebar.set(true);
+    }
+  });
   it("サイドバーの管理ツールを重複させず、閉じたときにも使用できる", async () => {
     const { showSidebar } = await import("@/store/showSidebar");
     showSidebar.set(true);

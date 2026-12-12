@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, getContext } from "svelte";
+  import { hideTooltip } from "@/lib/tooltip";
   import { nativePresentation, NATIVE_PRESENTATION_CONTEXT, type PresentationSource } from "@/lib/nativePresentation";
   const presentation = nativePresentation(getContext<PresentationSource>(NATIVE_PRESENTATION_CONTEXT));
 
@@ -31,7 +32,9 @@
   const options = () => Array.from(panelElement?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
   const close = (_?: unknown) => {
     if (focusOptions && panelElement?.contains(document.activeElement)) {
-      buttonAnchor?.querySelector("button")?.focus({ preventScroll: true });
+      const trigger = buttonAnchor?.querySelector("button");
+      trigger?.focus({ preventScroll: true });
+      if (trigger) hideTooltip(trigger);
     }
     open = false;
     positioned = false;

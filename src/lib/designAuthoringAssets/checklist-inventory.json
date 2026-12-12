@@ -347,12 +347,6 @@
     ]
   },
   {
-    "path": "src/components/UI/IconButton.svelte",
-    "areas": [
-      "library"
-    ]
-  },
-  {
     "path": "src/components/UI/InitializationOverlay.svelte",
     "areas": [
       "host-shell"
@@ -373,6 +367,14 @@
       "host-shell",
       "shell",
       "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/LibraryIcon.svelte",
+    "areas": [
+      "bulk",
+      "library",
+      "shell"
     ]
   },
   {

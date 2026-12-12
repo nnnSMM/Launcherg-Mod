@@ -588,6 +588,8 @@ a {
   font-variant-numeric: tabular-nums;
 
   :focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+  // Restore the keyboard indicator suppressed by the global button/link reset.
+  :is(button, a):focus-visible { outline: 2px solid var(--highlight) !important; }
   button:disabled { cursor: default; }
   :where(button, a) { -webkit-user-drag: none; }
   @media (prefers-reduced-motion: reduce) {
@@ -642,6 +644,11 @@ html[data-theme="light"] .desktop-shell {
   }
   .work-information { background: rgb(var(--color-bg-primary)); box-shadow: none; }
   .work-information > div > .work-actions { --color-accent-success: 51, 105, 220; --color-bg-success-hover: 37, 88, 193; }
+}
+
+body:has(.desktop-shell) .glass-menu-surface :is(button, a):focus-visible {
+  outline: 2px solid rgb(var(--color-text-link)) !important;
+  outline-offset: -2px;
 }
 
 body:has(.desktop-shell) .glass-menu-surface {

@@ -46,7 +46,8 @@
   );
   const getElementOptions = () => get(elementOptions);
 
-  const { filtered } = useFilter(query, elementOptions, getElementOptions);
+  // A key press after typing must reach the current results.
+  const { filtered } = useFilter(query, elementOptions, getElementOptions, desktop ? 0 : undefined);
 
   const playStatusAttributes = derived(
     currentAttributes,

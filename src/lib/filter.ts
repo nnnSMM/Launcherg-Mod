@@ -20,7 +20,8 @@ export const collectionElementsToOptions = (elements: CollectionElement[]) =>
 export const useFilter = <T>(
   query: Writable<string>,
   options: Readable<Option<T>[]>,
-  getOptions: () => Option<T>[]
+  getOptions: () => Option<T>[],
+  delayMs = 200,
 ) => {
   const filtered = readable<Option<T>[]>([...getOptions()], (set) => {
     const cache = new Map<string, Option<T>[]>();
@@ -52,10 +53,14 @@ export const useFilter = <T>(
       if (lazyQueryTimer) {
         clearTimeout(lazyQueryTimer);
       }
+      if (!delayMs) {
+        applyFilter(latestQuery);
+        return;
+      }
       lazyQueryTimer = setTimeout(() => {
         applyFilter(latestQuery);
         lazyQueryTimer = null;
-      }, 200);
+      }, delayMs);
     });
 
     const unsubscribeOptions = options.subscribe(() => {

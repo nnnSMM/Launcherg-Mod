@@ -63,9 +63,11 @@
     );
   });
 
-  import Skeleton from "@/components/UI/Skeleton.svelte";
+
 
   const loading = sidebarCollectionElements.loading;
+  let loadingWidth = 0;
+  $: initialLoad = $loading && !$sidebarCollectionElements.length;
   const collectionError = sidebarCollectionElements.error;
   // Embedded screens do not mount Sidebar, which normally owns filtering.
   const sessionShown = () => {
@@ -122,6 +124,7 @@
     lastView.top = (event.currentTarget as HTMLElement).scrollTop;
   }
   let scroller: VirtualScroller;
+  const recentExpanded = localStorageWritable("home-recent-expanded", true);
   const selectedList = localStorageWritable("library-list-view", false);
   $: filtering = !!$query.trim() || $currentAttributes.some(attr => attr.enabled);
   $: picks = shortcutGame
@@ -139,8 +142,11 @@
 {:else}
   <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:setVirtualHeight>
     <div slot="header" class="intro">
-      {#if $loading}
-        <Skeleton width="100%" height="18rem" />
+      {#if initialLoad}
+        <div class="loading" bind:clientWidth={loadingWidth} class:stacked={loadingWidth < 490} role="status" aria-label="ゲーム一覧を読み込み中">
+          {#if !filtering}<div class="loading-recent" class:collapsed={!$recentExpanded}></div>{/if}
+          <div class="loading-title"></div>
+        </div>
       {:else if $collectionError}
         <Card title="ゲーム一覧を読み込めませんでした">
           <p>{$collectionError}</p>
@@ -154,7 +160,7 @@
         </div>
       {:else}
         {#if !filtering && picks.length}
-          <RecentGames games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
+          <RecentGames bind:expanded={$recentExpanded} games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
         {/if}
         <LibraryToolbar count={$flattenShown.length} list={$selectedList} on:view={event => selectedList.set(event.detail)} />
         {#if filtering && !$flattenShown.length}
@@ -167,7 +173,7 @@
         <details class="trial"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>
       {/if}
     </div>
-    <LibraryShelf games={$loading || $collectionError ? [] : $flattenShown} list={$selectedList}
+    <LibraryShelf loading={initialLoad} games={initialLoad || $collectionError ? [] : $flattenShown} list={$selectedList}
       {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight}
       on:play={event => void handlePlay(event.detail.id)} />
   </VirtualScroller>
@@ -179,6 +185,14 @@
     color: rgb(var(--color-text-primary));
     overflow-anchor: none;
   }
+  .loading { padding-bottom: 18px; }
+  .loading-recent { height: 173px; padding: 48px 0 49px; }
+  .loading-recent::before { content: ""; display: block; height: 76px; border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
+  .loading-recent.collapsed { height: 60px; padding: 0; }
+  .loading-recent.collapsed::before { height: 36px; width: 130px; }
+  .loading-title { height: 36px; width: 150px; border-radius: 7px; background: rgb(var(--color-bg-tertiary)); }
+  .stacked .loading-title { margin-bottom: 40px; }
+  @media (pointer: coarse) { .loading { padding-bottom: 28px; } }
   .trial { font-size: 12px; color: rgb(var(--color-text-tertiary)); padding-bottom: 14px; }
   summary { cursor: pointer; }
   summary:hover { color: var(--highlight); }
