@@ -33,6 +33,7 @@
     "path": "src/components/Home/GameArtwork.svelte",
     "areas": [
       "library",
+      "shortcuts",
       "stats"
     ]
   },
@@ -218,6 +219,12 @@
     ]
   },
   {
+    "path": "src/components/Stats/PlayHistory.svelte",
+    "areas": [
+      "stats"
+    ]
+  },
+  {
     "path": "src/components/Stats/PlayJournal.svelte",
     "areas": [
       "stats"
@@ -263,6 +270,7 @@
       "big-picture",
       "companion",
       "public-site",
+      "screenshot-window",
       "shell",
       "tray"
     ]
@@ -274,7 +282,6 @@
       "host-shell",
       "library",
       "shell",
-      "shortcuts",
       "work-overview"
     ]
   },
@@ -286,7 +293,6 @@
       "host-shell",
       "library",
       "shell",
-      "shortcuts",
       "work-overview"
     ]
   },
@@ -305,8 +311,7 @@
   {
     "path": "src/components/UI/Card.svelte",
     "areas": [
-      "library",
-      "shortcuts"
+      "library"
     ]
   },
   {
@@ -385,9 +390,14 @@
     "path": "src/components/UI/LibraryIcon.svelte",
     "areas": [
       "bulk",
+      "companion",
       "host-shell",
       "library",
-      "shell"
+      "overlay",
+      "screenshot-window",
+      "shell",
+      "shortcuts",
+      "stats"
     ]
   },
   {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { push } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
@@ -28,9 +28,14 @@
   import { reportError } from "@/lib/errors";
   export let sectioned = false;
   export let journal = false;
+  import PlayHistory from "@/components/Stats/PlayHistory.svelte";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { showLibraryAnalysis } from "@/store/pageSession";
   import PlayJournal from "@/components/Stats/PlayJournal.svelte";
   import { theme } from "@/store/theme";
 
+  const nativeView = getContext(NATIVE_PRESENTATION_CONTEXT);
+  $: standard = !sectioned && !journal && !nativeView;
   let statsRoot: HTMLDivElement;
   function revealSection(id: string) {
     const section = statsRoot.querySelector<HTMLElement>(`#${id}`);
@@ -411,7 +416,7 @@
   ] satisfies OverviewCard[];
 </script>
 
-<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary" class:folio-records={journal}>
+<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary" class:folio-records={journal} class:library-stats={standard}>
   {#if journal}
     <PlayJournal {elements} rows={dailyPlayTimes} busy={isDailyStatsLoading || isInitialLoading} error={$collectionError ?? (hasDailyStatsError ? "日別の記録を読み込めませんでした。" : "")} on:retry={() => $collectionError ? retryCollection() : void loadDailyStats(elements)} />
   {/if}
@@ -420,7 +425,12 @@
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
       <h1 class="text-2xl font-bold text-text-primary">プレイ記録</h1>
-      {#if latestPlayed}
+      {#if standard && totalGames}
+        <div class="report-switch" role="group" aria-label="表示する記録">
+          <button type="button" aria-pressed={!$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(false)}>プレイ履歴</button>
+          <button type="button" aria-pressed={$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(true)}>ライブラリ分析</button>
+        </div>
+      {:else if latestPlayed}
         <button
           type="button"
           title={latestPlayed.gamename}
@@ -517,6 +527,7 @@
         </dl>
       </section>
 
+      {#if !standard || !$showLibraryAnalysis || hasDailyStatsError}
       <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
       {#if isDailyStatsLoading}
         <section class="stats-panel rounded-xl p-5 md:p-6">
@@ -529,7 +540,7 @@
           </div>
           <Skeleton width="100%" height="9rem" />
         </section>
-      {:else}
+      {:else if !standard}
         <PlayHeatmap
           isTotalHeatmap={true}
           {totalPlayTimes}
@@ -546,7 +557,12 @@
             on:click={() => void loadDailyStats(elements)}>日別の記録を再読み込み</button>
         </div>
       {/if}
+      {#if standard && !$showLibraryAnalysis && !isDailyStatsLoading}
+        <PlayHistory {elements} rows={dailyPlayTimes} totals={totalPlayTimes} topPlayed={topPlayedGames} unavailable={hasDailyStatsError} />
+      {/if}
       </section>
+      {/if}
+      {#if !standard || $showLibraryAnalysis}
       <section id="stats-patterns" tabindex="-1" class="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
@@ -558,6 +574,13 @@
             </div>
             <div class="i-material-symbols-checklist h-6 w-6 text-accent-primary" />
           </div>
+          {#if standard}
+            <div class="status-bar" aria-hidden="true">
+              {#each statusStats as stat}
+                {#if stat.count}<span class={stat.barClass} style:flex-grow={stat.count}></span>{/if}
+              {/each}
+            </div>
+          {/if}
           <div class="space-y-4">
             {#each statusStats as stat (stat.status)}
               <div class="stats-status-row rounded-lg px-2 py-2 transition-colors hover:bg-bg-primary/45">
@@ -589,7 +612,7 @@
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
-                <h2 class="text-h3 font-bold tracking-tight">曜日リズム</h2>
+                <h2 class="text-h3 font-bold tracking-tight">{standard ? "曜日別のプレイ時間" : "曜日リズム"}</h2>
                 <div class="mt-1 text-caption text-text-tertiary">
                 {dailyPlaceholder || (activeWeekday?.value ? `最も長く遊んだ曜日は${activeWeekday.label}曜日` : "記録なし")}
               </div>
@@ -619,6 +642,7 @@
       </section>
 
       <section id="stats-library" tabindex="-1" class="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
+        {#if !standard}
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -683,7 +707,8 @@
           {/if}
         </div>
 
-        <div class="space-y-4">
+        {/if}
+        <div class="year-groups space-y-4">
           <div class="stats-panel rounded-xl p-5 md:p-6">
             <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -769,7 +794,7 @@
             </div>
             <div class="i-material-symbols-storefront-outline h-6 w-6 text-accent-primary" />
           </div>
-          <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+          <div class="added-games grid gap-2 md:grid-cols-2 xl:grid-cols-5">
             {#each recentlyRegistered as game (game.id)}
               <button
                 type="button"
@@ -777,6 +802,7 @@
                 class="stats-added-row stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
                   on:click={() => push(workPath(game.id, game.gamename))}
               >
+                {#if standard}<div class="added-cover"><GameArtwork {game} /></div>{/if}
                 <div class="min-w-0">
                   <div class="truncate text-sm font-semibold text-text-primary">
                     {game.gamename}
@@ -792,6 +818,7 @@
           </div>
         </section>
       {/if}
+      {/if}
     {/if}
     </div>
   </div>
@@ -799,6 +826,8 @@
 </div>
 
 <style>
+  .status-bar { display: flex; gap: 3px; height: 12px; border-radius: 4px; overflow: hidden; margin: 0 0 16px; }
+  .added-cover { width: 100%; aspect-ratio: 1.6; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
   .stats-page { font-variant-numeric: tabular-nums; }
   .stats-page.folio-records{background:rgb(var(--color-bg-primary))}
   .folio-records .stats-shell{min-height:0}
@@ -843,7 +872,7 @@
     .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .totals > div:nth-child(n) { border: 0; }
   }
-  .stats-page {
+  .stats-page:not(.library-stats) {
     background:
       radial-gradient(
         circle at 12% 0%,
@@ -856,6 +885,8 @@
         rgb(var(--color-bg-primary)) 55%
       );
   }
+
+  .stats-page.library-stats { background: rgb(var(--color-bg-primary)); }
 
   .stats-shell {
     min-height: 100%;

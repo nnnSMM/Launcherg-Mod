@@ -37,7 +37,7 @@
 >
   <div class="grid grid-rows-[min-content_1fr_min-content] h-full">
     <div
-      class="flex items-center bg-transparent border-b-1px border-solid border-border-primary rounded-t-md {headerClass}"
+      class="modal-heading flex items-center bg-transparent border-b-1px border-solid border-border-primary rounded-t-md {headerClass}"
     >
       {#if title}
         <DialogTitle
@@ -63,7 +63,7 @@
     </div>
     {#if withFooter}
       <slot name="footer">
-        <div class="flex items-center p-4 border-t-1px border-solid border-border-primary bg-transparent">
+        <div class="modal-actions flex items-center p-4 border-t-1px border-solid border-border-primary bg-transparent">
           <div class="flex items-center ml-auto gap-2">
             <Button
               text={cancelText}

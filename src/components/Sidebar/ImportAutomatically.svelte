@@ -301,10 +301,10 @@
         <Checkbox bind:value={useCache} disabled={isDemoBuild || $autoImportProgress.isRunning} />
         <div>
           <div class="text-text-primary text-body font-medium">
-            以前にスキャン対象だったファイルのみを対象にする
+            過去にスキャンしたファイルだけを確認する
           </div>
           <div class="text-text-tertiary text-body2">
-            自動追加を一度実行した環境ではこのオプションで対象を減らせます。オフの場合、指定したフォルダを最初から再走査します。
+            新しく追加したファイルも探す場合は、チェックを外してフォルダー全体をスキャンしてください。
           </div>
         </div>
       </label>

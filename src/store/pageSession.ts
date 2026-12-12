@@ -7,3 +7,6 @@ export const journalSession = writable<{
 } | null>(null);
 
 export const bulkEditorSelection = writable(new Set<number>());
+
+export const historyView = writable({ year: 0, day: "", lifetime: true });
+export const showLibraryAnalysis = writable(false);

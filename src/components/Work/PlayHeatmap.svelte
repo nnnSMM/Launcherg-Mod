@@ -16,7 +16,7 @@
         type RgbColor,
     } from "@/lib/playHeatmap";
     import { formatPlayTime } from "@/lib/utils";
-    import { onDestroy } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import { withRequestTimeout } from "@/lib/requestTimeout";
     import { loadImageWithTimeout } from "@/lib/imageLoading";
     import { theme } from "@/store/theme";
@@ -36,7 +36,9 @@
     let playTimeRequestId = 0;
     let loadedThumbnailSrc = "";
     let colorRequestId = 0;
-    let selectedYear = new Date().getFullYear();
+    export let selectedYear = new Date().getFullYear();
+    export let selectedDate = "";
+    export let onPickDate: ((date: string) => void) | undefined = undefined;
 
     $: if (isTotalHeatmap) {
         isLoading = false;
@@ -176,7 +178,7 @@
 
     // Cells are stored in date order, with one week per column.
     let focusedLabel = "";
-    $: entryDay = latestActiveDay ?? heatmap.days.find(day => day.isToday)
+    $: entryDay = heatmap.days.find(day => day.date === selectedDate) ?? latestActiveDay ?? heatmap.days.find(day => day.isToday)
         ?? heatmap.days.find(day => !day.isOutsideRange);
 
     function focusDay(event: FocusEvent) {
@@ -195,10 +197,35 @@
         scroller.scrollBy({ left: direction * Math.max(1, viewportWidth - 48) });
     };
 
+    async function revealSelection(node: HTMLDivElement, width: number, key: string) {
+        if (!node || !width || !key) return;
+        await tick();
+        const active = node.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (!active) return;
+        const rect = active.getBoundingClientRect();
+        const viewport = node.getBoundingClientRect();
+        if (rect.left < viewport.left + 4 || rect.right > viewport.right - 4) {
+            node.scrollLeft += rect.left - viewport.left - width / 2;
+        }
+    }
+    $: if (onPickDate) void revealSelection(scroller, viewportWidth, selectedDate);
+
+    function pickDay(event: MouseEvent | KeyboardEvent) {
+        if (!onPickDate || !(event.target instanceof HTMLElement)) return;
+        const day = heatmap.days[Number(event.target.dataset.dayIndex)];
+        if (day?.seconds > 0 && !isDailyDataUnavailable) onPickDate(day.date);
+    }
+
     function moveDay(event: KeyboardEvent) {
         if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const cell = event.target as HTMLElement;
         if (cell.getAttribute("role") !== "gridcell") return;
+        if (onPickDate && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            event.stopPropagation();
+            pickDay(event);
+            return;
+        }
         const index = Number(cell.dataset.dayIndex);
         const offset = event.key === "ArrowLeft" ? -7 : event.key === "ArrowRight" ? 7
             : event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
@@ -226,6 +253,7 @@
 
 <section
     class:journal-heatmap={journal}
+    class:history-heatmap={!!onPickDate}
     class="play-heatmap mt-8 border-t border-black/10 dark:border-white/10 pt-8"
     aria-labelledby="work-play-heatmap-title"
     style="--heatmap-rgb: {baseColorText};"
@@ -245,12 +273,14 @@
                     id="work-play-heatmap-title"
                     class="text-h3 text-text-primary font-bold drop-shadow-sm"
                 >
-                    {isTotalHeatmap ? "全体のアクティビティ" : "プレイヒートマップ"}
+                    {onPickDate ? "プレイカレンダー" : isTotalHeatmap ? "全体のアクティビティ" : "プレイヒートマップ"}
                 </h3>
                 <div class="mt-1 flex flex-wrap items-center gap-2">
+                    {#if !onPickDate}
                     <span class="text-caption text-text-tertiary">
                         {isTotalHeatmap ? "すべてのゲーム" : "このゲーム"}の日別記録
                     </span>
+                    {/if}
                     <select
                         aria-label="表示期間"
                         class="rounded-md border border-black/10 bg-bg-secondary px-2 py-1 text-caption font-semibold text-text-secondary outline-none transition-colors hover:bg-bg-tertiary focus:border-accent-primary dark:border-white/10"
@@ -293,8 +323,8 @@
             <div class="stat-card">
                 <div class="stat-card-icon i-material-symbols-whatshot-rounded" />
                 <div>
-                    <div class="stat-card-label">最長連続</div>
-                    <div class="stat-card-value">{heatmap.longestStreakDays}日</div>
+                    <div class="stat-card-label">{onPickDate ? "年合計" : "最長連続"}</div>
+                    <div class="stat-card-value">{onPickDate ? formatPlayTime(heatmap.totalSeconds) : heatmap.longestStreakDays + "日"}</div>
                 </div>
             </div>
         </div>
@@ -335,6 +365,7 @@
                         role="grid"
                         tabindex="-1"
                         aria-label="日別プレイ記録"
+                        on:click={pickDay}
                         on:keydown={moveDay}
                         on:focusin={focusDay}
                         on:focusout={() => focusedLabel = ""}
@@ -350,6 +381,7 @@
                                 data-heatmap-level={day.level}
                                 role="gridcell"
                                 tabindex={day.isOutsideRange ? undefined : entryDay === day ? 0 : -1}
+                                aria-selected={onPickDate && day.seconds > 0 ? selectedDate === day.date : undefined}
                                 data-day-index={index}
                                 title={label}
                                 aria-label={label}
@@ -375,6 +407,8 @@
                     <span>{heatmap.activeDays > 0 ? `${heatmap.activeDays}日の記録` : "記録なし"}</span>
                 {:else if focusedLabel}
                     <span>{focusedLabel}</span>
+                {:else if onPickDate && heatmap.activeDays > 0}
+                    <span>色の付いた日を選ぶと、下の履歴にその日の作品を表示します</span>
                 {:else if heatmap.activeDays > 0}
                     <span>合計 {formatPlayTime(heatmap.totalSeconds)}</span>
                     <span aria-hidden="true">·</span>

@@ -1,3 +1,5 @@
+import { historyView, showLibraryAnalysis } from "@/store/pageSession";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -104,6 +106,8 @@ const element = (id: number) =>
 
 describe("Stats daily play time loading", () => {
   beforeEach(() => {
+    historyView.set({year:0, day:"", lifetime:true});
+    showLibraryAnalysis.set(false);
     mocks.loadElements.mockResolvedValue([]);
     mocks.refetchElements.mockResolvedValue([]);
     mocks.listener = null;
@@ -202,6 +206,51 @@ describe("Stats daily play time loading", () => {
     component.$destroy();
   });
 
+  it("カレンダーの選択と前後の移動、年ごとの時間順を履歴に反映する", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue([
+      { collectionElementId: 1, playDate: "2023-05-01", playTimeSeconds: 120 },
+      { collectionElementId: 1, playDate: "2024-05-06", playTimeSeconds: 300 },
+      { collectionElementId: 1, playDate: "2024-05-06", playTimeSeconds: 600 },
+      { collectionElementId: 2, playDate: "2024-06-05", playTimeSeconds: 360 },
+    ]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([element(1), element(2)]);
+    const active = () => document.querySelector(".session time")?.getAttribute("datetime");
+    const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
+    try {
+      await vi.waitFor(() => expect(active()).toBe("2024-06-05"));
+      expect(button(".ranking .game strong").textContent).toBe("Game 2");
+      button(".ranking button[aria-pressed=false]").click();
+      button(".heatmap-cell.active").click();
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      expect(button(".ranking .game strong").textContent).toBe("Game 1");
+      expect(button(".session .day").textContent).toContain("15分");
+      expect(document.querySelectorAll(".session .game")).toHaveLength(1);
+      button('[aria-label="次の記録日"]').click();
+      await tick();
+      expect(active()).toBe("2024-06-05");
+      button(".heatmap-cell.active").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      button(".report-switch button:last-child").click();
+      await tick();
+      expect(document.querySelector("#stats-patterns")).not.toBeNull();
+      button(".report-switch button").click();
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      const year = document.querySelector<HTMLSelectElement>('select[aria-label="表示期間"]')!;
+      year.selectedIndex = Array.from(year.options).findIndex(option => option.textContent === "2023年");
+      year.dispatchEvent(new Event("change"));
+      await tick();
+      expect(active()).toBe("2023-05-01");
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledOnce();
+    } finally {
+      component.$destroy();
+    }
+  });
+
   it("通常表示でも日別記録の取得失敗を0分と区別し、全体統計を残したまま再試行できる", async () => {
     mocks.getAllDailyPlayTimes.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
     const { default: Stats } = await import("./Stats.svelte");
@@ -211,6 +260,7 @@ describe("Stats daily play time loading", () => {
       await vi.waitFor(() => expect(document.querySelector(".stats-notice--warning button")).not.toBeNull());
       const metrics = () => Array.from(document.querySelectorAll("#stats-summary dd"), el => el.textContent);
       expect(metrics().slice(1, 4)).toEqual(["10分", "—", "—"]);
+      expect(document.querySelector(".ranking .game")?.textContent).toContain("Game 1");
       document.querySelector<HTMLButtonElement>(".stats-notice--warning button")!.click();
       await vi.waitFor(() => expect(metrics().slice(1, 4)).toEqual(["10分", "0分", "0日"]));
       expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
