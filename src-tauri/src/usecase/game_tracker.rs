@@ -909,6 +909,10 @@ pub enum ProcessLaunch {
         previous: std::collections::HashSet<ProcessKey>,
         exact_body: bool,
     },
+    ResumeDmm {
+        path: PathBuf,
+        until: Instant,
+    },
     Search {
         path: String,
         launched_at: u64,
@@ -932,6 +936,30 @@ impl Default for ProcessSearchConfig {
             search_timeout: Duration::from_secs(180),
             search_interval: Duration::from_secs(2),
             system_folders: vec!["c:\\windows"],
+        }
+    }
+}
+
+impl ProcessSearchConfig {
+    fn discovery_notice(
+        &self,
+        launch: &ProcessLaunch,
+        registered_dmm: bool,
+    ) -> (Duration, &'static str) {
+        match launch {
+            ProcessLaunch::VerifiedExecutable {
+                exact_body: true, ..
+            } if registered_dmm => {
+                // The Player can restart for an update without forwarding the launch request.
+                (
+                    self.search_timeout.min(Duration::from_secs(30)),
+                    "DMM_PLAYER_WAITING",
+                )
+            }
+            ProcessLaunch::VerifiedExecutable {
+                exact_body: true, ..
+            } => (self.search_timeout, "DMM_GAME_NOT_DETECTED"),
+            _ => (self.search_timeout, "STORE_GAME_NOT_DETECTED"),
         }
     }
 }
@@ -1506,7 +1534,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     ) -> Option<(ProcessTree, Instant, bool)> {
         let search_start = Instant::now();
         let mut uncertain = false;
-        let retry_after = search_start + config.search_timeout + LATE_DISCOVERY_LIMIT;
+        let mut discovery_end = search_start + config.search_timeout + LATE_DISCOVERY_LIMIT;
+        let (notice_after, notice) = config.discovery_notice(
+            &launch,
+            self.pause_manager
+                .dmm_launch_scope(self.tracking_owner)
+                .is_some(),
+        );
         let mut requested = false;
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
@@ -1547,7 +1581,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     return Some((tree, launched.started_at, false));
                 }
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 let _ = self.handle.emit("tracking-state-changed", ());
                 return None;
             }
@@ -1557,6 +1591,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 exact_body,
             } => {
                 verified = Some((path, previous, exact_body));
+                (None, None, None)
+            }
+            ProcessLaunch::ResumeDmm { path, until } => {
+                // The first request already checked that no matching body was running.
+                // Resume its exact-path and window checks without repeating the notice.
+                uncertain = true;
+                discovery_end = until;
+                verified = Some((path, Default::default(), true));
                 (None, None, None)
             }
             ProcessLaunch::Search { path, launched_at } => {
@@ -1586,24 +1628,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             let elapsed = search_start.elapsed();
             if self.pause_manager.is_shutting_down() {
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 return None;
             }
-            if Instant::now() >= retry_after {
-                return None;
-            }
-            if !uncertain && elapsed >= config.search_timeout {
+            if !uncertain && elapsed >= notice_after {
                 uncertain = true;
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 let _ = self.handle.emit("tracking-state-changed", ());
-                let exact_body = verified.as_ref().is_some_and(|(_, _, exact_body)| *exact_body);
-                let notice = if exact_body {
-                    "DMM_GAME_NOT_DETECTED"
-                } else {
-                    "STORE_GAME_NOT_DETECTED"
-                };
                 let _ = self.handle.emit("game-launch-notice", (self.element_id, notice));
+            }
+            if Instant::now() >= discovery_end {
+                return None;
             }
 
             if let Ok(snapshot) = shared_snapshot(requested).await {
@@ -2493,6 +2529,28 @@ mod tests {
         update.seconds = 3;
         assert!(persist_pending_play_time(&root, 42, &VecDeque::from([update])).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_verified_dmm_exe_launches_offer_early_recovery() {
+        let config = ProcessSearchConfig::default();
+        let launch = |exact_body| ProcessLaunch::VerifiedExecutable {
+            path: "C:/Games/Example/Game.exe".into(),
+            previous: Default::default(),
+            exact_body,
+        };
+        assert_eq!(
+            config.discovery_notice(&launch(true), true),
+            (Duration::from_secs(30), "DMM_PLAYER_WAITING")
+        );
+        assert_eq!(
+            config.discovery_notice(&launch(true), false),
+            (config.search_timeout, "DMM_GAME_NOT_DETECTED")
+        );
+        assert_eq!(
+            config.discovery_notice(&launch(false), false),
+            (config.search_timeout, "STORE_GAME_NOT_DETECTED")
+        );
     }
 
     #[test]

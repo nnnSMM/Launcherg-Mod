@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-03
+updated: 2026-12-12
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-12 DMM PLAYERの更新後に登録EXEから再試行
+
+- 『花束を君に贈ろう-Kinsenka-』で、Play後にDMM GAMES PLAYERが更新・再起動し、ゲーム本体が開かなかった。更新後は同じ登録EXEから既存の公式ショートカットを解決でき、実機テストで本体ウィンドウを確認した。
+- 登録EXEと公式ショートカットを照合して起動した場合、30秒で本体が見つからなければ更新・認証の確認と再Playを案内する。遅れて起動した本体の探索は従来の期限まで続ける。再発行には本人の確認と、その前後の本体照合を必要とする。明示登録のURLとSteamの待ち時間は維持する。
 
 ## 2026-12-03 DMMで公式起動が必須と確認した作品の案内
 

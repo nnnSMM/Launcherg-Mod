@@ -33,6 +33,13 @@ describe("classifyError", () => {
 });
 
 describe("getFriendlyErrorMessage", () => {
+  it("公式ショートカットで起動済みのDMM PLAYERが更新中なら再作成を促さない", () => {
+    const message = getFriendlyErrorMessage("DMM_PLAYER_WAITING", "起動失敗");
+    expect(message).toContain("更新や認証");
+    expect(message).toContain("もう一度Play");
+    expect(message).not.toContain("ショートカット");
+  });
+
   it("公式ショートカットを作成してからPlayするよう案内する", () => {
     expect(
       getFriendlyErrorMessage("STORE_SHORTCUT_REQUIRED", "起動失敗"),

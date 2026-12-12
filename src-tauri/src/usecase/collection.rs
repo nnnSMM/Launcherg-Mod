@@ -22,7 +22,7 @@ use tokio::time::{Duration, Instant};
 use super::error::UseCaseError;
 use super::game_tracker::{
     launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
-    probe_registered_process, LATE_DISCOVERY_LIMIT, ProcessSearchConfig,
+    probe_registered_process, LATE_DISCOVERY_LIMIT, ProcessLaunch, ProcessSearchConfig,
 };
 use super::pause_manager::{PauseManager, TrackingOwner, TrackingPhase, UncertainRegistration};
 use crate::{
@@ -2347,26 +2347,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 launch_game(&handle, &element, &this.pause_manager, owner).await
             });
             use futures::FutureExt;
-            match launch.catch_unwind().await {
-                Ok(Ok(LaunchResult::Local(launch))) => {
+            let result = launch.catch_unwind().await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります"))
+            });
+            let launch = match result {
+                Ok(LaunchResult::Local(launch)) => {
                     this.pause_manager.set_phase(owner, TrackingPhase::Discovering);
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Ok(()));
-                    let tracking = std::panic::AssertUnwindSafe(async {
-                        if let Some((tree, started_at, already_running)) =
-                            monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
-                        {
-                            if already_running {
-                                focus_tracking_game(&this.pause_manager, element_id);
-                            }
-                            monitor.monitor_process(tree, started_at).await;
-                        }
-                    });
-                    if tracking.catch_unwind().await.is_err() {
-                        monitor.handle_tracking_failure();
-                    }
+                    launch
                 }
-                Ok(Ok(launch)) => {
+                Ok(launch) => {
                     if let LaunchResult::UntrackedStore(code) = launch {
                         let _ = handle.emit("game-launch-notice", (element_id, code));
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
@@ -2380,9 +2371,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     }
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Ok(()));
+                    return;
                 }
-                Ok(Err(error)) => {
-                    if error.to_string() == "LAUNCH_RESULT_UNCERTAIN" {
+                Err(error) => {
+                    let pending = this.pause_manager.pending_dmm_discovery(owner);
+                    if let Some((_, until)) = &pending {
+                        this.pause_manager.mark_uncertain(owner, *until);
+                    } else if error.to_string().starts_with("LAUNCH_RESULT_UNCERTAIN") {
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
                     } else if confirmed_retry && (this.pause_manager.dmm_launch_scope(owner).is_some()
                         || error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
@@ -2393,12 +2388,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     }
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Err(error));
+                    let Some((path, until)) = pending else { return };
+                    ProcessLaunch::ResumeDmm { path, until }
                 }
-                Err(_) => {
-                    this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
-                    let _ = handle.emit("tracking-state-changed", ());
-                    let _ = accepted.send(Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります")));
+            };
+            let tracking = std::panic::AssertUnwindSafe(async {
+                if let Some((tree, started_at, already_running)) =
+                    monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
+                {
+                    if already_running {
+                        focus_tracking_game(&this.pause_manager, element_id);
+                    }
+                    monitor.monitor_process(tree, started_at).await;
                 }
+            });
+            if tracking.catch_unwind().await.is_err() {
+                monitor.handle_tracking_failure();
             }
         }).await?
     }
