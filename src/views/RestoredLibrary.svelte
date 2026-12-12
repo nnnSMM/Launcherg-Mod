@@ -1,33 +1,25 @@
 <script lang="ts">
-  import { commandGetAppSetting } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
+  import { useHomeLibrary } from "@/components/Home/libraryCollection";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import VirtualScrollerMasonry from "@/components/UI/VirtualScrollerMasonry.svelte";
-  import { derived, get } from "svelte/store";
   import Button from "@/components/UI/Button.svelte";
-  import { showErrorToast } from "@/lib/toast";
-  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import RecentlyPlayedScroller from "@/components/Home/RecentlyPlayedScroller.svelte";
   import GameCard from "@/components/UI/GameCard.svelte";
-  import { formatLastPlayed, localStorageWritable } from "@/lib/utils";
+  import { formatLastPlayed } from "@/lib/utils";
   import Card from "@/components/UI/Card.svelte";
   import ArrowButton from "@/components/Home/ArrowButton.svelte";
-  import { onMount, tick } from "svelte";
-  import { backgroundState } from "@/store/background";
-  import { launchGame, startingGameIds } from "@/store/startProcessMap";
-  import { listen } from "@tauri-apps/api/event";
+  import { tick } from "svelte";
+  import { startingGameIds } from "@/store/startProcessMap";
   import DemoMatchingTrial from "@/components/Home/DemoMatchingTrial.svelte";
-  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { currentAttributes, toggleAttribute } from "@/store/viewSettings";
   import { query } from "@/store/query";
   import type { NativeLayout } from "@/lib/designPack";
   export let layout: NativeLayout = "glass";
   export let folio = false;
-  import { collectionElementsToOptions, useFilter } from "@/lib/filter";
-  import { search } from "@/components/Sidebar/search";
   import AtelierFeature from "@/components/Home/AtelierFeature.svelte";
   import AtelierShelf from "@/components/Home/AtelierShelf.svelte";
   import OrbitStage from "@/components/Home/OrbitStage.svelte";
@@ -40,41 +32,15 @@
   import { showSidebar } from "@/store/showSidebar";
   import SessionLibrary from "@/components/Home/SessionLibrary.svelte";
   import SessionPlayer from "@/components/Home/SessionPlayer.svelte";
-  import type { CollectionElement } from "@/lib/types";
+  import { latestPlayed } from "@/lib/pulseLibraryModel";
 
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
   let scrollable: RecentlyPlayedScroller | null = null;
   let shortcutGameId: number | null = null;
 
-  onMount(() => {
-    backgroundState.set({
-      imageUrl: null,
-      opacity: 0,
-    });
-
-    const loadShortcutGameId = async () => {
-      const savedShortcutGameId = await commandGetAppSetting("shortcut_game_id");
-      const parsed = Number(savedShortcutGameId);
-      shortcutGameId = Number.isFinite(parsed) ? parsed : null;
-    };
-
-    const reloadShortcutGameId = () =>
-      loadShortcutGameId().catch((error) => {
-        reportError("home.shortcut.load", error);
-      });
-
-    void reloadShortcutGameId();
-    void sidebarCollectionElements.load().catch((error) => {
-      reportError("home.collection.load", error);
-    });
-    return manageAsyncCleanup(
-      listen("shortcut-game-changed", () => {
-        void reloadShortcutGameId();
-      }),
-      (error) => reportError("home.shortcut.listen", error),
-    );
-  });
+  const { flattenShown, recentlyPlayed, retryCollection, handlePlay } =
+    useHomeLibrary(true, id => shortcutGameId = id);
 
   $: if ($recentlyPlayed && scrollable) {
     const currentScrollable = scrollable;
@@ -91,59 +57,15 @@
 
   const loading = sidebarCollectionElements.loading;
   const collectionError = sidebarCollectionElements.error;
-  const options = derived(sidebarCollectionElements, collectionElementsToOptions);
-  const { filtered } = useFilter(query, options, () => get(options));
-  const shown = derived([filtered, currentAttributes, currentSortOrder], ([matches, attributes, order]) => search(matches, attributes, order));
-  const flattenShown = derived(shown, ($shown) =>
-    $shown.flatMap((v) => v.elements),
-  );
   $: shortcutGame =
     shortcutGameId === null
       ? null
       : $sidebarCollectionElements.find((v) => v.id === shortcutGameId) ?? null;
 
-  const retryCollection = () => {
-    void sidebarCollectionElements.load().catch((error) => {
-      reportError("home.collection.retry", error);
-    });
-  };
-
-  const recentlyPlayed = derived(flattenShown, ($flattenShown) =>
-    $flattenShown
-      .filter((v) => v.lastPlayAt)
-      .sort((a, b) => {
-        const dateA = new Date(a.lastPlayAt!);
-        const dateB = new Date(b.lastPlayAt!);
-        return dateB.getTime() - dateA.getTime();
-      })
-      .slice(0, 10),
-  );
-
   let innerWidth = 0;
 
-  const isAdminRecord = localStorageWritable<Record<number, boolean>>(
-    "play-admin-cache",
-    {},
-  );
-
-  const handlePlay = async (id: number) => {
-    let _isAdmin = false;
-    const cache = $isAdminRecord[id];
-    if (cache) {
-      _isAdmin = cache;
-    }
-    try {
-      await launchGame(id, _isAdmin);
-    } catch (e) {
-      reportError("game.play.home", e);
-      showErrorToast(getFriendlyErrorMessage(e, "ゲームの起動に失敗しました"));
-    }
-  };
-
   $: featuredGame = folio ? shortcutGame : shortcutGame ?? $recentlyPlayed[0] ?? null;
-  $: folioResumeGame = $sidebarCollectionElements
-    .filter((element) => element.lastPlayAt && Number.isFinite(new Date(element.lastPlayAt).getTime()))
-    .reduce((latest, element) => !latest || new Date(element.lastPlayAt!).getTime() > new Date(latest.lastPlayAt!).getTime() ? element : latest, null as CollectionElement | null);
+  $: folioResumeGame = folio && layout !== "session" ? latestPlayed($sidebarCollectionElements) : null;
   $: featuredGameIsLaunching =
     featuredGame !== null && $startingGameIds.has(featuredGame.id);
 

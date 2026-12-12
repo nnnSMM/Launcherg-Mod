@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { tick } from "svelte";
+import { recentlyPlayedGames } from "@/components/Home/libraryCollection";
 import { query } from "@/store/query";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import { clearLibraryFilters, currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
@@ -16,6 +17,19 @@ vi.mock("@/store/sidebarCollectionElements",()=>{
 import Home from "./Home.svelte";
 let component:Home|undefined;
 afterEach(()=>{component?.$destroy();component=undefined;vi.useRealTimers();});
+it("最近の10件は同時刻なら一覧順、無効な日時が混じっても従来の並びを保つ", () => {
+  const base = get(sidebarCollectionElements)[0];
+  const games = Array.from({ length: 30 }, (_, id) => ({
+    ...base, id, lastPlayAt: id % 5 ? `2026-01-0${id % 3 + 1}` : null,
+  }));
+  expect(recentlyPlayedGames(games).map(game => game.id)).toEqual([2, 8, 11, 14, 17, 23, 26, 29, 1, 4]);
+  games[4].lastPlayAt = "invalid";
+  const expected = games.filter(game => game.lastPlayAt)
+    .sort((a, b) => Date.parse(b.lastPlayAt!) - Date.parse(a.lastPlayAt!)).slice(0, 10);
+  expect(recentlyPlayedGames(games)).toEqual(expected);
+  expect(recentlyPlayedGames([])).toEqual([]);
+});
+
 it("0件に絞り込んでもメニューを閉じるまで最近のプレイを残し、件数はすぐ更新する", async () => {
   vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
   vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); });
