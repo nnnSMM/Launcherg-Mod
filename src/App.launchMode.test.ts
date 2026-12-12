@@ -107,7 +107,10 @@ vi.mock("@/router/route", async () => {
 });
 
 describe("native startup route restoration", () => {
-  beforeAll(async () => { await import('./App.svelte'); }, 20000);
+  beforeAll(async () => {
+    // Compile the mock layout before timing the native-mode response and route restoration.
+    await Promise.all([import("./App.svelte"), import("@/layouts/Layout.svelte")]);
+  }, 20000);
   afterEach(() => {
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
