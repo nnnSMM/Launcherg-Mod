@@ -13,6 +13,8 @@
 
   $: isWorkDetail = isWorkDetailRoute($location);
   import APopover from "@/components/UI/APopover.svelte";
+  import SearchInput from "@/components/Sidebar/SearchInput.svelte";
+  import { query } from "@/store/query";
   import ImportPopover from "@/components/Sidebar/ImportPopover.svelte";
   import ImportAutomatically from "@/components/Sidebar/ImportAutomatically.svelte";
   import ImportManually from "@/components/Sidebar/ImportManually.svelte";
@@ -49,11 +51,16 @@
   let importPositioned = false;
   $: { $location; isOpenImportPanel = false; }
   const regions = {
-    left: ["sidebar", "back", "forward", "home", "add"],
-    right: ["stats", "play-status", "shortcuts", "theme", "companion", "big-picture", "help"],
+    left: ["home", "sidebar", "back", "forward"],
+    right: ["add", "stats", "play-status", "shortcuts", "theme", "companion", "big-picture", "help"],
   } as const;
   type TitlebarAction = typeof regions[keyof typeof regions][number];
 
+  const sidebarActions = new Set<TitlebarAction>(["stats", "play-status", "shortcuts", "help"]);
+
+  function visibleActions(actions: readonly TitlebarAction[], showTools: boolean) {
+    return actions.filter(action => showTools || !sidebarActions.has(action));
+  }
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
   const navLabels = {
@@ -75,6 +82,7 @@
   const demoRegistrationDisabledMessage =
     "demo \u3067\u306f\u30b2\u30fc\u30e0\u767b\u9332\u306f\u3067\u304d\u307e\u305b\u3093\u3002\u30db\u30fc\u30e0\u306e\u300c\u30d5\u30a9\u30eb\u30c0\u7d10\u3065\u3051\u3092\u8a66\u3059\u300d\u3067\u5224\u5b9a\u3060\u3051\u78ba\u8a8d\u3067\u304d\u307e\u3059\u3002";
 
+  let innerWidth = 1024;
   let isMaximized = false;
   let isOpenImportAutomatically = false;
   let isOpenImportManually = false;
@@ -276,27 +284,31 @@
   }
 </script>
 
-<svelte:window on:pointermove={resumeCloseHover} />
+<svelte:window bind:innerWidth on:pointermove={resumeCloseHover} />
 
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div on:mousedown={startDragging} class="titlebar {heightClass} {isWorkDetail ? 'bg-transparent border-border-primary' : 'bg-bg-primary/92 border-border-primary'} border-b border-solid flex items-center select-none w-full z-50 shrink-0 relative backdrop-blur-xl transition-all duration-300" class:main-bar={variant === "main"} bind:this={titlebarElement}>
   <div class="bar-content flex h-full min-w-0 flex-1 items-center pr-[132px]">
     {#each sides as side}
       {#if side === "right"}
-        <div class="flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative">{#if variant === "main"}
-          <span class="wordmark"><b aria-hidden="true"></b>Launcherg</span>
+        <div class="bar-center flex h-full min-w-4 flex-1 items-center justify-center cursor-default relative">{#if variant === "main"}
+          <div class="global-search">
+            <SearchInput globalSearch bind:value={$query} placeholder="タイトル・ブランドで検索"
+              showSubmit={!["/", "/demo", "/settings/play-status"].includes($location)}
+              on:submit={() => { if ($location !== "/settings/play-status") runAction("home"); }} />
+          </div>
         {/if}<slot name="center" /></div>
       {/if}
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
-          {#each regions[side] as action (action)}
+          {#each visibleActions(regions[side], !$showSidebar && innerWidth > 570) as action (action)}
             {#if action === "add"}
-              <APopover panelClass="left-0" let:close>
-                <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:library-add-outline-rounded text-[18px]" /><span class="add-label">ゲーム追加</span></button>
+              <APopover panelClass="right-0" let:close>
+                <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:add-rounded text-[18px]" /><span class="add-label">ゲームを追加</span></button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
             {:else if action === "home"}
-              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class={titlebarIconButtonClass}><div class="i-material-symbols:home-outline-rounded text-[18px]" /></a>
+              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><svg viewBox="0 0 26 24" width="26" height="24" aria-hidden="true"><path fill="currentColor" d="M1 21 10 3h6L7 21zm9 0 6-12h6l-6 12zm9 0 3-6h4l-3 6z"/></svg><span>Launcherg</span></a>
             {:else if action === "help"}
               <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass + " titlebar-help"}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
@@ -379,22 +391,40 @@
   .titlebar-play, .titlebar-help { margin-left: 8px; }
   .import-panel { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 
-  .main-bar { height:50px; }
-  .wordmark { display:flex; align-items:center; gap:8px; color:rgb(var(--color-text-primary)); font:bold 18px Arial,sans-serif; letter-spacing:-.05em; }
-  .wordmark b { width:20px; height:20px; background:radial-gradient(circle,#231f1c 8%,#ff7045 10% 34%,transparent 36% 50%,#ffffff38 52% 55%,transparent 57%),#24211f; border:1px solid #ffffff44; border-radius:50%; }
-  .add-label { display:none; }
-  @media (min-width:920px) {
-    [data-standard-add] { width:auto; padding-inline:12px; gap:7px; background:rgb(var(--color-bg-tertiary)); border-radius:5px; margin-left:8px; }
-    [data-standard-add]:hover { color:var(--record-ink); }
-    .add-label { display:block; font-size:12px; font-weight:600; }
+  .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
+  .wordmark { display: flex; align-items: center; gap: 8px; padding-inline: 14px 24px; color: rgb(var(--color-text-primary)); font: 700 18px Arial, sans-serif; letter-spacing: -.045em; }
+  .wordmark svg { color: var(--highlight); }
+  .global-search { width: min(80%, 440px); }
+  .global-search :global(.group) { height: 36px; background: rgb(var(--color-bg-tertiary),.7); border-radius: 8px; padding-inline: 12px; }
+  .global-search :global(input) { font-size: 13px; }
+  .global-search :global(input:focus-visible) { outline: none; }
+  .global-search :global(input::-webkit-search-cancel-button) { display: none; }
+  .global-search :global(input::placeholder), .global-search :global(.group > div) { color: rgb(var(--color-text-tertiary)); }
+  .global-search :global(kbd) { font: 12px/18px monospace; width: 20px; text-align: center; border: 1px solid rgb(var(--color-text-tertiary), .35); color: rgb(var(--color-text-tertiary)); border-radius: 4px; }
+  .global-search :global(.group:focus-within) { border-color: var(--highlight); }
+  [data-standard-add] { width: auto; padding-inline: 11px; gap: 5px; border-radius: 7px; margin-right: 8px; background: rgb(var(--color-bg-tertiary)); color: rgb(var(--color-text-primary)); }
+  [data-standard-add]:hover { background: rgb(var(--color-bg-button-hover)); }
+  .add-label { font-size: 12px; font-weight: 600; }
+  .titlebar-right { padding-right: 14px; }
+  @media(max-width:1050px) {
+    .wordmark span, .add-label { display: none; }
+    .wordmark { padding-inline: 7px; }
+    [data-standard-add] { width: 32px; padding: 0; margin: 0; }
+    .main-bar .titlebar-actions { gap: 1px; }
+    .titlebar-play,.titlebar-help { margin: 0; }
   }
-  @media (max-width:860px) { .wordmark { display:none; } }
-  @media (max-width:660px) {
-    .main-bar { height:84px; align-items:flex-start; }
-    .main-bar .bar-content,.main-bar .window-controls { height:42px; }
-    .main-bar .titlebar-right { position:absolute; top:42px; left:0; width:100%; justify-content:space-evenly; height:42px; border-top:1px solid var(--color-border-primary); }
-    .main-bar .titlebar-actions { gap:0; padding-inline:0; }
-    .main-bar .window-controls button { width:34px; }
-    .main-bar .bar-content { padding-right:102px; }
+  @media(max-width:800px) {
+    .main-bar { height: 92px; align-items: flex-start; }
+    .main-bar .bar-content,.main-bar .window-controls { height: 46px; }
+    .main-bar .bar-center { position: absolute; top: 46px; left: 0; width: 100%; height: 36px; }
+    .global-search { width: calc(100% - 24px); }
+    .main-bar .titlebar-right { margin-left: auto; }
+    .main-bar .window-controls button { width: 34px; }
+    .main-bar .bar-content { padding-right: 102px; }
+  }
+  @media(max-width:570px) {
+    .main-bar .bar-center { width: calc(100% - 108px); }
+    .main-bar .titlebar-right { position: absolute; top: 41px; right: 0; height: 46px; padding: 0 9px 0 0; }
+    .main-bar .titlebar-right :global([data-standard-add]) { position: fixed; right: 116px; top: 7px; }
   }
 </style>

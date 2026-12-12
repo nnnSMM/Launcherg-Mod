@@ -86,6 +86,27 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     component.$destroy();
   });
 
+  it("非表示になった選択件数を明示し、適用前にまとめて解除できる", async () => {
+    const { query } = await import("@/store/query");
+    mocks.getAllElements.mockResolvedValue([1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      const selectAll = document.querySelector<HTMLButtonElement>('[aria-label="表示中のすべてを選択"]')!;
+      await vi.waitFor(() => expect(selectAll.disabled).toBe(false));
+      selectAll.click();
+      query.set("作品2");
+      await vi.waitFor(() => expect(document.querySelector(".bulk-apply")?.textContent).toContain("うち非表示 1件"));
+      document.querySelector<HTMLButtonElement>(".bulk-apply span button")!.click();
+      await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>(".bulk-apply .apply")?.disabled).toBe(true));
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      query.set("");
+      component.$destroy();
+    }
+  });
+
   it("別画面から戻ると選択していた作品を保持する", async () => {
     mocks.getAllElements.mockResolvedValue([{id:1,gamename:"A",playStatus:"unplayed"}]);
     let component = new PlayStatusBulkEditor({target:document.body});

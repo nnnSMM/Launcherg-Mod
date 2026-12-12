@@ -178,7 +178,7 @@
       >
         {#if isInstalled}
           <PlayButton
-            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "Play"}
+            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
             icon="i-material-symbols-power-rounded"
             variant="success"
             wrapperClass="shrink-0"

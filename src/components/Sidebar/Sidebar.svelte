@@ -11,6 +11,7 @@
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import DesktopNavigation from "./DesktopNavigation.svelte";
 
+  export let desktop = false;
   export let catalogOnly = false;
   export let rightAligned = false;
   export let redesigned = false;
@@ -75,7 +76,7 @@
   );
 
   import { localStorageWritable } from "@/lib/utils";
-  const sidebarWidth = localStorageWritable("sidebar-width", 320);
+  const sidebarWidth = localStorageWritable("sidebar-width", desktop ? 254 : 320);
 
   let isResizing = false;
 
@@ -113,6 +114,13 @@
       <div
         class="min-h-0 min-w-0 w-full flex-1 grid grid-rows-[min-content_min-content_1fr]"
       >
+        {#if desktop}
+          <div class="index-heading">
+            <span>{shownCount < totalCount ? "絞り込み結果" : "ゲーム一覧"}</span>
+            <span>{shownCount}</span>
+          </div>
+          <div></div>
+        {:else}
         <div class="min-w-0 w-full">
           <SubHeader {totalCount} {shownCount} />
         </div>
@@ -126,8 +134,10 @@
             on:toggleAttributeEnabled={(e) => toggleAttribute(e.detail.key)}
           />
         </div>
+        {/if}
         <div class="mt-1 min-h-0 min-w-0 w-full">
           <CollectionElements
+            {desktop}
             collectionElement={$shown}
             loading={$loading}
             error={$error}
@@ -140,7 +150,7 @@
           />
         </div>
       </div>
-      {#if redesigned && !catalogOnly}<DesktopNavigation tools compact />{/if}
+      {#if redesigned && !catalogOnly}<DesktopNavigation tools compact={!desktop} />{/if}
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div
         class="catalog-resize absolute top-0 w-1.5 h-full cursor-col-resize hover:bg-accent-primary/50 transition-colors z-50 -mr-[1px]"
@@ -151,3 +161,7 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .index-heading { display: flex; justify-content: space-between; padding: 19px 22px 2px; color: rgb(var(--color-text-tertiary)); font-size: 12px; font-weight: 600; }
+</style>

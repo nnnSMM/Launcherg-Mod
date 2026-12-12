@@ -12,12 +12,8 @@ export const search = (
   attributes: Attribute[],
   order: SortOrder
 ): CollectionElementsWithLabel[] => {
-  const filteredElements = sidebarCollectionElements
-    .value()
-    .filter(
-      (element) =>
-        filteredOption.findIndex((option) => option.value === element.id) !== -1
-    );
+  const matches = new Set(filteredOption.map(option => option.value));
+  const filteredElements = sidebarCollectionElements.value().filter(element => matches.has(element.id));
 
   const filtered = attributes.reduce(
     (acc, cur) => (cur.enabled ? FILTER_BY_ATTRIBUTE[cur.key](acc) : acc),

@@ -30,6 +30,12 @@
     ]
   },
   {
+    "path": "src/components/Home/GameArtwork.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
     "path": "src/components/Home/ImportDropFiles.svelte",
     "areas": [
       "host-shell"
@@ -48,8 +54,21 @@
     ]
   },
   {
+    "path": "src/components/Home/LaunchButton.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
     "path": "src/components/Home/LibraryShelf.svelte",
     "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/LibraryToolbar.svelte",
+    "areas": [
+      "bulk",
       "library"
     ]
   },
@@ -66,13 +85,13 @@
     ]
   },
   {
-    "path": "src/components/Home/RecentlyPlayedScroller.svelte",
+    "path": "src/components/Home/RecentGames.svelte",
     "areas": [
       "library"
     ]
   },
   {
-    "path": "src/components/Home/RecordShelf.svelte",
+    "path": "src/components/Home/RecentlyPlayedScroller.svelte",
     "areas": [
       "library"
     ]
@@ -173,7 +192,8 @@
   {
     "path": "src/components/Sidebar/SearchInput.svelte",
     "areas": [
-      "library"
+      "library",
+      "shell"
     ]
   },
   {
@@ -185,6 +205,7 @@
   {
     "path": "src/components/Sidebar/SortPopover.svelte",
     "areas": [
+      "bulk",
       "library"
     ]
   },
@@ -227,6 +248,7 @@
   {
     "path": "src/components/UI/APopover.svelte",
     "areas": [
+      "bulk",
       "library",
       "shell",
       "shortcuts",
@@ -327,7 +349,7 @@
   {
     "path": "src/components/UI/IconButton.svelte",
     "areas": [
-      "bulk"
+      "library"
     ]
   },
   {
@@ -388,6 +410,7 @@
   {
     "path": "src/components/UI/OptionButton.svelte",
     "areas": [
+      "bulk",
       "library",
       "shell",
       "work-overview"

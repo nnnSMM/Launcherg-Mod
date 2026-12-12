@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { useVirtualScroller } from "@/components/UI/virtualScroller";
 
   export let className = "";
+  export let initialScrollTop = 0;
+  let restored = false;
   export let scrollToTopOnMount = false;
   let viewport: HTMLDivElement;
   export function scrollToTop() {
+    restored = true;
     viewport.scrollTop = 0;
   }
 
@@ -19,10 +23,18 @@
     containerHeight,
     contentsScrollTo,
   } = useVirtualScroller();
+
+  $: if (!restored && $contentsWidth && $virtualHeight) {
+    restored = true;
+    if (initialScrollTop > 0) void tick().then(() => {
+      if (viewport) viewport.scrollTop = initialScrollTop;
+    });
+  }
 </script>
 
 <div
   bind:this={viewport}
+  on:scroll
   use:container={{ scrollToTop: scrollToTopOnMount }}
   class="w-full h-full overflow-y-auto {className}"
 >
@@ -42,4 +54,5 @@
       {contentsScrollTo}
     />
   </div>
+  <slot name="footer" />
 </div>

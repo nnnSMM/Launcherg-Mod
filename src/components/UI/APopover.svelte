@@ -3,6 +3,7 @@
   import { nativePresentation, NATIVE_PRESENTATION_CONTEXT, type PresentationSource } from "@/lib/nativePresentation";
   const presentation = nativePresentation(getContext<PresentationSource>(NATIVE_PRESENTATION_CONTEXT));
 
+  export let focusOptions = false;
   export let isRelativeRoot = true;
   export let panelClass = "";
   export let placement: "auto" | "top" | "bottom" = "auto";
@@ -27,7 +28,11 @@
     };
   };
 
+  const options = () => Array.from(panelElement?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
   const close = (_?: unknown) => {
+    if (focusOptions && panelElement?.contains(document.activeElement)) {
+      buttonAnchor?.querySelector("button")?.focus({ preventScroll: true });
+    }
     open = false;
     positioned = false;
   };
@@ -74,8 +79,29 @@
     positioned = false;
     if (open) {
       await updatePanelPosition();
+      if (focusOptions) {
+        await tick();
+        if (open) options()[0]?.focus({ preventScroll: true });
+      }
     }
   };
+
+  function onPanelKey(event: KeyboardEvent) {
+    if (!focusOptions || event.isComposing) return;
+    const buttons = options();
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === buttons.length - 1)) {
+      if (event.shiftKey) event.preventDefault();
+      close();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      buttons[(index + buttons.length + step) % buttons.length]?.focus();
+    }
+  }
 
   const handleWindowPointerDown = (event: PointerEvent) => {
     pointerDownStartedInside =
@@ -129,6 +155,7 @@
     role="presentation"
     on:click={toggle}
     on:keydown={(event) => {
+      if (focusOptions && event.key === "Escape") close();
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         toggle();
@@ -146,7 +173,7 @@
       class="glass-menu-surface fixed z-10000 w-max max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md {panelClass}"
       style={panelStyle}
       on:click|stopPropagation
-      on:keydown|stopPropagation
+      on:keydown|stopPropagation={onPanelKey}
       on:contextmenu|stopPropagation
     >
       <slot {open} {close} />

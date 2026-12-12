@@ -7,6 +7,7 @@
   import { createEventDispatcher } from "svelte";
 
   export let collectionElement: CollectionElementsWithLabel[];
+  export let desktop = false;
   export let loading = false;
   export let error: string | null = null;
   const dispatcher = createEventDispatcher();
@@ -55,6 +56,11 @@
   {:else if collectionElement.length}
     <div class="w-full pt-2 pb-3">
       {#each collectionElement as { label, elements } (label)}
+        {#if desktop && label === "すべて" && collectionElement.length === 1}
+          {#each elements as ele (ele.id)}
+            <CollectionElement collectionElement={ele} on:update={() => dispatcher("update")} />
+          {/each}
+        {:else}
         <ADisclosure {label} defaultOpen={collectionElement.length === 1}>
           {#each elements as ele (ele.id)}
             <CollectionElement
@@ -63,6 +69,7 @@
             />
           {/each}
         </ADisclosure>
+        {/if}
       {/each}
     </div>
   {:else if error}

@@ -3,7 +3,8 @@ import { tick } from "svelte";
 import { writable } from "svelte/store";
 import type { CollectionElement } from "@/lib/types";
 import LibraryShelf from "./LibraryShelf.svelte";
-import RecordShelf from "./RecordShelf.svelte";
+import LibraryToolbar from "./LibraryToolbar.svelte";
+import RecentGames from "./RecentGames.svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path }));
 vi.mock("svelte-spa-router", () => ({ link: () => ({ destroy() {} }) }));
@@ -14,7 +15,7 @@ const games = Array.from({ length: 500 }, (_, i) => ({
   playStatus: 2, totalPlayTimeSeconds: 0, exePath: i ? "game.exe" : "", thumbnail: "",
 } as CollectionElement));
 
-let component: LibraryShelf | RecordShelf;
+let component: LibraryShelf | RecentGames | LibraryToolbar;
 afterEach(() => component?.$destroy());
 
 it("表紙とリストで表示範囲だけを描き、検索後は古い行に空白を残さない", async () => {
@@ -30,7 +31,7 @@ it("表紙とリストで表示範囲だけを描き、検索後は古い行に�
   expect(document.querySelectorAll("article").length).toBeLessThan(30);
   shelf.$set({ list: true });
   await tick();
-  expect(setVirtualHeight).toHaveBeenLastCalledWith(42000);
+  expect(setVirtualHeight).toHaveBeenLastCalledWith(41000);
   expect(document.querySelector("article small")?.textContent).toBe("クリア済み0分");
   shelf.$set({ games: games.slice(0, 1) });
   await tick();
@@ -38,21 +39,39 @@ it("表紙とリストで表示範囲だけを描き、検索後は古い行に�
   expect(document.querySelector("strong")?.textContent).toBe("作品1");
 });
 
-it("起動先のない作品は詳細だけを表示し、選択後は対象のゲームだけを起動する", async () => {
-  const picks = new RecordShelf({
+it("最近の各作品は選択操作なしで直接起動でき、起動先未設定なら詳細だけを表示する", async () => {
+  const picks = new RecentGames({
     target: document.body,
     props: { games: games.slice(0, 2), shortcutId: 1, startingIds: new Set([2]) },
   });
   component = picks;
   const play = vi.fn();
   picks.$on("play", e => play(e.detail.id));
-  expect(document.querySelector(".play")).toBeNull();
-  document.querySelector<HTMLButtonElement>('[aria-label="前の作品"]')!.click();
-  await tick();
-  expect(document.querySelector("h1")?.textContent).toBe("作品2");
-  expect(document.querySelector<HTMLButtonElement>(".play")?.disabled).toBe(true);
+  const cards = document.querySelectorAll(".recent article");
+  expect(cards[0].querySelector("button")).toBeNull();
+  expect(cards[0].querySelector("a")?.textContent).toBe("作品1");
+  expect(cards[1].querySelector("button")?.disabled).toBe(true);
   picks.$set({ startingIds: new Set() });
   await tick();
-  document.querySelector<HTMLButtonElement>(".play")!.click();
+  cards[1].querySelector("button")!.click();
   expect(play).toHaveBeenCalledWith(2);
+});
+
+it.each(["絞り込み", "ゲームの並べ替え"])("%s をキーボードで開き、候補間を移動して元のボタンへ戻れる", async label => {
+  component = new LibraryToolbar({ target: document.body, props: { count: 12, list: false } });
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!;
+  const key = (name: string) => document.activeElement!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
+  );
+  trigger.focus();
+  key("Enter");
+  await vi.waitFor(() => expect(document.activeElement?.closest(".glass-menu-surface")).toBeTruthy());
+  const buttons = document.querySelectorAll(".glass-menu-surface button");
+  expect(document.activeElement).toBe(buttons[0]);
+  key("ArrowDown");
+  expect(document.activeElement).toBe(buttons[1]);
+  key("Escape");
+  await tick();
+  expect(document.activeElement).toBe(trigger);
+  expect(document.querySelector(".glass-menu-surface")).toBeNull();
 });

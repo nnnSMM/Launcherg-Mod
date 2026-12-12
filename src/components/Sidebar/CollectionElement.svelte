@@ -27,7 +27,7 @@
     collectionElement.updatedAt,
   );
 
-  $: isActive = $location.includes(`/works/${collectionElement.id}`);
+  $: isActive = $location === `/works/${collectionElement.id}`;
   $: lastPlayedText = formatLastPlayed(collectionElement.lastPlayAt);
   $: isLightTheme =
     document?.documentElement?.dataset.theme === "light";

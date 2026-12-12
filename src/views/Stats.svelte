@@ -431,16 +431,7 @@
     <summary hidden={!journal}>ライブラリ全体の傾向</summary>
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
-      <div class="min-w-0">
-        {#if !sectioned}<div class="mb-2 flex items-center gap-2 text-caption font-semibold tracking-[0.08em] text-accent-primary">
-          <div class="i-material-symbols-bar-chart-rounded h-4 w-4 text-accent-primary" />
-          <span>ライブラリ統計</span>
-        </div>{/if}
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 class="text-h1 font-bold tracking-tight text-text-primary">{sectioned ? "プレイ記録" : "統計"}</h1>
-          <p class="text-body2 text-text-tertiary">プレイの積み重ねとライブラリの傾向</p>
-        </div>
-      </div>
+      <h1 class="text-2xl font-bold text-text-primary">プレイ記録</h1>
       {#if latestPlayed}
         <button
           type="button"

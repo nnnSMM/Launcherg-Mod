@@ -182,7 +182,7 @@
         if (disposed) return;
         games = loadedGames;
         gameOptions = [
-          { label: "None", value: 0 },
+          { label: "指定なし", value: 0 },
           ...games.map((g) => ({ label: g.gamename, value: g.id })),
         ];
 
@@ -322,7 +322,7 @@
           >{saveStatusLabel(saveStates.shortcutGame)}</span>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          ショートカットで起動するゲームを選択してください。「None」を選択すると、ショートカットは無効になります。
+          「指定なし」を選ぶと、ゲーム起動のショートカットが無効になります。
         </p>
         <Select
           options={gameOptions}
@@ -337,10 +337,10 @@
       <Card className="relative z-10">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-keyboard-outline w-5 h-5" />
-          <h2 class="text-lg font-medium">ゲーム起動用ショートカットキー</h2>
+          <h2 class="text-lg font-medium">ゲームの起動</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          ゲームを起動するためのショートカットキーを定義します。有効なキーの組み合わせについては、<a
+          選んだゲームを起動します。使用できるキーは<a
             href="https://tauri.app/v1/api/js/globalshortcut"
             target="_blank"
             class="text-accent-accent hover:underline">Tauriのドキュメント</a
@@ -383,10 +383,10 @@
       <Card className="relative z-0">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-pause-circle-outline w-5 h-5" />
-          <h2 class="text-lg font-medium">一時停止用ショートカットキー</h2>
+          <h2 class="text-lg font-medium">プレイ時間の一時停止・再開</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          ゲームプレイ時間の計測を一時停止するためのショートカットキーを定義します。ゲームを起動中でも、休憩や離席などで実際にプレイしていない時間がある場合、このショートカットキーで計測を一時停止できます。一時停止すると画面上にオーバーレイが表示され、再開するには画面をクリックするか、再度同じキーを押してください。有効なキーの組み合わせについては、<a
+          離席中は計測を止められます。画面をクリックするか、もう一度同じキーを押すと再開します。使用できるキーは<a
             href="https://tauri.app/v1/api/js/globalshortcut"
             target="_blank"
             class="text-accent-accent hover:underline">Tauriのドキュメント</a
@@ -431,10 +431,10 @@
       <Card className="relative z-0">
         <div class="flex items-center gap-2 mb-2">
           <div class="i-material-symbols-image-outline w-5 h-5" />
-          <h2 class="text-lg font-medium">スクリーンショット撮影用ショートカットキー</h2>
+          <h2 class="text-lg font-medium">スクリーンショットの撮影</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          ゲームプレイ中にスクリーンショットを撮影するためのショートカットキーを定義します。有効なキーの組み合わせについては、<a
+          プレイ中の画面を保存します。使用できるキーは<a
             href="https://tauri.app/v1/api/js/globalshortcut"
             target="_blank"
             class="text-accent-accent hover:underline">Tauriのドキュメント</a

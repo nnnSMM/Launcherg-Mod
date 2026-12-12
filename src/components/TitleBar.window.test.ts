@@ -108,12 +108,18 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     },
   );
 
-  it("管理・外観・プレイ・ヘルプの順に並び、デザイン操作を表示しない", async () => {
+  it("サイドバーの管理ツールを重複させず、閉じたときにも使用できる", async () => {
+    const { showSidebar } = await import("@/store/showSidebar");
+    showSidebar.set(true);
     const root = await mount();
+    expect(root.querySelector('[aria-label="統計"]')).toBeNull();
+    showSidebar.set(false);
+    await tick();
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([
-      '統計', 'プレイ状態一括編集', 'ショートカット', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード', 'ヘルプ',
+      'ゲーム追加', '統計', 'プレイ状態一括編集', 'ショートカット', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード', 'ヘルプ',
     ]);
     expect(root.querySelectorAll('[aria-label="デザインを変更"]')).toHaveLength(0);
+    showSidebar.set(true);
   });
   it("標準タイトルバーでも外部からの追加要求を表示できる",async()=>{
     const root=await mount();
@@ -146,9 +152,12 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     await vi.waitFor(()=>expect(document.querySelector(".update-dialog:not(.invisible)")).toBeTruthy());
   });
   it("ヘルプを外部ブラウザーで開く", async () => {
+    const { showSidebar } = await import("@/store/showSidebar");
+    showSidebar.set(false);
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     const root = await mount();
     root.querySelector<HTMLAnchorElement>('a[aria-label="ヘルプ"]')!.click();
+    showSidebar.set(true);
     expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
   });
   it("最大化→復元の絵が変わり、最小化・閉じる前に保存を完了する",async()=>{

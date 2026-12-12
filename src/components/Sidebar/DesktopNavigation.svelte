@@ -35,7 +35,7 @@
     </button>
     <button type="button" class:nav-current={$location === "/settings/play-status"} aria-current={$location === "/settings/play-status" ? "page" : undefined} aria-label="プレイ状態一括編集" on:click={openSettingsTab}>
       <span class="i-material-symbols-checklist h-5 w-5" aria-hidden="true" />
-      {compact ? "状態編集" : "プレイ状況を整理"}
+      {compact ? "状態編集" : "プレイ状態の一括編集"}
     </button>
     {#if includeShortcuts}
     <button type="button" aria-label="ショートカット設定" class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>

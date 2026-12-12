@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { createEventDispatcher } from "svelte";
   import type { Readable } from "svelte/store";
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
   import { playStatusLabel } from "@/lib/playStatus";
   import { formatPlayTime } from "@/lib/utils";
   import type { CollectionElement } from "@/lib/types";
-  import GameCard from "@/components/UI/GameCard.svelte";
   import { startingGameIds } from "@/store/startProcessMap";
+  import { trackingState } from "@/store/trackingState";
+  import GameArtwork from "./GameArtwork.svelte";
+  import LaunchButton from "./LaunchButton.svelte";
 
   export let games: CollectionElement[];
   export let list: boolean;
@@ -15,53 +16,78 @@
   export let contentsWidth: Readable<number>;
   export let contentsScrollY: Readable<number>;
   export let containerHeight: Readable<number>;
-  const dispatch = createEventDispatcher<{ play: { id: number } }>();
 
-  const gap = 18;
-  $: columns = list ? 1 : Math.max(1, Math.floor(($contentsWidth + gap) / 182));
+  $: narrow = $contentsWidth < 540;
+  $: gap = narrow ? 12 : 20;
+  $: columns = list ? 1 : Math.max(1, Math.floor(($contentsWidth + gap) / (narrow ? 158 : 216)));
   $: width = ($contentsWidth + gap) / columns - gap;
-  $: row = list ? 84 : Math.round(width) + 76;
+  $: height = list ? 54 : Math.round(width * .76);
+  $: row = list ? 82 : height + 92;
   $: rows = Math.ceil(games.length / columns);
   $: setVirtualHeight(rows * row);
   $: first = Math.max(0, Math.min(rows - 1, Math.floor($contentsScrollY / row) - 1));
   $: last = Math.ceil(($contentsScrollY + $containerHeight) / row) + 1;
 </script>
 
-<div class="shelf" class:list style:top={first * row + "px"} style:grid-template-columns={"repeat(" + columns + ",minmax(0,1fr))"} style:grid-auto-rows={row + "px"} style:column-gap={gap + "px"}>
-  {#each games.slice(first * columns, last * columns) as item (item.id)}
+<div class="shelf" class:list class:narrow style:top={first * row + "px"}
+  style:grid-template-columns={"repeat(" + columns + ",minmax(0,1fr))"}
+  style:grid-auto-rows={row + "px"} style:column-gap={gap + "px"}>
+  {#each games.slice(first * columns, last * columns) as game (game.id)}
+    {@const running = $trackingState?.sessions.find(s => s.gameId === game.id && s.phase === "tracking")}
     <article>
-      <div class="cover">
-        <GameCard collectionElement={item} isLaunching={$startingGameIds.has(item.id)} on:play={(event) => dispatch("play", event.detail)} />
-      </div>
-      <a href={workPath(item.id,item.gamename)} use:link title={item.gamename}>
-        <strong>{item.gamename}</strong>
-        <span>{item.brandname || "—"}</span>
+      <a href={workPath(game.id,game.gamename)} use:link title={game.gamename}>
+        <div class="cover" style:height={height + "px"}>
+          <GameArtwork {game} />
+          {#if game.likeAt && !list}
+            <span class="liked" role="img" aria-label="お気に入り"><i class="i-material-symbols-favorite-rounded"></i></span>
+          {/if}
+          {#if running && !list}
+            <span class="running">{running.isPaused ? "一時停止中" : "起動中"}</span>
+          {/if}
+        </div>
+        <div class="caption">
+          <strong>{game.gamename}</strong>
+          <span>{game.brandname || "—"}</span>
+        </div>
       </a>
       {#if list}
-        <small>{playStatusLabel[item.playStatus]}<span>{formatPlayTime(item.totalPlayTimeSeconds)}</span></small>
+        <small>{running ? (running.isPaused ? "一時停止中" : "起動中") : playStatusLabel[game.playStatus]}<span>{formatPlayTime(game.totalPlayTimeSeconds)}</span></small>
       {/if}
+      <div class="launch">
+        <LaunchButton {game} compact starting={$startingGameIds.has(game.id)} on:play />
+      </div>
     </article>
   {/each}
 </div>
 
 <style>
-  .shelf { display:grid; position:absolute; width:100%; }
-  article,a { min-width:0; }
-  .cover { aspect-ratio:1; }
-  .cover :global(.game-card-link) { border-radius:6px; box-shadow:0 2px 6px #0002; }
-  .cover :global(.game-card-title) { display:none; }
-  .cover :global(.game-card-caption) { padding:10px; }
-  a { display:block; padding-top:10px; }
-  strong,span { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-  strong { font-size:14px; font-weight:700; }
-  a:hover strong { color:var(--record-ink); }
-  span,small { color:rgb(var(--color-text-tertiary)); font-size:12px; line-height:1.8; }
-  small { text-align:right; font-variant-numeric:tabular-nums; }
-  .list article { display:flex; gap:16px; align-items:center; border-bottom:1px solid var(--color-border-primary); }
-  .list a { flex:1; padding:0; }
-  .list .cover { width:62px; }
-  .list :global(.game-card-caption),.list :global(.game-card-link > div.absolute.top-2) { display:none; }
-  @media (prefers-reduced-motion:reduce) {
-    .cover :global(*) { transition:none; }
+  .shelf { display: grid; position: absolute; width: 100%; }
+  article { position: relative; min-width: 0; }
+  a { display: block; min-width: 0; border-radius: 9px; }
+  .cover { position: relative; border-radius: 9px; overflow: hidden; background: rgb(var(--color-bg-secondary)); }
+  .cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--color-border-primary); }
+  a:hover .cover::after { border-color: rgb(var(--color-text-primary), .3); }
+  .caption { min-width: 0; padding: 10px 38px 0 0; }
+  .caption span,small,small span { display: block; color: rgb(var(--color-text-tertiary)); font-size: 12px; line-height: 19px; }
+  .caption span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+  strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14px; line-height: 20px; font-weight: 650; overflow: hidden; overflow-wrap: anywhere; }
+  a:hover strong { color: var(--highlight); }
+  .launch { position: absolute; right: 0; bottom: 48px; }
+  .liked,.running { position: absolute; top: 9px; background: #0b1221c9; color: white; border-radius: 6px; display: grid; place-items: center; }
+  .liked { right: 9px; width: 26px; height: 26px; color: #ff7a99; }
+  .running { left: 9px; padding: 4px 8px; font-size: 12px; }
+  small { text-align: right; font-variant-numeric: tabular-nums; color: rgb(var(--color-text-secondary)); }
+  .list article,.list a { display: flex; gap: 16px; align-items: center; }
+  .list article { border-bottom: 1px solid var(--color-border-primary); }
+  .list a { flex: 1; }
+  .list .cover { width: 74px; flex-shrink: 0; border-radius: 6px; }
+  .list .caption { padding: 0; }
+  .list .launch { position: static; width: 32px; }
+  .narrow strong { font-size: 13px; }
+  .narrow.list article,.narrow.list a { gap: 8px; }
+  .narrow.list .cover { width: 48px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .cover :global(img) { transition: transform .2s; }
+    a:hover .cover :global(img) { transform: scale(1.035); }
   }
 </style>

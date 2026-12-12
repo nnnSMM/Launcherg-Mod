@@ -17,7 +17,7 @@
   {#if !hideChrome && $showSidebar}
     <button class="scrim" aria-label="サイドバーを閉じる" on:click={() => showSidebar.set(false)}></button>
   {/if}
-  <div class="catalog-pane h-full min-h-0" class:hidden={hideChrome}><Sidebar redesigned catalogOnly /></div>
+  <div class="catalog-pane h-full min-h-0" class:hidden={hideChrome}><Sidebar redesigned desktop /></div>
   <div
     class="h-full min-w-0 min-h-0 flex flex-col overflow-hidden"
   >
@@ -32,13 +32,21 @@
   .app-frame { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
   .app-frame.single { grid-template-columns:minmax(0,1fr); }
   .scrim { display:none; }
-  .catalog-pane :global(.library-sidebar) { max-width: min(48vw, 800px); }
-  .catalog-pane :global(.library-heading-inner) { padding:6px 5px; background:transparent; border:none; }
-  .catalog-pane :global(.library-heading-inner > div) { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; }
-  .catalog-pane :global(.library-heading-inner .truncate) { font-size:16px; font-weight:700; }
-  .catalog-pane :global(.library-filters summary) { cursor:pointer; padding:6px 8px; color:rgb(var(--color-text-tertiary)); font-size:12px; }
-  .catalog-pane :global(.library-item) { padding-block:7px; border-radius:4px; }
-  .catalog-pane :global(.library-item:hover) { background:rgb(var(--color-bg-tertiary)); }
+  .catalog-pane :global(.library-sidebar) { max-width: min(42vw, 800px); background: rgb(var(--color-bg-secondary)); }
+  .catalog-pane :global(nav) { display: grid; gap: 3px; margin: 0 12px; padding: 16px 0; }
+  .catalog-pane :global(.library-navigation) { border-bottom: 1px solid var(--color-border-primary); }
+  .catalog-pane :global(.library-tools) { border-top: 1px solid var(--color-border-primary); padding-block: 10px; }
+  .catalog-pane :global(nav > *) { display:flex; align-items:center; text-align:left; gap:12px; background:transparent; padding:10px 12px; border-radius:7px; font-size:14px; font-weight:550; line-height:20px; color:rgb(var(--color-text-secondary)); }
+  .catalog-pane :global(nav span) { width:20px; height:20px; }
+  .catalog-pane :global(.library-item) { padding:8px 10px; margin-inline:12px; border-radius:6px; }
+  .catalog-pane :global(.library-item img) { width:24px; height:24px; border-radius:5px; }
+  .catalog-pane :global(.library-item .truncate) { font-size:13px; }
+  .catalog-pane :global(.library-item:hover),.catalog-pane :global(nav > *:hover) { background:rgb(var(--color-bg-tertiary)); }
+  .catalog-pane :global(nav .nav-current) { background: var(--selection); color: var(--highlight); font-weight:700; }
+  @media(max-height:560px) {
+    .catalog-pane :global(nav) { padding: 4px 0; }
+    .catalog-pane :global(nav > *) { padding-block:5px; }
+  }
   @media(max-width:760px) {
     .app-frame { grid-template-columns:minmax(0,1fr); }
     .catalog-pane { position:absolute; left:0; top:0; z-index:41; background:rgb(var(--color-bg-secondary)); }

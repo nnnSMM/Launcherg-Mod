@@ -1,8 +1,14 @@
+<script context="module" lang="ts">
+  // Preserve the position while inspecting a game, but never across app launches.
+  let lastView = { key: "", top: 0 };
+</script>
+
 <script lang="ts">
   import { commandGetAppSetting } from "@/lib/command";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
-  import RecordShelf from "@/components/Home/RecordShelf.svelte";
+  import RecentGames from "@/components/Home/RecentGames.svelte";
+  import LibraryToolbar from "@/components/Home/LibraryToolbar.svelte";
   import LibraryShelf from "@/components/Home/LibraryShelf.svelte";
   import { derived, get } from "svelte/store";
   import Button from "@/components/UI/Button.svelte";
@@ -21,10 +27,10 @@
   import { collectionElementsToOptions, useFilter } from "@/lib/filter";
   import { search } from "@/components/Sidebar/search";
   import { query } from "@/store/query";
-  import { currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
+  import { currentAttributes, currentSortOrder } from "@/store/viewSettings";
   export let collectionLayout = false;
 
-  const isDemoBuild = import.meta.env.BASE_URL === "./";
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
   let shortcutGameId: number | null = null;
 
@@ -112,26 +118,26 @@
     }
   };
 
-  let scroller: VirtualScroller;
-  $: {
-    $query; $currentAttributes; $currentSortOrder;
-    scroller?.scrollToTop();
+  function rememberScroll(event: Event) {
+    lastView.top = (event.currentTarget as HTMLElement).scrollTop;
   }
+  let scroller: VirtualScroller;
   const selectedList = localStorageWritable("library-list-view", false);
   $: filtering = !!$query.trim() || $currentAttributes.some(attr => attr.enabled);
   $: picks = shortcutGame
     ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
-    : $recentlyPlayed.length ? $recentlyPlayed : $flattenShown.slice(0, 10);
-  function resetFilters() {
-    query.set("");
-    for (const attr of $currentAttributes) if (attr.enabled) toggleAttribute(attr.key);
+    : $recentlyPlayed;
+  $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder, $selectedList]);
+  $: if (!collectionLayout && lastView.key !== viewKey) {
+    lastView = { key: viewKey, top: 0 };
+    scroller?.scrollToTop();
   }
 </script>
 
 {#if collectionLayout}
   <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
 {:else}
-  <VirtualScroller bind:this={scroller} className="record-library" scrollToTopOnMount let:containerHeight let:contentsWidth let:contentsScrollY let:setVirtualHeight>
+  <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:setVirtualHeight>
     <div slot="header" class="intro">
       {#if $loading}
         <Skeleton width="100%" height="18rem" />
@@ -148,23 +154,15 @@
         </div>
       {:else}
         {#if !filtering && picks.length}
-          <RecordShelf games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
+          <RecentGames games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
         {/if}
-        <header>
-          <h2>{filtering ? "検索結果" : "コレクション"}</h2>
-          <span class="count">{$flattenShown.length}</span>
-          {#if filtering}
-            <button class="clear" on:click={resetFilters}>条件をクリア</button>
-          {/if}
-          <div class="modes">
-            <button aria-label="表紙で表示" aria-pressed={!$selectedList} on:click={() => $selectedList = false}><span class="i-material-symbols-grid-view-rounded"></span></button>
-            <button aria-label="リストで表示" aria-pressed={$selectedList} on:click={() => $selectedList = true}><span class="i-material-symbols-view-list-rounded"></span></button>
-          </div>
-        </header>
+        <LibraryToolbar count={$flattenShown.length} list={$selectedList} on:view={event => selectedList.set(event.detail)} />
         {#if filtering && !$flattenShown.length}
-          <p class="empty">条件に一致するゲームがありません。</p>
+          <p class="empty">条件に一致するゲームがありません。検索語や絞り込み条件を変更してください。</p>
         {/if}
       {/if}
+    </div>
+    <div slot="footer">
       {#if isDemoBuild}
         <details class="trial"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>
       {/if}
@@ -176,21 +174,17 @@
 {/if}
 
 <style>
-  :global(.record-library) { padding:clamp(16px,2.2vw,42px); color:rgb(var(--color-text-primary)); overflow-anchor:none; }
-  header,.modes { display:flex; align-items:center; }
-  header { padding:24px 0 18px; gap:12px; flex-wrap:wrap; }
-  h1,h2 { font-size:21px; font-weight:750; letter-spacing:-.025em; }
-  .count { font:600 14px monospace; color:var(--record-ink); }
-  .modes { margin-left:auto; gap:3px; }
-  .clear,.modes button { background:transparent; }
-  .modes button { display:grid; place-items:center; width:34px; height:32px; font-size:20px; border-radius:5px; color:rgb(var(--color-text-tertiary)); }
-  .modes button:hover,.modes button[aria-pressed=true] { background:rgb(var(--color-bg-tertiary)); color:rgb(var(--color-text-primary)); }
-  .clear,.trial { font-size:12px; color:rgb(var(--color-text-tertiary)); }
-  .trial { padding-bottom:14px; }
-  summary { cursor:pointer; }
-  .clear:hover,summary:hover { color:var(--record-ink); }
-  .empty { padding:3rem 0; text-align:center; }
-  .welcome { border:1px dashed var(--record-ink); padding:12% 5%; text-align:center; border-radius:12px; margin-bottom:16px; }
-  .welcome p { margin:12px 0 24px; font-size:14px; }
-  .welcome button { background:#ff7045; padding:12px 20px; border-radius:6px; color:#211b16; font-weight:bold; }
+  :global(.library-page) {
+    padding: clamp(16px, 2.3vw, 42px);
+    color: rgb(var(--color-text-primary));
+    overflow-anchor: none;
+  }
+  .trial { font-size: 12px; color: rgb(var(--color-text-tertiary)); padding-bottom: 14px; }
+  summary { cursor: pointer; }
+  summary:hover { color: var(--highlight); }
+  .empty { padding: 3rem 0; text-align: center; color: rgb(var(--color-text-tertiary)); }
+  .welcome { padding: 12% 5%; text-align: center; }
+  h1 { font-size: 21px; font-weight: 700; }
+  .welcome p { margin: 12px 0 24px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
+  .welcome button { background: var(--action); padding: 12px 20px; border-radius: 8px; color: white; font-weight: 600; }
 </style>

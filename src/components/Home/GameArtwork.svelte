@@ -1,0 +1,20 @@
+<script lang="ts">
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import type { CollectionElement } from "@/lib/types";
+  export let game: CollectionElement;
+
+  let failed = "";
+  $: image = game.thumbnail ? convertFileSrc(game.thumbnail) : "";
+  $: src = /^(blob:|data:)/.test(image) || !image ? image : image + "?v=" + game.updatedAt;
+</script>
+
+{#if src && failed !== src}
+  <img {src} alt="" loading="lazy" decoding="async" on:error={() => failed = src} />
+{:else}
+  <span class="fallback" aria-hidden="true">{game.gamename.slice(0, 1)}</span>
+{/if}
+
+<style>
+  img, .fallback { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .fallback { display: grid; place-items: center; font-size: 2rem; font-weight: 700; color: rgb(var(--color-text-tertiary)); background: rgb(var(--color-bg-tertiary)); }
+</style>
