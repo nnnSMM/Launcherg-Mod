@@ -128,6 +128,22 @@ describe("Stats daily play time loading", () => {
     vi.clearAllMocks();
   });
 
+  it("日別データの待機中は取得済みの集計を残し、カレンダーと履歴の領域を確保する", async () => {
+    let finish!: (rows: unknown[]) => void;
+    mocks.getAllDailyPlayTimes.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { default: Stats } = await import("./Stats.svelte");
+    mocks.elementsStore.emit([element(1)]);
+    const component = new Stats({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".pending-calendar")).not.toBeNull());
+      expect(document.querySelector("#stats-summary")?.textContent).toContain("1本");
+      expect(document.querySelector(".pending-records")?.textContent).toContain("プレイ履歴");
+      finish([]);
+      await vi.waitFor(() => expect(document.querySelector(".pending-calendar")).toBeNull());
+      expect(document.querySelector(".pending-records")).toBeNull();
+    } finally { component.$destroy(); }
+  });
+
   it("loads all daily rows once per collection snapshot instead of once per game", async () => {
     mocks.getAllDailyPlayTimes.mockResolvedValue([]);
     const { default: Stats } = await import("./Stats.svelte");

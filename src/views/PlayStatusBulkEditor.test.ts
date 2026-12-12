@@ -30,11 +30,14 @@ vi.mock("@/lib/toast", () => ({
   showErrorToast: mocks.showErrorToast,
   showInfoToast: vi.fn(),
 }));
-vi.mock("@/store/sidebarCollectionElements", () => ({
-  sidebarCollectionElements: { refetch: mocks.sidebarRefetch },
-}));
+vi.mock("@/store/sidebarCollectionElements", async () => {
+  const { writable } = await import("svelte/store");
+  return { sidebarCollectionElements: { refetch: mocks.sidebarRefetch, shown: writable([]) } };
+});
 
 import { bulkEditorSelection } from "@/store/pageSession";
+import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+import type { CollectionElement } from "@/lib/types";
 import PlayStatusBulkEditor from "./PlayStatusBulkEditor.svelte";
 import bulkEditorSource from "./PlayStatusBulkEditor.svelte?raw";
 
@@ -71,6 +74,8 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     mocks.getAllElements.mockReturnValueOnce(games.promise);
     const component = new PlayStatusBulkEditor({ target: document.body });
     expect(document.body.textContent).toContain("読み込み中");
+    expect(document.querySelector(".bulk-controls h2 span")?.textContent).toBe("—");
+    expect(document.querySelectorAll(".pending-tiles > div")).toHaveLength(16);
     expect(
       document.querySelector('[aria-label="ゲーム一覧を読み込み中"]'),
     ).not.toBeNull();
@@ -84,6 +89,28 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(document.body.textContent).not.toContain("stale game");
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
     component.$destroy();
+  });
+
+  it("取得前は表示順の先頭16件の寸法だけを使い、作品を選択できない", async () => {
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(248);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(5000);
+    const elements = Array.from({ length: 20 }, (_, id) =>
+      ({ id, thumbnailWidth: 2, thumbnailHeight: id ? 2 : 1 }) as CollectionElement);
+    sidebarCollectionElements.shown.set([{ label: "A", elements: elements.slice(0, 2) }, { label: "B", elements: elements.slice(2) }]);
+    mocks.getAllElements.mockReturnValueOnce(deferred<unknown[]>().promise);
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      const cards = () => document.querySelectorAll<HTMLElement>(".pending-tiles > div");
+      await vi.waitFor(() => expect(cards()).toHaveLength(16));
+      expect(cards()[1].style.top).toBe("198px");
+      expect(cards()[2].style.top).toBe("512px");
+      expect(document.querySelector(".bulk-game-tile")).toBeNull();
+    } finally {
+      component.$destroy();
+      sidebarCollectionElements.shown.set([]);
+      width.mockRestore();
+      height.mockRestore();
+    }
   });
 
   it("Shiftクリックは表示順の範囲を選択・解除して保存は適用まで待つ", async () => {

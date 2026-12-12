@@ -568,6 +568,7 @@ a {
 .desktop-shell,
 body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   --action: #3369dc;
+  --skeleton-fill: rgba(var(--color-text-primary), .09);
   --action-hover: #2558c1;
   --highlight: #8ab4ff;
   --selection: #273856;
@@ -810,6 +811,7 @@ html[data-theme="light"] {
   .cover-wide + .work-information { border-top: 0; }
 
   @container work (max-width: 445px) {
+    .work-actions { --pending-play-width: 148px; }
     .work-metric > span:first-child { display: none; }
     .work-metric .metric-value { font-size: 13px; }
     .work-metrics { gap: 4px; }
@@ -1013,6 +1015,7 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
       dd { font-size: clamp(19px, 2.15cqw, 28px); font-weight: 650; letter-spacing: -.025em; margin-block: 4px; }
       p { line-height: 1.5; }
     }
+    #stats-activity + .pending-records { margin-top: 24px; }
     .history-heatmap {
       margin-bottom: 24px;
       .stat-card { padding-block: 0; display: inline-flex; }
@@ -1036,7 +1039,7 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
       > :first-child > .h-6 { display: none; }
       h2 { font-size: 17px; font-weight: 650; }
     }
-    #stats-patterns, .year-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(28px,4vw,72px); }
+    #stats-patterns, .year-groups, .pending-records.analysis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(28px,4vw,72px); }
     #stats-patterns .stats-status-row {
       margin: 0; padding: 9px 0; border-bottom: 1px solid var(--color-border-primary); border-radius: 0;
       > :first-child { margin: 0; }
@@ -1069,7 +1072,7 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
   }
   @container records (max-width: 740px) {
     .library-stats {
-      #stats-patterns, .year-groups { grid-template-columns: 1fr; gap: 24px; }
+      #stats-patterns, .year-groups, .pending-records.analysis { grid-template-columns: 1fr; gap: 24px; }
       .history-heatmap .stat-card:first-child { padding-left: 0; }
     }
   }
@@ -1092,13 +1095,13 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
     .work-metric:last-child:not(button) { padding-right: 0; }
     .work-actions.relative > div { padding-inline: 0; }
     .work-information > div > div[aria-label="作品情報"] { padding-inline: 0; }
-    .work-information [role="tablist"] {
+    .work-information :is([role="tablist"], .pending-tabs) {
       display: flex;
       margin-top: 12px;
       gap: 12px;
-      button { width: auto; padding-inline: 20px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
+      > :is(button, span) { width: auto; padding-inline: 20px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
       button:is(:hover, [aria-selected="true"]) { color: rgb(var(--color-text-primary)); }
-      button[aria-selected="true"] { font-weight: 650; border-color: var(--highlight); }
+      button[aria-selected="true"], > span.current { font-weight: 650; border-color: var(--highlight); }
     }
     @container work (min-width: 840px) {
       .work-information > div > div[aria-label="作品情報"] { margin: 0 0 0 auto; padding: 0; grid-column: 2; grid-row: 1; }
@@ -1111,7 +1114,7 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
       }
     }
     @container work (max-width: 635px) {
-      .work-information [role="tablist"] { gap: 0; justify-content: space-between; button { padding-inline: 5px; font-size: 13px; } }
+      .work-information :is([role="tablist"], .pending-tabs) { gap: 0; justify-content: space-between; > :is(button, span) { padding-inline: 5px; font-size: 13px; } }
     }
   }
   :is([data-design-memo] .editor-preview, [data-design-memo] .editor-preview-side) {

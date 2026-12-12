@@ -1,100 +1,112 @@
 <script lang="ts">
+  import { location } from "svelte-spa-router";
+  import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import Skeleton from "@/components/UI/Skeleton.svelte";
+  import { workHero } from "./workHero";
+  import { initialDetailPage, pageTabs } from "./detailPages";
 
-  const detailRows = Array(5);
-  const tabItems = Array(4);
+  // The router doesn't pass matched params until the view module has loaded.
+  export let params: { id: string } | undefined = undefined;
+  $: id = Number(params?.id ?? $location.split("/")[2]);
+  $: game = $sidebarCollectionElements.find(item => item.id === id);
+  $: missing = !!game && !game.thumbnail?.trim();
+  $: hero = workHero(game);
+  const page = initialDetailPage();
 </script>
 
-<div
-  class="absolute inset-0 overflow-x-hidden overflow-y-auto"
-  role="status"
-  aria-label="ゲーム画面を読み込み中"
->
-  <div class="relative min-h-full w-full">
-    <section class="relative min-h-[60vh] min-h-[300px] w-full">
-      <div class="absolute inset-x-0 bottom-0 px-6 pb-24 sm:px-12">
-        <Skeleton width="8rem" height="1.25rem" className="mb-4" />
-        <Skeleton width="min(70vw, 32rem)" height="2.75rem" />
-      </div>
-
-      <div class="absolute right-12 top-12 hidden w-[min(38vw,420px)] lg:block">
-        <div
-          class="aspect-[4/3] overflow-hidden rounded-lg border border-border-primary bg-bg-secondary/50 shadow-2xl"
-        >
-          <Skeleton width="100%" height="100%" />
+<div class="absolute inset-0 overflow-hidden pointer-events-none" role="status" aria-label="ゲーム画面を読み込み中">
+  <div class="session-work" aria-hidden="true">
+    <div class="session-work-hero"
+      class:cover-missing={missing}
+      class:cover-framed={!missing && hero.framed}
+      class:cover-wide={!missing && !hero.framed}
+      style:--cover-ratio={hero.ratio} style:--cover-limit={hero.limit}>
+      <div class="work-hero-content">
+        <div class="work-hero-cover-row"></div>
+        <div class="work-hero-heading">
+          {#if game}
+            <h1 class="{hero.titleSize} font-bold max-w-4xl">{game.gamename}</h1>
+            <p class="session-work-brand">{game.brandname}</p>
+          {:else}
+            <h1 class="w-full"><Skeleton width="min(64%, 24rem)" height="0.85em" /></h1>
+            <p class="w-full"><Skeleton width="min(32%, 8rem)" height="0.75em" /></p>
+          {/if}
         </div>
       </div>
-    </section>
+    </div>
 
-    <section
-      class="relative z-20 -mt-16 border-t border-border-primary bg-bg-primary/28 p-4 shadow-2xl sm:p-6 lg:p-8"
-    >
-      <div class="mx-auto max-w-[1440px] space-y-8">
-        <div class="space-y-8" aria-hidden="true">
-          <div class="flex min-w-0 flex-wrap items-center gap-2 px-1 lg:px-2">
-            <Skeleton width="6rem" height="2.25rem" />
-            <Skeleton width="2.25rem" height="2.25rem" />
-            <Skeleton width="2.25rem" height="2.25rem" />
-          </div>
-
-          <div class="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-4 px-1 lg:px-2">
+    <div class="work-information border-t border-border-primary p-4 sm:p-6 lg:p-8">
+      <div class="max-w-[1440px] mx-auto">
+        <div class="work-actions flex items-center gap-2">
+          <div class="play"></div>
+          <Skeleton width="24px" height="24px" className="mx-1" />
+          <Skeleton width="22px" height="22px" className="rounded-full mx-1" />
+        </div>
+        <div aria-label="作品情報">
+          <div class="work-metrics flex items-center gap-6">
             {#each Array(3) as _}
-              <div class="flex min-w-0 items-center gap-3">
-                <Skeleton width="2rem" height="2rem" />
-                <div class="w-24 min-w-0 space-y-2">
-                  <Skeleton width="4rem" height="0.65rem" />
-                  <Skeleton width="5rem" height="0.9rem" />
+              <div class="work-metric flex items-center gap-2">
+                <span class="w-6 h-6"></span>
+                <div>
+                  <Skeleton width="52px" height="9px" />
+                  <Skeleton width="60px" height="13px" className="mt-2" />
                 </div>
               </div>
             {/each}
           </div>
         </div>
-
-        <div
-          class="grid grid-cols-4 border-b border-border-primary"
-          aria-hidden="true"
-        >
-          {#each tabItems as _}
-            <div class="inline-flex h-11 items-center justify-center border-b-2 border-transparent px-1">
-              <Skeleton width="4.5rem" height="0.8rem" />
-            </div>
+        <div class="pending-tabs border-b border-border-primary">
+          {#each pageTabs as tab}
+            <span class="flex items-center h-11 border-b-2 border-transparent font-medium" class:current={page === tab.id}>{tab.label}</span>
           {/each}
         </div>
-
-        <div
-          class="overflow-hidden rounded-xl border border-black/10 bg-bg-primary/30 shadow-md dark:border-white/10"
-          aria-hidden="true"
-        >
-          <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.48fr)]">
-            <div class="min-w-0 space-y-6 p-5 lg:p-7">
-              <Skeleton width="10rem" height="1.5rem" />
-              <div class="flex flex-wrap gap-2">
-                <Skeleton width="7rem" height="1.75rem" />
-                <Skeleton width="8rem" height="1.75rem" />
-                <Skeleton width="6rem" height="1.75rem" />
-              </div>
-              <div class="space-y-3 pt-2">
-                <Skeleton width="100%" height="0.9rem" />
-                <Skeleton width="94%" height="0.9rem" />
-                <Skeleton width="82%" height="0.9rem" />
-                <Skeleton width="68%" height="0.9rem" />
-              </div>
+        {#if page === "overview"}
+          <div class="details grid lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.48fr)] mt-6">
+            <div class="pt-2">
+              <Skeleton width="7rem" height="18px" className="mb-8" />
+              {#each [91, 84, 96, 62] as width}
+                <Skeleton width={width + "%"} height="12px" className="mb-4" />
+              {/each}
             </div>
-
-            <div class="divide-y divide-black/10 dark:divide-white/10">
-              {#each detailRows as _}
-                <div class="flex items-center justify-between gap-4 px-5 py-3.5">
-                  <div class="flex items-center gap-2">
-                    <Skeleton width="1rem" height="1rem" />
-                    <Skeleton width="5rem" height="0.7rem" />
-                  </div>
-                  <Skeleton width="6rem" height="0.9rem" />
+            <div class="rounded-[10px] border border-border-primary">
+              {#each Array(4) as _}
+                <div class="flex justify-between items-center h-13 px-5">
+                  <Skeleton width="26%" height="11px" /><Skeleton width="33%" height="13px" />
                 </div>
               {/each}
             </div>
           </div>
-        </div>
+        {:else}
+          <div class="mt-8 p-5 lg:p-7 rounded-xl border border-border-primary">
+            <Skeleton width={page === "screenshots" ? "11rem" : "4rem"} height="20px" />
+            {#if page === "record"}
+              <div class="mt-6 flex flex-wrap gap-x-6 gap-y-4">
+                {#each Array(4) as _}<Skeleton width="10rem" height="58px" />{/each}
+              </div>
+            {:else if page === "memo"}
+              <Skeleton width="7rem" height="32px" className="mt-4" />
+              <Skeleton height="8rem" className="mt-6" />
+            {:else}
+              <Skeleton height="7rem" className="mt-5" />
+            {/if}
+          </div>
+        {/if}
       </div>
-    </section>
+    </div>
   </div>
 </div>
+
+<style>
+  .session-work-hero { background: linear-gradient(rgb(var(--color-bg-secondary)), rgb(var(--color-bg-primary))); }
+  .work-hero-cover-row {
+    background: var(--skeleton-fill);
+    aspect-ratio: var(--cover-ratio);
+    border-radius: 8px;
+  }
+  .cover-missing .work-hero-cover-row { aspect-ratio: 16 / 9; }
+  h1.w-full, p.w-full { display: flex; align-items: center; min-height: 1lh; }
+  .play { width: var(--pending-play-width, 172px); height: 36px; background: var(--skeleton-fill); border-radius: 7px; }
+  .work-metric { height: 50px; padding-inline: 10px; }
+  .work-metric > span { background: var(--skeleton-fill); border-radius: 50%; }
+  .details { gap: clamp(22px, 3vw, 54px); }
+</style>

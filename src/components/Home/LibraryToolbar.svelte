@@ -8,7 +8,7 @@
   import { query } from "@/store/query";
   import { clearLibraryFilters, currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
 
-  export let count: number;
+  export let count: number | null;
   export let title = "";
   export let pinned = false;
   export let disabled = false;
@@ -35,7 +35,7 @@
           <LibraryIcon name="down" size={20} />
         </button>
       {/if}
-      <h2 aria-live="polite">{title || ($query.trim() ? "検索結果" : active.length ? "絞り込み結果" : "すべてのゲーム")} <span>{count}</span></h2>
+      <h2 aria-live="polite">{title || ($query.trim() ? "検索結果" : active.length ? "絞り込み結果" : "すべてのゲーム")} <span>{count ?? "—"}</span></h2>
     </div>
     <div class="actions">
       <button {disabled} class="favorite" title="お気に入り" aria-label="お気に入り" aria-pressed={favorite} on:click={() => toggleAttribute("like")}>
@@ -98,7 +98,7 @@
       <button {disabled} class="clear" on:click={clearLibraryFilters}>{$query.trim() ? "すべてクリア" : "条件をクリア"}</button>
     </div>
   {/if}
-  {#if !title && list && count > 0 && width >= 740}
+  {#if !title && list && count !== 0 && width >= 740}
     <div class="list-head" aria-hidden="true">
       <span>作品名</span><span>プレイ状態</span><span>プレイ時間</span><span>最終プレイ</span>
     </div>

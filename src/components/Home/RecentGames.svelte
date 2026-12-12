@@ -6,6 +6,7 @@
   import type { CollectionElement } from "@/lib/types";
   import LaunchButton from "./LaunchButton.svelte";
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
+  import Skeleton from "@/components/UI/Skeleton.svelte";
   import GameArtwork from "./GameArtwork.svelte";
 
   export let games: CollectionElement[];
@@ -13,6 +14,7 @@
   export let startingIds: ReadonlySet<number>;
 
   export let expanded = true;
+  export let loading = false;
   export let initialGameId: number | null = null;
   const dispatch = createEventDispatcher<{ position: number }>();
   let remembered = initialGameId;
@@ -111,7 +113,7 @@
 <section bind:clientWidth={width} aria-label="最近のプレイ">
   <header>
     <h2>
-      <button aria-expanded={expanded} on:click={() => expanded = !expanded}>
+      <button disabled={loading} aria-expanded={expanded} on:click={() => expanded = !expanded}>
         {games.length === 1 && !games[0].lastPlayAt ? "ショートカット" : "最近のプレイ"}
         <span class:closed={!expanded}><LibraryIcon name="down" /></span>
       </button>
@@ -132,6 +134,20 @@
     on:pointermove={drag} on:pointerup={endDrag} on:pointercancel={endDrag} on:lostpointercapture={endDrag}
     on:click|capture={preventDragClick}
     style:gap={gap + "px"} style:grid-auto-columns={step - gap + "px"}>
+    {#if loading && expanded}
+      {#each Array(count) as _}
+        <article aria-hidden="true">
+          <div class="flex items-center gap-[14px] min-w-0 flex-1">
+            <div class="art"><Skeleton height="100%" /></div>
+            <div class="flex-1">
+              <Skeleton width="80%" height="13px" />
+              <Skeleton width="38%" height="10px" className="mt-3" />
+            </div>
+          </div>
+          <Skeleton width="38px" height="38px" className="rounded-full" />
+        </article>
+      {/each}
+    {/if}
     {#each games as game (game.id)}
       <article>
         <a title={game.gamename} href={workPath(game.id,game.gamename)} use:link>

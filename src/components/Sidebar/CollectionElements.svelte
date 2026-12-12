@@ -95,15 +95,12 @@
       </button>
     </div>
   {/if}
-  {#if loading && collectionElement.length === 0}
-    <div class="space-y-3 px-3 py-4" role="status" aria-label="ゲーム一覧を読み込み中">
-      {#each Array(8) as _}
-        <div class="flex items-center gap-3">
-          <Skeleton width="1.25rem" height="1.25rem" />
-          <div class="min-w-0 flex-1">
-            <Skeleton width="76%" height="0.75rem" />
-            <Skeleton width="42%" height="0.6rem" className="mt-1.5" />
-          </div>
+  {#if loading && !collectionElement.some(group => group.elements.length)}
+    <div class="pt-2" role="status" aria-label="ゲーム一覧を読み込み中">
+      {#each [72, 48, 61, 78, 55, 67, 45, 74, 51, 60] as width}
+        <div class="library-item flex items-center gap-3 mx-2 px-2" style:height={rowHeight + "px"} aria-hidden="true">
+          <div class="initial shrink-0 w-5 h-5"><Skeleton height="100%" /></div>
+          <div class="min-w-0 flex-1"><Skeleton width={width + "%"} height="11px" /></div>
         </div>
       {/each}
     </div>

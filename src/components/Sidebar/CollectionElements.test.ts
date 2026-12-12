@@ -47,7 +47,7 @@ describe("CollectionElements loading state", () => {
     }
   });
 
-  it("does not show a false empty result while the collection is loading", () => {
+  it("does not show a false empty result while the collection is loading", async () => {
     const component = new CollectionElements({
       target: document.body,
       props: { collectionElement: [], loading: true },
@@ -60,6 +60,9 @@ describe("CollectionElements loading state", () => {
       "表示できるゲームがありません",
     );
 
+    component.$set({ desktop: true, collectionElement: [{ label: "すべて", elements: [] }] });
+    await tick();
+    expect(document.querySelector('[role="status"] .library-item')).not.toBeNull();
     component.$destroy();
   });
 });

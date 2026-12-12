@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { initialDetailPage, pageTabs } from "./detailPages";
     import Actions from "@/components/Work/Actions.svelte";
     import Info from "@/components/Work/Info.svelte";
     import { PlayStatus, type Work, type CollectionElement } from "@/lib/types";
@@ -89,8 +90,6 @@
         };
     };
 
-    type DetailPage = "overview" | "record" | "memo" | "screenshots";
-
     const statusIconTone = {
         [PlayStatus.Unplayed]: "color-ui-tertiary",
         [PlayStatus.Playing]: "color-accent-primary",
@@ -99,36 +98,9 @@
         [PlayStatus.LegacyShelved]: "color-accent-warning",
     };
 
-    const pageTabs: {
-        id: DetailPage;
-        label: string;
-    }[] = [
-        {
-            id: "overview",
-            label: "概要",
-        },
-        {
-            id: "record",
-            label: "記録",
-        },
-        {
-            id: "memo",
-            label: "メモ",
-        },
-        {
-            id: "screenshots",
-            label: "スクリーンショット",
-        },
-    ];
-
     const playStatusOptions = [PlayStatus.Unplayed, PlayStatus.Playing, PlayStatus.Cleared, PlayStatus.Interrupted]
         .map(value => ({ value, label: playStatusLabel[value], icon: playStatusIcon[value] }));
-    const savedPage = localStorage.getItem("last_active_detail_page") as DetailPage;
-    const initialPage: DetailPage = ["overview", "record", "screenshots", "memo"].includes(savedPage)
-        ? savedPage
-        : "overview";
-
-    let activePage: DetailPage = initialPage;
+    let activePage = initialDetailPage();
 
     function navigateTabs(event: KeyboardEvent, index: number) {
         if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;

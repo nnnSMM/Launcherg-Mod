@@ -33,8 +33,8 @@ vi.mock("@/lib/command", () => ({
   commandGetCollectionElement: mocks.getElement,
 }));
 
-vi.mock("@/store/sidebarCollectionElements", () => ({
-  sidebarCollectionElements: { refetch: mocks.refetchSidebar },
+vi.mock("@/store/sidebarCollectionElements", async () => ({
+  sidebarCollectionElements: { ...(await import("svelte/store")).readable([]), refetch: mocks.refetchSidebar },
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({

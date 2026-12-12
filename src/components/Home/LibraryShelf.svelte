@@ -10,6 +10,7 @@
   import { trackingState } from "@/store/trackingState";
   import GameArtwork from "./GameArtwork.svelte";
   import LaunchButton from "./LaunchButton.svelte";
+  import Skeleton from "@/components/UI/Skeleton.svelte";
 
   export let loading = false;
   export let games: CollectionElement[];
@@ -84,7 +85,16 @@
     {#each Array(rows * columns) as _}
       <div class="placeholder" aria-hidden="true">
         <div class="cover" style:height={height + "px"}></div>
-        <div class="lines"></div>
+        <div class="caption flex-1">
+          <Skeleton width="78%" height="13px" className="mt-1" />
+          <Skeleton width="42%" height="10px" className="mt-3" />
+        </div>
+        {#if list && $contentsWidth >= 740}
+          <Skeleton width="var(--status-column)" height="11px" />
+          <Skeleton width="var(--time-column)" height="11px" />
+          <Skeleton width="var(--played-column)" height="11px" />
+        {/if}
+        <div class="launch"><Skeleton width="32px" height="32px" className="rounded-full" /></div>
       </div>
     {/each}
   {/if}
@@ -127,7 +137,7 @@
 
 <style>
   .shelf { display: grid; position: absolute; width: 100%; }
-  article { position: relative; min-width: 0; }
+  article,.placeholder { position: relative; min-width: 0; }
   a { display: block; scroll-margin-block: 10px; min-width: 0; border-radius: 9px; }
   .cover { position: relative; border-radius: 9px; overflow: hidden; background: rgb(var(--color-bg-secondary)); }
   .cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--color-border-primary); }
@@ -159,8 +169,8 @@
   .liked { right: 9px; width: 26px; height: 26px; color: #ff7a99; }
   .running { left: 9px; padding: 4px 8px; font-size: 12px; }
   small { text-align: right; font-variant-numeric: tabular-nums; color: rgb(var(--color-text-secondary)); }
-  .placeholder .lines { margin-top: 12px; width: 65%; height: 12px; border-radius: 4px; background: rgb(var(--color-bg-tertiary)); }
-  .list .placeholder .lines { margin: 0; }
+  .placeholder .cover { background: var(--skeleton-fill); }
+  .list .placeholder { border-bottom: 1px solid var(--color-border-primary); }
   .list .placeholder,.list article,.list a { display: flex; gap: 16px; align-items: center; }
   .list article { border-bottom: 1px solid var(--color-border-primary); }
   .list article:is(:hover, :focus-within)::before {
@@ -188,7 +198,7 @@
   .list .caption { flex: 1; padding: 0; }
   .list .launch { position: static; width: 32px; }
   .narrow strong { font-size: 13px; }
-  .narrow.list article,.narrow.list a { gap: 8px; }
+  .narrow.list .placeholder,.narrow.list article,.narrow.list a { gap: 8px; }
   .narrow.list .cover { width: 48px; }
   @media (pointer: coarse) {
     .caption { padding-right: 46px; }

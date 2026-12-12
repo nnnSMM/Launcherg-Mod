@@ -4,11 +4,11 @@
     export let className: string = "";
 </script>
 
-<div
-    class="bg-bg-secondary rounded animate-pulse {className}"
-    style="width: {width}; height: {height};"
-/>
+<div class="skeleton rounded {className}" aria-hidden="true" style:width style:height />
 
 <style>
-    /* Optional: Add a more complex shimmer effect if animate-pulse isn't enough */
+    .skeleton {
+        max-width: 100%;
+        background: var(--skeleton-fill, rgba(var(--color-text-primary), .09));
+    }
 </style>

@@ -163,6 +163,8 @@ describe("Settings lifecycle", () => {
     expect(
       document.querySelector('[aria-label="設定を読み込み中"]'),
     ).not.toBeNull();
+    expect(document.querySelectorAll(".setting")).toHaveLength(4);
+    expect(document.querySelector(".shortcut-settings-fields input, .shortcut-settings-fields button")).toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     games.resolve([]);

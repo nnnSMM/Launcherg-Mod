@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { derived, get, writable } from "svelte/store";
+  import { derived, get, readable, writable } from "svelte/store";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
@@ -19,6 +19,7 @@
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import MasonryLayoutForPlayStatus from "@/components/PlayStatusBulkEditor/MasonryLayoutForPlayStatus.svelte";
+  import { usePlayStatusVirtualScrollerMasonry } from "@/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry";
   import GameListLayout from "@/components/PlayStatusBulkEditor/GameListLayout.svelte";
   import { localStorageWritable } from "@/lib/utils";
   import { backgroundState } from "@/store/background";
@@ -63,6 +64,25 @@
   );
 
   let lastClickedGameId: number | null = null;
+
+  const tileOptions = { minItemWidth: 216, itemGap: 12, titleAreaHeight: 70, placeholderAspectRatio: 3 / 4, tileInternalPadding: 8 };
+  const previewWidth = writable(0);
+  const previewHeight = writable(0);
+  // 既に絞り込み済みの先頭だけを使い、読み込み中に全作品を再配置しない。
+  function previewGames() {
+    const games: CollectionElement[] = [];
+    for (const group of get(sidebarCollectionElements.shown)) {
+      games.push(...group.elements.slice(0, 16 - games.length));
+      if (games.length === 16) break;
+    }
+    return games;
+  }
+  $: initialLoad = isLoading && !$allGamesFromApi.length;
+  const preview = writable<CollectionElement[]>([]);
+  $: preview.set(initialLoad && $viewModeStore === "masonry" ? previewGames() : []);
+  const { visibleLayouts } = usePlayStatusVirtualScrollerMasonry(
+    preview, () => {}, previewWidth, readable(0), previewHeight, tileOptions,
+  );
 
   const loadGames = async () => {
     if (isLoading && loadRequestId > 0) return;
@@ -285,7 +305,7 @@
     </div>
   {:else}
     <div class="bulk-controls">
-      <LibraryToolbar title="プレイ状態の一括編集" count={$processedDisplayGames.length}
+      <LibraryToolbar title="プレイ状態の一括編集" count={initialLoad ? null : $processedDisplayGames.length}
         disabled={isControlDisabled} list={$viewModeStore === "list"}
         on:view={event => viewModeStore.set(event.detail ? "list" : "masonry")} />
       <div class="selection-actions">
@@ -297,22 +317,43 @@
     </div>
   {/if}
   <div class="bulk-results flex-1 min-h-0 flex flex-col">
-  {#if isLoading && $allGamesFromApi.length === 0}
+  {#if initialLoad}
     <div
-      class="flex-1 overflow-hidden p-4"
+      class="pending-games flex-1 overflow-hidden"
       role="status"
       aria-label="ゲーム一覧を読み込み中"
     >
       <span class="sr-only">読み込み中...</span>
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
-        {#each Array(12) as _}
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-2">
-            <Skeleton width="100%" height="13rem" />
-            <Skeleton width="82%" height="1rem" className="mt-3" />
-            <Skeleton width="48%" height="0.75rem" className="mt-2" />
+      {#if $viewModeStore === "list"}
+        <div class="p-2 md:p-4" aria-hidden="true">
+          {#each Array(12) as _}
+            <div class="flex items-center gap-3 mb-1.5 rounded-lg border border-transparent bg-bg-secondary p-3">
+              <Skeleton width="40px" height="40px" />
+              <div class="flex-1">
+                <Skeleton width="min(60%, 18rem)" height="13px" />
+                <Skeleton width="min(36%, 5rem)" height="10px" className="mt-2" />
+              </div>
+              <Skeleton width="20px" height="20px" className="rounded-full" />
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="h-full" class:p-4={sectioned} class:p-1={!sectioned} aria-hidden="true">
+          <div class="pending-tiles relative h-full" class:measured={$preview.length > 0}
+            bind:clientWidth={$previewWidth} bind:clientHeight={$previewHeight}>
+            {#each $preview.length ? $visibleLayouts : Array(16) as cell}
+              <div class="rounded-[10px] bg-bg-secondary p-2" class:absolute={!!cell}
+                style={cell ? `left:${cell.left}px;top:${cell.top}px;width:${cell.width}px` : undefined}>
+                <div class="w-full aspect-[8/5]" style:height={cell ? cell.imgDisplayHeight + "px" : undefined}><Skeleton height="100%" /></div>
+                <div class="h-[54px] px-2 pt-3">
+                  <Skeleton width="82%" height="12px" />
+                  <Skeleton width="34%" height="10px" className="mt-2" />
+                </div>
+              </div>
+            {/each}
           </div>
-        {/each}
-      </div>
+        </div>
+      {/if}
     </div>
   {:else if loadError && $allGamesFromApi.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center px-6 text-center" role="alert">
@@ -368,11 +409,7 @@
             {contentsScrollY}
             {contentsWidth}
             {containerHeight}
-            minItemWidth={216}
-            itemGap={12}
-            titleAreaHeight={70}
-            placeholderAspectRatio={3 / 4}
-            tileInternalPadding={8}
+            {...tileOptions}
           />
         </VirtualScroller>
       {:else if $viewModeStore === "list"}
@@ -434,6 +471,8 @@
   .bulk-editor:not(.session-bulk) :global(.bulk-game-tile > div:last-child) { text-align: left; padding-inline: 8px; }
   .bulk-editor:not(.session-bulk) :global(.bulk-game-tile .truncate) { font-size: 13px; color: rgb(var(--color-text-primary)) !important; font-weight: 600; }
   .bulk-controls { max-height: 38%; overflow-y: auto; flex-shrink: 0; }
+  .pending-games { scrollbar-gutter: stable; }
+  .pending-tiles:not(.measured) { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(216px, 100%), 1fr)); align-content: start; }
   .selection-actions,.bulk-apply,.bulk-apply label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
   .selection-actions button,.bulk-apply select,.bulk-apply button {
     min-height: 34px;

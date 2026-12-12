@@ -118,7 +118,7 @@
         {#if desktop}
           <div class="index-heading">
             <span>{shownCount < totalCount ? "絞り込み結果" : "ゲーム一覧"}</span>
-            <span>{shownCount}</span>
+            <span>{$loading && !totalCount ? "—" : shownCount}</span>
           </div>
           <div></div>
         {:else}

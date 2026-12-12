@@ -3,6 +3,7 @@
     import type { CollectionElement } from "@/lib/types";
     import { createEventDispatcher, onDestroy } from "svelte";
     import { getWorkPalette, sampleCover } from "./workPalette";
+    import { workHero } from "./workHero";
     import { launchGame } from "@/store/startProcessMap";
 
     import { open } from "@tauri-apps/plugin-dialog";
@@ -131,12 +132,9 @@
     let failedImage = "";
 
     // 登録時の寸法で領域を予約し、差し替え後は読み込んだ原画の寸法を優先する。
-    $: coverWidth = measuredImageWidth || element.thumbnailWidth || 0;
-    $: coverHeight = measuredImageHeight || element.thumbnailHeight || 0;
-    $: coverRatio = coverWidth > 0 && coverHeight > 0 ? coverWidth / coverHeight : 16 / 9;
+    $: hero = workHero(element, measuredImageWidth, measuredImageHeight);
     $: noArt = bgImage === "/images/dummy_thumbnail.svg" || failedImage === bgImage;
 
-    $: framed = coverRatio < 1.24 || (coverWidth > 0 && coverWidth < 360);
     $: TARGET_AREA = innerWidth < 1280 ? 90000 : 130000;
 
     $: if (bgImage) {
@@ -203,10 +201,10 @@
     class="relative z-30 w-full min-h-[60vh] min-h-[300px] group flex flex-col pointer-events-none"
     class:session-work-hero={sessioned}
     class:cover-missing={sessioned && noArt}
-    class:cover-framed={sessioned && !noArt && framed}
-    class:cover-wide={sessioned && !noArt && !framed}
-    style:--cover-ratio={sessioned ? coverRatio : null}
-    style:--cover-limit={sessioned && coverWidth > 0 ? `${coverWidth * 1.5}px` : null}
+    class:cover-framed={sessioned && !noArt && hero.framed}
+    class:cover-wide={sessioned && !noArt && !hero.framed}
+    style:--cover-ratio={sessioned ? hero.ratio : null}
+    style:--cover-limit={sessioned ? hero.limit : null}
     class:atelier-work-hero={editorial}
     class:orbit-work-hero={inspector}
     class:orbit-hero-overlay={inspector && (showFullscreenImage || menu.isOpen)}
@@ -274,11 +272,7 @@
                 </div>
             {/if}
             <h1
-                class="{element.gamename.length > 40
-                    ? 'text-2xl'
-                    : element.gamename.length > 20
-                      ? 'text-3xl'
-                      : 'text-4xl'} font-bold text-white leading-tight drop-shadow-lg max-w-4xl"
+                class="{hero.titleSize} font-bold text-white leading-tight drop-shadow-lg max-w-4xl"
             >
                 {element.gamename}
             </h1>

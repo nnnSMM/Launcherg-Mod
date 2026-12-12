@@ -288,6 +288,7 @@
 
   $: elements = $sidebarCollectionElements;
   $: isInitialLoading = elements.length === 0 && $loading;
+  $: waitingForHistory = isInitialLoading || isDailyStatsLoading;
   $: totalGames = elements.length;
   $: totalPlaySeconds = elements.reduce(
     (total, element) => total + Math.max(0, element.totalPlayTimeSeconds ?? 0),
@@ -374,10 +375,10 @@
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
       <h1 class="text-2xl font-bold text-text-primary">プレイ記録</h1>
-      {#if standard && totalGames}
+      {#if standard && (totalGames || isInitialLoading)}
         <div class="report-switch" role="group" aria-label="表示する記録">
-          <button type="button" aria-pressed={!$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(false)}>プレイ履歴</button>
-          <button type="button" aria-pressed={$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(true)}>ライブラリ分析</button>
+          <button type="button" disabled={isInitialLoading} aria-pressed={!$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(false)}>プレイ履歴</button>
+          <button type="button" disabled={isInitialLoading} aria-pressed={$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(true)}>ライブラリ分析</button>
         </div>
       {:else if latestPlayed}
         <button
@@ -415,9 +416,9 @@
         <button on:click={() => revealSection("stats-library")}>作品別の記録</button>
       </nav>
     {/if}
-    <div class="stats-body space-y-7">
+    <div class="stats-body space-y-7" aria-busy={waitingForHistory}>
 
-    {#if isInitialLoading}
+    {#if isInitialLoading && !standard}
       <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         {#each Array(6) as _}
           <div class="stats-panel rounded-xl p-4">
@@ -427,7 +428,7 @@
           </div>
         {/each}
       </div>
-    {:else if $collectionError && totalGames === 0}
+    {:else if !isInitialLoading && $collectionError && totalGames === 0}
       <div class="stats-notice stats-notice--error rounded-xl p-8 text-center" role="alert">
         <div class="i-material-symbols-error-outline-rounded mx-auto mb-3 h-10 w-10 text-accent-error" />
         <div class="text-h3 font-bold">統計データを読み込めませんでした</div>
@@ -441,7 +442,7 @@
           {$loading ? "読み込み中…" : "再読み込み"}
         </button>
       </div>
-    {:else if totalGames === 0}
+    {:else if !isInitialLoading && totalGames === 0}
       <div class="stats-panel rounded-xl p-8 text-center">
         <div class="mx-auto mb-3 h-10 w-10 rounded-lg bg-accent-primary/12 p-2 text-accent-primary">
           <div class="i-material-symbols-bar-chart-rounded h-6 w-6" />
@@ -452,7 +453,7 @@
         </div>
       </div>
     {:else}
-      {#if $collectionError}
+      {#if $collectionError && !isInitialLoading}
         <div class="stats-notice stats-notice--error mb-4 flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-body2 text-accent-error" role="alert">
           <span>{$collectionError}</span>
           <button
@@ -471,14 +472,54 @@
       >
         <dl class:session-stats-summary={sectioned} class:totals={!sectioned}>
           {#each overviewCards as card (card.label)}
-            <div><dt>{card.label}</dt><dd>{card.value}</dd><p>{card.caption}</p></div>
+            <div>
+              <dt>{card.label}</dt>
+              {#if isInitialLoading}
+                <dd><Skeleton width="56%" height="1.3em" /></dd>
+                <div class="py-1"><Skeleton width="76%" height="10px" /></div>
+              {:else}
+                <dd>{card.value}</dd><p>{card.caption}</p>
+              {/if}
+            </div>
           {/each}
         </dl>
       </section>
 
       {#if !standard || !$showLibraryAnalysis || hasDailyStatsError}
       <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
-      {#if isDailyStatsLoading}
+      {#if standard && waitingForHistory}
+        <div role="status" aria-label="プレイ記録を読み込み中" class="play-heatmap history-heatmap">
+          <div class="flex flex-wrap justify-between gap-4">
+            <div class="flex items-center gap-3 min-h-8">
+              <h3>プレイカレンダー</h3>
+              <Skeleton width="76px" height="30px" />
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              {#each ["記録日", "最新記録", "年合計"] as label}
+                <div class="stat-card">
+                  <div>
+                    <div class="stat-card-label self-center leading-none">{label}</div>
+                    <div class="stat-card-value"><Skeleton width="min(14cqw, 56px)" height="18px" /></div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+          <div class="heatmap-container border border-border-primary">
+            <div class="heatmap-scroll-area overflow-x-auto custom-scrollbar" inert>
+              <div class="heatmap-shell" style:--heatmap-weeks={heatmapSummary.weekCount}>
+                <div class="pending-calendar">
+                  {#each weekdayLabels as day}<span>{day}</span>{/each}
+                </div>
+              </div>
+            </div>
+            <div class="heatmap-footer flex flex-wrap items-center justify-between gap-3">
+              <Skeleton width="min(314px, 100%)" height="19px" />
+              <Skeleton width="108px" height="16px" />
+            </div>
+          </div>
+        </div>
+      {:else if isDailyStatsLoading}
         <section class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-4 flex items-center gap-3">
             <Skeleton width="32px" height="32px" />
@@ -506,12 +547,29 @@
             on:click={() => void loadDailyStats(elements)}>日別の記録を再読み込み</button>
         </div>
       {/if}
-      {#if standard && !$showLibraryAnalysis && !isDailyStatsLoading}
+      {#if standard && !$showLibraryAnalysis && !waitingForHistory}
         <PlayHistory {elements} rows={dailyPlayTimes} totals={totalPlayTimes} topPlayed={topPlayedGames} unavailable={hasDailyStatsError} />
       {/if}
       </section>
       {/if}
-      {#if !standard || $showLibraryAnalysis}
+      {#if standard && (isInitialLoading || (!$showLibraryAnalysis && isDailyStatsLoading))}
+        <div class="pending-records" class:analysis={$showLibraryAnalysis} aria-hidden="true">
+          {#each $showLibraryAnalysis ? ["プレイ状態", "曜日別のプレイ時間"] : ["プレイ履歴", "よく遊んだゲーム"] as label, index}
+            <div>
+              <h2>{label}</h2>
+              {#each Array(4) as _}
+                <div class="flex items-center gap-3 py-2">
+                  {#if !$showLibraryAnalysis}
+                    <Skeleton width={index ? "40px" : "76px"} height={index ? "40px" : "50px"} />
+                  {/if}
+                  <div class="flex-1"><Skeleton width="65%" height="13px" /></div>
+                  <Skeleton width="48px" height="12px" />
+                </div>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {:else if !standard || $showLibraryAnalysis}
       <section id="stats-patterns" tabindex="-1" class="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
@@ -775,6 +833,21 @@
 </div>
 
 <style>
+  .pending-calendar {
+    --step: calc(var(--heatmap-cell) + var(--heatmap-gap));
+    display: grid;
+    grid-template-rows: repeat(7, var(--heatmap-cell));
+    row-gap: var(--heatmap-gap);
+    margin: calc(1.2rem + 8px) 0 0 2rem;
+    background-color: var(--skeleton-fill, rgb(var(--color-bg-tertiary)));
+    background-image: linear-gradient(90deg, transparent var(--heatmap-cell), rgb(var(--color-bg-secondary)) 0),
+      linear-gradient(transparent var(--heatmap-cell), rgb(var(--color-bg-secondary)) 0);
+    background-size: var(--step) var(--step);
+  }
+  .pending-calendar span { margin-left: -1.25rem; color: rgb(var(--color-text-tertiary)); font-size: 11px; line-height: var(--heatmap-cell); }
+  .pending-records { display: grid; grid-template-columns: 1.12fr 1fr; gap: clamp(28px, 4vw, 72px); }
+  .pending-records h2 { font-size: 17px; font-weight: 650; margin-bottom: 14px; }
+  @media (max-width: 1050px) { .pending-records:not(.analysis) { grid-template-columns: 1fr; } }
   .status-bar { display: flex; gap: 3px; height: 12px; border-radius: 4px; overflow: hidden; margin: 0 0 16px; }
   .added-cover { width: 100%; aspect-ratio: 1.6; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
   .stats-page { font-variant-numeric: tabular-nums; }

@@ -30,7 +30,6 @@
     useHomeLibrary(collectionLayout, id => shortcutGameId = id);
 
   const loading = sidebarCollectionElements.loading;
-  let loadingWidth = 0;
   $: initialLoad = $loading && !$sidebarCollectionElements.length;
   const collectionError = sidebarCollectionElements.error;
   $: shortcutGame =
@@ -68,11 +67,12 @@
 {:else}
   <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:contentsScrollTo let:setVirtualHeight
     stickyHeight={toolbarHeight}>
-    <div slot="header" class="intro" class:compact={!initialLoad && (compactHeader || !picks.length)}>
+    <div slot="header" class="intro" class:compact={initialLoad ? filtering : compactHeader || !picks.length}>
       {#if initialLoad}
-        <div class="loading" bind:clientWidth={loadingWidth} class:stacked={loadingWidth < 490} role="status" aria-label="ゲーム一覧を読み込み中">
-          {#if !filtering}<div class="loading-recent" class:collapsed={!$recentExpanded}></div>{/if}
-          <div class="loading-title"></div>
+        <div role="status" aria-label="ゲーム一覧を読み込み中">
+          {#if !filtering}
+            <RecentGames loading expanded={$recentExpanded} games={[]} shortcutId={null} startingIds={$startingGameIds} />
+          {/if}
         </div>
       {:else if $collectionError}
         <Card title="ゲーム一覧を読み込めませんでした">
@@ -93,8 +93,8 @@
       {/if}
     </div>
     <div slot="toolbar" let:pinned class="library-controls" class:pinned bind:clientHeight={toolbarHeight}>
-      {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length}
-        <LibraryToolbar bind:filterOpen count={$flattenShown.length} list={$selectedList} {pinned}
+      {#if initialLoad || (!$collectionError && $sidebarCollectionElements.length)}
+        <LibraryToolbar bind:filterOpen count={initialLoad ? null : $flattenShown.length} list={$selectedList} {pinned} disabled={initialLoad}
           on:top={() => scroller.scrollToTop()} on:view={event => selectedList.set(event.detail)} />
       {/if}
     </div>
@@ -142,14 +142,6 @@
     .library-controls { position: static; box-shadow: none; }
     :global(.library-page) { scroll-padding-top: 0 !important; }
   }
-  .loading { padding-bottom: 14px; }
-  .loading-recent { height: 173px; padding: 48px 0 49px; }
-  .loading-recent::before { content: ""; display: block; height: 76px; border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
-  .loading-recent.collapsed { height: 60px; padding: 0; }
-  .loading-recent.collapsed::before { height: 36px; width: 130px; }
-  .loading-title { height: 36px; width: 150px; border-radius: 7px; background: rgb(var(--color-bg-tertiary)); }
-  .stacked .loading-title { margin-bottom: 40px; }
-  @media (pointer: coarse) { .loading { padding-bottom: 28px; } }
   .trial { font-size: 12px; color: rgb(var(--color-text-tertiary)); padding-bottom: 14px; }
   summary { cursor: pointer; }
   summary:hover { color: var(--highlight); }

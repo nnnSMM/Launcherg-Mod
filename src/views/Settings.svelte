@@ -316,29 +316,22 @@
       </div>
     {/if}
 
-    {#if isLoading}
-      <div role="status" aria-label="設定を読み込み中">
-        <span class="sr-only">設定を読み込み中...</span>
-        {#each Array(4) as _}
-          <div class="setting">
-            <div><Skeleton width="10rem" height="1rem" /><Skeleton width="75%" height="0.8rem" className="mt-2" /></div>
-            <Skeleton width="100%" height="2.5rem" />
-          </div>
-        {/each}
-      </div>
-    {:else if !settingsReady}
+    {#if !isLoading && !settingsReady}
       <div class="load-error" role="alert">
         設定を読み込めませんでした。
         <button type="button" on:click={retryLoad}>再読み込み</button>
       </div>
     {:else}
-      <div class="shortcut-settings-fields">
+      <div class="shortcut-settings-fields" aria-busy={isLoading}>
         <h2>ゲームの起動</h2>
         <div class="setting">
           <div class="description">
             <h3>起動するゲーム</h3>
             <p>「指定なし」でゲームの起動を無効にできます。</p>
           </div>
+          {#if isLoading}
+            <Skeleton height="66px" />
+          {:else}
           <div class="game">
             <Select
               options={gameOptions}
@@ -366,6 +359,7 @@
             </Select>
             {#if saveStates.shortcutGame === "error"}<div class="hint" role="alert">ゲームの変更を保存できませんでした。</div>{/if}
           </div>
+          {/if}
         </div>
         {#each actions as action (action.key)}
           {@const key = action.key}
@@ -374,9 +368,15 @@
           {#if key === "pauseShortcutKey"}<h2>プレイ中の操作</h2>{/if}
           <div class="setting">
             <div class="description">
-              <h3><label for={key}>{action.title}</label></h3>
+              <h3>{#if isLoading}{action.title}{:else}<label for={key}>{action.title}</label>{/if}</h3>
               <p>{action.detail}</p>
             </div>
+            {#if isLoading}
+              <div class="key-row pending">
+                <Skeleton height="100%" />
+                <Skeleton height="100%" />
+              </div>
+            {:else}
             <div class="controls">
               <div class="key-row" class:waiting>
                 <div class="shortcut-input">
@@ -442,10 +442,12 @@
                 <div class="hint" role="alert">保存できなかったため、元のキーに戻しました。</div>
               {/if}
             </div>
+            {/if}
           </div>
         {/each}
-        <div class="save-state" role="status">
-          {#if Object.values(saveStates).includes("saving")}保存中…
+        <div class="save-state" role="status" aria-label={isLoading ? "設定を読み込み中" : undefined}>
+          {#if isLoading}設定を読み込み中…
+          {:else if Object.values(saveStates).includes("saving")}保存中…
           {:else if Object.values(hints).some(Boolean) || Object.values(saveStates).includes("error")}保存されていない変更があります
           {:else}変更は自動で保存されます{/if}
         </div>
@@ -526,6 +528,8 @@
   .identity span { font-size: 12px; font-weight: 400; color: var(--hint-color); margin-top: 2px; }
   .art { width: 66px; height: 46px; flex-shrink: 0; border-radius: 4px; overflow: hidden; }
   .key-row { display: flex; align-items: stretch; gap: 10px; }
+  .key-row.pending { display: grid; grid-template-columns: minmax(0, 1fr) 112px; height: 40px; }
+  .compact .key-row.pending { grid-template-columns: minmax(0, 1fr) min(75px, 48%); height: 44px; }
   .capture { flex: none; min-width: 112px; }
   .shortcut-input input {
     flex: 1;

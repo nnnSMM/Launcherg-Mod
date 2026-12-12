@@ -9,6 +9,7 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import WorkLoading from "@/components/Work/WorkLoading.svelte";
+  import RouteLoading from "@/components/UI/RouteLoading.svelte";
 
   export let sectioned = true;
   export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
@@ -459,16 +460,10 @@
       <Work {sectioned} {presentation} work={currentWork} element={currentElement} />
     </div>
   {:else}
-    <WorkLoading />
+    <WorkLoading {params} />
   {/if}
 
   {#if isRouteLoading && currentWork && currentElement}
-    <div
-      class="absolute inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-accent-primary/20"
-      role="status"
-      aria-label="次のゲームを読み込み中"
-    >
-      <div class="h-full w-full animate-pulse bg-accent-primary" />
-    </div>
+    <RouteLoading label="次のゲームを読み込み中" />
   {/if}
 </div>
