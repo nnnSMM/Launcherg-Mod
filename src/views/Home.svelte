@@ -1,5 +1,6 @@
 <script context="module" lang="ts">
   // Preserve the position while inspecting a game, but never across app launches.
+  let recentFirstId: number | null = null;
   let lastView = { key: "", top: 0 };
 </script>
 
@@ -122,13 +123,14 @@
     lastView.top = (event.currentTarget as HTMLElement).scrollTop;
   }
   let scroller: VirtualScroller;
+  let toolbarHeight = 0;
   const recentExpanded = localStorageWritable("home-recent-expanded", true);
   const selectedList = localStorageWritable("library-list-view", false);
   $: filtering = !!$query.trim() || $currentAttributes.some(attr => attr.enabled);
   $: picks = shortcutGame
     ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
     : $recentlyPlayed;
-  $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder, $selectedList]);
+  $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder]);
   $: if (!collectionLayout && lastView.key !== viewKey) {
     lastView = { key: viewKey, top: 0 };
     scroller?.scrollToTop();
@@ -138,8 +140,9 @@
 {#if collectionLayout}
   <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
 {:else}
-  <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:setVirtualHeight>
-    <div slot="header" class="intro">
+  <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:contentsScrollTo let:setVirtualHeight
+    stickyHeight={toolbarHeight}>
+    <div slot="header" class="intro" class:compact={!initialLoad && (filtering || !picks.length)}>
       {#if initialLoad}
         <div class="loading" bind:clientWidth={loadingWidth} class:stacked={loadingWidth < 490} role="status" aria-label="ゲーム一覧を読み込み中">
           {#if !filtering}<div class="loading-recent" class:collapsed={!$recentExpanded}></div>{/if}
@@ -158,32 +161,61 @@
         </div>
       {:else}
         {#if !filtering && picks.length}
-          <RecentGames bind:expanded={$recentExpanded} games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
-        {/if}
-        <LibraryToolbar count={$flattenShown.length} list={$selectedList} on:view={event => selectedList.set(event.detail)} />
-        {#if filtering && !$flattenShown.length}
-          <p class="empty">条件に一致するゲームがありません。検索語や絞り込み条件を変更してください。</p>
+          <RecentGames initialGameId={recentFirstId} on:position={event => recentFirstId = event.detail}
+            bind:expanded={$recentExpanded} games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
         {/if}
       {/if}
     </div>
+    <div slot="toolbar" let:pinned class="library-controls" class:pinned bind:clientHeight={toolbarHeight}>
+      {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length}
+        <LibraryToolbar count={$flattenShown.length} list={$selectedList} {pinned}
+          on:top={() => scroller.scrollToTop()} on:view={event => selectedList.set(event.detail)} />
+      {/if}
+    </div>
     <div slot="footer">
+      {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length && filtering && !$flattenShown.length}
+        <div class="empty" role="status">
+          <h2>条件に一致するゲームがありません</h2>
+          <p>検索語を短くするか、絞り込み条件を減らしてください。</p>
+        </div>
+      {/if}
       {#if isDemoBuild}
         <details class="trial"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>
       {/if}
     </div>
     <LibraryShelf loading={initialLoad} games={initialLoad || $collectionError ? [] : $flattenShown} list={$selectedList}
-      {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight}
+      {setVirtualHeight} {contentsScrollTo} {contentsScrollY} {contentsWidth} {containerHeight}
       on:play={event => void handlePlay(event.detail.id)} />
   </VirtualScroller>
 {/if}
 
 <style>
   :global(.library-page) {
-    padding: clamp(16px, 2.3vw, 42px);
+    --status-column: 100px;
+    --time-column: 92px;
+    --played-column: 112px;
+    --inset: clamp(16px, 2.3vw, 42px);
+    padding: 0 var(--inset) var(--inset);
     color: rgb(var(--color-text-primary));
     overflow-anchor: none;
   }
-  .loading { padding-bottom: 18px; }
+  .intro { padding-top: var(--inset); }
+  .intro.compact { padding-top: calc(var(--inset) - 12px); }
+  .library-controls {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin-inline: calc(-1 * var(--inset));
+    padding-inline: var(--inset);
+    background: rgb(var(--color-bg-primary));
+  }
+  .library-controls.pinned { box-shadow: 0 1px var(--color-border-primary); }
+  .library-controls :global(.toolbar) { padding-block: 12px 14px; }
+  @media (max-height: 480px) {
+    .library-controls { position: static; box-shadow: none; }
+    :global(.library-page) { scroll-padding-top: 0 !important; }
+  }
+  .loading { padding-bottom: 14px; }
   .loading-recent { height: 173px; padding: 48px 0 49px; }
   .loading-recent::before { content: ""; display: block; height: 76px; border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
   .loading-recent.collapsed { height: 60px; padding: 0; }
@@ -194,7 +226,9 @@
   .trial { font-size: 12px; color: rgb(var(--color-text-tertiary)); padding-bottom: 14px; }
   summary { cursor: pointer; }
   summary:hover { color: var(--highlight); }
-  .empty { padding: 3rem 0; text-align: center; color: rgb(var(--color-text-tertiary)); }
+  .empty { padding: 12vh 0; text-align: center; }
+  .empty h2 { font-size: 17px; font-weight: 600; }
+  .empty p { margin-top: 8px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
   .welcome { padding: 12% 5%; text-align: center; }
   h1 { font-size: 21px; font-weight: 700; }
   .welcome p { margin: 12px 0 24px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }

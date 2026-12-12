@@ -4,6 +4,7 @@
 
   export let className = "";
   export let initialScrollTop = 0;
+  export let stickyHeight = 0;
   let restored = false;
   export let scrollToTopOnMount = false;
   let viewport: HTMLDivElement;
@@ -24,6 +25,7 @@
     contentsScrollTo,
   } = useVirtualScroller();
 
+  $: pinned = $contentsScrollY > 0;
   $: if (!restored && $contentsWidth && $virtualHeight) {
     restored = true;
     if (initialScrollTop > 0) void tick().then(() => {
@@ -37,10 +39,12 @@
   on:scroll
   use:container={{ scrollToTop: scrollToTopOnMount }}
   class="w-full h-full overflow-y-auto {className}"
+  style:scroll-padding-top={stickyHeight ? stickyHeight + "px" : null}
 >
   <div use:header>
     <slot name="header" />
   </div>
+  <slot name="toolbar" {pinned} />
   <div
     use:contents
     class="relative transform-gpu backface-hidden"

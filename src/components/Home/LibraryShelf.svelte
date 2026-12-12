@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { Readable } from "svelte/store";
+  import { tick } from "svelte";
+  import { get, type Readable } from "svelte/store";
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
-  import { playStatusLabel } from "@/lib/playStatus";
-  import { formatPlayTime } from "@/lib/utils";
+  import { playStatusFilterKey, playStatusLabel } from "@/lib/playStatus";
+  import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import type { CollectionElement } from "@/lib/types";
   import { startingGameIds } from "@/store/startProcessMap";
   import { trackingState } from "@/store/trackingState";
@@ -16,6 +17,7 @@
   export let setVirtualHeight: (value: number) => void;
   export let contentsWidth: Readable<number>;
   export let contentsScrollY: Readable<number>;
+  export let contentsScrollTo: ((y: number) => void) | undefined = undefined;
   export let containerHeight: Readable<number>;
 
   $: narrow = $contentsWidth < 540;
@@ -28,6 +30,33 @@
   $: setVirtualHeight(rows * row);
   $: first = Math.max(0, Math.min(rows - 1, Math.floor($contentsScrollY / row) - 1));
   $: last = Math.ceil(($contentsScrollY + $containerHeight) / row) + 1;
+
+  // Preserve the first visible work when columns or row heights change.
+  // Read scroll position only on reflow, never schedule writes on scroll.
+  let previousGrid: { columns: number; row: number } | undefined;
+  let anchor: { index: number; fraction: number; top: number } | undefined;
+  function keepPosition(columns: number, row: number) {
+    const old = previousGrid;
+    previousGrid = { columns, row };
+    if (!old || !contentsScrollTo) return;
+    const offset = get(contentsScrollY);
+    if (!offset) {
+      anchor = undefined;
+      return;
+    }
+    // Keep the original work across consecutive resizes, even if it is no longer in column one.
+    if (!anchor || Math.abs(offset - anchor.top) > 1) {
+      anchor = {
+        index: Math.floor(offset / old.row) * old.columns,
+        fraction: (offset % old.row) / old.row,
+        top: offset,
+      };
+    }
+    const next = Math.round((Math.floor(anchor.index / columns) + anchor.fraction) * row);
+    anchor.top = next;
+    if (next !== offset) void tick().then(() => contentsScrollTo?.(next));
+  }
+  $: if ($contentsWidth && !loading) keepPosition(columns, row);
 
   function navigate(event: KeyboardEvent) {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -61,25 +90,34 @@
   {/if}
   {#each games.slice(first * columns, last * columns) as game (game.id)}
     {@const running = $trackingState?.sessions.find(s => s.gameId === game.id && s.phase === "tracking")}
-    <article>
-      <a on:keydown={navigate} href={workPath(game.id,game.gamename)} use:link title={game.gamename}>
+    {@const status = running ? (running.isPaused ? "一時停止中" : "起動中") : playStatusLabel[game.playStatus]}
+    <article data-game-id={game.id}>
+      <a on:keydown={navigate} href={workPath(game.id,game.gamename)} use:link>
         <div class="cover" style:height={height + "px"}>
           <GameArtwork {game} />
-          {#if game.likeAt && !list}
+          {#if game.likeAt}
             <span class="liked" role="img" aria-label="お気に入り"><i class="i-material-symbols-favorite-rounded"></i></span>
           {/if}
           {#if running && !list}
-            <span class="running">{running.isPaused ? "一時停止中" : "起動中"}</span>
+            <span class="running">{status}</span>
+          {/if}
+          {#if !list}
+            <div class="preview" aria-hidden="true">
+              <span>{playStatusLabel[game.playStatus]}</span><span>{formatPlayTime(game.totalPlayTimeSeconds)}</span>
+            </div>
           {/if}
         </div>
         <div class="caption">
-          <strong>{game.gamename}</strong>
+          <strong title={game.gamename}>{game.gamename}</strong>
           <span>{game.brandname || "—"}</span>
         </div>
+        {#if list}
+          <small><span class="status" data-state={running ? "playing" : playStatusFilterKey[game.playStatus]}>{status}</span><span class="duration">{formatPlayTime(game.totalPlayTimeSeconds)}</span></small>
+          {#if $contentsWidth >= 740}
+            <span class="played">{formatLastPlayed(game.lastPlayAt) || "—"}</span>
+          {/if}
+        {/if}
       </a>
-      {#if list}
-        <small>{running ? (running.isPaused ? "一時停止中" : "起動中") : playStatusLabel[game.playStatus]}<span>{formatPlayTime(game.totalPlayTimeSeconds)}</span></small>
-      {/if}
       <div class="launch">
         <LaunchButton {game} compact starting={$startingGameIds.has(game.id)} on:play />
       </div>
@@ -98,7 +136,24 @@
   .caption span,small,small span { display: block; color: rgb(var(--color-text-tertiary)); font-size: 12px; line-height: 19px; }
   .caption span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
   strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14px; line-height: 20px; font-weight: 600; overflow: hidden; overflow-wrap: anywhere; }
-  a:hover strong { color: var(--highlight); }
+  a:is(:hover, :focus-visible) strong { color: var(--highlight); }
+  .preview {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 28px 12px 10px;
+    color: white;
+    background: linear-gradient(transparent, #080e1bd9 78%);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    pointer-events: none;
+  }
+  a:focus-visible .preview { opacity: 1; }
+  @media (hover: hover) { a:hover .preview { opacity: 1; } }
   .launch { position: absolute; right: 0; bottom: 50px; }
   .liked,.running { position: absolute; top: 9px; background: #0b1221c9; color: white; border-radius: 6px; display: grid; place-items: center; }
   .liked { right: 9px; width: 26px; height: 26px; color: #ff7a99; }
@@ -108,9 +163,29 @@
   .list .placeholder .lines { margin: 0; }
   .list .placeholder,.list article,.list a { display: flex; gap: 16px; align-items: center; }
   .list article { border-bottom: 1px solid var(--color-border-primary); }
+  .list article:is(:hover, :focus-within)::before {
+    content: "";
+    position: absolute;
+    inset: 2px -10px;
+    border-radius: 8px;
+    background: rgb(var(--color-bg-tertiary));
+    pointer-events: none;
+    z-index: -1;
+  }
+  .list .liked { top: 3px; right: 3px; width: 18px; height: 18px; font-size: 12px; border-radius: 4px; }
+  .list small { flex: none; }
+  .list .status { display: flex; align-items: center; justify-content: flex-end; gap: 7px; color: rgb(var(--color-text-secondary)); }
+  .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--color-text-tertiary)); }
+  .status[data-state="playing"]::before { background: var(--highlight); }
+  .status[data-state="cleared"]::before { background: #2eaf7b; }
+  .status[data-state="interrupted"]::before { background: #cf9140; }
+  .played { width: var(--played-column); flex: none; text-align: right; font-size: 13px; color: rgb(var(--color-text-secondary)); }
+  .list a:has(.played) small { display: flex; gap: 16px; }
+  .list a:has(.played) .status { width: var(--status-column); justify-content: flex-start; font-size: 13px; }
+  .list a:has(.played) .duration { width: var(--time-column); font-size: 13px; color: rgb(var(--color-text-secondary)); }
   .list a { flex: 1; }
   .list .cover { width: 74px; flex-shrink: 0; border-radius: 6px; }
-  .list .caption { padding: 0; }
+  .list .caption { flex: 1; padding: 0; }
   .list .launch { position: static; width: 32px; }
   .narrow strong { font-size: 13px; }
   .narrow.list article,.narrow.list a { gap: 8px; }
@@ -121,6 +196,7 @@
     .list .launch { width: 40px; }
   }
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .preview { transition: opacity .14s ease-out; }
     .cover :global(img) { transition: transform .18s ease-out; }
     a:hover .cover :global(img) { transform: scale(1.02); }
   }

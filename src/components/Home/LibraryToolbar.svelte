@@ -10,8 +10,9 @@
 
   export let count: number;
   export let title = "";
+  export let pinned = false;
   export let disabled = false;
-  const dispatch = createEventDispatcher<{ view: boolean }>();
+  const dispatch = createEventDispatcher<{ view: boolean; top: void }>();
   export let list: boolean;
   let width = 0;
   $: active = $currentAttributes.filter(a => a.enabled);
@@ -25,7 +26,14 @@
 
 <div class="toolbar" bind:clientWidth={width} class:narrow={width < 740} class:small={width < 490}>
   <header>
-    <h2 aria-live="polite">{title || ($query.trim() ? "検索結果" : active.length ? "絞り込み結果" : "すべてのゲーム")} <span>{count}</span></h2>
+    <div class="heading">
+      {#if pinned}
+        <button type="button" class="return-top" title="先頭へ戻る" aria-label="先頭へ戻る" on:click={() => dispatch("top")}>
+          <LibraryIcon name="down" size={20} />
+        </button>
+      {/if}
+      <h2 aria-live="polite">{title || ($query.trim() ? "検索結果" : active.length ? "絞り込み結果" : "すべてのゲーム")} <span>{count}</span></h2>
+    </div>
     <div class="actions">
       <button {disabled} class="favorite" title="お気に入り" aria-label="お気に入り" aria-pressed={favorite} on:click={() => toggleAttribute("like")}>
         <LibraryIcon name="favorite" filled={favorite} />
@@ -65,19 +73,36 @@
       </div>
     </div>
   </header>
-  {#if active.length || $query.trim()}
+  {#if active.length}
     <div class="conditions">
       {#each active as attr (attr.key)}
         <button {disabled} aria-label={ATTRIBUTE_LABELS[attr.key] + "を解除"} on:click={() => toggleAttribute(attr.key)}>
           {ATTRIBUTE_LABELS[attr.key]}<LibraryIcon name="close" />
         </button>
       {/each}
-      <button {disabled} class="clear" on:click={clear}>条件をクリア</button>
+      <button {disabled} class="clear" on:click={clear}>{$query.trim() ? "すべてクリア" : "条件をクリア"}</button>
+    </div>
+  {/if}
+  {#if !title && list && width >= 740}
+    <div class="list-head" aria-hidden="true">
+      <span>作品名</span><span>プレイ状態</span><span>プレイ時間</span><span>最終プレイ</span>
     </div>
   {/if}
 </div>
 
 <style>
+  .list-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--status-column) var(--time-column) var(--played-column);
+    gap: 16px;
+    margin-top: 12px;
+    padding: 10px 48px 0 0;
+    border-top: 1px solid var(--color-border-primary);
+    color: rgb(var(--color-text-tertiary));
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .list-head span:nth-child(n+3) { text-align: right; }
   .toolbar { padding-bottom: 18px; }
   button:disabled { opacity: .55; }
   header,.actions,.modes,.conditions,button,h2 { display: flex; align-items: center; }
@@ -120,7 +145,12 @@
     .actions { gap: 2px; }
   }
   .small .actions button[aria-label="絞り込み"] span { display: inline; }
-  .small h2 { width: 100%; }
+  .heading { display: flex; align-items: center; gap: 8px; }
+  .return-top { padding: 0; width: 34px; border: 1px solid var(--color-border-primary); background: rgb(var(--color-bg-secondary)); }
+  .return-top :global(svg) { transform: rotate(180deg); }
+  .return-top:hover { color: var(--highlight); background: var(--selection); }
+  @media (max-height: 480px) { .return-top { display: none; } }
+  .small .heading { width: 100%; }
   .small .actions { width: 100%; }
   .small .modes { margin-left: auto; }
 </style>

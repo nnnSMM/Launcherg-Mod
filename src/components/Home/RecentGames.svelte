@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createEventDispatcher, tick } from "svelte";
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
   import { formatLastPlayed } from "@/lib/utils";
@@ -12,6 +13,9 @@
   export let startingIds: ReadonlySet<number>;
 
   export let expanded = true;
+  export let initialGameId: number | null = null;
+  const dispatch = createEventDispatcher<{ position: number }>();
+  let remembered = initialGameId;
   let viewport: HTMLDivElement;
   let width = 0;
   let left = 0;
@@ -24,6 +28,23 @@
   $: index = destination ?? visible;
   $: if (destination !== null && (destination > last || !expanded)) destination = null;
 
+  // The shortcut can arrive after the collection and shift every card.
+  $: if (width && expanded && remembered !== null) {
+    const item = games.findIndex(game => game.id === remembered);
+    if (item >= 0) {
+      const target = Math.min(item, last) * step;
+      void tick().then(() => {
+        if (viewport && expanded) viewport.scrollTo({ left: target });
+      });
+    }
+  }
+
+  function rememberPosition() {
+    left = viewport.scrollLeft;
+    const game = games[Math.round(left / step)];
+    if (expanded && width && game) dispatch("position", game.id);
+  }
+
   function trackScrollEnd(node: HTMLDivElement) {
     const reset = () => { destination = null; };
     node.addEventListener("scrollend", reset);
@@ -31,6 +52,7 @@
   }
 
   function goTo(target: number, animate: boolean) {
+    remembered = null;
     const next = Math.min(last, Math.max(0, target));
     const smooth = animate && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
     destination = smooth && Math.abs(next * step - viewport.scrollLeft) > 1 ? next : null;
@@ -50,6 +72,7 @@
 
   function startDrag(event: PointerEvent) {
     dragged = false;
+    remembered = null;
     destination = null;
     if (!last || event.pointerType !== "mouse" || event.button !== 0) return;
     (event.target as Element).setPointerCapture(event.pointerId);
@@ -104,8 +127,8 @@
     {/if}
   </header>
   <div class="recent" role="presentation" class:dragging={!!press && dragged} class:scrollable={last > 0} class:hidden={!expanded} bind:this={viewport} use:trackScrollEnd
-    on:scroll={() => left = viewport.scrollLeft}
-    on:focusin={() => destination = null} on:wheel={() => destination = null} on:pointerdown={startDrag}
+    on:scroll={rememberPosition}
+    on:focusin={() => destination = null} on:wheel={() => { destination = null; remembered = null; }} on:pointerdown={startDrag}
     on:pointermove={drag} on:pointerup={endDrag} on:pointercancel={endDrag} on:lostpointercapture={endDrag}
     on:click|capture={preventDragClick}
     style:gap={gap + "px"} style:grid-auto-columns={step - gap + "px"}>
@@ -137,7 +160,7 @@
 </section>
 
 <style>
-  section { padding-bottom: 24px; }
+  section { padding-bottom: 12px; }
   header, button, p, article, a { display: flex; align-items: center; }
   header { gap: 4px; }
   h2 { margin-right: auto; }

@@ -39,6 +39,46 @@ it("表紙とリストで表示範囲だけを描き、検索後は古い行に�
   expect(document.querySelector("strong")?.textContent).toBe("作品1");
 });
 
+it("表示形式と列数を変えても同じ作品の行を表示し、通常のスクロールには干渉しない", async () => {
+  const contentsScrollY = writable(0);
+  const contentsWidth = writable(800);
+  const contentsScrollTo = vi.fn((y: number) => contentsScrollY.set(y));
+  const shelf = new LibraryShelf({
+    target: document.body,
+    props: {
+      games, list: false, setVirtualHeight: vi.fn(), contentsWidth,
+      contentsScrollY, contentsScrollTo, containerHeight: writable(640),
+    },
+  });
+  component = shelf;
+  contentsScrollY.set(285 * 10); // 3列の11行目、作品31から
+  await tick();
+  expect(contentsScrollTo).not.toHaveBeenCalled();
+  shelf.$set({ list: true });
+  await tick();
+  await tick();
+  expect(contentsScrollTo).toHaveBeenLastCalledWith(82 * 30);
+  expect(document.querySelector(".played")?.textContent).toBe("—");
+  shelf.$set({ list: false });
+  await tick();
+  await tick();
+  expect(contentsScrollTo).toHaveBeenLastCalledWith(285 * 10);
+  contentsWidth.set(960); // 4列の8行目、作品31は3列目になる
+  await tick();
+  await tick();
+  expect(contentsScrollTo).toHaveBeenLastCalledWith(263 * 7);
+  contentsWidth.set(800);
+  await tick();
+  await tick();
+  expect(contentsScrollTo).toHaveBeenLastCalledWith(285 * 10);
+  contentsScrollY.set(285 * 12);
+  await tick();
+  contentsWidth.set(960);
+  await tick();
+  await tick();
+  expect(contentsScrollTo).toHaveBeenLastCalledWith(263 * 9);
+});
+
 it("最近の各作品は選択操作なしで直接起動でき、起動先未設定なら詳細だけを表示する", async () => {
   const picks = new RecentGames({
     target: document.body,
