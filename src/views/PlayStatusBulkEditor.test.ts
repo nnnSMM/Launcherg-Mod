@@ -86,6 +86,26 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     component.$destroy();
   });
 
+  it("Shiftクリックは表示順の範囲を選択・解除して保存は適用まで待つ", async () => {
+    mocks.getAllElements.mockResolvedValue([3, 1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelectorAll(".bulk-game-row")).toHaveLength(3));
+      const buttons = document.querySelectorAll<HTMLButtonElement>(".bulk-game-row");
+      for (const count of [3, 0]) {
+        buttons[0].click();
+        buttons[2].dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+        await vi.waitFor(() => expect(document.querySelectorAll('.bulk-game-row[aria-pressed="true"]')).toHaveLength(count));
+      }
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      component.$destroy();
+    }
+  });
+
   it("検索を解除しても選択と変更前の状態を保持する", async () => {
     const { query } = await import("@/store/query");
     mocks.getAllElements.mockResolvedValue([{ id: 1, gamename: "作品名", gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 2 }]);

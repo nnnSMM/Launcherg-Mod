@@ -16,7 +16,7 @@
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
   export let disabled = false;
 
-  const dispatch = createEventDispatcher<{ toggle: void }>();
+  const dispatch = createEventDispatcher<{ toggle: boolean }>();
 
   const playStatusInfo: Record<
     PlayStatusType,
@@ -154,7 +154,7 @@
          min-height: 4rem;
          z-index: {isHovered ? 10 : 1};"
   class:shadow-md={!sectioned && (isHovered || isSelected)}
-  on:click={() => dispatch("toggle")}
+  on:click={(event) => dispatch("toggle", event.shiftKey)}
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}

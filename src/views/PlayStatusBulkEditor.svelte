@@ -176,8 +176,22 @@
     },
   );
 
-  const toggleGameSelection = (gameId: number) => {
+  let footerWidth = 0;
+  // 並べ替えや検索の後は、以前の並びを基準に範囲選択しない。
+  $: if ($processedDisplayGames) lastClickedGameId = null;
+  const toggleGameSelection = (gameId: number, range: boolean) => {
     if (isSaving) return;
+    if (range && lastClickedGameId !== null && gameId !== lastClickedGameId) {
+      const start = $processedDisplayGames.findIndex(game => game.id === lastClickedGameId);
+      const end = $processedDisplayGames.findIndex(game => game.id === gameId);
+      if (start !== -1 && end !== -1) {
+        const games = $processedDisplayGames.slice(Math.min(start, end), Math.max(start, end) + 1);
+        const apply = $selectedGameIdsStore.has(lastClickedGameId) ? selectAll : deselectAll;
+        selectedGameIdsStore.update(ids => apply(games, ids));
+        return;
+      }
+    }
+    lastClickedGameId = gameId;
     selectedGameIdsStore.update((currentSet) => {
       const newSet = new Set(currentSet);
       if (newSet.has(gameId)) {
@@ -191,6 +205,7 @@
 
   const handleSelectAll = () => {
     if (isSaving) return;
+    lastClickedGameId = null;
     selectedGameIdsStore.update((currentSet) =>
       selectAll($processedDisplayGames, currentSet),
     );
@@ -198,6 +213,7 @@
 
   const handleDeselectAll = () => {
     if (isSaving) return;
+    lastClickedGameId = null;
     selectedGameIdsStore.update((currentSet) =>
       deselectAll($processedDisplayGames, currentSet),
     );
@@ -205,6 +221,7 @@
 
   const handleToggleAll = () => {
     if (isSaving) return;
+    lastClickedGameId = null;
     selectedGameIdsStore.update((currentSet) =>
       toggleAll($processedDisplayGames, currentSet),
     );
@@ -217,6 +234,7 @@
 
   const handleBulkUpdate = async () => {
     if (isSaving) return;
+    lastClickedGameId = null;
     const currentSelectedIds = new Set($selectedGameIdsStore);
     if (currentSelectedIds.size === 0) {
       showInfoToast("一括設定するゲームを選択してください。");
@@ -353,9 +371,10 @@
         disabled={isControlDisabled} list={$viewModeStore === "list"}
         on:view={event => viewModeStore.set(event.detail ? "list" : "masonry")} />
       <div class="selection-actions">
-        <button disabled={isControlDisabled} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button>
-        <button disabled={isControlDisabled} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">選択を解除</button>
-        <button disabled={isControlDisabled} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">選択を反転</button>
+        <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button>
+        <button disabled={isControlDisabled || hiddenCount === $selectedGameIdsStore.size} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">選択を解除</button>
+        <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">選択を反転</button>
+        {#if footerWidth > 646}<span><kbd>Shift</kbd> + クリックで範囲選択</span>{/if}
       </div>
     </div>
   {/if}
@@ -457,13 +476,23 @@
       <button class="session-bulk-apply" disabled={$selectedGameIdsStore.size === 0 || isControlDisabled} on:click={handleBulkUpdate}>{isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `選択した${$selectedGameIdsStore.size}作品に適用`}</button>
     </footer>
   {:else}
-    <footer class="bulk-apply">
+    <footer class="bulk-apply" bind:clientWidth={footerWidth}>
       <span aria-live="polite">選択中 ({$selectedGameIdsStore.size})
         {#if hiddenCount > 0}
           <small>うち非表示 {hiddenCount}件</small>
-          <button disabled={isControlDisabled} on:click={() => selectedGameIdsStore.set(new Set())}>全選択を解除</button>
+          <button disabled={isControlDisabled} on:click={() => { lastClickedGameId = null; selectedGameIdsStore.set(new Set()); }}>全選択を解除</button>
         {/if}
       </span>
+      {#if footerWidth >= 782}
+        <div class="target-choices" role="group" aria-label="変更先">
+          {#each playStatusOptions as option}
+            <button disabled={isControlDisabled} type="button" aria-pressed={option.value === $targetPlayStatusStore}
+              on:click={() => handleTargetPlayStatusChange(option.value)}>
+              <span aria-hidden="true" class={option.icon}></span>{option.label}
+            </button>
+          {/each}
+        </div>
+      {:else}
       <label>変更先
         <select bind:value={$targetPlayStatusStore} disabled={isControlDisabled}>
           {#each playStatusOptions as option}
@@ -471,6 +500,7 @@
           {/each}
         </select>
       </label>
+      {/if}
       <button class="apply" disabled={!$selectedGameIdsStore.size || isControlDisabled} on:click={handleBulkUpdate}>
         {isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `${$selectedGameIdsStore.size}件に適用`}
       </button>
@@ -496,7 +526,14 @@
     border-radius: 7px;
     font-weight: 550;
   }
-  .selection-actions button:hover,.bulk-apply button:hover { background: rgb(var(--color-bg-tertiary)); }
+  .selection-actions button:disabled { opacity: .5; }
+  .selection-actions > span { margin-left: auto; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .selection-actions kbd { font: inherit; padding: 2px 5px; border-radius: 5px; border: 1px solid var(--color-border-primary); }
+  .target-choices { display: flex; gap: 2px; background: rgb(var(--color-bg-secondary)); border-radius: 9px; padding: 3px; }
+  .target-choices button { display: flex; gap: 6px; align-items: center; border: 0; min-height: 32px; border-radius: 6px; }
+  .target-choices button span { width: 16px; height: 16px; }
+  .bulk-apply .target-choices button[aria-pressed="true"] { color: var(--highlight); background: var(--selection); }
+  .selection-actions button:enabled:hover,.bulk-apply button:hover { background: rgb(var(--color-bg-tertiary)); }
   .bulk-apply { border-top: 1px solid var(--color-border-primary); padding-top: 14px; gap: 12px; }
   .bulk-apply > span { margin-right: auto; font-weight: 650; }
   .bulk-apply small { font-size: 12px; color: rgb(var(--color-text-tertiary)); }

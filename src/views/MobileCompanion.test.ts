@@ -125,9 +125,17 @@ describe("MobileCompanion connection and drafts", () => {
     const input = document.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "missing";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    const toggle = document.querySelector<HTMLButtonElement>(".filter-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await tick();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const filters = document.querySelectorAll<HTMLButtonElement>(".filter-strip button");
     filters[4].click();
     await tick();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".current-filter")?.textContent).toContain(filters[4].textContent?.trim());
     expect(document.querySelectorAll(".game-card")).toHaveLength(0);
     document.querySelector<HTMLButtonElement>(".clear-filters")!.click();
     await tick();

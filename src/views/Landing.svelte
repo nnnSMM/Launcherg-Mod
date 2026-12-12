@@ -17,8 +17,8 @@
   const screenshots = [
     { title: "ライブラリ", src: "./demo-images/screens/home.webp", caption: "タイトルやブランドで検索し、一覧からゲームを起動できます。" },
     { title: "ゲーム詳細", src: "./demo-images/screens/work.webp", caption: "作品情報、プレイ履歴、メモ、撮影した画像をまとめて確認できます。" },
-    { title: "プレイ記録", src: "./demo-images/screens/stats.webp", caption: "日ごとのプレイ時間や、クリアしたゲームの割合を確認できます。" },
-    { title: "画像一覧", src: "./demo-images/screens/gallery.webp", caption: "スクリーンショットを作品ごとに絞り込めます。" },
+    { title: "プレイ記録", src: "./demo-images/screens/stats.webp", caption: "カレンダーから遊んだ日の作品をたどり、年ごとのプレイ時間を比較できます。" },
+    { title: "画像一覧", src: "./demo-images/screens/gallery.webp", caption: "作品で絞り込み、グリッドとリストを切り替えて撮影した画像を探せます。" },
     { title: "画像表示", src: "./demo-images/screens/viewer.webp", caption: "画像を拡大し、全画面で見返せます。" },
   ];
 

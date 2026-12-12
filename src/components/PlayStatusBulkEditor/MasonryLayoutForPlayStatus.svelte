@@ -10,7 +10,7 @@
   export let sectioned = false;
   export let elementsStore: Readable<CollectionElement[]>;
   export let selectedIdsStore: Writable<Set<number>>;
-  export let onToggleSelection: (id: number) => void;
+  export let onToggleSelection: (id: number, range: boolean) => void;
   export let previewTargetPlayStatus: PlayStatusType;
   export let disabled = false;
 
@@ -55,7 +55,7 @@
           ? previewTargetPlayStatus
           : undefined}
         {disabled}
-        on:toggle={() => onToggleSelection(element.id)}
+        on:toggle={(event) => onToggleSelection(element.id, event.detail)}
         itemHeight={height}
         targetImageWidth={imgDisplayWidth}
         imageDisplayHeight={imgDisplayHeight}

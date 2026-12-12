@@ -371,6 +371,14 @@ describe("TrayMenu bounded reloads", () => {
       9, 8, 7, 6, 5, 4, 3, 2,
     ]);
     expect(getMenuState(component).shortcutGame?.id).toBe(5);
+    const items = document.querySelectorAll(".tray-recent-row");
+    expect(items).toHaveLength(7);
+    expect(document.querySelector(".recent-scroll")?.textContent).not.toContain("game 5");
+    const arrow = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    arrow("ArrowUp");
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    arrow("ArrowDown");
+    expect(document.activeElement).toBe(document.querySelector(".tray-primary-cta"));
     expect(document.body.textContent).not.toContain("never played");
     component.$destroy();
   });

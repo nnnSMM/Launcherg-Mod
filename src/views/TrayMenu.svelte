@@ -127,7 +127,19 @@
   const iconSrc = (game: CollectionElement) =>
     game.icon ? withCacheBuster(convertFileSrc(game.icon), game.updatedAt) : Icon;
 
+  let menu: HTMLElement;
+  $: otherRecent = recentGames.filter(game => game.id !== shortcutGame?.id);
   const handleKeydown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const options = Array.from(menu.querySelectorAll<HTMLElement>(".tray-primary-cta, .tray-shortcut-card:enabled, .tray-recent-row[tabindex='0']"));
+      const current = options.indexOf(document.activeElement as HTMLElement);
+      const next = current < 0 ? (event.key === "ArrowDown" ? 0 : options.length - 1)
+        : (current + options.length + (event.key === "ArrowDown" ? 1 : -1)) % options.length;
+      event.preventDefault();
+      options[next]?.focus();
+      return;
+    }
     if (event.key === "Escape") {
       void hideMenu();
     }
@@ -146,7 +158,7 @@
 
 <svelte:window on:focus={() => void reloadMenu()} on:keydown={handleKeydown} />
 
-<main class="tray-root desktop-shell h-screen w-screen overflow-hidden font-sans select-none">
+<main bind:this={menu} class="tray-root desktop-shell h-screen w-screen overflow-hidden font-sans select-none">
   <section
     class="tray-surface h-full w-full flex flex-col rounded-lg border border-border-primary bg-bg-secondary"
   >
@@ -206,12 +218,6 @@
             class="i-material-symbols-play-circle-rounded h-6 w-6 shrink-0 text-accent-accent"
           />
         </button>
-      {:else}
-        <div
-          class="rounded-md border border-dashed border-border-primary bg-bg-secondary/50 px-2.5 py-2 text-text-tertiary text-caption text-center leading-snug"
-        >
-          ショートカットゲームは未設定です（メインの設定から指定できます）
-        </div>
       {/if}
     </div>
 
@@ -225,15 +231,15 @@
     </div>
 
     <div class="recent-scroll flex-1 min-h-0 overflow-y-auto px-1.5 pb-1.5">
-      {#if !isLoading && recentGames.length === 0}
+      {#if !isLoading && otherRecent.length === 0}
         <div
           class="flex flex-col items-center justify-center gap-1.5 py-7 px-3 text-text-tertiary text-body3 text-center"
         >
           <span class="i-material-symbols-history-rounded h-7 w-7 opacity-60" />
-          <span>まだ履歴がありません</span>
+          <span>{recentGames.length ? "ほかのプレイ履歴はありません" : "まだ履歴がありません"}</span>
         </div>
       {:else}
-        {#each recentGames as game (game.id)}
+        {#each otherRecent as game (game.id)}
           <!-- button の UA 色でテキストが白固定になる WebView 対策で div + role -->
           <div
             role="button"
@@ -292,7 +298,7 @@
 
 <style lang="scss">
   header :global(svg) { font-size: 26px; color: var(--highlight); }
-  .tray-root button:focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: -3px; }
+  .tray-root .tray-recent-row:focus-visible, .tray-root button:focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: -3px; }
   .tray-root {
     background: transparent;
   }
@@ -454,11 +460,11 @@
     min-height: 2rem;
     padding: 0 0.65rem;
     border-radius: 0.375rem;
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 13px;
+    font-weight: 550;
     color: rgb(var(--color-text-secondary));
-    background: rgb(var(--color-bg-tertiary));
-    border: 1px solid var(--color-border-primary);
+    background: transparent;
+    border: 1px solid transparent;
     transition:
       background-color 160ms ease,
       border-color 160ms ease,

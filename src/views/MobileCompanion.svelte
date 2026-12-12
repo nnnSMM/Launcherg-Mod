@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { MOBILE_COMPANION_CLIENT_VERSION } from "@/lib/mobileCompanionUrl";
@@ -146,6 +147,14 @@
   let memoText = "";
   let searchText = "";
   let libraryFilter: LibraryFilter = "all";
+  let filtersOpen = false;
+  let filterButton: HTMLButtonElement;
+
+  function selectFilter(value: LibraryFilter) {
+    libraryFilter = value;
+    filtersOpen = false;
+    filterButton.focus({ preventScroll: true });
+  }
   let libraryHeading: HTMLHeadingElement;
   let isSendingScreenshot = false;
   let isPaused = false;
@@ -814,6 +823,7 @@
   const clearLibraryFilters = () => {
     searchText = "";
     libraryFilter = "all";
+    filtersOpen = false;
     libraryHeading.focus();
   };
 
@@ -1299,8 +1309,9 @@
         <div class="subtle" role="status">{filteredGames.length} / {games.length} 本</div>
       </div>
 
+      <div class="library-search">
       <label class="search-shell">
-        <span class="i-material-symbols:search-rounded text-[20px]" />
+        <LibraryIcon name="search" size={20} />
         <input
           bind:value={searchText}
           type="search"
@@ -1310,13 +1321,24 @@
         />
       </label>
 
-      <div class="filter-strip" aria-label="絞り込み">
+      <button class="filter-toggle" bind:this={filterButton} type="button" aria-controls="mobile-filters"
+        aria-label={"絞り込み、現在は" + filterLabels[libraryFilter]} aria-expanded={filtersOpen} class:filtered={libraryFilter !== "all"}
+        on:click={() => filtersOpen = !filtersOpen}>
+        <LibraryIcon name="filter" size={20} />
+      </button>
+      </div>
+      {#if libraryFilter !== "all" && !filtersOpen}
+        <button type="button" class="current-filter" on:click={() => selectFilter("all")} aria-label={filterLabels[libraryFilter] + "を解除"}>
+          {filterLabels[libraryFilter]}<LibraryIcon name="close" size={16} />
+        </button>
+      {/if}
+      <div class="filter-strip" id="mobile-filters" aria-label="絞り込み" hidden={!filtersOpen}>
         {#each libraryFilters as filter}
           <button
             type="button"
             class:active={libraryFilter === filter}
             aria-pressed={libraryFilter === filter}
-            on:click={() => (libraryFilter = filter)}
+            on:click={() => selectFilter(filter)}
           >
             {filterLabels[filter]}
           </button>
@@ -1879,12 +1901,21 @@
     gap: 12px;
   }
 
+  .library-search { display: flex; margin-top: 14px; align-items: stretch; gap: 8px; }
+  .filter-strip[hidden] { display: none; }
+  .filter-toggle, .current-filter {
+    display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 46px; border-radius: 8px;
+    background: var(--field); border: 1px solid rgb(var(--ink) / .13); color: rgb(var(--ink) / .8);
+  }
+  .current-filter { margin-top: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  .filter-toggle[aria-expanded=true], .filter-toggle.filtered, .current-filter { color: rgb(var(--accent)); background: var(--selected); }
+  .search-shell:focus-within { border-color: rgb(var(--accent)); }
   .search-shell {
+    flex: 1; min-width: 0;
     min-height: 46px;
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-top: 14px;
     border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
     background: var(--field);

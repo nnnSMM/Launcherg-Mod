@@ -22,7 +22,9 @@ vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ listen: mocks.listen, emit: async () => {} }),
 }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ stat: async () => ({ size: 10 }) }));
+vi.mock("@tauri-apps/plugin-fs", () => ({
+  stat: async (filename: string) => ({ size: filename === "1.png" ? 10 : 0 }),
+}));
 vi.mock("@/lib/toast", () => ({ showErrorToast: vi.fn() }));
 vi.mock("@/lib/errors", () => ({ reportError: vi.fn(), getFriendlyErrorMessage: String }));
 vi.mock("@/lib/command", () => ({
@@ -53,6 +55,17 @@ it("一覧の初回計測前に全画像を描画せず、計測後は狭い表�
     expect(button(".screenshot-card").style.width).toBe("240px");
     expect(document.querySelector('img[alt="0.png"]')).toBeNull();
     expect(document.querySelector('img[alt="20.png"]')).toBeTruthy();
+    grid.$set({ contentWidth: 1020 });
+    await tick();
+    const anchor = grid.anchorIndex(3000);
+    expect(anchor).toBeGreaterThan(0);
+    grid.$set({ list: true });
+    await tick();
+    grid.$set({ scrollTop: grid.offsetFor(anchor) });
+    await tick();
+    expect(grid.anchorIndex(grid.offsetFor(anchor))).toBe(anchor);
+    expect(document.querySelector('img[alt="' + anchor + '.png"]')).toBeTruthy();
+    expect(document.querySelectorAll(".screenshot-card")).toHaveLength(15);
   } finally {
     grid.$destroy();
   }
@@ -73,6 +86,71 @@ describe("スクリーンショット一覧", () => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("グリッドとリストを切り替えても選択・表示内容・画像の順序を維持する", async () => {
+    expect(button(".screenshot-card").textContent).toContain("作品1");
+    expect(button(".screenshot-card").textContent).toContain("2026/01/01");
+    button('[title="一括編集"]').click();
+    await tick();
+    button(".screenshot-card").click();
+    await tick();
+    button('[aria-label="リストで表示"]').click();
+    await tick();
+    expect(button(".screenshot-card.list").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelectorAll(".screenshot-card.list")[1]?.textContent).toContain("作品2");
+    expect(button(".delete-selection").textContent).toContain("1件");
+    button('[aria-label="グリッドで表示"]').click();
+    await tick();
+    expect(button(".screenshot-card").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector(".screenshot-card.list")).toBeNull();
+  });
+
+  it("最後の画像を削除した作品の名前を保ち、空の一覧から全作品へ戻れる", async () => {
+    const onArgs = mocks.listen.mock.calls[0][1];
+    await onArgs({ payload: { game_id: 1 } });
+    button('[title="一括編集"]').click();
+    await tick();
+    button(".screenshot-card").click();
+    await tick();
+    button(".delete-selection").click();
+    await tick();
+    button("[role=dialog] button:last-child").click();
+    await vi.waitFor(() => expect(button(".empty button")).toBeTruthy());
+    expect(button(".selector-trigger").textContent).toContain("作品1");
+    button(".empty button").click();
+    await tick();
+    expect(button(".selector-trigger").textContent).toContain("すべてのゲーム");
+    expect(button(".screenshot-card").textContent).toContain("作品2");
+  });
+
+  it("作品名の検索でIME変換中のEnterを無視し、確定時に一致する作品へ切り替える", async () => {
+    const trigger = button(".screenshot-game-selector button");
+    trigger.click();
+    await tick();
+    await tick();
+    const input = document.querySelector("input")!;
+    input.value = "作品2";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    key("Enter", { isComposing: true });
+    await tick();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    key("Enter");
+    await tick();
+    expect(document.activeElement).toBe(trigger);
+    expect(document.querySelectorAll(".screenshot-card")).toHaveLength(1);
+    expect(button(".screenshot-card").textContent).toContain("作品2");
+  });
+
+  it("画像の移動で表示位置を更新し、サイズが不明のときは容量を表示しない", async () => {
+    button(".screenshot-card").click();
+    await vi.waitFor(() => expect(document.querySelector(".file-size")?.textContent).toBe("10 B"));
+    expect(document.querySelector(".shot-position")?.textContent).toBe("1 / 2");
+    button('[aria-label="次の画像"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector(".shot-position")?.textContent).toBe("2 / 2");
+    expect(document.querySelector(".file-size")).toBeNull();
   });
 
   it("検索のEscは選択を維持し、別作品に切り替えたときだけ選択を解除する", async () => {
@@ -100,7 +178,7 @@ describe("スクリーンショット一覧", () => {
     expect(button("button:disabled").textContent).toContain("削除 (0件)");
     button(".screenshot-card").click();
     await tick();
-    button('[data-variant] > div:last-child button:last-child').click();
+    button('.delete-selection').click();
     await tick();
     button('[role=dialog] button:last-child').click();
     await tick();
@@ -112,7 +190,7 @@ describe("スクリーンショット一覧", () => {
     await tick();
     button(".screenshot-card").click();
     await tick();
-    const trigger = button('[data-variant] > div:last-child button:last-child');
+    const trigger = button('.delete-selection');
     trigger.focus();
     trigger.click();
     await tick();

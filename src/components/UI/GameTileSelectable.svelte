@@ -31,7 +31,7 @@
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
 
-  const dispatch = createEventDispatcher<{ toggle: void }>();
+  const dispatch = createEventDispatcher<{ toggle: boolean }>();
 
   $: actualTileWidth = targetImageWidth + tilePadding * 2;
 
@@ -155,7 +155,7 @@
   "
   aria-pressed={isSelected}
   title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
-  on:click={() => dispatch("toggle")}
+  on:click={(event) => dispatch("toggle", event.shiftKey)}
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}

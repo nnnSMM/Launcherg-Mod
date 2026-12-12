@@ -10,6 +10,8 @@
     import { convertFileSrc } from "@tauri-apps/api/core";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { stat } from "@tauri-apps/plugin-fs";
+    import BrandMark from "@/components/UI/BrandMark.svelte";
+    import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
     import ScreenshotGrid from "@/components/ScreenshotWindow/ScreenshotGrid.svelte";
     import GameSelector from "@/components/ScreenshotWindow/GameSelector.svelte";
     import ZoomableImage from "@/components/UI/ZoomableImage.svelte";
@@ -448,7 +450,7 @@
         }
     }
 
-    $: filteredScreenshots = selectedGameId
+    $: filteredScreenshots = selectedGameId !== null
         ? screenshotsByGameId.get(selectedGameId) ?? []
         : allScreenshots;
 
@@ -657,6 +659,20 @@
             return;
         }
         backToGrid();
+    };
+
+    let list = false;
+    let grid: ScreenshotGrid | null = null;
+    const switchLayout = async (toList: boolean) => {
+        if (showDeleteConfirm || isDeleting || list === toList) return;
+        const container = gridScrollContainer;
+        const index = grid?.anchorIndex(container?.scrollTop ?? 0) ?? 0;
+        list = toList;
+        await tick();
+        if (container && container === gridScrollContainer && grid) {
+            container.scrollTop = grid.offsetFor(index);
+            gridScrollTop = container.scrollTop;
+        }
     };
 
     const handleGameSelect = (id: number | null) => {
@@ -974,7 +990,7 @@
 >
     {#if isBootstrapping}
         <TitleBar variant="screenshot" heightClass="h-12" />
-        <div class="flex-1 min-h-0 bg-black" />
+        <div class="flex-1 min-h-0 bg-bg-primary" />
     {:else if viewMode === "viewer" && currentScreenshot}
         {#if !isFullscreenViewer}
             <TitleBar variant="screenshot" heightClass="h-12">
@@ -1045,7 +1061,8 @@
 
             <!-- Navigation arrows -->
             <button
-                class="absolute left-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
+                aria-label="前の画像"
+                class="viewer-step absolute left-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
                 style="cursor: default !important;"
                 class:!hidden={isZoomed || viewerScreenshots.length <= 1}
                 on:click|stopPropagation={prev}
@@ -1056,7 +1073,8 @@
             </button>
 
             <button
-                class="absolute right-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
+                aria-label="次の画像"
+                class="viewer-step absolute right-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
                 style="cursor: default !important;"
                 class:!hidden={isZoomed || viewerScreenshots.length <= 1}
                 on:click|stopPropagation={next}
@@ -1121,11 +1139,11 @@
                 class:opacity-0={isZoomed}
                 class:pointer-events-none={isZoomed}
             >
-                <div class="text-sm text-text-secondary">
-                    撮影: {currentScreenshotCreatedAtText}
-                    {#if currentFileSize !== null}
-                        <span class="mx-2">•</span>
-                        {formatFileSize(currentFileSize)}
+                <div class="shot-metadata text-sm text-text-secondary">
+                    <span class="shot-position" aria-live="polite">{currentIndex + 1} / {viewerScreenshots.length}</span>
+                    撮影 {currentScreenshotCreatedAtText}
+                    {#if currentFileSize !== null && currentFileSize > 0}
+                        <span class="file-size ml-3">{formatFileSize(currentFileSize)}</span>
                     {/if}
                 </div>
 
@@ -1133,13 +1151,15 @@
                     <button
                         class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
                         on:click={toggleFullscreenViewer}
-                        title="全画面"
+                        aria-label="全画面"
+                        title="全画面 (F)"
                     >
                         <span class="i-material-symbols-fullscreen-rounded text-lg" />
                     </button>
                     <button
                         class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
                         on:click={confirmDelete}
+                        aria-label="削除"
                         title="削除"
                     >
                         <span class="i-material-symbols-delete text-lg" />
@@ -1149,56 +1169,47 @@
         {/if}
     {:else}
         <!-- Grid Mode -->
-        <TitleBar variant="screenshot" heightClass="h-14">
-            <div slot="left" class="flex items-center space-x-3 px-4 shrink-0">
-                <span class="text-text-primary font-semibold"
-                    >スクリーンショット <span class="shot-count">{filteredScreenshots.length}</span></span
-                >
+        <TitleBar variant="screenshot" heightClass="h-12">
+            <h1 slot="left" class="gallery-brand"><BrandMark />スクリーンショット</h1>
+        </TitleBar>
 
-                <div class="h-6 w-px bg-border-primary"></div>
-
+        <div class="gallery-toolbar">
+            <div class="gallery-filter">
                 <GameSelector
                     games={gamesWithScreenshots}
                     {selectedGameId}
+                    selectedGameName={selectedGameId === null ? "すべてのゲーム" : gamesById.get(selectedGameId)?.gamename ?? "作品名不明"}
                     on:select={(e) => handleGameSelect(e.detail)}
                 />
+                <span class="shot-count" aria-live="polite">{filteredScreenshots.length}枚</span>
             </div>
 
-            <div slot="right" class="flex items-center gap-2 pr-2 shrink-0">
+            <div class="gallery-actions">
                 {#if selectionMode}
-                    <button
-                        class="px-3 py-1.5 text-sm rounded bg-bg-tertiary text-text-primary hover:bg-bg-button transition-colors h-fit"
-                        on:click={toggleSelectionMode}
-                    >
-                        キャンセル
-                    </button>
-                    <button
-                        class="px-3 py-1.5 text-sm rounded transition-colors h-fit {selectedIds.size >
-                        0
-                            ? 'bg-red-500 text-white hover:bg-red-600'
-                            : 'bg-bg-tertiary text-text-secondary cursor-not-allowed opacity-50'}"
-                        on:click={confirmDelete}
-                        disabled={selectedIds.size === 0}
-                    >
+                    <button on:click={toggleSelectionMode}>キャンセル</button>
+                    <button class="delete-selection" on:click={confirmDelete} disabled={selectedIds.size === 0}>
                         削除 ({selectedIds.size}件)
                     </button>
                 {:else}
-                    <button
-                        class="px-3 py-1.5 text-sm rounded bg-bg-tertiary text-text-primary hover:bg-bg-button transition-colors flex items-center gap-1 h-fit"
-                        on:click={toggleSelectionMode}
-                        title="一括編集"
-                    >
-                        <span class="i-material-symbols-checklist text-lg" />
-                        選択
+                    <button on:click={toggleSelectionMode} title="一括編集" disabled={!filteredScreenshots.length}>
+                        <LibraryIcon name="edit" />選択
                     </button>
                 {/if}
+                <div class="gallery-modes" role="group" aria-label="表示形式">
+                    <button aria-pressed={!list} aria-label="グリッドで表示" title="グリッドで表示" on:click={() => switchLayout(false)}>
+                        <LibraryIcon name="grid" />
+                    </button>
+                    <button aria-pressed={list} aria-label="リストで表示" title="リストで表示" on:click={() => switchLayout(true)}>
+                        <LibraryIcon name="list" />
+                    </button>
+                </div>
             </div>
-        </TitleBar>
+        </div>
 
         <!-- Content -->
         <div class="flex-1 min-h-0 relative">
             <div
-                class="h-full w-full overflow-y-auto p-4 custom-scrollbar"
+                class="h-full w-full overflow-y-auto custom-scrollbar"
                 use:observeGridContainer
             >
                 {#if dataLoadError && allScreenshots.length === 0}
@@ -1244,12 +1255,17 @@
                         </div>
                     {/if}
                     <ScreenshotGrid
+                        bind:this={grid}
+                        {list}
+                        {gamesById}
                         screenshots={filteredScreenshots}
+                        filtered={selectedGameId !== null}
                         {selectionMode}
                         {selectedIds}
                         scrollTop={gridScrollTop}
                         viewportHeight={gridViewportHeight}
                         contentWidth={gridContentWidth}
+                        on:clearFilter={() => handleGameSelect(null)}
                         on:clickScreenshot={(e) => enterViewer(e.detail)}
                         on:toggleSelection={(e) => handleToggleSelection(e.detail)}
                     />
@@ -1312,10 +1328,104 @@
 </div>
 
 <style>
-    .shot-count { color: rgb(var(--color-text-tertiary)); margin-left: 8px; font-size: 13px; }
-    .screenshot-window :global(.screenshot-card) { border-radius: 8px; }
-    .screenshot-window :global(.screenshot-card:focus-visible) { outline-offset: -3px; }
+    .screenshot-window {
+        --gallery-inset: clamp(16px, 2.3vw, 42px);
+        --gallery-button: rgb(var(--color-bg-tertiary));
+    }
+    .gallery-brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding-inline: 12px;
+        font-size: 15px;
+        font-weight: 650;
+        white-space: nowrap;
+    }
+    .gallery-brand :global(svg) { color: var(--highlight); font-size: 23px; }
+    .gallery-toolbar, .gallery-actions, .gallery-modes, .gallery-filter {
+        display: flex;
+        align-items: center;
+        flex: none;
+    }
+    .gallery-toolbar {
+        justify-content: space-between;
+        gap: 12px;
+        padding: clamp(16px, 2vw, 28px) var(--gallery-inset) 18px;
+    }
+    .gallery-filter { flex: 1 1 0; min-width: 0; gap: 8px; margin-left: -6px; }
+    .shot-count {
+        color: rgb(var(--color-text-tertiary));
+        font-size: 14px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+    .gallery-actions { gap: 6px; }
+    .gallery-actions button, .screenshot-viewer-footer button {
+        display: inline-flex;
+        gap: 6px;
+        height: 34px;
+        padding: 0 10px;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: rgb(var(--color-text-secondary));
+        font-size: 13px;
+        font-weight: 550;
+        white-space: nowrap;
+        transition: color 120ms ease, background-color 120ms ease;
+    }
+    .gallery-actions button:hover:not(:disabled), .screenshot-back:hover, .screenshot-viewer-footer button:hover {
+        background: var(--gallery-button);
+        color: rgb(var(--color-text-primary));
+    }
+    .gallery-actions button:disabled { opacity: .55; cursor: not-allowed; }
+    .gallery-actions .delete-selection { background: var(--gallery-button); }
+    .gallery-actions .delete-selection:enabled { background: #b72d40; color: white; }
+    .gallery-actions .delete-selection:hover:not(:disabled) { background: #a32433; color: white; }
+    .gallery-modes { padding: 3px; background: var(--gallery-button); border-radius: 8px; margin-left: 6px; }
+    .gallery-modes button { width: 36px; height: 30px; border-radius: 5px; padding: 0; }
+    .gallery-modes button[aria-pressed="true"], .gallery-modes button[aria-pressed="true"]:hover:not(:disabled) {
+        background: rgb(var(--color-bg-secondary));
+        color: var(--highlight);
+        box-shadow: 0 1px 3px #0002;
+    }
+    .custom-scrollbar {
+        padding: 2px var(--gallery-inset) var(--gallery-inset);
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+    }
+    .screenshot-window :global(.screenshot-card:focus-visible) { outline-offset: -2px; }
+    .screenshot-back { gap: 4px; font-size: 14px; padding: 6px 10px; border-radius: 7px; }
+    .screenshot-game-name { max-width: min(780px, 100vw - 308px); font-weight: 600; }
     .screenshot-viewer-footer { font-variant-numeric: tabular-nums; }
+    .shot-position {
+        color: rgb(var(--color-text-primary));
+        margin-right: 16px;
+        padding-right: 16px;
+        font-weight: 600;
+        border-right: 1px solid var(--color-border-primary);
+    }
+    .screenshot-viewer-footer button { width: 36px; }
+    .screenshot-viewer-footer button:last-child:hover { color: rgb(var(--color-accent-error)); }
+    .viewer-step:focus-visible { opacity: 1; }
+    @media (max-width: 590px) {
+        .gallery-toolbar { flex-wrap: wrap; padding-block: 12px; gap: 8px; }
+        .gallery-filter { flex: 0 1 auto; max-width: 100%; }
+        .gallery-actions { margin-left: auto; gap: 2px; }
+        .gallery-actions button { padding-inline: 7px; }
+        .screenshot-viewer-footer { padding-inline: 10px; }
+        .shot-position { padding-right: 8px; margin-right: 8px; }
+        .file-size { display: none; }
+    }
+    @media (max-width: 420px) {
+        .gallery-actions { justify-content: flex-end; width: 100%; }
+        .gallery-modes { order: -1; margin-left: 0; margin-right: auto; }
+        .shot-metadata { display: flex; flex-direction: column; font-size: 12px; }
+        .shot-position { border: 0; }
+    }
     .fullscreen-viewer-stage.fullscreen-cursor-hidden,
     .fullscreen-viewer-stage.fullscreen-cursor-hidden :global(*) {
         cursor: none !important;
