@@ -3,7 +3,7 @@ id: stability-verification-ledger
 title: Stability Verification Ledger
 type: log
 status: active
-updated: 2026-08-01
+updated: 2026-12-12
 links:
   - stability-branch-moc
   - stability-branch-handbook
@@ -58,6 +58,15 @@ links:
 - Diff: `git diff --check` passed。全体`cargo fmt --check`は今回の変更外にある既存整形差分のため未通過だが、変更箇所へ新たな差分は報告されなかった。
 - Manual gap: 修正版アプリで対象`.lnk`とErogameScape ID `40942`を再登録し、フォールバック画像表示とゲーム起動を確認する実機QAは未実施。
 - Links: [[decision-log]], [[known-risks]], [[quality-gates]]
+
+### 2026-12-12 — `e545812e` から `c4fc4413` までの高速化
+
+- 検証対象は上記の実装と開始時から作業ツリーにあった差分。既存差分はコミット対象から分離した。
+- `npm run stability:check` 成功。型検査、ESLint、Vitest 146ファイル・1,068件、グラフ、ビルド、Rust の check とテスト278件、Clippy を確認。実環境が必要な9件は既定で除外。ビルド時に500 kB超のチャンク警告あり。
+- `npm run test:stability` は seed `12122026`、`471204` ともに1,068件合格。`design:check` は4件、`test:window-tabs` はフロント129件・Rust 8件合格。
+- Chrome のモック環境でライト・ダーク各19シナリオを新旧両方で確認。一括保存後の通知が次の適用操作に一時的に重なる挙動は双方で再現。実WebView2、実ユーザーのDB、Steam・DMMからの実ゲーム起動は未確認。
+- `cargo fmt --check` は既存の整形差分で未通過。変更した `distance.rs` は通過。`file.rs` の整形候補48箇所は追加・削除行ともに開始時と一致。
+- 独立レビューで修正が必要な指摘なし。判断は [[decision-log]] に記録。
 
 ## Full Gate
 
