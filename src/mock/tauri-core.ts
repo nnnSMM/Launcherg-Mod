@@ -699,12 +699,12 @@ export const invoke = async <T = unknown>(
   if (cmd === "get_store_import_dirs") return [] as T;
   if (cmd === "get_tracking_state") {
     return {
-      revision: pauseState ? 1 : 0,
-      sessions: [{ gameId: 1, sessionId: "demo", processId: 1000, phase: "tracking", isPaused: pauseState }],
-      isTracking: true,
-      isPaused: pauseState,
-      activeGameId: 1,
-      activeProcessId: 1000,
+      revision: 0,
+      sessions: [],
+      isTracking: false,
+      isPaused: false,
+      activeGameId: null,
+      activeProcessId: null,
     } as T;
   }
   if (cmd === "get_game_screenshots") return [] as T;

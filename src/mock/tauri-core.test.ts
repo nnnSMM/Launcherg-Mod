@@ -65,6 +65,19 @@ describe("demo tauri core", () => {
       .showDirectoryPicker;
   });
 
+  it("simulates a completed minute of play without inventing a running process", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const idle = {
+      sessions: [], isTracking: false, isPaused: false, activeGameId: null, activeProcessId: null,
+    };
+    const [game] = await invoke<CollectionElement[]>("get_all_elements", {});
+    expect(await invoke("get_tracking_state", {})).toMatchObject(idle);
+    await invoke("play_game", { elementId: game.id });
+    const [played] = await invoke<CollectionElement[]>("get_all_elements", {});
+    expect(played.totalPlayTimeSeconds).toBe(game.totalPlayTimeSeconds + 60);
+    expect(await invoke("get_tracking_state", {})).toMatchObject(idle);
+  });
+
   it("adds a matched game from a folder path through the automatic import command", async () => {
     const { invoke } = await import("@/mock/tauri-core");
 
