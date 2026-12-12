@@ -29,7 +29,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     await mount();
     expect(document.querySelector('h1')?.textContent).toBe('デザイン');
     expect(button('AIに作成を依頼')).toBeTruthy();
-    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Orbit','Folio']);
+    expect([...document.querySelectorAll('.design-card')].map(el => el.getAttribute('aria-label'))).toEqual(['Default','Orbit','Folio','Nagi']);
     expect(button('Default').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('.design-list')!.hidden).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('.studio-panel')].every(el => el.hidden)).toBe(true);
@@ -158,6 +158,7 @@ describe("デザイン一覧と外部AIの取込", () => {
   it("自作JSONを一覧へ保存し、選んだときに適用する。同じJSONを二重登録しない", async () => {
     const m = await import('@/store/customDesign'); await mount();
     const pack = {...exampleDesignPack,name:'自作の案'};
+    const initialCount = document.querySelectorAll('.design-card').length;
     await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
     expect(get(m.customDesignState).active).toBe(false);
     expect(get(m.savedDesigns)).toEqual([pack]);
@@ -166,7 +167,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     await click(pack.name);
     expect(get(m.customDesignState).pack).toEqual(pack);
     await click('デザインを追加'); await input('design-definition',JSON.stringify(pack)); await click('一覧に追加');
-    expect(document.querySelectorAll('.design-card')).toHaveLength(4);
+    expect(document.querySelectorAll('.design-card')).toHaveLength(initialCount + 1);
     expect(get(m.savedDesigns)).toHaveLength(1);
   });
   it("別画面から戻ると依頼中の画面と入力を復元する", async () => {
@@ -201,7 +202,7 @@ describe("デザイン一覧と外部AIの取込", () => {
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
     await mount(); await click('AIに作成を依頼');
     const select = document.getElementById('design-reference') as HTMLSelectElement;
-    expect([...select.options].map(option => option.text)).toEqual(['なし','Orbit','Folio',custom.name]);
+    expect([...select.options].map(option => option.text)).toEqual(['なし','Orbit','Folio','Nagi',custom.name]);
     expect(select.value).toBe('');
     for (const pack of [null,...designSamples,custom]) {
       select.value = pack ? JSON.stringify(pack) : '';

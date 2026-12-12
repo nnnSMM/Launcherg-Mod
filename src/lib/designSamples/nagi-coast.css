@@ -1,0 +1,76 @@
+/* The shoreline, both shores of the bay and the lantern share one horizon. */
+:host .shiori-library-heading{
+  --sky:#263359;--air:#866d99;--sun:#fff1c6;--haze:#ffb592;--skyline:#ffdfb5;
+  --sea:#6d668c;--deep:#22375d;--cape:#202f51;--ridge:#776488;--beam:#ffcf92;
+  --veil:#152642;--glint:#ffd6ae;--star:#fff9e7;
+  isolation:isolate;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:center;
+  height:clamp(196px,16vw,236px);margin:0 calc(-1 * var(--pad));padding:0 var(--pad) 35px;
+  background:
+    radial-gradient(ellipse 9% 31% at 73% 66%,#fff3bd80,transparent 98%),
+    radial-gradient(ellipse 27% 55% at 73% 57%,var(--haze),transparent),
+    linear-gradient(var(--sky),var(--air) 38%,var(--haze) 59%,var(--skyline) 66%,var(--sea) 66%,var(--deep) 98%);
+}
+:host([data-theme=light]) .shiori-library-heading{
+  --sky:#7bc6e5;--air:#b6e4ef;--haze:#ffe4bf;--skyline:#fff3d4;--sun:#fffef0;
+  --sea:#7ec9d4;--deep:#357796;--cape:#26506a;--ridge:#7ca1ae;--beam:#ffdf9a;
+  --veil:#e1f5fd;--glint:#ffffe8;--star:#ffffff70;
+}
+:host .shiori-library-heading::before{
+  content:"";position:absolute;inset:0;z-index:-3;
+  background:
+    radial-gradient(circle at 73% 46%,var(--sun) 0 31px,#ffdcaf66 32px,transparent 63px),
+    radial-gradient(ellipse 7% 1% at 61% 42%,#fff1ea75,transparent),
+    radial-gradient(ellipse 13% 1.5% at 90% 35%,#fff1ea88,transparent),
+    radial-gradient(ellipse 12% 1% at 80% 40%,#fff1ea88,transparent),
+    radial-gradient(ellipse 16% 1.5% at 48% 37%,#fff1ea88,transparent),
+    radial-gradient(circle at 64% 13%,var(--star) 1px,transparent 1.7px),
+    radial-gradient(circle at 45% 26%,var(--star) 1px,transparent 1.5px),
+    radial-gradient(circle at 57% 29%,var(--star) 1px,transparent 1.6px),
+    radial-gradient(circle at 85% 21%,var(--star) 1px,transparent 1.7px),
+    radial-gradient(circle at 95% 9%,var(--star) 1px,transparent 1.6px),
+    radial-gradient(circle at 52% 8%,var(--star) 1px,transparent 1.5px),
+    radial-gradient(circle at 77% 17%,var(--star) 1px,transparent 1.5px);
+}
+:host .shiori-library-heading::after{
+  content:"";position:absolute;inset:0;z-index:-2;background:var(--ridge);
+  clip-path:polygon(0 28%,29% 46%,34% 40%,38% 48%,43% 45%,50% 58%,53% 56%,56% 58%,60% 56%,63% 61%,67% 63%,69% 66%,76% 66%,80% 62%,83% 62%,88% 56%,90% 58%,94% 52%,97% 49%,100% 51%,100% 67%,0 67%);
+}
+:host .shiori-library-heading>div::before{
+  content:"";position:absolute;inset:0;z-index:-1;background:var(--cape);
+  clip-path:polygon(0 45%,22% 56%,38% 49%,43% 55%,46% 54%,49% 57%,51% 61%,54% 61%,56% 64%,58% 64%,61% 68%,63% 69%,63% 70%,80% 70%,82% 68%,83% 65%,85% 65%,86% 62%,89% 61%,91% 60%,93% 56%,94% 57%,97% 51%,100% 50%,100% 77%,96% 76%,93% 74%,87% 74%,85% 72%,80% 71%,63% 71%,56% 73%,51% 78%,0 88%);
+}
+:host .shiori-library-heading>div::after{
+  content:"";position:absolute;left:89%;bottom:37%;width:32px;height:72px;z-index:-1;
+  background:linear-gradient(var(--cape) 21%,var(--beam) 21% 31%,var(--cape) 31% 43%,transparent 43%),
+    linear-gradient(90deg,var(--sun) 42%,var(--cape) 43%);
+  clip-path:polygon(48% 0,52% 0,52% 10%,79% 19%,70% 20%,70% 32%,84% 32%,84% 36%,69% 39%,80% 100%,19% 100%,31% 39%,16% 36%,16% 32%,30% 32%,30% 20%,21% 19%,48% 10%);
+}
+:host .shiori-library-heading>span::before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(90deg,var(--veil) 3%,color-mix(in srgb,var(--veil) 88%,transparent) 24%,transparent 65%),
+    linear-gradient(transparent 72%,rgb(var(--s-bg)) 99%);
+}
+:host .shiori-library-heading>span::after{
+  content:"";position:absolute;top:68%;left:73%;width:41px;margin-left:-20px;height:2px;border-radius:50%;
+  color:var(--glint);background:currentColor;
+  box-shadow:-7px 4px,11px 7px,-16px 10px,6px 13px,-9px 17px,19px 22px,-17px 25px,3px 30px,-58px 15px #ffefce8a,74px 20px #ffefce88,-43px 34px #ffffff88,112px 33px #fff5,-139px 26px #fff7,-198px 36px #fff7;
+}
+:host .shiori-library-heading h1{font:600 clamp(23px,2.25vw,36px)/1.5 "Yu Mincho",serif;letter-spacing:.05em;margin:4px 0}
+:host .shiori-library-heading h1::before,:host .shiori-library-heading h1::after{
+  content:"";position:absolute;left:60%;top:32%;width:26px;height:9px;background:var(--cape);
+  clip-path:polygon(0 0,28% 12%,50% 56%,73% 22%,100% 14%,71% 45%,50% 100%,29% 38%);
+  transform:rotate(-12deg);
+}
+:host .shiori-library-heading h1::after{left:58%;top:38%;transform:scale(.6) rotate(9deg)}
+:host .shiori-library-heading :is(.shiori-eyebrow,span){font-size:12px;letter-spacing:.12em}
+:host .shiori-library-heading .shiori-eyebrow{font-weight:700;color:var(--accent)}
+@media(max-width:760px){
+  :host .shiori-library-heading{height:170px}
+  :host .shiori-library-heading h1{font-size:clamp(16px,3.5vw,23px);letter-spacing:0;text-wrap:balance}
+  :host .shiori-library-heading h1::before,:host .shiori-library-heading h1::after{top:17%;width:15px;height:6px}
+  :host .shiori-library-heading h1::after{top:22%;left:55%}
+  :host .shiori-library-heading>span::before{background:linear-gradient(90deg,var(--veil),color-mix(in srgb,var(--veil) 90%,transparent) 42%,transparent 68%),linear-gradient(transparent 76%,rgb(var(--s-bg)))}
+  :host .shiori-library-heading>div::after{height:52px;width:24px;left:90%}
+  :host .shiori-library-heading>div{max-width:60%}
+  :host .shiori-library-heading :is(.shiori-eyebrow,span){font-size:10px}
+}

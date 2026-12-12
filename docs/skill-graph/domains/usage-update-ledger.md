@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-11-15
+updated: 2026-12-12
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -23,6 +23,12 @@ links:
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## Pending Items
+
+### デザイン一覧に Nagi（凪）を追加
+
+- status: pending
+- 「デザインを変更」から Nagi を選ぶ。ライトでは朝の海、ダークでは夕暮れの灯台が表示される。最後に遊んだ作品の続きは作品棚の上から起動できる。AI への依頼時にも参考として選べる。
+- スクリーンショットは任意。[[decision-log]]
 
 ### インターネットショートカットの登録
 

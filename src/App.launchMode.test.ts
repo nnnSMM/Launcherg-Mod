@@ -182,7 +182,7 @@ describe("native startup route restoration", () => {
     expect(document.getElementById("launcherg-pulse-portals")).toBeNull();
   }, 15000);
 
-  it("Orbit・Folioの説明スタイルを適用し、標準画面へ戻ると解除する", async () => {
+  it("同梱デザインの説明スタイルを適用し、標準画面へ戻ると解除する", async () => {
     const { customDesign } = await import("@/store/customDesign");
     const { designSamples } = await import("@/lib/designSamples");
     const { extensionNativeView } = await import("@/store/extensionView");
@@ -193,9 +193,10 @@ describe("native startup route restoration", () => {
     const style = () => document.getElementById('launcherg-design-tooltip');
     try {
       expect(style()).toBeNull();
+      const backgrounds = new Map([['folio', 'rgb(27, 43, 58)'], ['orbit', 'rgb(32, 42, 39)'], ['nagi', 'rgb(28, 39, 61)']]);
       for (const sample of designSamples) {
         customDesign.apply(sample);
-        await vi.waitFor(() => expect(style()?.textContent).toContain(sample.extension.id === 'folio' ? 'rgb(27, 43, 58)' : 'rgb(32, 42, 39)'));
+        await vi.waitFor(() => expect(style()?.textContent).toContain(backgrounds.get(sample.extension.id)));
       }
       extensionNativeView.set(true);
       await vi.waitFor(() => expect(style()).toBeNull());

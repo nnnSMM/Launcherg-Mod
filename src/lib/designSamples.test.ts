@@ -8,18 +8,18 @@ import { extensionCss, extensionMarkup } from "./extensionRuntime";
 import { titlebarMarkup } from "./designTitlebar";
 import postcss from "postcss";
 
-describe("完全再現デザインとFolioのJSON", () => {
-  it("同梱一覧にはOrbitとFolioだけを表示する", () => {
-    expect(designSamples.map(sample => sample.extension.id)).toEqual(["orbit", "folio"]);
+describe("同梱デザインのJSON", () => {
+  it("移行対象のOrbitとFolioの後ろにNagiを表示する", () => {
+    expect(designSamples.map(sample => sample.extension.id)).toEqual(["orbit", "folio", "nagi"]);
   });
   it.each(designSamples)("$name の右側ツールは外観・プレイ・ヘルプの順で、既存操作を保持する", sample => {
-    const before = previousToolOrderSamples.find(pack => pack.extension.id === sample.extension.id)!;
+    const before = previousToolOrderSamples.find(pack => pack.extension.id === sample.extension.id);
     const tools = (html: string) => [...extensionMarkup(html).querySelectorAll('.titlebar-preferences [data-titlebar-action]')].map(button => button.getAttribute('data-titlebar-action'));
     const actions = tools(sample.titlebar!.html);
     expect(actions).toEqual(sample.extension.id === 'folio' ? ['design','theme','companion','big-picture','help'] : ['design','theme','companion','big-picture']);
-    expect([...actions].sort()).toEqual(tools(before.titlebar!.html).sort());
+    if (before) expect([...actions].sort()).toEqual(tools(before.titlebar!.html).sort());
   });
-  it("OrbitとFolioはBig Picture用の画面スタイルを通常パックに含める", () => {
+  it("同梱デザインはBig Picture用の画面スタイルを通常パックに含める", () => {
     for (const sample of designSamples) {
       expect(sample.surfaces?.bigPicture).toContain(".big-picture");
       expect(sample.surfaces?.tooltip).toContain(".tippy-box");
@@ -33,14 +33,15 @@ describe("完全再現デザインとFolioのJSON", () => {
       expect(parseDesignPack(formatDesignPack(sample))).toEqual(sample);
     }
   });
-  it("Big Pictureの全配色をFolioとOrbitの各テーマが上書きする", () => {
+  it("Big Pictureの全配色を同梱デザインの各テーマが上書きする", () => {
     const source = readFileSync("src/views/BigPicture.svelte", "utf8").split("<style>")[1];
     const tokens = new Set([...source.matchAll(/var\((--bp-[\w-]+|--ink|--muted|--accent)\)/g)].map(match => match[1]));
     const palette = (rule: postcss.Rule) => new Map(rule.nodes.flatMap(node => node.type === "decl" ? [[node.prop, node.value] as const] : []));
     const [defaultDark, defaultLight] = postcss.parse(source.split("</style>")[0]).nodes as postcss.Rule[];
     const folio = postcss.parse(designSamples[1].surfaces!.bigPicture!).nodes[0] as postcss.Rule;
     const [orbitDark, orbitLight] = postcss.parse(designSamples[0].surfaces!.bigPicture!).nodes as postcss.Rule[];
-    for (const rule of [defaultDark, defaultLight, folio, orbitDark, orbitLight]) {
+    const [nagiDark, nagiLight] = postcss.parse(designSamples[2].surfaces!.bigPicture!).nodes as postcss.Rule[];
+    for (const rule of [defaultDark, defaultLight, folio, orbitDark, orbitLight, nagiDark, nagiLight]) {
       const values = palette(rule);
       for (const token of tokens) {
         expect(values.has(token), `${rule.selector}: ${token}`).toBe(true);
@@ -51,6 +52,8 @@ describe("完全再現デザインとFolioのJSON", () => {
     expect(palette(folio).get("--accent")).toBe("#66c0f4");
     expect(palette(orbitDark).get("--accent")).toBe("#cbe959");
     expect(palette(orbitLight).get("--accent")).toBe("#466013");
+    expect(palette(nagiDark).get("--accent")).toBe(designSamples[2].palettes!.dark.accent.toLowerCase());
+    expect(palette(nagiLight).get("--accent")).toBe(designSamples[2].palettes!.light.accent.toLowerCase());
   });
   it("FolioはAtelierのホームとSessionの表紙・背景・詳細の構成を持つ", () => {
     const sample = designSamples.find(sample => sample.extension.id === "folio")!;
