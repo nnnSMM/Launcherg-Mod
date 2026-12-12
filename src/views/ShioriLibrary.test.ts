@@ -4,16 +4,17 @@ import { tick } from "svelte";
 import type { CollectionElement } from "@/lib/types";
 import { query } from "@/store/query";
 import { currentAttributes, toggleAttribute } from "@/store/viewSettings";
-import { startingGameIds, launchGame } from "@/store/startProcessMap";
+import { launchGame } from "@/store/startProcessMap";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import ShioriLibrary from "./ShioriLibrary.svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({convertFileSrc:(path:string)=>path}));
 vi.mock("svelte-spa-router", () => ({link:()=>({destroy(){}})}));
-vi.mock("@/store/startProcessMap", async () => {
+const startingGameIds = await vi.hoisted(async () => {
   const {writable} = await import("svelte/store");
-  return {startingGameIds:writable(new Set<number>()),launchGame:vi.fn().mockResolvedValue(1)};
+  return writable(new Set<number>());
 });
+vi.mock("@/store/startProcessMap", () => ({startingGameIds,launchGame:vi.fn().mockResolvedValue(undefined)}));
 vi.mock("@/store/sidebarCollectionElements", async () => {
   const {writable,get} = await import("svelte/store");
   const data = writable<CollectionElement[]>([]);

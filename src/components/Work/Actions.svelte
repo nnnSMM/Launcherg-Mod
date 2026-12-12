@@ -40,7 +40,7 @@
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
   $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
-  $: isLaunching = $startingGameIds.has(id) || session?.phase === "launching" || session?.phase === "discovering";
+  $: isLaunching = $startingGameIds.has(id);
   $: stickyImageSrc = element?.icon
     ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
     : element?.thumbnail

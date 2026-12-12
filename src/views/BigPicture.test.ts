@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import type { CollectionElement } from "@/lib/types";
+import { trackingState } from "@/store/trackingState";
 
 const mocks = await vi.hoisted(async () => {
   const { writable } = await import("svelte/store");
-  return { load: vi.fn(), refetch: vi.fn(), launch: vi.fn(), push: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), reportError: vi.fn(), isFullscreen: vi.fn(), setFullscreen: vi.fn(), restoreFullscreen: vi.fn(), cleanups: [] as Array<() => void>, library: writable<CollectionElement[]>([]), loading: writable(false), error: writable<string | null>(null), starting: writable(new Set<number>()) };
+  return { load: vi.fn(), refetch: vi.fn(), launch: vi.fn(), push: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), reportError: vi.fn(), isFullscreen: vi.fn(), setFullscreen: vi.fn(), restoreFullscreen: vi.fn(), cleanups: [] as Array<() => void>, library: writable<CollectionElement[]>([]), loading: writable(false), error: writable<string | null>(null) };
 });
-const { library, loading, error, starting } = mocks;
+const { library, loading, error } = mocks;
 
 vi.mock("svelte", async () => ({
   ...await vi.importActual<typeof import("svelte")>("svelte"),
@@ -16,12 +17,11 @@ vi.mock("svelte", async () => ({
   },
 }));
 vi.mock("@/store/sidebarCollectionElements", () => ({ sidebarCollectionElements: { subscribe: mocks.library.subscribe, load: mocks.load, refetch: mocks.refetch, loading: mocks.loading, error: mocks.error } }));
-vi.mock("@/store/startProcessMap", () => ({ launchGame: mocks.launch, startingGameIds: mocks.starting }));
 vi.mock("svelte-spa-router", () => ({ push: mocks.push }));
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => path }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@/lib/errors", () => ({ reportError: mocks.reportError, getFriendlyErrorMessage: (_error: unknown, fallback: string) => fallback }));
-vi.mock("@/lib/command", () => ({ commandIsMainWindowFullscreen: mocks.isFullscreen, commandSetMainWindowFullscreen: mocks.setFullscreen, commandRestoreMainWindowFullscreen: mocks.restoreFullscreen }));
+vi.mock("@/lib/command", () => ({ commandPlayGame: mocks.launch, commandIsMainWindowFullscreen: mocks.isFullscreen, commandSetMainWindowFullscreen: mocks.setFullscreen, commandRestoreMainWindowFullscreen: mocks.restoreFullscreen }));
 
 import BigPicture from "./BigPicture.svelte";
 
@@ -54,7 +54,7 @@ describe("big picture touch flow", () => {
     globalThis.__PUBLIC_DEMO_BUILD__ = false;
     mocks.load.mockResolvedValue([]);
     mocks.refetch.mockResolvedValue([]);
-    mocks.launch.mockResolvedValue(123);
+    mocks.launch.mockResolvedValue(undefined);
     mocks.push.mockResolvedValue(undefined);
     mocks.listen.mockResolvedValue(mocks.unlisten);
     mocks.isFullscreen.mockResolvedValue(false);
@@ -63,7 +63,7 @@ describe("big picture touch flow", () => {
     library.set([game(1), game(2, { exePath: "", likeAt: "2026-01-01" })]);
     loading.set(false);
     error.set(null);
-    starting.set(new Set());
+    trackingState.set(null);
     // jsdom has no top layer; model the native dialog's open/close state.
     Object.defineProperties(HTMLDialogElement.prototype, {
       showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
@@ -90,7 +90,8 @@ describe("big picture touch flow", () => {
     await selectFirst();
     await click("プレイ");
     expect(mocks.launch).toHaveBeenCalledWith(1, true);
-    await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("起動しました"));
+    await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>(".play-button")!.disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("起動しました");
     await click("ゲーム一覧へ");
     expect(document.querySelectorAll(".game-tile")).toHaveLength(1);
   });
@@ -104,11 +105,24 @@ describe("big picture touch flow", () => {
     expect(mocks.launch).not.toHaveBeenCalled();
     await click("ゲーム一覧へ");
     await click("遊べるゲーム");
-    starting.set(new Set([1]));
+    const session = { gameId: 1, sessionId: "a", isPaused: false };
+    trackingState.set({
+      revision: 1, isTracking: true, isPaused: false, activeGameId: null, activeProcessId: null,
+      sessions: [{ ...session, phase: "discovering", processId: null }],
+    });
+    await tick();
+    expect(document.querySelector<HTMLButtonElement>(".tile-play")!.disabled).toBe(true);
     await selectFirst();
     expect(document.querySelector<HTMLButtonElement>(".play-button")!.disabled).toBe(true);
     await click("起動中…");
     expect(mocks.launch).not.toHaveBeenCalled();
+    trackingState.set({
+      revision: 2, isTracking: true, isPaused: false, activeGameId: 1, activeProcessId: 123,
+      sessions: [{ ...session, phase: "tracking", processId: 123 }],
+    });
+    await tick();
+    await click("ゲームに戻る");
+    expect(mocks.launch).toHaveBeenCalledOnce();
   });
   it("continues the most recent playable game with one tap", async () => {
     library.set([game(1, { lastPlayAt: "2026-10-01" }), game(2, { lastPlayAt: "2026-10-02", exePath: "" })]);
@@ -118,21 +132,21 @@ describe("big picture touch flow", () => {
     document.querySelector<HTMLButtonElement>('[aria-label="ゲーム1をプレイ"]')!.click();
     await tick();
     expect(mocks.launch).toHaveBeenCalledWith(1, false);
-    await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("起動しました"));
+    await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>(".tile-play")!.disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("起動しました");
     expect(document.querySelector('.game-detail')).toBeNull();
   });
-  it("ignores a completed launch after navigating to another game", async () => {
-    let completeLaunch!: (pid: number) => void;
-    mocks.launch.mockReturnValueOnce(new Promise<number>((resolve) => { completeLaunch = resolve; }));
+  it("ignores a late launch failure after navigating away", async () => {
+    let failLaunch!: (error: Error) => void;
+    mocks.launch.mockReturnValueOnce(new Promise<void>((_, reject) => { failLaunch = reject; }));
     component = new BigPicture({ target: document.body });
     await tick();
     await selectFirst();
     await click("プレイ");
     await click("ゲーム一覧へ");
-    completeLaunch(123);
-    await tick();
-    await tick();
-    expect(document.querySelector('[role="status"]')).toBeNull();
+    failLaunch(new Error("late failure"));
+    await vi.waitFor(() => expect(mocks.reportError).toHaveBeenCalled());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
   it("shows launch failures without announcing success", async () => {
     mocks.launch.mockRejectedValueOnce(new Error("launch failed"));

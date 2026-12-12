@@ -6,6 +6,7 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { launchGame, startingGameIds } from "@/store/startProcessMap";
+  import { trackingState } from "@/store/trackingState";
   import { formatLastPlayed, formatPlayTime, localStorageWritable, readLocalStorageJson } from "@/lib/utils";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import { BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, getBigPictureGames, type BigPictureFilter } from "@/lib/bigPicture";
@@ -31,7 +32,6 @@
   let selectedId: number | null = null;
   let failedImages = new Set<number>();
   let message = "";
-  let messageIsError = false;
   let exiting = false;
   let mounted = false;
   let fullscreenLease: ReturnType<typeof createFullscreenLease> | null = null;
@@ -85,6 +85,8 @@
   $: games = getBigPictureGames($sidebarCollectionElements, filter, search);
   $: selected = selectedId === null ? null : $sidebarCollectionElements.find((game) => game.id === selectedId) ?? null;
   $: isLaunching = selected !== null && $startingGameIds.has(selected.id);
+  $: isRunning = $trackingState?.sessions.some((session) =>
+    session.gameId === selectedId && session.phase === "tracking");
   $: continueGame = filter === "installed" && !search.trim()
     ? games.find((game) => game.lastPlayAt) ?? null
     : null;
@@ -103,13 +105,11 @@
     savedListScroll = listViewport?.scrollTop ?? 0;
     selectedId = id;
     message = "";
-    messageIsError = false;
   };
 
   const returnToLibrary = () => {
     selectedId = null;
     message = "";
-    messageIsError = false;
   };
 
   const restoreListScroll = (node: HTMLElement) => {
@@ -128,18 +128,13 @@
     if (!game || !canPlayInBigPicture(game) || $startingGameIds.has(game.id)) return;
     const selectionAtLaunch = selectedId;
     message = "";
-    messageIsError = false;
     const adminSettings = readLocalStorageJson<Record<number, boolean>>("play-admin-cache", {});
     try {
-      // The native play_game command returns unit (null) on successful startup.
       await launchGame(game.id, adminSettings?.[game.id] === true);
-      if (!mounted || selectedId !== selectionAtLaunch) return;
-      message = "起動しました";
     } catch (error) {
       reportError("bigPicture.game.play", error);
       if (!mounted || selectedId !== selectionAtLaunch) return;
       message = getFriendlyErrorMessage(error, "ゲームの起動に失敗しました");
-      messageIsError = true;
     }
   };
 
@@ -153,7 +148,6 @@
       reportError("bigPicture.exit", error);
       if (mounted) {
         message = "通常画面に戻れませんでした。もう一度お試しください。";
-        messageIsError = true;
       }
     } finally {
       if (mounted) exiting = false;
@@ -188,7 +182,6 @@
         reportError("bigPicture.fullscreen.enter", error);
         if (mounted) {
           message = "全画面に切り替えられませんでした。このウィンドウのまま操作できます。";
-          messageIsError = true;
         }
       });
     }
@@ -219,7 +212,7 @@
   </dialog>
 
   {#if message}
-    <div class="notice" class:error={messageIsError} role={messageIsError ? "alert" : "status"}>{message}</div>
+    <div class="notice error" role="alert">{message}</div>
   {/if}
   {#if $collectionError}
     <div class="notice error" role="alert"><span>{$collectionError}</span><button type="button" on:click={retry} disabled={$loading}>再読み込み</button></div>
@@ -234,7 +227,7 @@
           <p class="eyebrow">{selected.brandname || "ライブラリ"}</p>
           <h1>{selected.gamename}</h1>
           <div class="game-stats"><span>プレイ時間 <strong>{formatPlayTime(selected.totalPlayTimeSeconds)}</strong></span>{#if selected.lastPlayAt}<span>最終プレイ <strong>{formatLastPlayed(selected.lastPlayAt)}</strong></span>{/if}</div>
-          <button type="button" class="play-button" disabled={!canPlayInBigPicture(selected) || isLaunching} on:click={() => void play()}><span class={isLaunching ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" />{isLaunching ? "起動中…" : "プレイ"}</button>
+          <button type="button" class="play-button" disabled={!canPlayInBigPicture(selected) || isLaunching} on:click={() => void play()}><span class={isLaunching ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" />{isLaunching ? "起動中…" : isRunning ? "ゲームに戻る" : "プレイ"}</button>
           {#if !canPlayInBigPicture(selected)}<p class="detail-hint">起動先が未登録です。通常画面で実行ファイルを設定してください。</p>{/if}
         </div>
       </div>

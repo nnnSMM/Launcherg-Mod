@@ -18,7 +18,6 @@
     collectionElement.updatedAt
   }`;
   $: session = $trackingState?.sessions.find((entry) => entry.gameId === collectionElement.id);
-  $: busy = isLaunching || session?.phase === "launching" || session?.phase === "discovering";
   $: isInstalled = !!(collectionElement.exePath || collectionElement.lnkPath);
 </script>
 
@@ -98,8 +97,8 @@
     <div class="game-card-launch pointer-events-none absolute inset-0 z-20 grid place-items-center">
       <button
         type="button"
-        disabled={busy}
-        aria-label={busy
+        disabled={isLaunching}
+        aria-label={isLaunching
           ? `${collectionElement.gamename}を起動中`
           : session?.phase === "tracking"
             ? `${collectionElement.gamename}を前面に表示`
@@ -109,7 +108,7 @@
           dispatch("play", { id: collectionElement.id })}
       >
         <div
-          class={busy
+          class={isLaunching
             ? "i-material-symbols-progress-activity h-7 w-7 animate-spin"
             : "i-material-symbols-play-arrow-rounded h-7 w-7"}
         />
