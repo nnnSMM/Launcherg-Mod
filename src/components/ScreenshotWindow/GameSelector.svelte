@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
+    import { createEventDispatcher, tick } from "svelte";
     import type { CollectionElement } from "@/lib/types";
 
     export let games: CollectionElement[] = [];
@@ -8,6 +8,8 @@
     const dispatch = createEventDispatcher();
     let open = false;
     let searchQuery = "";
+    let trigger: HTMLButtonElement;
+    let search: HTMLInputElement;
 
     $: normalizedSearchQuery = searchQuery.trim().toLowerCase();
     $: filteredGames = normalizedSearchQuery
@@ -16,10 +18,31 @@
         )
         : games;
 
-    const select = (id: number | null) => {
-        dispatch("select", id);
+    const close = () => {
         open = false;
         searchQuery = "";
+    };
+
+    const toggle = async () => {
+        if (open) return close();
+        open = true;
+        await tick();
+        if (open) search.focus();
+    };
+
+    const select = (id: number | null) => {
+        dispatch("select", id);
+        close();
+        trigger.focus({ preventScroll: true });
+    };
+
+    const handleKeydown = (event: KeyboardEvent) => {
+        if (event.isComposing || !open) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            close();
+            trigger.focus({ preventScroll: true });
+        }
     };
 
     function clickOutside(node: Node) {
@@ -29,7 +52,7 @@
                 !node.contains(event.target as Node) &&
                 !event.defaultPrevented
             ) {
-                open = false;
+                close();
             }
         };
 
@@ -48,11 +71,17 @@
         : "すべてのゲーム";
 </script>
 
-<div class="screenshot-game-selector relative z-50" use:clickOutside>
+<div class="screenshot-game-selector relative z-50" use:clickOutside
+    role="presentation" on:keydown={handleKeydown}
+    on:focusout={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close();
+    }}
+>
     <button
+        bind:this={trigger}
         class="flex items-center space-x-2 px-3 py-2 rounded text-sm min-w-[200px] justify-between transition-colors border border-border-primary bg-bg-secondary hover:bg-bg-tertiary"
         aria-expanded={open}
-        on:click|stopPropagation={() => (open = !open)}
+        on:click|stopPropagation={toggle}
     >
         <span class="truncate max-w-[180px] font-medium" style="color: rgb(var(--color-text-primary));"
             >{selectedGameName}</span
@@ -75,6 +104,7 @@
                 style="background-color: rgb(var(--color-bg-secondary)); border-color: var(--color-border-primary);"
             >
                 <input
+                    bind:this={search}
                     type="text"
                     placeholder="ゲームを検索…"
                     aria-label="ゲームを検索"
@@ -90,6 +120,7 @@
                         ? 'game-option-selected'
                         : ''}"
                     on:click={() => select(null)}
+                    aria-pressed={selectedGameId === null}
                 >
                     <span class="i-material-symbols-apps mr-2" />
                     すべてのゲーム
@@ -110,6 +141,7 @@
                             ? 'game-option-selected'
                             : ''}"
                         on:click={() => select(game.id)}
+                        aria-pressed={selectedGameId === game.id}
                         title={game.gamename}
                     >
                         {game.gamename}

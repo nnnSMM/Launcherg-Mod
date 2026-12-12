@@ -1,6 +1,6 @@
 <script lang="ts">
   import BrandMark from "@/components/UI/BrandMark.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { push } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -35,6 +35,7 @@
   let exiting = false;
   let mounted = false;
   let fullscreenLease: ReturnType<typeof createFullscreenLease> | null = null;
+  let mode: HTMLElement;
   let listViewport: HTMLElement;
   let savedListScroll = 0;
   let settingsDialog: HTMLDialogElement;
@@ -47,6 +48,7 @@
     backdropPointerDown = false;
     settingsDialog.showModal();
     settingsOpen = true;
+    settingsDialog.querySelector<HTMLButtonElement>('.size-options [aria-pressed="true"]')?.focus();
   };
 
   const closeSettings = () => {
@@ -101,15 +103,25 @@
     if (!failedImages.has(id)) failedImages = new Set([...failedImages, id]);
   };
 
-  const selectGame = (id: number) => {
+  const selectGame = async (id: number, fromKeyboard: boolean) => {
     savedListScroll = listViewport?.scrollTop ?? 0;
     selectedId = id;
     message = "";
+    if (!fromKeyboard) return;
+    await tick();
+    // Enter の長押しで続けて起動しないよう、見出しから操作を始める。
+    if (selectedId === id) mode?.querySelector<HTMLElement>(".detail-info h1")?.focus({ preventScroll: true });
   };
 
-  const returnToLibrary = () => {
+  const returnToLibrary = async () => {
+    const id = selectedId;
     selectedId = null;
     message = "";
+    await tick();
+    if (!listViewport) return;
+    const tile = listViewport.querySelector<HTMLButtonElement>(`[data-game-id="${id}"] .game-tile`);
+    (tile ?? searchInput).focus({ preventScroll: true });
+    tile?.scrollIntoView?.({ block: "nearest" });
   };
 
   const restoreListScroll = (node: HTMLElement) => {
@@ -154,9 +166,48 @@
     }
   };
 
+  const arrowTarget = (target: HTMLElement, key: string) => {
+    if (target.matches(".detail-info h1, .play-button, .back-button")) {
+      if (key === "ArrowUp") return mode.querySelector(".back-button");
+      if (key === "ArrowDown") return mode.querySelector(".play-button:enabled");
+      return null;
+    }
+    if (target.matches(".size-options button, .library-toolbar nav button")) {
+      if (key === "ArrowLeft") return target.previousElementSibling;
+      if (key === "ArrowRight") return target.nextElementSibling;
+      if (settingsOpen) return null;
+    }
+    if (target === searchInput || target.matches(".library-toolbar nav button")) {
+      return key === "ArrowDown" ? listViewport.querySelector(".game-tile") : null;
+    }
+    const card = target.closest(".game-card");
+    const grid = card?.parentElement;
+    if (!card || !grid) return null;
+    const columns = Number(getComputedStyle(grid).getPropertyValue("--game-columns")) || displayColumns;
+    const index = Array.prototype.indexOf.call(grid.children, card);
+    let next = index;
+    if (key === "ArrowLeft" && index % columns > 0) next--;
+    if (key === "ArrowRight" && index % columns < columns - 1) next++;
+    if (key === "ArrowUp") next -= columns;
+    if (key === "ArrowDown" && index - index % columns + columns < grid.childElementCount) {
+      next = Math.min(index + columns, grid.childElementCount - 1);
+    }
+    return next < 0 ? searchInput : grid.children[next]?.querySelector(".game-tile");
+  };
+
   const handleKey = (event: KeyboardEvent) => {
-    if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key.startsWith("Arrow") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && event.target instanceof HTMLElement && mode.contains(event.target)) {
+      const next = arrowTarget(event.target, event.key);
+      if (next instanceof HTMLElement) {
+        event.preventDefault();
+        next.focus();
+      }
+    }
+    if (event.key !== "Escape") return;
     event.preventDefault();
+    if (event.repeat) return;
     if (settingsOpen) closeSettings();
     else if (selectedId !== null) returnToLibrary();
     else if (search) clearSearch();
@@ -195,7 +246,7 @@
 
 <svelte:window on:keydown={handleKey} />
 
-<section class="big-picture" aria-label="ビッグピクチャーモード" style={`--ui-scale: ${displayScale}; --game-columns: ${displayColumns};`}>
+<section bind:this={mode} class="big-picture" aria-label="ビッグピクチャーモード" style={`--ui-scale: ${displayScale}; --game-columns: ${displayColumns};`}>
   <header class="mode-header">
     {#if selected}<button type="button" class="back-button" on:click={returnToLibrary}><span class="i-material-symbols-arrow-back-rounded" aria-hidden="true" />ゲーム一覧へ</button>{:else}<div class="brand"><BrandMark /><span class="brand-name">Launcherg</span></div>{/if}
     <div class="header-actions">
@@ -225,7 +276,7 @@
         <div class="detail-cover"><img src={cover(selected)} alt={selected.gamename} on:error={() => { if (selected) failedCover(selected.id); }} /></div>
         <div class="detail-info">
           <p class="brand-label">{selected.brandname || "ライブラリ"}</p>
-          <h1>{selected.gamename}</h1>
+          <h1 tabindex="-1">{selected.gamename}</h1>
           <div class="game-stats"><span>プレイ時間 <strong>{formatPlayTime(selected.totalPlayTimeSeconds)}</strong></span>{#if selected.lastPlayAt}<span>最終プレイ <strong>{formatLastPlayed(selected.lastPlayAt)}</strong></span>{/if}</div>
           <button type="button" class="play-button" disabled={!canPlayInBigPicture(selected) || isLaunching} on:click={() => void play()}><span class={isLaunching ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" />{isLaunching ? "起動中…" : isRunning ? "ゲームに戻る" : "プレイ"}</button>
           {#if !canPlayInBigPicture(selected)}<p class="detail-hint">起動先が未登録です。通常画面で実行ファイルを設定してください。</p>{/if}
@@ -245,7 +296,7 @@
       {:else if games.length === 0}
         <div class="empty-state"><span class="i-material-symbols-videogame-asset-outline-rounded" aria-hidden="true" /><h2>{search ? "ゲームが見つかりません" : "表示できるゲームがありません"}</h2>{#if search}<button type="button" on:click={clearSearch}>検索をクリア</button>{:else if filter !== "all"}<button type="button" on:click={() => changeFilter("all")}>すべてのゲームを見る</button>{:else}<button type="button" on:click={() => void exitMode()}>通常画面へ</button>{/if}</div>
       {:else}
-        <div class="game-grid">{#each games as game (game.id)}<div class="game-card"><button type="button" class="game-tile" aria-label={`${game.gamename}のプレイ画面を開く`} on:click={() => selectGame(game.id)}><div class="tile-cover">{#if continueGame?.id === game.id}<span class="resume-badge">つづきから</span>{/if}<img src={cover(game)} alt="" loading="lazy" on:error={() => failedCover(game.id)} />{#if game.likeAt}<span class="liked-badge i-material-symbols-favorite-rounded" aria-label="お気に入り" />{/if}{#if !canPlayInBigPicture(game)}<span class="unavailable-badge">起動先未登録</span>{/if}</div><div class="tile-info"><h2>{game.gamename}</h2><span class="tile-meta">{game.lastPlayAt ? `${formatLastPlayed(game.lastPlayAt)}にプレイ` : "まだ遊んでいない作品"}</span></div></button>{#if canPlayInBigPicture(game)}<button type="button" class="tile-play" aria-label={`${game.gamename}をプレイ`} disabled={$startingGameIds.has(game.id)} on:click={() => void play(game)}><span class={$startingGameIds.has(game.id) ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" /></button>{/if}</div>{/each}</div>
+        <div class="game-grid">{#each games as game (game.id)}<div class="game-card" data-game-id={game.id}><button type="button" class="game-tile" aria-label={`${game.gamename}のプレイ画面を開く`} on:click={(event) => selectGame(game.id, event.detail === 0)}><div class="tile-cover">{#if continueGame?.id === game.id}<span class="resume-badge">つづきから</span>{/if}<img src={cover(game)} alt="" loading="lazy" on:error={() => failedCover(game.id)} />{#if game.likeAt}<span class="liked-badge i-material-symbols-favorite-rounded" aria-label="お気に入り" />{/if}{#if !canPlayInBigPicture(game)}<span class="unavailable-badge">起動先未登録</span>{/if}</div><div class="tile-info"><h2>{game.gamename}</h2><span class="tile-meta">{game.lastPlayAt ? `${formatLastPlayed(game.lastPlayAt)}にプレイ` : "まだ遊んでいない作品"}</span></div></button>{#if canPlayInBigPicture(game)}<button type="button" class="tile-play" aria-label={`${game.gamename}をプレイ`} disabled={$startingGameIds.has(game.id)} on:click={() => void play(game)}><span class={$startingGameIds.has(game.id) ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" /></button>{/if}</div>{/each}</div>
       {/if}
     </div>
     <nav class="scroll-controls" aria-label="作品一覧をスクロール"><button type="button" aria-label="前の作品へスクロール" on:click={() => scrollLibrary(-1)}><span class="i-material-symbols-keyboard-arrow-up-rounded" aria-hidden="true" /></button><button type="button" aria-label="次の作品へスクロール" on:click={() => scrollLibrary(1)}><span class="i-material-symbols-keyboard-arrow-down-rounded" aria-hidden="true" /></button></nav>
@@ -363,6 +414,7 @@
   .library-toolbar nav { display: flex; min-width: 0; overflow-x: auto; gap: 4px; }
   .library-toolbar nav button { min-height: var(--touch-size); padding: 0 clamp(14px, 1.4vw, 28px); border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted); white-space: nowrap; font-size: .9em !important; }
   .library-toolbar nav button.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .library-toolbar nav button:focus-visible { outline-offset: -4px; }
   .library-toolbar nav button:hover { color: var(--ink); background: var(--bp-nav-hover); }
   .search { display: flex; align-items: center; gap: 10px; min-height: var(--touch-size); width: clamp(260px, 25vw, 460px); min-width: 0; background: var(--bp-search); border: 1px solid var(--bp-search-border); border-radius: 8px; padding: 0 18px; }
   .search span { width: 1.25em; height: 1.25em; color: var(--muted); flex-shrink: 0; }
@@ -373,7 +425,7 @@
   .clear-search:hover { background: var(--bp-hover); }
   .clear-search span { width: 1.1em; height: 1.1em; }
   .library-frame { position: relative; flex: 1; min-height: 0; }
-  .library-viewport { height: 100%; overflow: auto; overscroll-behavior: contain; padding: 4px calc(var(--touch-size) + 24px) 24px var(--space); scrollbar-width: none; }
+  .library-viewport { height: 100%; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 8px; padding: 8px calc(var(--touch-size) + 24px) 24px var(--space); scrollbar-width: none; }
   .scroll-controls { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 16px; }
   .scroll-controls button { display: flex; align-items: center; justify-content: center; width: var(--touch-size); height: var(--touch-size); padding: 0; border: 1px solid var(--bp-border); border-radius: 8px; color: var(--ink); background: var(--bp-button); }
   .scroll-controls button:hover { background: var(--bp-strong-hover); }
@@ -383,7 +435,7 @@
   .library-heading > span { color: var(--muted); font-size: .7em; }
   .game-grid { display: grid; grid-template-columns: repeat(var(--game-columns), minmax(0, 1fr)); gap: clamp(16px, 1.6vw, 30px); }
   .game-card { position: relative; min-width: 0; }
-  .game-card .game-tile { display: block; width: 100%; height: 100%; }
+  .game-card .game-tile { display: flex; flex-direction: column; align-items: stretch; width: 100%; height: 100%; }
   .tile-play { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; justify-content: center; width: var(--touch-size); height: var(--touch-size); border: 1px solid #ffffff59; border-radius: 50%; background: #10141dd9; color: white; }
   .tile-play:hover:not(:disabled) { background: #3369dc; }
   .tile-play span { width: 1.7em; height: 1.7em; }
@@ -394,11 +446,12 @@
   .tile-cover img { width: 100%; height: 100%; object-fit: cover; }
   .liked-badge { position: absolute; right: 12px; bottom: 12px; width: 26px; height: 26px; color: #ffb6cc; filter: drop-shadow(0 2px 4px #000c); }
   .unavailable-badge { position: absolute; bottom: 10px; left: 10px; padding: 5px 10px; border-radius: 4px; background: var(--bp-unavailable); font-size: .65em; }
-  .tile-info { padding: 12px 14px 14px; }
+  .tile-info { padding: 12px 14px 14px; overflow-wrap: anywhere; }
   .tile-info h2 { font-size: .88em; line-height: 1.35; font-weight: 600; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; }
   .tile-meta { display: block; color: var(--muted); font-size: .62em; margin-top: 4px; }
   .notice { margin: 10px var(--space) 0; padding: 12px 18px; border-left: 4px solid var(--accent); background: var(--bp-notice); display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: .8em; flex-shrink: 0; }
-  .notice.error { color: #ffd8d8; border-color: #ff9a9a; background: #3c2932; }
+  .notice.error { color: #ffd8d8; border-color: #ff9a9a; background: #3c2932; overflow-wrap: anywhere; flex-wrap: wrap; max-height: 30vh; overflow: auto; }
+  :global(html[data-theme="light"]) .notice.error { color: #84242e; border-color: #cf485a; background: #fff0f1; }
   .notice button { white-space: nowrap; }
   .empty-state { min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; padding: 30px; }
   .empty-state > span { width: 64px; height: 64px; color: var(--muted); }
@@ -410,6 +463,7 @@
   .detail-body { min-height: 100%; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(28px, 4vw, 80px); align-items: center; }
   .detail-cover { aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: var(--bp-cover); box-shadow: 0 16px 48px #0005; }
   .detail-cover img { width: 100%; height: 100%; object-fit: cover; }
+  .detail-info { min-width: 0; overflow-wrap: anywhere; }
   .brand-label { margin: 0 0 10px; color: var(--bp-eyebrow); font-size: .8em; }
   .detail-info h1 { margin: 0; font-size: calc(clamp(30px, 2.7vw, 104px) * var(--ui-scale)); line-height: 1.3; letter-spacing: -.035em; overflow-wrap: anywhere; font-weight: 700; }
   .game-stats { display: flex; flex-wrap: wrap; gap: 32px; margin: 24px 0; color: var(--muted); font-size: .76em; }
@@ -419,6 +473,15 @@
   .play-button:hover:not(:disabled) { background: var(--bp-action-hover); }
   .detail-hint { color: var(--muted); font-size: .7em; margin: 14px 0 0; line-height: 1.6; }
   @media (min-width: 1700px) { .tile-info { padding: 20px; } }
+  @media (min-width: 651px) and (max-width: 950px) {
+    .library-toolbar { gap: 10px; }
+    .library-toolbar nav button { font-size: min(.9em, 19px) !important; padding: 0 9px; }
+    .search { width: 30%; padding: 0 10px; gap: 6px; }
+    .search > span { display: none; }
+  }
+  @media (min-width: 651px) and (max-width: 850px) {
+    .game-grid { --game-columns: 3; }
+  }
   @media (max-width: 650px) {
     .big-picture { --touch-size: max(44px, calc(48px * var(--ui-scale))); --space: 14px; font-size: calc(16px * var(--ui-scale)); }
     .mode-header { gap: 8px; padding: 4px var(--space); }
@@ -433,10 +496,19 @@
     .search { width: 36%; padding: 0 8px; gap: 4px; }
     .search > span { display: none; }
     .library-heading { display: none; }
-    .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .game-grid { --game-columns: 2; }
     .tile-play { top: 8px; right: 8px; }
     .tile-meta { font-size: 12px; }
-    .detail-body { grid-template-columns: 1fr; }
+    .detail-body { grid-template-columns: minmax(0, 1fr); }
     .detail-cover { max-height: 260px; }
+  }
+  @media (max-width: 480px) {
+    .back-button { padding: 0 8px; gap: 4px; font-size: .85em !important; }
+    .library-toolbar { flex-direction: column; align-items: stretch; }
+    .library-toolbar nav { flex: none; }
+    .search { width: 100%; }
+  }
+  @media (max-width: 400px) {
+    .game-grid { --game-columns: 1; }
   }
 </style>

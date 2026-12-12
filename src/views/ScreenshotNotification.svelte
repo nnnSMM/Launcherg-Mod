@@ -130,9 +130,7 @@
   }
 
   .caption {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0;

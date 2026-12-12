@@ -40,7 +40,7 @@
         Math.floor((Math.max(contentWidth, minTileWidth) + gap) / (minTileWidth + gap)),
     );
     $: tileWidth = Math.floor(
-        (Math.max(contentWidth, minTileWidth) - gap * (columnCount - 1)) /
+        ((contentWidth || minTileWidth) - gap * (columnCount - 1)) /
             columnCount,
     );
     $: tileHeight = Math.floor(tileWidth / aspectRatio);
@@ -64,7 +64,7 @@
             Math.ceil((clampedScrollTop + viewportHeight) / rowHeight) +
                 overscanRows,
         )
-        : Math.max(0, totalRows - 1);
+        : overscanRows - 1;
     $: startIndex = startRow * columnCount;
     $: endIndex = Math.min(
         screenshots.length,
@@ -110,6 +110,7 @@
                     ? 'border-accent-primary border-2 scale-95 opacity-80'
                     : ''}"
                 style="left: {item.left}px; top: {item.top}px; width: {tileWidth}px; height: {tileHeight}px;"
+                aria-pressed={selectionMode ? item.isSelected : undefined}
                 on:click={() => handleClick(screenshot)}
             >
                 {#if selectionMode}
@@ -146,7 +147,7 @@
                 <div
                     class="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-black/80 to-transparent opacity-0 {selectionMode
                         ? ''
-                        : 'group-hover:opacity-100'} transition-opacity flex justify-between items-end"
+                        : 'group-hover:opacity-100 group-focus-visible:opacity-100'} transition-opacity flex justify-between items-end"
                 >
                     <div class="text-xs text-white/90 truncate font-mono">
                         {item.createdAtText}

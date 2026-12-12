@@ -146,6 +146,7 @@
   let memoText = "";
   let searchText = "";
   let libraryFilter: LibraryFilter = "all";
+  let libraryHeading: HTMLHeadingElement;
   let isSendingScreenshot = false;
   let isPaused = false;
   let isTogglingPause = false;
@@ -370,9 +371,11 @@
       ? "PCのスマホ連携QRから開いてください"
       : connectionState === "error"
         ? connectionErrorText || "接続に失敗しました"
-        : connectionState === "connecting" || connectionState === "connected"
-          ? "PCのライブラリを読み込んでいます"
-          : "同期済みのゲームがありません";
+        : connectionState === "connected" && didReceiveLibrary
+          ? "PCのライブラリにゲームがありません"
+          : connectionState === "connecting" || connectionState === "connected"
+            ? "PCのライブラリを読み込んでいます"
+            : "同期済みのゲームがありません";
   $: normalizedSearch = searchText.trim().toLowerCase();
   $: filteredGames = games.filter((game) => {
     const matchesSearch =
@@ -799,18 +802,19 @@
   };
 
   const openController = () => {
+    activeView = "controller";
     const target = activeGame ?? selectedGame ?? playingGames[0] ?? games[0];
     if (!target) return;
 
-    activeView = "controller";
     didSelectGameManually = false;
     if (selectedGameId !== target.id) loadGameMemo(target.id);
     requestControlStatus();
   };
 
-  const openFilteredLibrary = (filter: LibraryFilter) => {
-    libraryFilter = filter;
-    activeView = "library";
+  const clearLibraryFilters = () => {
+    searchText = "";
+    libraryFilter = "all";
+    libraryHeading.focus();
   };
 
   const formatPlayTime = (seconds: number) => {
@@ -1273,9 +1277,7 @@
 
 <main class="mobile-shell">
   <header class="topbar">
-    <div class="min-w-0">
-      <h1><BrandMark />スマホ連携</h1>
-    </div>
+    <h1><BrandMark />スマホ連携</h1>
     <div
       class:connected={connectionState === "connected"}
       class:offline={connectionState === "offline"}
@@ -1292,9 +1294,9 @@
     <section class="library-view">
       <div class="library-toolbar">
         <div>
-          <h2>ゲーム一覧</h2>
+          <h2 bind:this={libraryHeading} tabindex="-1">ゲーム一覧</h2>
         </div>
-        <div class="subtle">{filteredGames.length} / {games.length} 本</div>
+        <div class="subtle" role="status">{filteredGames.length} / {games.length} 本</div>
       </div>
 
       <label class="search-shell">
@@ -1302,6 +1304,7 @@
         <input
           bind:value={searchText}
           type="search"
+          aria-label="タイトル・ブランドで検索"
           placeholder="タイトル・ブランドで検索"
           class="search-input"
         />
@@ -1324,7 +1327,12 @@
         {#if games.length === 0}
           <div class="empty-state">{libraryEmptyText}</div>
         {:else if filteredGames.length === 0}
-          <div class="empty-state">該当するゲームがありません</div>
+          <div class="empty-state">
+            <span>該当するゲームがありません</span>
+            <button type="button" class="clear-filters" on:click={clearLibraryFilters}>
+              検索と絞り込みをクリア
+            </button>
+          </div>
         {:else}
           {#each filteredGames as game (game.id)}
             {@const thumbnailUrl = gameThumbnailUrl(game)}
@@ -1410,6 +1418,7 @@
           </div>
           <div class="detail-memo-editor">
             <textarea
+              aria-label="ゲームのメモ"
               value={memoText}
               on:input={editMemo}
               placeholder="メモを入力"
@@ -1419,7 +1428,7 @@
               disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
-              メモを同期
+              {pendingMemo?.gameId === selectedGameId ? "同期中…" : "メモを同期"}
             </button>
           </div>
         </section>
@@ -1547,6 +1556,7 @@
           </div>
           <div class="detail-memo-editor" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
             <textarea
+              aria-label="ゲームのメモ"
               value={memoText}
               on:input={editMemo}
               placeholder="メモを入力"
@@ -1557,7 +1567,7 @@
               disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
-              メモを同期
+              {pendingMemo?.gameId === selectedGameId ? "同期中…" : "メモを同期"}
             </button>
           </div>
         </section>
@@ -1566,11 +1576,16 @@
     {:else}
       <section class="empty-state controller-waiting">
         <span class="i-material-symbols:gamepad-outline-rounded text-[34px]" />
-        <strong>起動中のゲームを待っています</strong>
-        <small>PC側でLauncherg-Modからゲームを起動すると、自動でコントローラーに接続します。</small>
         {#if connectionState === "connected"}
+          <strong>起動中のゲームを待っています</strong>
+          <small>PC側でLauncherg-Modからゲームを起動すると、自動でコントローラーに接続します。</small>
           <button type="button" class="secondary-full-action" on:click={requestControlStatus}>
             状態を更新
+          </button>
+        {:else}
+          <strong>{statusText}</strong>
+          <button type="button" class="secondary-full-action" on:click={() => (activeView = "connect")}>
+            接続画面を開く
           </button>
         {/if}
       </section>
@@ -1660,13 +1675,16 @@
     overscroll-behavior-y: none;
     max-width: 620px;
     margin: 0 auto;
-    padding-bottom: 72px;
+    --nav-height: 72px;
+    --nav-space: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--nav-space);
+    overflow-wrap: anywhere;
     box-sizing: border-box;
   }
 
   @media (display-mode: standalone) {
     .mobile-shell {
-      padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px) * 0.3);
+      --nav-height: 56px;
     }
   }
 
@@ -1695,6 +1713,7 @@
 
   h1 {
     margin-top: 1px;
+    white-space: nowrap;
     font-size: 18px;
     line-height: 1.15;
   }
@@ -1704,6 +1723,7 @@
   }
 
   .status-pill {
+    min-width: 0;
     max-width: 158px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1739,6 +1759,7 @@
     overflow-x: hidden;
     padding: 14px 14px 24px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 14px;
   }
@@ -1764,13 +1785,16 @@
   .section-head,
   .library-head {
     display: flex;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
 
   .section-head button,
+  .clear-filters,
   .back-button {
+    min-height: 44px;
+    min-width: 44px;
     border: 0;
     background: transparent;
     color: rgb(var(--accent));
@@ -1779,7 +1803,6 @@
   }
 
   .back-button {
-    height: 36px;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -1921,10 +1944,6 @@
     line-height: 1.35;
   }
 
-  .game-card .game-meta {
-    white-space: normal;
-  }
-
   .meta-chips {
     display: flex;
     flex-wrap: wrap;
@@ -1961,6 +1980,13 @@
     min-width: 0;
   }
 
+  .controller-game {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
   .controller-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -1971,6 +1997,9 @@
   .reconnect-small-button {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
     gap: 4px;
     border: 1px solid rgb(var(--ink) / 0.15);
     border-radius: 4px;
@@ -2179,8 +2208,7 @@
   .controller-panel {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
   }
 
   .pause-button {
@@ -2270,7 +2298,7 @@
   }
 
   .controller-waiting {
-    min-height: calc(100vh - 180px);
+    flex: 1 0 auto;
     align-content: center;
   }
 
@@ -2310,18 +2338,13 @@
     right: 0;
     z-index: 100;
     width: 100%;
-    height: 72px;
+    height: var(--nav-space);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-sizing: border-box;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     border-top: 1px solid rgb(var(--ink) / 0.1);
     background: var(--surface);
-  }
-
-  @media (display-mode: standalone) {
-    .bottom-nav {
-      height: calc(56px + env(safe-area-inset-bottom, 0px) * 0.3);
-      padding-bottom: calc(env(safe-area-inset-bottom, 0px) * 0.3);
-    }
   }
 
   .bottom-nav button {

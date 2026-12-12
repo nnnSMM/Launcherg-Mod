@@ -49,6 +49,12 @@ describe("big picture touch flow", () => {
     await tick();
     expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(true);
   };
+  const pressKey = async (key: string, options: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+    document.activeElement!.dispatchEvent(event);
+    await tick();
+    return event;
+  };
   beforeEach(() => {
     // @ts-expect-error Compile-time Vite constant.
     globalThis.__PUBLIC_DEMO_BUILD__ = false;
@@ -94,6 +100,54 @@ describe("big picture touch flow", () => {
     expect(document.body.textContent).not.toContain("起動しました");
     await click("ゲーム一覧へ");
     expect(document.querySelectorAll(".game-tile")).toHaveLength(1);
+  });
+  it("検索から矢印で不揃いな最終行まで移動し、戻ると並べ替え後も同じ作品にフォーカスする", async () => {
+    const games = Array.from({ length: 5 }, (_, i) => game(i + 1));
+    library.set(games);
+    component = new BigPicture({ target: document.body });
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".search input")!;
+    const tiles = document.querySelectorAll<HTMLButtonElement>(".game-tile");
+    input.focus();
+    expect((await pressKey("ArrowDown", { isComposing: true })).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(input);
+    await pressKey("ArrowDown");
+    expect(document.activeElement).toBe(tiles[0]);
+    await pressKey("ArrowUp");
+    expect(document.activeElement).toBe(input);
+    await pressKey("ArrowDown");
+    await pressKey("ArrowRight");
+    await pressKey("ArrowRight");
+    expect(document.activeElement).toBe(tiles[2]);
+    await pressKey("ArrowDown");
+    expect(document.activeElement).toBe(tiles[4]);
+    tiles[4].click();
+    await tick();
+    expect(document.activeElement).toBe(document.querySelector(".detail-info h1"));
+    await pressKey("ArrowDown");
+    expect(document.activeElement).toBe(document.querySelector(".play-button"));
+    library.set([...games.slice(0, 4), game(5, { lastPlayAt: "2026-10-01" })]);
+    await tick();
+    await pressKey("Escape");
+    expect(document.activeElement).toBe(document.querySelector(".game-tile"));
+    expect(document.activeElement?.getAttribute("aria-label")).toContain("ゲーム5");
+    await pressKey("Escape", { repeat: true });
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+  it("実際の列数で上下移動し、修飾キー付きの操作を奪わない", async () => {
+    library.set([game(1), game(2), game(3), game(4)]);
+    component = new BigPicture({ target: document.body });
+    await tick();
+    document.querySelector<HTMLElement>(".game-grid")!.style.setProperty("--game-columns", "2");
+    const tiles = document.querySelectorAll<HTMLButtonElement>(".game-tile");
+    tiles[0].focus();
+    expect((await pressKey("ArrowDown", { shiftKey: true })).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(tiles[0]);
+    await pressKey("ArrowDown");
+    expect(document.activeElement).toBe(tiles[2]);
+    await pressKey("ArrowUp");
+    expect(document.activeElement).toBe(tiles[0]);
   });
   it("disables launching unconfigured games and games already starting", async () => {
     component = new BigPicture({ target: document.body });
@@ -214,6 +268,10 @@ describe("big picture touch flow", () => {
     component = new BigPicture({ target: document.body });
     await tick();
     await openSettings();
+    expect(document.activeElement?.textContent).toBe("大きめ");
+    await pressKey("ArrowLeft");
+    expect(document.activeElement?.textContent).toBe("標準");
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("false");
     expect([...document.querySelectorAll('button')].find((button) => button.textContent === "大きめ")?.getAttribute('aria-pressed')).toBe("true");
     expect([...document.querySelectorAll('button')].some((button) => button.textContent === "特大")).toBe(false);
     expect(document.querySelector('dialog')!.textContent).not.toContain("Moonlight");

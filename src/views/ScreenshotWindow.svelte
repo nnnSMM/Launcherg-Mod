@@ -108,6 +108,11 @@
                 && dataRequestGeneration.isCurrent(requestGeneration)
             ) {
                 allScreenshots = s;
+                if (selectedIds.size && !showDeleteConfirm) {
+                    selectedIds = new Set(s.filter((item) =>
+                        selectedIds.has(item.id) && (selectedGameId === null || item.gameId === selectedGameId),
+                    ).map((item) => item.id));
+                }
                 allGames = g.sort((a, b) =>
                     a.gamename.localeCompare(b.gamename),
                 );
@@ -161,10 +166,13 @@
 
     const handleArgs = (args: WindowArgs, screenshots: Screenshot[]) => {
         if (showDeleteConfirm || isDeleting) return;
+        const openImage = args.initial_screenshot || args.initial_screenshot_id;
+        if (!openImage && viewMode === "viewer") resetViewerToGrid();
         // Always set the game filter if provided
-        if (args.game_id !== undefined && args.game_id !== null) {
-            selectedGameId = args.game_id;
+        if (args.game_id != null && args.game_id !== selectedGameId) {
+            handleGameSelect(args.game_id);
         }
+        if (selectionMode && openImage) toggleSelectionMode();
 
         // Fast path: show clicked screenshot immediately.
         if (args.initial_screenshot) {
@@ -260,7 +268,11 @@
         resizeObserver.observe(node);
 
         updateMeasurements();
-        gridScrollTop = node.scrollTop;
+        if (gridScrollTop > 0) {
+            void tick().then(() => {
+                if (gridScrollContainer === node) node.scrollTop = gridScrollTop;
+            });
+        }
 
         return {
             destroy() {
@@ -500,6 +512,7 @@
 
     const enterViewer = (targetScreenshot: Screenshot) => {
         if (showDeleteConfirm || isDeleting) return;
+        if (gridScrollContainer) gridScrollTop = gridScrollContainer.scrollTop;
         viewerScreenshots = filteredScreenshots;
         const idx = viewerScreenshots.findIndex(
             (s) => s.id === targetScreenshot.id,
@@ -648,6 +661,7 @@
 
     const handleGameSelect = (id: number | null) => {
         if (showDeleteConfirm || isDeleting) return;
+        if (id !== selectedGameId) selectedIds = new Set();
         selectedGameId = id;
         viewMode = "grid";
         if (gridScrollContainer) {
@@ -758,13 +772,24 @@
     };
 
     const handleKeydown = (e: KeyboardEvent) => {
-        if (e.defaultPrevented) return;
+        if (e.defaultPrevented || e.isComposing) return;
         if (showDeleteConfirm || isDeleting) {
-            e.preventDefault();
-            if (e.key === "Escape") cancelDelete();
+            if (e.key === "Escape") {
+                e.preventDefault();
+                cancelDelete();
+            } else if (e.key === "Tab") {
+                e.preventDefault();
+                const [cancel, confirm] = deleteDialog.querySelectorAll<HTMLButtonElement>("button:enabled");
+                const next = document.activeElement === cancel ? confirm : cancel;
+                next?.focus();
+            }
             return;
         }
-        if (viewMode !== "viewer") return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (viewMode !== "viewer") {
+            if (e.key === "Escape" && selectionMode) toggleSelectionMode();
+            return;
+        }
         if (e.key === "Escape") {
             if (isFullscreenViewer) {
                 void setFullscreenViewer(false);
@@ -801,10 +826,23 @@
     };
 
     // Delete functionality
+    let deleteDialog: HTMLDivElement;
+    const focusDeleteDialog = (node: HTMLDivElement) => {
+        const trigger = document.activeElement;
+        node.querySelector("button")?.focus();
+        return {
+            destroy() {
+                if (trigger instanceof HTMLElement && trigger.isConnected) {
+                    trigger.focus({ preventScroll: true });
+                }
+            },
+        };
+    };
+
     const confirmDelete = () => {
         if (showDeleteConfirm || isDeleting) return;
         const ids = viewMode === "grid" && selectionMode
-            ? [...selectedIds]
+            ? filteredScreenshots.filter((s) => selectedIds.has(s.id)).map((s) => s.id)
             : currentScreenshot && viewMode === "viewer"
                 ? [currentScreenshot.id]
                 : [];
@@ -979,18 +1017,10 @@
             on:mousemove={handleMouseMove}
             role="button"
             tabindex="0"
-            on:keydown={(e) => {
-                if (e.key !== "Escape") return;
-                if (showDeleteConfirm || isDeleting) {
+            on:keydown|self={(e) => {
+                if (!e.isComposing && (e.key === "Enter" || e.key === " ")) {
                     e.preventDefault();
-                    e.stopPropagation();
-                    cancelDelete();
-                    return;
-                }
-                if (isFullscreenViewer) {
-                    void setFullscreenViewer(false);
-                } else {
-                    backToGrid();
+                    handleViewerBackdropClick();
                 }
             }}
         >
@@ -1232,24 +1262,23 @@
     {#if showDeleteConfirm}
         <div
             class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+            bind:this={deleteDialog}
+            use:focusDeleteDialog
             on:click|self={cancelDelete}
-            on:keydown={(e) => {
-                if (e.key !== "Escape") return;
-                e.preventDefault();
-                e.stopPropagation();
-                cancelDelete();
-            }}
+            on:keydown={handleKeydown}
             role="dialog"
             aria-modal="true"
+            aria-labelledby="delete-title"
+            aria-describedby="delete-description"
             tabindex="-1"
         >
             <div
                 class="bg-bg-secondary border border-border-primary rounded-lg shadow-2xl p-6 max-w-md w-full mx-4"
             >
-                <h3 class="text-lg font-bold text-text-primary mb-2">
+                <h3 id="delete-title" class="text-lg font-bold text-text-primary mb-2">
                     削除の確認
                 </h3>
-                <p class="text-text-secondary mb-6">
+                <p id="delete-description" class="text-text-secondary mb-6">
                     {#if deleteTarget?.mode === "grid"}
                         選択した {deleteTarget.ids.length} 件のスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
                     {:else}
