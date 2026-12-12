@@ -10,7 +10,7 @@
   import { trackingState } from "@/store/trackingState";
   import { formatLastPlayed, formatPlayTime, localStorageWritable, readLocalStorageJson } from "@/lib/utils";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import { BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, getBigPictureGames, type BigPictureFilter } from "@/lib/bigPicture";
+  import { BIG_PICTURE_SIZE_KEY, getBigPictureSize, canPlayInBigPicture, createBigPictureSearch, type BigPictureFilter } from "@/lib/bigPicture";
   import { createFullscreenLease } from "@/lib/fullscreenLease";
   import { commandIsMainWindowFullscreen, commandRestoreMainWindowFullscreen, commandSetMainWindowFullscreen } from "@/lib/command";
   import type { CollectionElement } from "@/lib/types";
@@ -84,7 +84,8 @@
     searchInput?.focus({ preventScroll: true });
   };
 
-  $: games = getBigPictureGames($sidebarCollectionElements, filter, search);
+  $: searchGames = createBigPictureSearch($sidebarCollectionElements, filter);
+  $: games = searchGames(search);
   $: selected = selectedId === null ? null : $sidebarCollectionElements.find((game) => game.id === selectedId) ?? null;
   $: isLaunching = selected !== null && $startingGameIds.has(selected.id);
   $: isRunning = $trackingState?.sessions.some((session) =>
