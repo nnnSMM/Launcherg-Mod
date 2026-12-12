@@ -38,6 +38,7 @@ it("表紙の差し替え後は実寸を使い、前の作品の遅い読み込�
   try {
     const root = document.querySelector<HTMLElement>(".session-work-hero")!;
     expect(root.classList.contains("cover-framed")).toBe(false);
+    expect(root.classList.contains("cover-wide")).toBe(true);
     const first = requests.at(-1)!;
     hero.$set({ element: { ...element, thumbnail: "new.png" } });
     await tick();
@@ -47,6 +48,7 @@ it("表紙の差し替え後は実寸を使い、前の作品の遅い読み込�
     await tick();
     await tick();
     expect(root.classList.contains("cover-framed")).toBe(true);
+    expect(root.classList.contains("cover-wide")).toBe(false);
     expect(Number(root.style.getPropertyValue("--cover-ratio"))).toBeCloseTo(2 / 3);
 
     first.dispatchEvent(new Event("error"));
@@ -61,6 +63,7 @@ it("表紙の差し替え後は実寸を使い、前の作品の遅い読み込�
     await tick();
     await tick();
     expect(root.classList.contains("cover-missing")).toBe(true);
+    expect(root.classList.contains("cover-wide")).toBe(false);
     expect(root.querySelector('[aria-label="サムネイルを変更"]')).not.toBeNull();
     expect(root.querySelector('[aria-label="カバー画像を拡大"]')).toBeNull();
     expect(root.querySelector("h1")?.textContent?.trim()).toBe(element.gamename);

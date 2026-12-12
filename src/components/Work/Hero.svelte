@@ -133,6 +133,7 @@
     $: coverRatio = coverWidth > 0 && coverHeight > 0 ? coverWidth / coverHeight : 16 / 9;
     $: noArt = bgImage === "/images/dummy_thumbnail.svg" || failedImage === bgImage;
 
+    $: framed = coverRatio < 1.24 || (coverWidth > 0 && coverWidth < 360);
     $: TARGET_AREA = innerWidth < 1280 ? 90000 : 130000;
 
     $: if (bgImage) {
@@ -188,7 +189,8 @@
     class="relative z-30 w-full min-h-[60vh] min-h-[300px] group flex flex-col pointer-events-none"
     class:session-work-hero={sessioned}
     class:cover-missing={sessioned && noArt}
-    class:cover-framed={sessioned && (coverRatio < 1.24 || (coverWidth > 0 && coverWidth < 360))}
+    class:cover-framed={sessioned && !noArt && framed}
+    class:cover-wide={sessioned && !noArt && !framed}
     style:--cover-ratio={sessioned ? coverRatio : null}
     style:--cover-limit={sessioned && coverWidth > 0 ? `${coverWidth * 1.5}px` : null}
     class:atelier-work-hero={editorial}
@@ -211,7 +213,7 @@
         >
             <div class="flex-1"></div>
 
-            <!-- 右側: 浮遊するカバー画像 -->
+            <!-- カバー画像 -->
             <div
                 class="work-hero-cover relative z-50 shrink-0 hidden lg:block pointer-events-auto"
                 style={sessioned ? undefined : `width: ${floatingImageWidth}px; transform: translate(${floatingImageOffsetX}px, ${floatingImageOffsetY}px);`}

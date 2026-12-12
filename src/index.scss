@@ -623,15 +623,15 @@ body:has(.desktop-shell) [data-design-dialog] .presentation-modal-panel {
 
 html[data-theme="light"] {
   .desktop-shell .session-work {
-    .session-work-hero { background: #edf2fa; }
-    .session-art-backdrop::after {
+    .session-work-hero { background: #edf2fa; --art-veil: .56; --art-shade: #192d5229; }
+    .session-work-hero:not(.cover-wide) .session-art-backdrop::after {
       background: linear-gradient(90deg, #fcfdfffa, #f8faffd9 32%, #f5f8ff4d 65%, transparent 85%);
     }
     .work-hero-heading h1 { color: #151e30; }
     .work-hero-heading p { color: #3f506b; }
     .cover-framed .work-hero-cover > div { box-shadow: 0 6px 22px #20325129, 0 1px 3px #2032511a; }
     @container work (max-width: 635px) {
-      .session-art-backdrop::after { background: linear-gradient(0deg, #fafcfffc, #f4f7ffdb 37%, #eef4ff66); }
+      .session-work-hero:not(.cover-wide) .session-art-backdrop::after { background: linear-gradient(0deg, #fafcfffc, #f4f7ffdb 37%, #eef4ff66); }
     }
   }
   body:has(.desktop-shell) [data-design-dialog] {
@@ -646,7 +646,8 @@ html[data-theme="light"] {
     min-height: 0;
     background: #101520;
     --art-height: clamp(200px, 42vh, 440px);
-    --art-width: min(57cqw, var(--art-height) * var(--cover-ratio), var(--cover-limit, 100%));
+    --art-veil: .44;
+    --art-shade: #04071161;
   }
   .session-art-backdrop {
     position: absolute;
@@ -667,16 +668,6 @@ html[data-theme="light"] {
                   linear-gradient(0deg, #070c1799, transparent 70%);
     }
   }
-  // 横長の絵は左端の色を見出し側へ延ばし、主画像との境界だけをなじませる。
-  @container work (min-width: 636px) {
-    .session-work-hero:not(.cover-framed, .cover-missing) .session-art-backdrop img {
-      position: absolute;
-      right: calc(var(--art-width) - 7cqw);
-      object-position: left;
-      transform: scale(-1.08, 1.08);
-      filter: blur(15px) saturate(1.18);
-    }
-  }
   .work-hero-content {
     display: flex;
     flex-direction: row-reverse;
@@ -687,7 +678,6 @@ html[data-theme="light"] {
   .work-hero-cover-row {
     display: block;
     flex: none;
-    width: var(--art-width);
     > :first-child { display: none; }
   }
   .work-hero-cover {
@@ -705,7 +695,6 @@ html[data-theme="light"] {
       width: 100%;
       height: 100%;
       object-fit: contain;
-      mask-image: linear-gradient(90deg, transparent, #0001 1.5%, #000b 7%, #000f 13%);
     }
     &::after {
       content: "";
@@ -751,7 +740,6 @@ html[data-theme="light"] {
       margin: clamp(16px, 2cqw, 30px) 10cqw clamp(16px, 2cqw, 30px) 0;
     }
     .work-hero-cover > div { border-radius: 8px; box-shadow: 0 8px 32px #07081466, 0 1px 3px #07081433; }
-    img { mask-image: none; }
   }
   .cover-missing {
     background: rgb(var(--color-bg-secondary));
@@ -759,14 +747,12 @@ html[data-theme="light"] {
     .work-hero-cover-row { width: min(32cqw, 240px); margin: 18px 3.6cqw 18px 0; }
     .work-hero-cover > div { aspect-ratio: 16 / 9; border-radius: 8px; }
     .work-hero-cover::after { display: none; }
-    img { mask-image: none; }
     h1 { color: rgb(var(--color-text-primary)); }
     p { color: rgb(var(--color-text-tertiary)); }
   }
   @container work (max-width: 635px) {
     .work-hero-content { flex-direction: column; }
     .work-hero-cover-row { width: min(100cqw, var(--art-height) * var(--cover-ratio), var(--cover-limit, 100%)); }
-    .work-hero-cover img { mask-image: none; }
     .cover-framed .work-hero-cover-row { width: min(75cqw, min(56cqw, var(--art-height)) * var(--cover-ratio), var(--cover-limit, 100%)); margin: 20px 0 0; }
     .session-art-backdrop::after { background: linear-gradient(0deg, #080e1bef, #080e1b70); }
     .work-hero-heading { width: 100%; gap: 6px; padding: 18px; }
@@ -775,6 +761,48 @@ html[data-theme="light"] {
     .work-metric { padding: 5px 4px; gap: 4px; }
     .work-metric > span:first-child { width: 20px; height: 20px; }
   }
+
+  // 横長の原画は文字を重ねず、絵の余韻だけを見出しまで延ばす。
+  .cover-wide {
+    --inset: 32px;
+    --picture-height: clamp(176px, 45vh, 540px);
+    .work-hero-content {
+      flex-direction: column;
+      padding: clamp(16px, 3.4vh, 40px) var(--inset) 0;
+      gap: clamp(16px, 2.6vh, 28px);
+    }
+    .work-hero-cover-row {
+      width: min(100%, max(76cqw, 680px), var(--picture-height) * var(--cover-ratio), var(--cover-limit, 100%));
+    }
+    .work-hero-cover > div {
+      border-radius: 8px;
+      box-shadow: 0 8px 28px var(--art-shade), 0 1px 3px #0c122129;
+    }
+    .session-art-backdrop img {
+      width: 33.333%;
+      height: 33.333%;
+      transform-origin: top left;
+      transform: translate(-15%, -15%) scale(3.3);
+      filter: blur(12px) saturate(1.12);
+    }
+    .session-art-backdrop::after {
+      background: linear-gradient(0deg, rgb(var(--color-bg-primary)), rgba(var(--color-bg-primary), .92) 12%,
+        rgba(var(--color-bg-primary), var(--art-veil)) 55%, rgba(var(--color-bg-primary), .64));
+    }
+    .work-hero-heading {
+      width: 100%;
+      gap: 6px;
+      padding: 0 0 8px;
+      h1 { max-width: 100%; font-size: clamp(23px, 2.85cqw, 38px); }
+      h1.text-3xl { font-size: clamp(21px, 2.5cqw, 33px); }
+      h1.text-2xl { font-size: clamp(19px, 2.15cqw, 28px); }
+      p { font-size: clamp(14px, 1.45cqw, 17px); color: rgb(var(--color-text-secondary)); }
+      p:empty { display: none; }
+    }
+    @media (max-width: 1023px) { --inset: 24px; }
+    @media (max-width: 639px) { --inset: 16px; }
+  }
+  .cover-wide + .work-information { border-top: 0; }
 
   @container work (max-width: 445px) {
     .work-metric > span:first-child { display: none; }
