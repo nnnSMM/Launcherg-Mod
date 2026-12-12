@@ -41,8 +41,6 @@
     label: string;
     value: string;
     caption: string;
-    icon: string;
-    toneClass: string;
   };
 
   type StatusStat = {
@@ -382,43 +380,31 @@
       label: "登録",
       value: `${totalGames}本`,
       caption: `${playedGames.length}本プレイ済み`,
-      icon: "i-material-symbols-video-library-outline-rounded",
-      toneClass: "text-accent-primary bg-accent-primary/12",
     },
     {
       label: "総プレイ",
       value: formatPlayTime(totalPlaySeconds),
       caption: `今年 ${formatPlayTime(thisYearSeconds)}`,
-      icon: "i-material-symbols-hourglass-outline-rounded",
-      toneClass: "text-accent-warning bg-accent-warning/12",
     },
     {
       label: "今月",
       value: formatPlayTime(thisMonthSeconds),
       caption: `過去1年 ${heatmapSummary.activeDays}日`,
-      icon: "i-material-symbols-calendar-today-rounded",
-      toneClass: "text-accent-success bg-accent-success/12",
     },
     {
       label: "最長連続",
       value: `${streakStats.longest}日`,
       caption: `直近 ${streakStats.recent}日 / ${formatDateLabel(streakStats.latestDate)}`,
-      icon: "i-material-symbols-whatshot-rounded",
-      toneClass: "text-accent-error bg-accent-error/12",
     },
     {
       label: "クリア率",
       value: `${clearRate}%`,
       caption: `${clearCount}/${totalGames}本`,
-      icon: "i-material-symbols-check-circle-outline-rounded",
-      toneClass: "text-accent-success bg-accent-success/12",
     },
     {
       label: "お気に入り",
       value: `${favoriteCount}本`,
       caption: `${brandCount}ブランド`,
-      icon: "i-material-symbols-favorite-rounded",
-      toneClass: "text-accent-error bg-accent-error/12",
     },
   ] satisfies OverviewCard[];
 </script>
@@ -521,31 +507,11 @@
         class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="主要指標"
       >
-        {#if sectioned}
-          <dl class="session-stats-summary">
-            {#each overviewCards as card (card.label)}
-              <div><dt>{card.label}</dt><dd>{card.value}</dd><p>{card.caption}</p></div>
-            {/each}
-          </dl>
-        {:else}{#each overviewCards as card (card.label)}
-          <div class="stats-panel stats-overview-card group relative flex min-h-[124px] flex-col overflow-hidden rounded-xl p-4">
-            <div class="pointer-events-none absolute inset-x-4 top-0 h-px bg-accent-primary/35 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-            <div class="mb-4 flex items-center justify-between gap-3">
-              <div class="text-caption font-semibold tracking-[0.06em] text-text-tertiary">
-                {card.label}
-              </div>
-              <div class="flex h-9 w-9 items-center justify-center rounded-lg {card.toneClass} transition-transform duration-300 group-hover:scale-105">
-                <div class="{card.icon} h-5 w-5" />
-              </div>
-            </div>
-            <div class="mt-auto truncate text-h2 font-bold tracking-tight text-text-primary" title={card.value}>
-              {card.value}
-            </div>
-            <div class="mt-1 truncate text-caption text-text-tertiary" title={card.caption}>
-              {card.caption}
-            </div>
-          </div>
-        {/each}{/if}
+        <dl class:session-stats-summary={sectioned} class:totals={!sectioned}>
+          {#each overviewCards as card (card.label)}
+            <div><dt>{card.label}</dt><dd>{card.value}</dd><p>{card.caption}</p></div>
+          {/each}
+        </dl>
       </section>
 
       <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
@@ -848,6 +814,27 @@
   .folio-records .stats-game-row:hover,.folio-records .stats-added-row:hover{background:rgba(var(--folio-record-ink),.05)}
   .folio-records .stats-added-row{border-radius:0;border:0;border-top:1px solid var(--color-border-primary);padding:14px 8px;background:transparent}
   @media(max-width:700px){.folio-records .stats-panel{padding:18px}.folio-records .stats-game-row{grid-template-columns:20px 60px minmax(0,1fr) auto;gap:8px}.folio-records .stats-game-art{width:60px;height:48px}.folio-records .session-stats-summary>div{padding:10px}}
+  .totals {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 20px;
+    padding: 22px 0;
+    border-block: 1px solid var(--color-border-primary);
+  }
+  .totals > div { padding-inline: clamp(10px, 1.3vw, 22px); }
+  .totals > div + div { border-left: 1px solid var(--color-border-primary); }
+  .totals dt { color: rgb(var(--color-text-secondary)); font-size: 13px; }
+  .totals dd { font-size: clamp(18px, 1.55vw, 26px); font-weight: 650; margin: 6px 0 3px; line-height: 1.3; overflow-wrap: anywhere; }
+  .totals p { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+  @media (max-width: 1220px) {
+    .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .totals > div:nth-child(3n+1) { border-left: 0; }
+  }
+  @media (max-width: 580px) {
+    .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .totals > div:nth-child(n) { border: 0; }
+  }
   .stats-page {
     background:
       radial-gradient(

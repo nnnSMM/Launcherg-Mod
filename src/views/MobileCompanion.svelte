@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { MOBILE_COMPANION_CLIENT_VERSION } from "@/lib/mobileCompanionUrl";
   import { saveImageToCache, getAllCachedImages } from "@/lib/imageCache";
@@ -1189,11 +1190,11 @@
     const appEl = document.querySelector("#app") as HTMLElement | null;
     if (htmlEl) {
       htmlEl.style.height = "100dvh";
-      htmlEl.style.backgroundColor = "#151515";
+      htmlEl.style.backgroundColor = "#13151a";
     }
     if (bodyEl) {
       bodyEl.style.height = "100dvh";
-      bodyEl.style.backgroundColor = "#151515";
+      bodyEl.style.backgroundColor = "#13151a";
     }
     if (appEl) {
       appEl.style.overflow = "hidden";
@@ -1273,8 +1274,7 @@
 <main class="mobile-shell">
   <header class="topbar">
     <div class="min-w-0">
-      <div class="eyebrow">Launcherg</div>
-      <h1>スマホ連携</h1>
+      <h1><BrandMark />スマホ連携</h1>
     </div>
     <div
       class:connected={connectionState === "connected"}
@@ -1292,7 +1292,6 @@
     <section class="library-view">
       <div class="library-toolbar">
         <div>
-          <div class="eyebrow">ライブラリ</div>
           <h2>ゲーム一覧</h2>
         </div>
         <div class="subtle">{filteredGames.length} / {games.length} 本</div>
@@ -1313,6 +1312,7 @@
           <button
             type="button"
             class:active={libraryFilter === filter}
+            aria-pressed={libraryFilter === filter}
             on:click={() => (libraryFilter = filter)}
           >
             {filterLabels[filter]}
@@ -1582,6 +1582,7 @@
     <button
       type="button"
       class:active={activeView === "library" || activeView === "detail"}
+      aria-pressed={activeView === "library" || activeView === "detail"}
       on:click={() => (activeView = "library")}
     >
       <span class="i-material-symbols:format-list-bulleted-rounded text-[22px]" />
@@ -1590,6 +1591,7 @@
     <button
       type="button"
       class:active={activeView === "controller"}
+      aria-pressed={activeView === "controller"}
       on:click={openController}
     >
       <span class="i-material-symbols:sports-esports-outline-rounded text-[22px]" />
@@ -1598,6 +1600,7 @@
     <button
       type="button"
       class:active={activeView === "connect"}
+      aria-pressed={activeView === "connect"}
       on:click={() => (activeView = "connect")}
     >
       <span class="i-material-symbols:wifi-tethering-rounded text-[22px]" />
@@ -1623,7 +1626,7 @@
     right: 0;
     bottom: 0;
     height: 100%;
-    background: #151515;
+    background: #13151a;
     color: white;
     display: flex;
     flex-direction: column;
@@ -1642,17 +1645,16 @@
   }
 
   .topbar {
-    min-height: 44px;
+    min-height: 56px;
     padding: calc(4px + env(safe-area-inset-top, 0px)) 16px 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
     border-bottom: 1px solid rgb(255 255 255 / 0.1);
-    background: #191919;
+    background: #1b1e24;
   }
 
-  .eyebrow,
   .subtle {
     font-size: 11px;
     font-weight: 600;
@@ -1690,8 +1692,8 @@
   }
 
   .status-pill.connected {
-    border-color: rgb(94 201 142 / 0.55);
-    color: #9ae6b4;
+    border-color: rgb(138 180 255 / 0.55);
+    color: #97bcff;
   }
 
   .status-pill.offline {
@@ -1722,9 +1724,6 @@
   }
 
   .section,
-  .library-view,
-  .detail-panel,
-  .controller-panel,
   .empty-state,
   .toast-line {
     border: 1px solid rgb(255 255 255 / 0.1);
@@ -1732,10 +1731,7 @@
     background: rgb(255 255 255 / 0.045);
   }
 
-  .section,
-  .library-view,
-  .detail-panel,
-  .controller-panel {
+  .section {
     padding: 14px;
   }
 
@@ -1751,7 +1747,7 @@
   .back-button {
     border: 0;
     background: transparent;
-    color: #9ae6b4;
+    color: #97bcff;
     font-size: 13px;
     font-weight: 800;
   }
@@ -1822,9 +1818,9 @@
   }
 
   .filter-strip button.active {
-    border-color: rgb(94 201 142 / 0.55);
-    background: rgb(94 201 142 / 0.16);
-    color: #b7f3cb;
+    border-color: rgb(138 180 255 / 0.55);
+    background: rgb(138 180 255 / 0.16);
+    color: #c6dcff;
   }
 
   .library-toolbar {
@@ -1856,53 +1852,16 @@
     padding: 0;
   }
 
-  .game-card-list {
-    display: grid;
-    gap: 10px;
-    margin-top: 12px;
-  }
-
-  .compact-list {
-    margin-top: 12px;
-  }
-
+  .game-card-list { display: grid; gap: 0; margin-top: 8px; }
   .game-card {
-    min-width: 0;
-    width: 100%;
-    display: flex;
-    align-items: stretch;
-    gap: 12px;
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
-    color: white;
-    padding: 10px;
-    text-align: left;
-    overflow: hidden;
+    min-width: 0; width: 100%; display: flex; align-items: center; gap: 14px;
+    border: 0; border-bottom: 1px solid #ffffff16; border-radius: 0;
+    background: transparent; color: white; padding: 12px 0; text-align: left; overflow: hidden;
   }
-
-  .game-card.compact-card {
-    min-height: 106px;
-  }
-
-
   .game-thumb {
-    position: relative;
-    flex: 0 0 96px;
-    width: 96px;
-    aspect-ratio: 16 / 10;
-    align-self: stretch;
-    min-height: 92px;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border-radius: 7px;
-    background:
-      linear-gradient(135deg, rgb(94 201 142 / 0.18), transparent),
-      rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.34);
+    position: relative; flex: 0 0 88px; width: 88px; height: 74px; display: grid;
+    place-items: center; overflow: hidden; border-radius: 8px; background: #282c35; color: #a1aaba;
   }
-
   .game-thumb :global(img) {
     width: 100% !important;
     height: 100% !important;
@@ -1947,18 +1906,8 @@
     margin-top: 8px;
   }
 
-  .meta-chips span {
-    min-height: 22px;
-    display: inline-flex;
-    align-items: center;
-    border-radius: 999px;
-    background: rgb(255 255 255 / 0.075);
-    color: rgb(255 255 255 / 0.62);
-    padding: 0 8px;
-    font-size: 11px;
-    font-weight: 800;
-  }
-
+  .meta-chips span { color: #aeb8cc; font-size: 12px; font-weight: 500; }
+  .meta-chips span + span::before { content: "·"; margin-right: 5px; }
   .detail-title,
   .controller-game {
     margin-top: 10px;
@@ -2010,7 +1959,7 @@
   .detail-kicker,
   .controller-kicker {
     margin-top: 8px;
-    color: #9ae6b4;
+    color: #97bcff;
     font-size: 12px;
     font-weight: 900;
   }
@@ -2027,7 +1976,7 @@
     border: 1px solid rgb(255 255 255 / 0.1);
     border-radius: 8px;
     background:
-      linear-gradient(135deg, rgb(94 201 142 / 0.16), transparent),
+      linear-gradient(135deg, rgb(138 180 255 / 0.16), transparent),
       rgb(255 255 255 / 0.055);
     color: rgb(255 255 255 / 0.32);
   }
@@ -2084,8 +2033,8 @@
   }
 
   .primary-action {
-    background: #5ec98e;
-    color: #101410;
+    background: #3369dc;
+    color: white;
   }
 
   .secondary-action,
@@ -2113,15 +2062,7 @@
     margin-top: 12px;
   }
 
-  .memo-preview {
-    box-sizing: border-box;
-    margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 8px;
-    background: rgb(0 0 0 / 0.16);
-    padding: 12px;
-  }
-
+  .memo-preview { margin-top: 18px; }
   .detail-memo-editor {
     display: grid;
     gap: 10px;
@@ -2152,7 +2093,7 @@
     border: 0;
     border-radius: 8px;
     background: white;
-    color: #151515;
+    color: #13151a;
     font-weight: 900;
   }
 
@@ -2174,7 +2115,7 @@
   }
 
   .connect-card.connected {
-    border-color: rgb(94 201 142 / 0.45);
+    border-color: rgb(138 180 255 / 0.45);
   }
 
   .connect-card.offline {
@@ -2242,8 +2183,8 @@
     gap: 4px;
     border: 0;
     border-radius: 8px;
-    background: #5ec98e;
-    color: #101410;
+    background: #3369dc;
+    color: white;
     font-size: 16px;
     font-weight: 950;
   }
@@ -2256,9 +2197,9 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    border: 1px solid rgb(94 201 142 / 0.4);
+    border: 1px solid rgb(138 180 255 / 0.4);
     border-radius: 8px;
-    background: rgb(31 44 37 / 0.96);
+    background: #21304c;
     color: white;
     padding: 10px 12px;
     box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
@@ -2285,7 +2226,7 @@
 
   .now-playing-copy small {
     margin-top: 4px;
-    color: #b7f3cb;
+    color: #c6dcff;
     font-size: 11px;
     font-weight: 800;
   }
@@ -2347,7 +2288,7 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     border-top: 1px solid rgb(255 255 255 / 0.1);
-    background: rgb(25 25 25 / 0.96);
+    background: rgb(27 30 36 / 0.98);
     backdrop-filter: blur(14px);
   }
 
@@ -2372,7 +2313,7 @@
   }
 
   .bottom-nav button.active {
-    color: #9ae6b4;
+    color: #97bcff;
   }
 
   button:disabled {
@@ -2384,6 +2325,19 @@
     transform: translateY(1px);
   }
 
+  .mobile-shell { font: 15px/1.5 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-variant-numeric: tabular-nums; }
+  .topbar h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; }
+  .topbar :global(svg) { color: #8ab4ff; font-size: 20px; }
+  .library-toolbar h2 { font-size: 21px; font-weight: 650; }
+  .library-view, .detail-panel, .connect-view { min-width: 0; }
+  .mobile-shell .filter-strip button { font-size: 13px; font-weight: 600; border-radius: 8px; min-height: 40px; }
+  .mobile-shell .game-title { font-weight: 600; font-size: 15px; }
+  .detail-memo-editor textarea, .search-shell .search-input { font-size: 16px; }
+  .detail-memo-editor textarea { background: #1b1e24; }
+  .detail-memo-editor button { background: #e5edff; color: #1c355c; font-weight: 650; }
+  .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: #8ab4ff; }
+  .mobile-shell button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -2px; }
+  .mobile-shell .bottom-nav button { font-weight: 600; font-size: 12px; }
   .hidden {
     display: none !important;
   }

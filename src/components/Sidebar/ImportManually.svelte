@@ -11,6 +11,7 @@
 
   export let isOpen: boolean;
   export let withInputPath = true;
+  export let editing = false;
   export let cancelText = "キャンセル";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
@@ -120,8 +121,8 @@
   on:cancel={() => {
     if (!isSubmitting) dispather("cancel");
   }}
-  title="ゲームを手動で追加"
-  confirmText="追加"
+  title={editing ? "ゲームの登録内容を変更" : "ゲームを手動で追加"}
+  confirmText={editing ? "変更を保存" : "追加"}
   {cancelText}
   footerButtonBorderless
   confirmDisabled={

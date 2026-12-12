@@ -28,12 +28,12 @@
       leaveTo="opacity-0 scale-95"
     >
       <div data-design-dialog class="fixed inset-0 z-10 w-full h-full" use:presentation>
-        <div class="relative p-12 w-full h-full">
+        <div class="modal-frame relative p-12 w-full h-full">
           <DialogOverlay
             class="absolute inset-0 z-20 bg-bg-backdrop/80"
           />
           <div
-            class="relative w-full h-full z-30 m-auto {panelClass} overflow-hidden"
+            class="modal-box relative w-full h-full z-30 m-auto {panelClass} overflow-hidden"
             class:h-full={fullmodal}
           >
             <div

@@ -494,6 +494,12 @@
 </div>
 
 <style>
+  .bulk-editor:not(.session-bulk) { padding: clamp(16px, 2.3vw, 42px); padding-bottom: 16px; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile) { border-radius: 10px; box-shadow: none; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile:not([aria-pressed=true])) { border-color: transparent !important; background: rgb(var(--color-bg-secondary)) !important; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile:not([aria-pressed=true]):hover) { border-color: var(--color-border-primary) !important; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile > div:last-child) { text-align: left; padding-inline: 8px; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile .truncate) { font-size: 13px; color: rgb(var(--color-text-primary)) !important; font-weight: 600; }
   .bulk-controls { max-height: 38%; overflow-y: auto; flex-shrink: 0; }
   .selection-actions,.bulk-apply,.bulk-apply label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
   .selection-actions button,.bulk-apply select,.bulk-apply button {

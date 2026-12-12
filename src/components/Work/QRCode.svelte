@@ -53,8 +53,9 @@
   withFooter={false}
 >
   <div class="space-y-4 text-text-primary">
-    <div>
-      PCとスマホを同じWi-Fiまたは同じVPNに接続して、このQRを読み取ってください。VPNの場合は下のネットワーク選択でVPN側のアドレスを選んでください。Windowsの確認が出た場合は、利用するネットワークでのアクセスを許可してください。
+    <div class="pairing-guide">
+      <p>PCとスマホを同じWi-FiまたはVPNに接続し、スマホでQRコードを読み取ってください。</p>
+      <p>VPNを使う場合はVPN側のアドレスを選びます。Windowsの確認が出たら、使用するネットワークでのアクセスを許可してください。</p>
     </div>
     {#if readyPromise}
       {#await readyPromise}
@@ -67,6 +68,7 @@
       {:then value}
         <div class="flex flex-col justify-center items-center gap-4">
           <button
+            aria-label="接続先をコピー"
             on:click={() => copyUrlToClipboard(value)}
             class="flex hover:bg-bg-button rounded px-4 py-1 items-center gap-4 bg-inherit"
           >
@@ -85,7 +87,7 @@
               </select>
             </label>
           {/if}
-          <div class="flex gap-3">
+          <div class="flex flex-wrap justify-center gap-3">
             <button type="button" class="rounded border border-border-primary px-3 py-2" on:click={() => readyPromise = connectCompanion(id, seiyaUrl)}>QRを再発行</button>
             <button type="button" class="rounded border border-border-primary px-3 py-2" on:click={async () => { const {skyWay}=await import("@/store/skyway"); skyWay.cleanup(); isOpen=false; }}>連携を停止</button>
           </div>
@@ -99,3 +101,10 @@
     {/if}
   </div>
 </Modal>
+
+<style>
+  .pairing-guide { line-height: 1.7; font-size: 15px; }
+  .pairing-guide p + p { margin-top: 8px; color: rgb(var(--color-text-tertiary)); font-size: 13px; }
+  button { font-size: 14px; }
+  button:hover { background: rgb(var(--color-bg-tertiary)); }
+</style>

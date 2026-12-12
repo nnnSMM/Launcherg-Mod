@@ -289,9 +289,9 @@
 </script>
 
 <div class="shortcut-settings p-4 text-text-primary space-y-4 h-full overflow-y-auto">
-  <div class="flex items-center gap-2">
-    <div class="i-material-symbols-settings-outline w-6 h-6" />
+  <div class="shortcut-heading">
     <h1 class="text-2xl font-bold">ショートカット設定</h1>
+    <a href="https://tauri.app/v1/api/js/globalshortcut" target="_blank" rel="noreferrer">使用できるキー</a>
   </div>
 
   {#if isLoading}
@@ -313,7 +313,6 @@
     <div class="shortcut-settings-fields space-y-6">
       <Card className="relative z-20">
         <div class="flex items-center gap-2 mb-2">
-          <div class="i-material-symbols-sports-esports-outline w-5 h-5" />
           <h2 class="text-lg font-medium">起動するゲーム</h2>
           <span
             class="ml-auto text-caption text-text-tertiary"
@@ -336,15 +335,10 @@
 
       <Card className="relative z-10">
         <div class="flex items-center gap-2 mb-2">
-          <div class="i-material-symbols-keyboard-outline w-5 h-5" />
           <h2 class="text-lg font-medium">ゲームの起動</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          選んだゲームを起動します。使用できるキーは<a
-            href="https://tauri.app/v1/api/js/globalshortcut"
-            target="_blank"
-            class="text-accent-accent hover:underline">Tauriのドキュメント</a
-          >を参照してください。
+          選んだゲームを起動します。
         </p>
         <div class="flex items-center gap-2">
           <div class="min-w-0 flex-1">
@@ -382,15 +376,10 @@
 
       <Card className="relative z-0">
         <div class="flex items-center gap-2 mb-2">
-          <div class="i-material-symbols-pause-circle-outline w-5 h-5" />
           <h2 class="text-lg font-medium">プレイ時間の一時停止・再開</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          離席中は計測を止められます。画面をクリックするか、もう一度同じキーを押すと再開します。使用できるキーは<a
-            href="https://tauri.app/v1/api/js/globalshortcut"
-            target="_blank"
-            class="text-accent-accent hover:underline">Tauriのドキュメント</a
-          >を参照してください。
+          離席中は計測を止められます。画面をクリックするか、もう一度同じキーを押すと再開します。
         </p>
         <div class="flex items-center gap-2">
           <div class="min-w-0 flex-1">
@@ -430,15 +419,10 @@
 
       <Card className="relative z-0">
         <div class="flex items-center gap-2 mb-2">
-          <div class="i-material-symbols-image-outline w-5 h-5" />
           <h2 class="text-lg font-medium">スクリーンショットの撮影</h2>
         </div>
         <p class="text-sm text-text-secondary mb-4">
-          プレイ中の画面を保存します。使用できるキーは<a
-            href="https://tauri.app/v1/api/js/globalshortcut"
-            target="_blank"
-            class="text-accent-accent hover:underline">Tauriのドキュメント</a
-          >を参照してください。
+          プレイ中の画面を保存します。
         </p>
         <div class="flex items-center gap-2">
           <div class="min-w-0 flex-1">

@@ -1,25 +1,37 @@
 <script lang="ts">
     import { commandResumePauseTracking } from "@/lib/command";
-    import { onMount } from "svelte";
+
 
     const resume = async () => {
         await commandResumePauseTracking();
     };
 
-    onMount(() => {
-        // Ensure focus is kept or handled if needed
-    });
 </script>
 
-<!-- svelte-ignore a11y-click-events-have-key-events -->
-<div
-    class="pause-overlay fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center cursor-pointer backdrop-blur-sm"
-    on:click={resume}
->
-    <div class="text-center text-white pointer-events-none select-none">
-        <div class="text-6xl font-bold mb-4 drop-shadow-lg">一時停止中</div>
-        <div class="text-xl opacity-80 drop-shadow-md">
-            画面をクリックして再開
-        </div>
-    </div>
-</div>
+<button type="button" class="pause-overlay" on:click={resume}>
+    <span class="i-material-symbols-pause-rounded" aria-hidden="true"></span>
+    <strong>一時停止中</strong>
+    <span>画面をクリックして再開</span>
+</button>
+
+<style>
+    .pause-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: rgb(8 12 20 / 74%);
+        backdrop-filter: blur(6px);
+        color: white;
+        gap: 12px;
+        cursor: pointer;
+        user-select: none;
+    }
+    strong { font-size: clamp(28px, 3vw, 56px); font-weight: 650; }
+    span:first-child { font-size: 48px; color: #a7c6ff; }
+    span:last-child { font-size: clamp(16px, 1.25vw, 24px); color: #d8dfed; }
+    button:focus-visible { outline: 3px solid #8ab4ff !important; outline-offset: -4px; }
+</style>

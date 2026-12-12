@@ -275,8 +275,17 @@
 <!-- svelte-ignore a11y-click-events-have-key-events -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div data-design-memo class="w-full h-full min-w-0 bg-transparent flex flex-col" bind:clientHeight={height} on:click={handleMarkdownClick}>
+  <header class="memo-heading">
+    <h1>メモ</h1>
+    <span>{currentElement?.gamename ?? ""}</span>
+  </header>
   {#key id}
     <textarea id="mde" use:mde />
   {/key}
 </div>
 
+<style>
+  .memo-heading { display: flex; gap: 16px; align-items: baseline; padding: 20px 24px 14px; background: rgb(var(--color-bg-primary)); }
+  .memo-heading h1 { flex: none; font-size: 22px; font-weight: 700; color: rgb(var(--color-text-primary)); }
+  .memo-heading span { font-size: 14px; color: rgb(var(--color-text-tertiary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

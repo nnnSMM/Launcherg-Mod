@@ -70,7 +70,7 @@
     style:left={`${left}px`}
     class="update-dialog fixed z-[70] w-72 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border border-solid border-border-primary bg-bg-primary p-3 shadow-lg"
   >
-    <div class="flex items-start gap-3">
+    <div class="flex items-center gap-3">
       <div class="update-icon h-8 w-8 flex shrink-0 items-center justify-center rounded-full bg-[#0284c7] text-white">
         <div class="i-material-symbols-system-update-alt-rounded text-lg" />
       </div>
@@ -125,7 +125,7 @@
 {/if}
 
 <style>
-  .update-dialog.designed { border-radius: 12px; padding: 16px; background: rgb(var(--color-bg-secondary)); }
+  .update-dialog.designed { width: 322px; border-radius: 12px; padding: 16px; background: rgb(var(--color-bg-secondary)); }
   .designed .update-icon { background: rgb(var(--color-accent-primary)); color: white; }
   .designed .update-progress { background: rgb(var(--color-accent-accent)); }
   .designed :global(.update-demo), .designed :global(.update-install:disabled) { background: rgb(var(--color-bg-tertiary)); border-color: var(--color-border-primary); color: rgb(var(--color-text-primary)); }

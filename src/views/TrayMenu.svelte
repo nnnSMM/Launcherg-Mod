@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from "/icon.png";
+  import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import type { CollectionElement } from "@/lib/types";
@@ -11,7 +13,6 @@
     commandShowMainWindow,
   } from "@/lib/command";
   import { launchGame } from "@/store/startProcessMap";
-  import Icon from "/icon.png";
   import { reportError } from "@/lib/errors";
   import {
     applyCurrentRequest,
@@ -147,16 +148,12 @@
 
 <main class="tray-root h-screen w-screen overflow-hidden font-sans select-none">
   <section
-    class="tray-surface h-full w-full flex flex-col rounded-lg border border-border-primary bg-bg-primary/92 backdrop-blur-xl shadow-[0_16px_48px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.05)]"
+    class="tray-surface h-full w-full flex flex-col rounded-lg border border-border-primary bg-bg-primary backdrop-blur-xl shadow-[0_16px_48px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.05)]"
   >
     <header
       class="flex items-center gap-2.5 min-w-0 px-3 pt-2.5 pb-2 border-b border-border-primary"
     >
-      <img
-        src={Icon}
-        alt=""
-        class="h-8 w-8 rounded-md shadow-sm ring-1 ring-white/10 shrink-0"
-      />
+      <BrandMark />
       <div class="min-w-0">
         <div class="text-text-primary text-body3 font-bold leading-tight tracking-tight">
           Launcherg
@@ -294,7 +291,17 @@
 </main>
 
 <style lang="scss">
+  header :global(svg) { font-size: 26px; color: #8ab4ff; }
+  .tray-root button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -3px; }
   .tray-root {
+    color-scheme: dark;
+    --color-bg-primary: 27, 30, 36;
+    --color-bg-secondary: 37, 41, 50;
+    --color-bg-backdrop: 15, 17, 21;
+    --color-border-primary: rgba(205, 217, 229, 0.12);
+    --color-text-primary: 238, 241, 248;
+    --color-text-tertiary: 182, 191, 206;
+    --color-accent-accent: 138, 180, 255;
     background: transparent;
   }
 
@@ -311,7 +318,7 @@
     font-weight: 700;
     letter-spacing: 0.02em;
     color: #e6edf3;
-    background: linear-gradient(180deg, #444c56 0%, #373e47 100%);
+    background: #3369dc;
     border: 1px solid rgba(205, 217, 229, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     transition:
@@ -321,7 +328,7 @@
       transform 120ms ease;
 
     &:hover {
-      background: linear-gradient(180deg, #4e5662 0%, #444c56 100%);
+      background: #2558c1;
       border-color: rgba(72, 122, 249, 0.35);
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.08),
@@ -343,11 +350,7 @@
     text-align: left;
     border-radius: 0.375rem;
     border: 1px solid rgba(72, 122, 249, 0.28);
-    background: linear-gradient(
-      135deg,
-      rgba(72, 122, 249, 0.14) 0%,
-      rgba(22, 27, 34, 0.85) 100%
-    );
+    background: #273856;
     transition:
       background 160ms ease,
       border-color 160ms ease,
@@ -357,11 +360,7 @@
     &:hover:not(:disabled) {
       border-color: rgba(72, 122, 249, 0.55);
       box-shadow: 0 0 0 1px rgba(72, 122, 249, 0.12);
-      background: linear-gradient(
-        135deg,
-        rgba(72, 122, 249, 0.2) 0%,
-        rgba(22, 27, 34, 0.92) 100%
-      );
+      background: #304567;
     }
 
     &:active:not(:disabled) {
@@ -431,7 +430,7 @@
     font-size: 0.8rem;
     line-height: 1.45;
     font-weight: 500;
-    color: #8b949e !important;
+    color: #eef1f8 !important;
   }
 
   .tray-recent-meta {
@@ -439,12 +438,12 @@
     margin-top: 1px;
     font-size: 0.72rem;
     line-height: 1.4;
-    color: #6e7681 !important;
+    color: #a1aaba !important;
   }
 
   /* 三角アイコンはアクセント青のまま（変更不要とのこと） */
   .tray-play-glyph {
-    color: #487af9 !important;
+    color: #8ab4ff !important;
     opacity: 0.92;
     transition:
       opacity 160ms ease,

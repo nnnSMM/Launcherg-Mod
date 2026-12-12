@@ -932,7 +932,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <div
-    class="screenshot-window h-screen w-screen bg-bg-primary text-text-primary flex flex-col overflow-hidden"
+    class="screenshot-window desktop-shell h-screen w-screen bg-bg-primary text-text-primary flex flex-col overflow-hidden"
 >
     {#if isBootstrapping}
         <TitleBar variant="screenshot" heightClass="h-12" />
@@ -1121,8 +1121,8 @@
         <!-- Grid Mode -->
         <TitleBar variant="screenshot" heightClass="h-14">
             <div slot="left" class="flex items-center space-x-3 px-4 shrink-0">
-                <span class="text-accent-primary font-bold"
-                    >スクリーンショット</span
+                <span class="text-text-primary font-semibold"
+                    >スクリーンショット <span class="shot-count">{filteredScreenshots.length}</span></span
                 >
 
                 <div class="h-6 w-px bg-border-primary"></div>
@@ -1283,6 +1283,13 @@
 </div>
 
 <style>
+    .shot-count { color: rgb(var(--color-text-tertiary)); margin-left: 8px; font-size: 13px; }
+    .screenshot-window :global(.screenshot-card) { border-radius: 8px; }
+    .screenshot-window :global(.screenshot-card:focus-visible) { outline-offset: -3px; }
+    .screenshot-window .screenshot-viewer-footer { background: #1b1e24; border-color: #30343d; }
+    .screenshot-viewer-footer > div:first-child { color: #c6ccda; }
+    .screenshot-viewer-footer button { border-radius: 7px; background: #282c35; }
+    .screenshot-viewer-footer button:hover { background: #393f4b; }
     .fullscreen-viewer-stage.fullscreen-cursor-hidden,
     .fullscreen-viewer-stage.fullscreen-cursor-hidden :global(*) {
         cursor: none !important;

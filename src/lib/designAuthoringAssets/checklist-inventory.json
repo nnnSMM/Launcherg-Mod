@@ -256,6 +256,16 @@
     ]
   },
   {
+    "path": "src/components/UI/BrandMark.svelte",
+    "areas": [
+      "big-picture",
+      "companion",
+      "public-site",
+      "shell",
+      "tray"
+    ]
+  },
+  {
     "path": "src/components/UI/Button.svelte",
     "areas": [
       "bulk",

@@ -267,6 +267,7 @@
   </div>
 
   <ImportManually
+    editing
     bind:isOpen={isOpenImportManually}
     idInput={`${id}`}
     path={element.exePath ?? element.lnkPath}

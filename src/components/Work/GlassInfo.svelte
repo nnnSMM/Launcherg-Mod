@@ -317,15 +317,15 @@
                             popoverPlacement="top"
                             title="プレイ状況を変更"
                         >
-                            <div
-                                class="group h-8 w-8 shrink-0 cursor-pointer"
+                            <button type="button"
+                                class="group h-8 w-8 shrink-0 cursor-pointer bg-transparent rounded"
                                 aria-label={`プレイ状況を変更: ${currentStatusLabel}`}
                                 title="プレイ状況を変更"
                             >
                                 <div
                                     class="{currentStatusIcon} h-8 w-8 {currentStatusIconTone} transition-colors group-hover:color-text-primary"
                                 />
-                            </div>
+                            </button>
                         </Select>
                         <div class="w-24 min-w-0">
                             <div class="text-[12px] leading-none text-text-tertiary">状態</div>
@@ -336,16 +336,16 @@
                     </div>
                     <div class="flex min-w-0 items-center gap-3">
                         <APopover let:close panelClass="w-80" placement="top">
-                            <div
+                            <button type="button"
                                 slot="button"
-                                class="group h-8 w-8 shrink-0 cursor-pointer"
+                                class="group h-8 w-8 shrink-0 cursor-pointer bg-transparent rounded"
                                 aria-label="プレイ時間の詳細と手動調整"
                                 title="プレイ時間の詳細"
                             >
                                 <div
                                     class="i-material-symbols-timer-outline-rounded h-8 w-8 color-text-tertiary transition-colors group-hover:color-text-primary"
                                 />
-                            </div>
+                            </button>
                             <div class="w-80 max-w-[calc(100vw-16px)] p-4">
                                 <div class="text-body2 font-semibold text-text-primary">
                                     プレイ時間

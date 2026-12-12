@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import tippy, { type Props as TippyOption } from "tippy.js";
@@ -317,7 +318,7 @@
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
             {:else if action === "home"}
-              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><svg viewBox="0 0 26 24" width="26" height="24" aria-hidden="true"><path fill="currentColor" d="M1 21 10 3h6L7 21zm9 0 6-12h6l-6 12zm9 0 3-6h4l-3 6z"/></svg><span>Launcherg</span></a>
+              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else if action === "help"}
               <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass + " titlebar-help"}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
@@ -388,7 +389,7 @@
   <QrCode bind:isOpen={isOpenMobileCompanion} />
 {/if}
 {#if variant === "main"}
-  <UpdateDialog getAnchor={updateAnchor} />
+  <UpdateDialog designed getAnchor={updateAnchor} />
 {/if}
 
 <style>
@@ -402,7 +403,7 @@
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
   .wordmark { display: flex; align-items: center; gap: 8px; padding-inline: 14px 24px; color: rgb(var(--color-text-primary)); font: 700 18px Arial, sans-serif; letter-spacing: -.045em; }
-  .wordmark svg { color: var(--highlight); }
+  .wordmark :global(svg) { font-size: 24px; color: var(--highlight); }
   .global-search { width: min(80%, 440px); }
   .global-search :global(.group) { height: 36px; background: rgb(var(--color-bg-tertiary),.7); border-radius: 8px; padding-inline: 12px; }
   .global-search :global(input) { font-size: 13px; }
