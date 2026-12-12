@@ -1009,11 +1009,9 @@ fn store_launcher_notice(path: &Path) -> Option<&'static str> {
 pub fn registered_launch_path(element: &CollectionElement) -> anyhow::Result<&str> {
     match (&element.exe_path, &element.lnk_path) {
         (Some(p), _) | (None, Some(p)) => Ok(p),
-        (None, None) => {
-            return Err(anyhow::anyhow!(
-                "実行ファイルまたはショートカットが見つかりません"
-            ))
-        }
+        (None, None) => Err(anyhow::anyhow!(
+            "実行ファイルまたはショートカットが見つかりません"
+        )),
     }
 }
 
@@ -2469,7 +2467,8 @@ mod tests {
     fn simultaneous_sessions_sum_their_own_active_seconds() {
         let time = Instant::now();
         let wall = Local::now();
-        let cases: &[(&[(u64, u64, Option<(u64, u64)>)], &[i32])] = &[
+        type SessionInterval = (u64, u64, Option<(u64, u64)>);
+        let cases: &[(&[SessionInterval], &[i32])] = &[
             (
                 &[(0, 40, None), (10, 30, None), (20, 40, None)],
                 &[40, 20, 20],

@@ -492,10 +492,9 @@ fn has_user_launch_override(bytes: &[u8], id: &str) -> Result<bool> {
             && (key.eq_ignore_ascii_case(b"LaunchOptions")
                 || key.eq_ignore_ascii_case(b"LaunchOption")
                 || key.eq_ignore_ascii_case(b"SelectedLaunchOption"))
+            && value != Token::Text(b"")
         {
-            if value != Token::Text(b"") {
-                return Ok(true);
-            }
+            return Ok(true);
         }
     }
     ensure!(
