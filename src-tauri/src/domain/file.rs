@@ -994,107 +994,103 @@ pub fn get_most_probable_game_candidate(
 pub fn get_game_candidates_by_exe_path(
     id_name_pairs: &AllGameCache,
     filepath: &str,
-    threshould: f32,
+    threshold: f32,
     candidate_limit: usize,
 ) -> anyhow::Result<AllGameCache> {
-    // 親フォルダ名（直接の親）
-    let parent = Path::new(&filepath)
-        .parent()
-        .and_then(|v| {
-            v.file_name().map(|name| normalize(name.to_string_lossy().as_ref()))
-        })
-        .ok_or(anyhow::anyhow!("can not get parent"))?;
-
-    // 祖父母フォルダ名／ブランド名相当のフォルダ（親の親）
-    let grandparent = Path::new(&filepath)
-        .parent()
-        .and_then(|p| p.parent())
-        .and_then(|v| {
-            v.file_name().map(|name| normalize(name.to_string_lossy().as_ref()))
-        });
-
-    let filename: String =
-        get_file_name_without_extension(filepath).ok_or(anyhow::anyhow!("can not get filename"))?;
-    let filename = normalize(&filename);
-    let match_folder_names = !is_internet_shortcut(filepath);
-
-    // インストーラー・マニュアル等は親フォルダ名に関わらず完全除外
+    let folder_name = |p: &Path| p.file_name().map(|name| normalize(&name.to_string_lossy()));
+    let dir = Path::new(filepath).parent();
+    let parent = dir
+        .and_then(folder_name)
+        .ok_or_else(|| anyhow::anyhow!("can not get parent"))?;
+    let grandparent = dir.and_then(Path::parent).and_then(folder_name);
+    let filename = normalize(
+        &get_file_name_without_extension(filepath)
+            .ok_or_else(|| anyhow::anyhow!("can not get filename"))?,
+    );
     if not_game_strictly(&filename) {
         return Ok(vec![]);
     }
 
-    // BGI・SiglusEngine等の汎用エンジン名はファイル名判定のみスキップ、親フォルダ名判定は継続
-    let is_skip_filename_check =
-        is_engine_name(&filename) || filename == "game" || filename == "start";
-
+    let match_folders = !is_internet_shortcut(filepath);
+    let skip_file = is_engine_name(&filename) || matches!(filename.as_str(), "game" | "start");
     let filename = remove_word(&filename);
+    let folder_id =
+        get_path_specific_game_id(grandparent.as_deref(), &parent).filter(|_| match_folders);
+    let file_ids = EQUALLY_FILENAME_GAME_ID_PAIR
+        .into_iter()
+        .filter_map(|(name, id)| (name == filename).then_some(id));
+    for id in folder_id.into_iter().chain(file_ids) {
+        if let Some(game) = id_name_pairs.iter().find(|game| game.id == id) {
+            return Ok(vec![game.clone()]);
+        }
+    }
 
-    let mut distance_pairs = vec![];
+    if candidate_limit == 0 {
+        return Ok(vec![]);
+    }
 
-    if match_folder_names {
-        if let Some(id) = get_path_specific_game_id(grandparent.as_deref(), &parent) {
-            if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
-                return Ok(vec![candidate.clone()]);
+    let terms: Vec<_> = [
+        (!skip_file).then_some(filename.as_str()),
+        match_folders.then_some(parent.as_str()),
+        grandparent.as_deref().filter(|_| match_folders),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|s| (s, s.chars().count()))
+    .collect();
+    let games = id_name_pairs
+        .iter()
+        .filter(|g| !IGNORE_GAME_ID.contains(&g.id));
+
+    // 自動登録では最初の満点が勝つ。巨大な入力は f32 の丸めで非一致でも満点になり得る。
+    const EXACT_LIMIT: usize = 1 << f32::MANTISSA_DIGITS;
+    if candidate_limit == 1 && threshold < 1.0 && terms.iter().all(|(s, _)| s.len() < EXACT_LIMIT) {
+        for game in games.clone().take_while(|g| g.gamename.len() < EXACT_LIMIT) {
+            if !game.gamename.is_empty() && terms.iter().any(|(s, _)| *s == game.gamename) {
+                return Ok(vec![game.clone()]);
             }
         }
     }
 
-    for (equally_filename, id) in EQUALLY_FILENAME_GAME_ID_PAIR {
-        if filename == *equally_filename {
-            if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
-                return Ok(vec![candidate.clone()]);
+    let mut cutoff = threshold;
+    let mut matches = Vec::new();
+    for game in games {
+        let n = game.gamename.chars().count();
+        let mut score = 0.0f32;
+        for &(term, m) in &terms {
+            // 挿入削除の最小回数は文字数の差以上。スコアの分母は従来どおりバイト数。
+            let best = 1.0 - m.abs_diff(n) as f32 / term.len().max(game.gamename.len()) as f32;
+            if best > cutoff.max(score) {
+                score = score.max(get_comparable_distance(term, &game.gamename));
+            }
+        }
+        if score > cutoff {
+            matches.push((game, score));
+            // 上位候補が揃ったら同点の先着順を維持し、後続の比較の下限を上げる。
+            if matches.len() == candidate_limit.saturating_mul(2) {
+                matches.sort_by(|a, b| b.1.total_cmp(&a.1));
+                matches.truncate(candidate_limit);
+                cutoff = matches[candidate_limit - 1].1;
             }
         }
     }
-
-    for pair in id_name_pairs.iter() {
-        let mut is_ignore = false;
-        for ignore_id in IGNORE_GAME_ID {
-            if pair.id == ignore_id {
-                is_ignore = true;
+    if matches.is_empty() {
+        // 部分一致は従来どおり除外IDも対象。ファイルと親の両方に一致したら両方を残す。
+        for game in id_name_pairs {
+            if filename.len() > 5 && game.gamename.contains(&filename) {
+                matches.push((game, filename.len() as f32));
             }
-        }
-        if is_ignore {
-            continue;
-        }
-
-        let mut val: f32 = 0.0;
-        if !is_skip_filename_check {
-            val = val.max(get_comparable_distance(&filename, &pair.gamename));
-        }
-
-        if match_folder_names {
-            // ゲームフォルダ内のWebリンクを同名の作品として誤登録しない。
-            val = val.max(get_comparable_distance(&parent, &pair.gamename));
-            if let Some(ref gp) = grandparent {
-                val = val.max(get_comparable_distance(gp, &pair.gamename));
-            }
-        }
-        if val > threshould {
-            distance_pairs.push((pair.clone(), val));
-        }
-    }
-
-    if distance_pairs.is_empty() {
-        for pair in id_name_pairs.iter() {
-            if filename.len() > 5 && pair.gamename.contains(&filename) {
-                distance_pairs.push((pair.clone(), filename.len() as f32));
-            }
-            if match_folder_names && parent.len() > 5 && pair.gamename.contains(&parent) {
-                distance_pairs.push((pair.clone(), parent.len() as f32));
+            if match_folders && parent.len() > 5 && game.gamename.contains(&parent) {
+                matches.push((game, parent.len() as f32));
             }
         }
     }
-
-    distance_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    let mut res = vec![];
-    for (pair, _) in distance_pairs {
-        if res.len() < candidate_limit {
-            res.push(pair)
-        }
-    }
-    Ok(res)
+    matches.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(matches
+        .into_iter()
+        .take(candidate_limit)
+        .map(|(g, _)| g.clone())
+        .collect())
 }
 
 #[cfg(test)]
@@ -1509,185 +1505,123 @@ mod tests {
         assert!(parse_steam_app_details_thumbnail_urls(body, 4_800_570).is_err());
     }
 
-    // ========================================
-    // 既存テスト
-    // ========================================
+    fn candidate_ids(games: &[(i32, &str)], path: &str, threshold: f32, limit: usize) -> Vec<i32> {
+        let games = games
+            .iter()
+            .map(|&(id, name)| AllGameCacheOne::new(id, name.to_owned()))
+            .collect();
+        get_game_candidates_by_exe_path(&games, path, threshold, limit)
+            .unwrap()
+            .into_iter()
+            .map(|g| g.id)
+            .collect()
+    }
+
     #[test]
     fn test_get_game_candidates_by_exe_path() {
-        let res = get_game_candidates_by_exe_path(
-            &vec![AllGameCacheOne::new(
-                27123,
-                "pieces/渡り鳥のソムニウム".to_string(),
-            )]
-            .into_iter()
-            .map(|pair| AllGameCacheOne {
-                id: pair.id,
-                gamename: normalize(&pair.gamename),
-            })
-            .collect(),
-            "W:/others/software/Whirlpool/pieces/pieces.exe",
-            0.5,
-            3,
-        )
-        .unwrap();
-        let pieces = res.first().unwrap();
-        assert_eq!(pieces.id, 27123);
+        let cache = [(27123, "pieces/渡り鳥のソムニウム")];
+        let path = "W:/others/software/Whirlpool/pieces/pieces.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.5, 3), [27123]);
     }
 
     #[test]
     fn test_get_game_candidates_empty_cache() {
-        let res =
-            get_game_candidates_by_exe_path(&vec![], "C:/Games/SomeGame/game.exe", 0.5, 3).unwrap();
-        assert!(res.is_empty());
+        assert!(candidate_ids(&[], "C:/Games/SomeGame/game.exe", 0.5, 3).is_empty());
     }
 
     #[test]
     fn test_get_game_candidates_below_threshold() {
-        // 全く関係ないゲーム名 -> 閾値未満でヒットしない
-        let res = get_game_candidates_by_exe_path(
-            &vec![AllGameCacheOne::new(1, "まったく別のゲーム".to_string())],
-            "C:/Games/TotallyDifferent/game.exe",
-            0.9, // 高い閾値
-            3,
-        )
-        .unwrap();
-        // 閾値0.9を超えるマッチがない可能性
-        // (実際の結果はdistance計算次第だが、関係ないゲームなら空になるはず)
-        assert!(res.is_empty());
+        let cache = [(1, "まったく別のゲーム")];
+        let path = "C:/Games/TotallyDifferent/game.exe";
+        assert!(candidate_ids(&cache, path, 0.9, 3).is_empty());
     }
 
     #[test]
     fn test_get_game_candidates_multiple_candidates() {
-        let cache = vec![
-            AllGameCacheOne::new(1, "ゲームA".to_string()),
-            AllGameCacheOne::new(2, "ゲームB".to_string()),
-            AllGameCacheOne::new(3, "ゲームC".to_string()),
-        ];
-        // 親フォルダ名が "ゲームA" に近い場合
-        let res =
-            get_game_candidates_by_exe_path(&cache, "C:/Games/ゲームA/start.exe", 0.5, 5).unwrap();
-        // 少なくとも1件ヒットするはず
-        assert!(!res.is_empty());
-        // 最初の候補が "ゲームA" であること
-        assert_eq!(res.first().unwrap().id, 1);
+        let cache = [(1, "ゲームA"), (2, "ゲームB"), (3, "ゲームC")];
+        let path = "C:/Games/ゲームA/start.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.5, 5), [1, 2, 3]);
     }
 
     #[test]
     fn test_get_game_candidates_not_game_filter() {
-        // インストーラーやマニュアルは除外される
-        let cache = vec![AllGameCacheOne::new(1, "ゲームA".to_string())];
-        let res = get_game_candidates_by_exe_path(&cache, "C:/Games/ゲームA/install.exe", 0.5, 3)
-            .unwrap();
-        // "install" は not_game でtrue -> 空配列
-        assert!(res.is_empty());
+        let cache = [(1, "ゲームA")];
+        assert!(candidate_ids(&cache, "C:/Games/ゲームA/install.exe", 0.5, 3).is_empty());
     }
 
-    // ========================================
-    // 汎用エンジン名ファイルでの親フォルダ名推定のテスト（新規）
-    // ========================================
+    const BGI_GAMES: &[(i32, &str)] = &[
+        (4529, "サクラノ詩 -櫻の森の上を舞う-"),
+        (11396, "サクラノ詩 春ノ雪"),
+        (
+            39075,
+            "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition",
+        ),
+    ];
+    const BGI_PATH: &str = r"E:\VisualNovel\枕\サクラノ詩\BGI.exe";
 
-    // RED: BGI.exeはnot_game対象だが、親フォルダ名「サクラノ詩」から正しく推定できるべき
     #[test]
     fn test_get_game_candidates_bgi_from_parent_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-            AllGameCacheOne::new(
-                39075,
-                "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition".to_string(),
-            ),
-        ];
-        // パス：e:\VisualNovel\枕\サクラノ詩\BGI.exe
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩\\BGI.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-        assert!(
-            !res.is_empty(),
-            "BGI.exeの親フォルダからサクラノ詩が推定できるべき"
-        );
-        assert_eq!(res.first().unwrap().id, 4529);
+        assert_eq!(candidate_ids(BGI_GAMES, BGI_PATH, 0.8, 1), [4529]);
     }
 
     #[test]
     fn test_get_game_candidates_path_specific_rule_returns_only_exact_candidate() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-            AllGameCacheOne::new(
-                39075,
-                "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition".to_string(),
-            ),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩\\BGI.exe",
-            0.2,
-            5,
-        )
-        .unwrap();
-
-        assert_eq!(res.len(), 1);
-        assert_eq!(res.first().unwrap().id, 4529);
+        assert_eq!(candidate_ids(BGI_GAMES, BGI_PATH, 0.2, 5), [4529]);
     }
 
     #[test]
     fn test_get_game_candidates_bgi_from_exact_derived_parent_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩 春ノ雪\\BGI.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-
-        assert_eq!(res.first().unwrap().id, 11396);
+        let path = r"E:\VisualNovel\枕\サクラノ詩 春ノ雪\BGI.exe";
+        assert_eq!(candidate_ids(&BGI_GAMES[..2], path, 0.8, 1), [11396]);
     }
 
     #[test]
     fn test_get_game_candidates_sumire_from_specific_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(373, "すみれ".to_string()),
-            AllGameCacheOne::new(20178, "すみれ".to_string()),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\nekoneko\\すみれ\\すみれ.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-
-        assert_eq!(res.first().unwrap().id, 20178);
+        let cache = [(373, "すみれ"), (20178, "すみれ")];
+        let path = r"E:\VisualNovel\nekoneko\すみれ\すみれ.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [20178]);
     }
 
-    // RED: SiglusEngine.exe はnot_game対象ではないが、親フォルダ名から正しく推定できるべき
     #[test]
     fn test_get_game_candidates_siglusengine_from_parent_folder() {
-        let cache = vec![AllGameCacheOne::new(
-            29016,
-            "summer pockets reflection blue".to_string(),
-        )];
-        // パス：e:\VisualNovel\key\Summer Pockets REFLECTION BLUE\SiglusEngine.exe
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\key\\Summer Pockets REFLECTION BLUE\\SiglusEngine.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-        assert!(
-            !res.is_empty(),
-            "SiglusEngine.exeの親フォルダからSummer Pocketsが推定できるべき"
+        let cache = [(29016, "summer pockets reflection blue")];
+        let path = r"E:\VisualNovel\key\Summer Pockets REFLECTION BLUE\SiglusEngine.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [29016]);
+    }
+
+    #[test]
+    fn test_get_game_candidates_exact_ties_follow_cache_order_and_url_uses_filename_only() {
+        let cache = [(63, "key"), (3, "dir"), (2, "file"), (1, "key")];
+        let path = "C:/key/dir/file.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [3]);
+        assert_eq!(candidate_ids(&cache, path, 0.8, 5), [3, 2, 1]);
+        assert_eq!(candidate_ids(&cache, "C:/key/dir/file.URL", 0.8, 1), [2]);
+        assert!(candidate_ids(&cache, path, 1.0, 1).is_empty());
+        assert!(candidate_ids(&[(1, "")], "D:/a/「」.url", 0.8, 1).is_empty());
+    }
+
+    #[test]
+    fn test_get_game_candidates_keep_earlier_ties_and_allow_late_improvements() {
+        let cache = [
+            (1, "あい"),
+            (2, "あい"),
+            (3, "あ"),
+            (4, "あ"),
+            (5, "あいえ"),
+        ];
+        let path = "D:/a/あいえ.url";
+        let cutoff = get_comparable_distance("あいえ", "あい");
+        assert_eq!(candidate_ids(&cache, path, 0.2, 2), [5, 1]);
+        assert_eq!(candidate_ids(&cache, path, cutoff, 5), [5]);
+    }
+
+    #[test]
+    fn test_get_game_candidates_fallback_retains_duplicates_and_ignored_ids() {
+        let cache = [(63, "abcdef")];
+        assert_eq!(
+            candidate_ids(&cache, "D:/abcdef/abcdef.exe", 0.8, 2),
+            [63, 63]
         );
-        assert_eq!(res.first().unwrap().id, 29016);
     }
 
     // ========================================
