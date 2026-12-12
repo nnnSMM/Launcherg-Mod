@@ -18,13 +18,27 @@
     export let inspector = false;
     export let indexed = false;
 
-    function focusViewer(node: HTMLElement) {
-        const root = node.getRootNode();
-        const previousFocus = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-        node.focus();
-        return { destroy() {
-            if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
-        } };
+    let viewer: ZoomableImage;
+    let viewerDialog: HTMLDialogElement;
+    let coverButton: HTMLDivElement;
+    let scale = 1;
+    let isZoomed = false;
+
+    function openViewer(dialog: HTMLDialogElement) {
+        coverButton.focus({ preventScroll: true });
+        dialog.showModal();
+        return { destroy: () => dialog.close() };
+    }
+
+    function handleViewerKey(event: KeyboardEvent) {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        if (event.key === "+" || event.key === "=") viewer.zoomBy(1.25);
+        else if (event.key === "-") viewer.zoomBy(0.8);
+        else if (event.key === "0") viewer.resetZoom();
+        else if (event.key === "Escape") viewerDialog.close();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
     }
 
     const dispatch = createEventDispatcher();
@@ -191,6 +205,7 @@
                 <div
                     class="rounded-lg overflow-hidden shadow-2xl border border-border-primary transform transition-transform hover:scale-105 duration-300 cursor-pointer"
                     on:click={() => (showFullscreenImage = true)}
+                    bind:this={coverButton}
                     aria-label="カバー画像を拡大"
                     on:keydown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -245,31 +260,80 @@
         />
     {/if}
 
-    <!-- Fullscreen Image Viewer -->
     {#if showFullscreenImage}
-        <div
-            use:focusViewer
-            aria-label="カバー画像を閉じる"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm pointer-events-auto"
-            on:click={() => (showFullscreenImage = false)}
-            on:keydown={(e) => {
-                if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    showFullscreenImage = false;
-                }
-            }}
-            role="button"
-            tabindex="0"
+        <dialog
+            class="cover-viewer"
+            bind:this={viewerDialog}
+            aria-label={element.gamename}
+            use:openViewer
+            on:close={() => (showFullscreenImage = false)}
+            on:keydown={handleViewerKey}
         >
-            <div
-                class="flex flex-col items-center max-w-[90vw] max-h-[90vh] w-full h-[80vh]"
-            >
-                <ZoomableImage
-                    src={bgImage}
-                    alt={element.gamename}
-                    class="max-w-full max-h-full shadow-2xl rounded-lg"
-                />
+            <header>
+                <strong>{element.gamename}</strong>
+                {#if measuredImageWidth && measuredImageHeight}
+                    <span>{measuredImageWidth} × {measuredImageHeight}</span>
+                {/if}
+                <button type="button" aria-label="カバー画像を閉じる" title="閉じる（Esc）" on:click={() => viewerDialog.close()}>
+                    <span class="i-material-symbols-close-rounded" />
+                </button>
+            </header>
+            <div class="viewer-image" role="presentation" on:click={() => viewerDialog.close()}>
+                <ZoomableImage bind:this={viewer} bind:scale bind:isZoomed src={bgImage} alt={element.gamename} />
             </div>
-        </div>
+            <footer>
+                <button type="button" aria-label="縮小" title="縮小（−）" aria-disabled={!isZoomed} on:click={() => viewer.zoomBy(0.8)}>
+                    <span class="i-material-symbols-remove-rounded" />
+                </button>
+                <output aria-label="表示倍率">{Math.round(scale * 100)}%</output>
+                <button type="button" aria-label="拡大" title="拡大（＋）" on:click={() => viewer.zoomBy(1.25)}>
+                    <span class="i-material-symbols-add-rounded" />
+                </button>
+                <button type="button" title="全体を表示（0）" on:click={() => viewer.resetZoom()}>全体を表示</button>
+            </footer>
+        </dialog>
     {/if}
 </div>
+
+<style>
+    .cover-viewer {
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        padding: 0;
+        margin: 0;
+        border: 0;
+        background: #0d0f14;
+        color: #edf1fb;
+        pointer-events: auto;
+        overflow: hidden;
+        font-variant-numeric: tabular-nums;
+    }
+    .cover-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .viewer-image { min-width: 0; cursor: zoom-out; }
+    header, footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px; }
+    header strong { font-size: 14px; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    header > span { color: #aeb8c9; font-size: 12px; white-space: nowrap; }
+    footer { justify-content: center; font-size: 13px; }
+    output { min-width: 54px; text-align: center; }
+    button {
+        display: grid;
+        place-items: center;
+        min-width: 40px;
+        height: 40px;
+        color: inherit;
+        border-radius: 8px;
+        background: transparent;
+        cursor: pointer;
+    }
+    button span { width: 20px; height: 20px; }
+    footer button:last-child { padding-inline: 12px; background: #252932; }
+    button:hover, footer button:last-child:hover { background: #363b45; }
+    button[aria-disabled="true"] { color: #858c99; cursor: default; background: transparent; }
+    .cover-viewer button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -2px; }
+    @media (max-width: 480px) {
+        header > span { display: none; }
+        header, footer { padding-inline: 8px; gap: 4px; }
+    }
+</style>

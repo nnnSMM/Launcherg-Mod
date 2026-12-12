@@ -29,7 +29,7 @@
     };
   };
 
-  const options = () => Array.from(panelElement?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+  const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, button:enabled") ?? []);
   const close = (_?: unknown) => {
     if (focusOptions && panelElement?.contains(document.activeElement)) {
       const trigger = buttonAnchor?.querySelector("button");
@@ -91,18 +91,18 @@
 
   function onPanelKey(event: KeyboardEvent) {
     if (!focusOptions || event.isComposing) return;
-    const buttons = options();
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const controls = options();
+    const index = controls.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape") {
       event.preventDefault();
       close();
-    } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === buttons.length - 1)) {
+    } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === controls.length - 1)) {
       if (event.shiftKey) event.preventDefault();
       close();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    } else if (!(event.target instanceof HTMLInputElement) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      buttons[(index + buttons.length + step) % buttons.length]?.focus();
+      controls[(index + controls.length + step) % controls.length]?.focus();
     }
   }
 

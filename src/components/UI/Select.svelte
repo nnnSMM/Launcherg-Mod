@@ -8,6 +8,7 @@
   export let value: Option<string | number>["value"];
   export let iconClass: string = "";
   export let title: string | undefined = undefined;
+  export let focusOptions = false;
   export let enableFilter: boolean = false;
   export let filterPlaceholder = "";
   export let bottomCreateButtonText = "";
@@ -24,9 +25,9 @@
   const dispather = createEventDispatcher<{ create: {} }>();
 </script>
 
-<APopover let:open let:close placement={popoverPlacement}>
+<APopover {focusOptions} let:open let:close placement={popoverPlacement}>
   <div slot="button">
-    <slot>
+    <slot {open}>
       <button
         class={`ui-select h-8 w-full flex items-center gap-2 border border-border-button border-opacity-10 border-solid rounded bg-bg-button px-3 transition-all hover:border-border-button-hover hover:bg-bg-button-hover overflow-hidden ${buttonBorderlessClass}`}
       >

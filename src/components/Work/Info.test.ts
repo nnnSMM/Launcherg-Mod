@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getWorkById } from "@/mock/demoCatalog";
+import { tick } from "svelte";
+import { getCollectionElementSeed, getWorkById } from "@/mock/demoCatalog";
 
 const mocks = vi.hoisted(() => ({
   getSeiyaUrl: vi.fn(),
@@ -125,4 +126,30 @@ describe("Work Info optional links", () => {
     expect(document.body.textContent).toContain("エロゲー批評空間");
     component.$destroy();
   });
+});
+
+it("作品詳細で選択中のタブだけをTab移動の対象にし、矢印とHome・Endで表示を切り替える", async () => {
+  localStorage.removeItem("last_active_detail_page");
+  mocks.getSeiyaUrl.mockResolvedValue("");
+  const component = new WorkLayout({
+    target: document.body,
+    props: { sectioned: true, work: getWorkById(20988)!, element: { ...getCollectionElementSeed(20988)!, thumbnail: "" } },
+  });
+  try {
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    tabs[0].focus();
+    for (const [key, index] of [["ArrowLeft", 3], ["ArrowRight", 0], ["End", 3], ["Home", 0]] as const) {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      await tick();
+      expect(document.activeElement).toBe(tabs[index]);
+      expect(tabs.filter(tab => tab.tabIndex === 0)).toEqual([tabs[index]]);
+      expect(tabs[index].getAttribute("aria-selected")).toBe("true");
+      const panel = document.getElementById(tabs[index].getAttribute("aria-controls")!)!;
+      expect(panel.getAttribute("aria-labelledby")).toBe(tabs[index].id);
+      expect(panel.dataset.detailPage).toBe(index === 3 ? "screenshots" : "overview");
+    }
+  } finally {
+    component.$destroy();
+    localStorage.removeItem("last_active_detail_page");
+  }
 });

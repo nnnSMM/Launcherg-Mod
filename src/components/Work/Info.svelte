@@ -99,7 +99,7 @@
 </script>
 
 {#if work && work.id && element}
-<div data-detail-page={page}>
+<div data-detail-page={page} id={`work-panel-${work.id}`} role="tabpanel" aria-labelledby={`work-tab-${work.id}-${page}`} tabindex="0">
     {#if page === "overview"}
         <div class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md overflow-hidden relative">
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.48fr)] lg:divide-x divide-black/10 dark:divide-white/10">

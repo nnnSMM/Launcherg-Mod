@@ -25,7 +25,8 @@
     $: isActionBarStuck = stuckWorkId === work.id;
 
     const scrollDetailToTop = () => {
-        detailScrollRoot?.scrollTo({ top: 0, behavior: "smooth" });
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        detailScrollRoot?.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
     };
 
     const observeActionBarThreshold = (node: HTMLElement, initialWorkId: number) => {
@@ -144,6 +145,22 @@
         : "overview";
 
     let activePage: DetailPage = initialPage;
+
+    function navigateTabs(event: KeyboardEvent, index: number) {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+        const count = pageTabs.length;
+        const next = event.key === "Home" ? 0
+            : event.key === "End" ? count - 1
+            : event.key === "ArrowLeft" ? (index + count - 1) % count
+            : event.key === "ArrowRight" ? (index + 1) % count : null;
+        if (next === null) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        activePage = pageTabs[next].id;
+        const tab = event.currentTarget as HTMLButtonElement;
+        tab.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+    }
 
     $: {
         if (activePage) {
@@ -306,9 +323,11 @@
             </div>
         </div>
         <div class="min-w-0 px-1 lg:px-2" aria-label="作品情報">
-            <div class="min-w-0 flex flex-wrap items-center gap-x-6 gap-y-4">
+            <div class="work-metrics min-w-0 flex flex-wrap items-center gap-x-6 gap-y-4">
                     <div class="flex min-w-0 items-center gap-3">
                         <Select
+                            focusOptions
+                            let:open
                             options={playStatusOptions}
                             bind:value={currentPlayStatus}
                             on:select={handlePlayStatusSelect}
@@ -318,33 +337,37 @@
                             title="プレイ状況を変更"
                         >
                             <button type="button"
-                                class="group h-8 w-8 shrink-0 cursor-pointer bg-transparent rounded"
+                                class="work-metric flex items-center gap-2 rounded-lg text-left"
                                 aria-label={`プレイ状況を変更: ${currentStatusLabel}`}
+                                aria-expanded={open}
                                 title="プレイ状況を変更"
                             >
-                                <div
-                                    class="{currentStatusIcon} h-8 w-8 {currentStatusIconTone} transition-colors group-hover:color-text-primary"
-                                />
+                                <span class="{currentStatusIcon} h-6 w-6 shrink-0 {currentStatusIconTone}" />
+                                <span class="min-w-0">
+                                    <span class="metric-label">プレイ状況</span>
+                                    <span class="metric-value">{currentStatusLabel}</span>
+                                </span>
+                                <span class="metric-arrow i-material-symbols-expand-more-rounded" />
                             </button>
                         </Select>
-                        <div class="w-24 min-w-0">
-                            <div class="text-[12px] leading-none text-text-tertiary">状態</div>
-                            <div class="mt-1.5 truncate text-body2 font-semibold text-text-primary">
-                                {currentStatusLabel}
-                            </div>
-                        </div>
                     </div>
                     <div class="flex min-w-0 items-center gap-3">
-                        <APopover let:close panelClass="w-80" placement="top">
+                        <APopover let:close focusOptions panelClass="w-80" placement="top">
                             <button type="button"
                                 slot="button"
-                                class="group h-8 w-8 shrink-0 cursor-pointer bg-transparent rounded"
+                                let:open
+                                class="work-metric flex items-center gap-2 rounded-lg text-left"
                                 aria-label="プレイ時間の詳細と手動調整"
-                                title="プレイ時間の詳細"
+                                aria-describedby={`work-time-${work.id}`}
+                                aria-expanded={open}
+                                title="プレイ時間の詳細と手動調整"
                             >
-                                <div
-                                    class="i-material-symbols-timer-outline-rounded h-8 w-8 color-text-tertiary transition-colors group-hover:color-text-primary"
-                                />
+                                <span class="i-material-symbols-timer-outline-rounded h-6 w-6 shrink-0 color-text-tertiary" />
+                                <span class="min-w-0">
+                                    <span class="metric-label">プレイ時間</span>
+                                    <span class="metric-value" id={`work-time-${work.id}`}>{playTimeText}</span>
+                                </span>
+                                <span class="metric-arrow i-material-symbols-expand-more-rounded" />
                             </button>
                             <div class="w-80 max-w-[calc(100vw-16px)] p-4">
                                 <div class="text-body2 font-semibold text-text-primary">
@@ -372,13 +395,13 @@
                                 </div>
                                 <div class="mt-4 border-t border-border-primary pt-3">
                                     <div class="text-caption font-semibold text-text-tertiary">
-                                        未記録分を調整
+                                        未記録分を調整（時間:分）
                                     </div>
                                     <div class="mt-2 flex items-center gap-2">
                                         <input
                                             bind:value={playTimeAdjustmentInput}
                                             type="text"
-                                            inputmode="numeric"
+                                            aria-label="調整するプレイ時間（時間:分）"
                                             placeholder="例: 2:00"
                                             disabled={isAddingUntrackedPlayTime}
                                             class="h-8 min-w-0 flex-1 rounded border border-border-primary bg-bg-primary px-2 text-body3 font-semibold text-text-primary outline-none transition-colors focus:border-accent-accent disabled:cursor-not-allowed disabled:opacity-60"
@@ -423,21 +446,13 @@
                                 </div>
                             </div>
                         </APopover>
-                        <div class="w-24 min-w-0">
-                            <div class="text-[12px] leading-none text-text-tertiary">プレイ時間</div>
-                            <div class="mt-1.5 truncate text-body2 font-semibold text-text-primary">
-                                {playTimeText}
-                            </div>
-                        </div>
                     </div>
-                    <div class="flex min-w-0 items-center gap-3">
-                        <div class="i-material-symbols-update-rounded h-8 w-8 shrink-0 color-text-tertiary" />
-                        <div class="w-24 min-w-0">
-                            <div class="text-[12px] leading-none text-text-tertiary">最終プレイ</div>
-                            <div class="mt-1.5 truncate text-body2 font-semibold text-text-primary">
-                                {lastPlayedText || "未記録"}
-                            </div>
-                        </div>
+                    <div class="work-metric flex min-w-0 items-center gap-2" title={formatDateTime(element.lastPlayAt)}>
+                        <span class="i-material-symbols-update-rounded h-6 w-6 shrink-0 color-text-tertiary" />
+                        <span class="min-w-0">
+                            <span class="metric-label">最終プレイ</span>
+                            <span class="metric-value">{lastPlayedText || "未記録"}</span>
+                        </span>
                     </div>
             </div>
         </div>
@@ -447,11 +462,15 @@
             aria-label="作品詳細ページ"
             role="tablist"
         >
-            {#each pageTabs as tab (tab.id)}
+            {#each pageTabs as tab, index (tab.id)}
                 <button
                     type="button"
                     role="tab"
+                    id={`work-tab-${work.id}-${tab.id}`}
+                    aria-controls={`work-panel-${work.id}`}
                     aria-selected={activePage === tab.id}
+                    tabindex={activePage === tab.id ? 0 : -1}
+                    on:keydown={(event) => navigateTabs(event, index)}
                     class:border-accent-accent={activePage === tab.id}
                     class:border-transparent={activePage !== tab.id}
                     class:text-text-primary={activePage === tab.id}
@@ -467,3 +486,27 @@
         <Info {work} {element} {journal} page={activePage} />
     </div>
 </div>
+
+<style>
+    .work-metric {
+        padding: 6px 10px;
+        font-variant-numeric: tabular-nums;
+    }
+    button.work-metric {
+        cursor: pointer;
+        background: transparent;
+        transition: background-color 120ms ease;
+    }
+    button.work-metric:hover, button.work-metric[aria-expanded="true"] {
+        background: rgb(var(--color-bg-tertiary), .72);
+    }
+    .work-metric:focus-visible { outline: 2px solid rgb(var(--color-text-link)); }
+    .metric-label, .metric-value {
+        display: block;
+        white-space: nowrap;
+    }
+    .metric-label { color: rgb(var(--color-text-tertiary)); font-size: 12px; line-height: 16px; }
+    .metric-value { color: rgb(var(--color-text-primary)); font-size: 14px; font-weight: 600; line-height: 20px; margin-top: 2px; }
+    .metric-arrow { color: rgb(var(--color-text-tertiary)); width: 16px; height: 16px; }
+    [aria-expanded="true"] .metric-arrow { transform: rotate(180deg); }
+</style>

@@ -179,7 +179,7 @@
         {#if isInstalled}
           <PlayButton
             text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
-            icon="i-material-symbols-power-rounded"
+            icon={session?.phase === "tracking" ? "i-material-symbols-power-rounded" : "i-material-symbols-play-arrow-rounded"}
             variant="success"
             wrapperClass="shrink-0"
             buttonClass="!h-9 !min-w-34 justify-center px-3"
@@ -225,7 +225,7 @@
         class:items-center={sticky}
         class:gap-2={sticky}
       >
-        <APopover let:close panelClass="right-0">
+        <APopover focusOptions let:close panelClass="right-0">
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
             iconClass="h-6 w-6"

@@ -58,7 +58,7 @@
                   options.length - 1 !== i
                     ? "border-b-1px border-solid border-border-primary"
                     : ""
-                } hover:bg-accent-primary/16 w-full flex items-center gap-2 transition-all cursor-pointer`}
+                } hover:bg-accent-primary/16 w-full flex items-center gap-2 transition-colors cursor-pointer`}
         on:click={() => {
           value = option.value;
           dispatcher("select", { value: option.value });

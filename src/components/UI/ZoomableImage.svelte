@@ -232,7 +232,7 @@
         }
     }
 
-    function resetZoom() {
+    export function resetZoom() {
         if (!naturalWidth || !containerWidth || !containerHeight) return;
 
         // Calculate fit scale
@@ -328,12 +328,12 @@
 
     function handleWheel(e: WheelEvent) {
         e.preventDefault();
-        if (!naturalWidth) return;
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        zoomBy(1 - Math.sign(e.deltaY) * 0.15, e.clientX - rect.left, e.clientY - rect.top);
+    }
 
-        const ZOOM_FACTOR = 0.15;
-        const direction = -Math.sign(e.deltaY);
-        const multiplier = 1 + direction * ZOOM_FACTOR;
-
+    export function zoomBy(multiplier: number, x = containerWidth / 2, y = containerHeight / 2) {
+        if (!hasInitialLayout || multiplier <= 0 || !Number.isFinite(multiplier)) return;
         const oldScale = scale;
         // Clamp
         let newScale = scale * multiplier;
@@ -346,17 +346,10 @@
             return;
         }
 
-        // Logic: newTranslate = mouse - (mouse - oldTranslate) * (newScale / oldScale)
-        // Mouse relative to container
-        const target = e.currentTarget as HTMLElement;
-        const rect = target.getBoundingClientRect();
-        const mouseX = e.clientX - rect.left;
-        const mouseY = e.clientY - rect.top;
-
-        // Apply zoom
+        // Keep the wheel pointer or toolbar zoom center anchored to the same pixel.
         const ratio = newScale / oldScale;
-        translateX = mouseX - (mouseX - translateX) * ratio;
-        translateY = mouseY - (mouseY - translateY) * ratio;
+        translateX = x - (x - translateX) * ratio;
+        translateY = y - (y - translateY) * ratio;
 
         scale = newScale;
     }
