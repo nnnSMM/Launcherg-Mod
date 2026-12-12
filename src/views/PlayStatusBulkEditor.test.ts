@@ -86,6 +86,26 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     component.$destroy();
   });
 
+  it("検索を解除しても選択と変更前の状態を保持する", async () => {
+    const { query } = await import("@/store/query");
+    mocks.getAllElements.mockResolvedValue([{ id: 1, gamename: "作品名", gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 2 }]);
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".bulk-game-row")).not.toBeNull());
+      document.querySelector<HTMLButtonElement>(".bulk-game-row")!.click();
+      query.set("該当なし");
+      await vi.waitFor(() => expect(document.querySelector(".session-bulk-empty")?.textContent).toContain("非表示の1件"));
+      document.querySelector<HTMLButtonElement>(".session-bulk-empty button")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".bulk-game-row")?.getAttribute("aria-pressed")).toBe("true"));
+      expect(document.querySelector(".bulk-game-row")?.getAttribute("title")).toBe("作品名\n現在の状態: クリア済み\n変更先: 未プレイ");
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      query.set("");
+      component.$destroy();
+    }
+  });
+
   it("非表示になった選択件数を明示し、適用前にまとめて解除できる", async () => {
     const { query } = await import("@/store/query");
     mocks.getAllElements.mockResolvedValue([1, 2].map(id => ({

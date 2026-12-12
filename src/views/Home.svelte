@@ -28,7 +28,7 @@
   import { collectionElementsToOptions, useFilter } from "@/lib/filter";
   import { search } from "@/components/Sidebar/search";
   import { query } from "@/store/query";
-  import { currentAttributes, currentSortOrder } from "@/store/viewSettings";
+  import { clearLibraryFilters, currentAttributes, currentSortOrder } from "@/store/viewSettings";
   export let collectionLayout = false;
 
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
@@ -176,7 +176,7 @@
       {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length && filtering && !$flattenShown.length}
         <div class="empty" role="status">
           <h2>条件に一致するゲームがありません</h2>
-          <p>検索語を短くするか、絞り込み条件を減らしてください。</p>
+          <Button text="すべてのゲームを表示" variant="normal" appendClass="mt-4 mx-auto" on:click={clearLibraryFilters} />
         </div>
       {/if}
       {#if isDemoBuild}
@@ -228,7 +228,6 @@
   summary:hover { color: var(--highlight); }
   .empty { padding: 12vh 0; text-align: center; }
   .empty h2 { font-size: 17px; font-weight: 600; }
-  .empty p { margin-top: 8px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
   .welcome { padding: 12% 5%; text-align: center; }
   h1 { font-size: 21px; font-weight: 700; }
   .welcome p { margin: 12px 0 24px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }

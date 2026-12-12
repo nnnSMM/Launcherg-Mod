@@ -6,7 +6,7 @@
   import { SORT_LABELS } from "@/components/Sidebar/sort";
   import { ATTRIBUTE_LABELS } from "@/components/Sidebar/searchAttributes";
   import { query } from "@/store/query";
-  import { currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
+  import { clearLibraryFilters, currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
 
   export let count: number;
   export let title = "";
@@ -18,10 +18,6 @@
   $: active = $currentAttributes.filter(a => a.enabled);
   $: favorite = active.some(a => a.key === "like");
   $: filters = active.filter(a => a.key !== "like");
-  function clear() {
-    query.set("");
-    for (const attr of active) toggleAttribute(attr.key);
-  }
 </script>
 
 <div class="toolbar" bind:clientWidth={width} class:narrow={width < 740} class:small={width < 490}>
@@ -80,10 +76,10 @@
           {ATTRIBUTE_LABELS[attr.key]}<LibraryIcon name="close" />
         </button>
       {/each}
-      <button {disabled} class="clear" on:click={clear}>{$query.trim() ? "すべてクリア" : "条件をクリア"}</button>
+      <button {disabled} class="clear" on:click={clearLibraryFilters}>{$query.trim() ? "すべてクリア" : "条件をクリア"}</button>
     </div>
   {/if}
-  {#if !title && list && width >= 740}
+  {#if !title && list && count > 0 && width >= 740}
     <div class="list-head" aria-hidden="true">
       <span>作品名</span><span>プレイ状態</span><span>プレイ時間</span><span>最終プレイ</span>
     </div>

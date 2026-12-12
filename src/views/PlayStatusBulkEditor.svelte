@@ -28,6 +28,7 @@
   import {
     currentSortOrder,
     currentAttributes,
+    clearLibraryFilters,
     toggleAttribute,
   } from "@/store/viewSettings";
   import { matchesAttribute } from "@/components/Sidebar/searchAttributes";
@@ -175,28 +176,6 @@
     },
   );
 
-  const displayGamesWithPreview = derived<
-    [
-      typeof processedDisplayGames,
-      typeof selectedGameIdsStore,
-      typeof targetPlayStatusStore,
-    ],
-    CollectionElement[]
-  >(
-    [processedDisplayGames, selectedGameIdsStore, targetPlayStatusStore],
-    ([$processedGames, $selectedIds, $targetPlayStatus], set) => {
-      const games = ($processedGames as CollectionElement[]).map(
-        (game: CollectionElement) => {
-          if ($selectedIds.has(game.id)) {
-            return { ...game, playStatus: $targetPlayStatus };
-          }
-          return game;
-        },
-      );
-      set(games);
-    },
-  );
-
   const toggleGameSelection = (gameId: number) => {
     if (isSaving) return;
     selectedGameIdsStore.update((currentSet) => {
@@ -327,7 +306,8 @@
       icon: "i-material-symbols-stop-circle-outline-rounded",
     },
   ];
-  $: hiddenCount = $selectedGameIdsStore.size - $processedDisplayGames.filter(game => $selectedGameIdsStore.has(game.id)).length;
+  $: visibleIds = new Set($processedDisplayGames.map(game => game.id));
+  $: hiddenCount = [...$selectedGameIdsStore].filter(id => !visibleIds.has(id)).length;
 </script>
 
 <div class="bulk-editor p-4 md:p-6 h-full flex flex-col gap-4" class:session-bulk={sectioned} class:folio-bulk={journal}>
@@ -414,7 +394,11 @@
       登録されているゲームがありません。
     </div>
   {:else if $processedDisplayGames.length === 0}
-    <div class="session-bulk-empty"><h2>条件に合う作品がありません</h2><p>検索語や表示する状態を変更してください。非表示の作品の選択は保持されています。</p></div>
+    <div class="session-bulk-empty" role="status">
+      <h2>条件に一致するゲームがありません</h2>
+      {#if hiddenCount}<p>非表示の{hiddenCount}件は選択したままです。</p>{/if}
+      <Button text="すべてのゲームを表示" variant="normal" appendClass="mt-4 mx-auto" disabled={isSaving} on:click={clearLibraryFilters} />
+    </div>
   {:else}
     {#if loadError}
       <div class="flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body2 text-accent-error" role="alert">
@@ -438,7 +422,7 @@
           let:contentsScrollTo
         >
           <MasonryLayoutForPlayStatus sectioned
-            elementsStore={displayGamesWithPreview}
+            elementsStore={processedDisplayGames}
             selectedIdsStore={selectedGameIdsStore}
             previewTargetPlayStatus={$targetPlayStatusStore}
             onToggleSelection={toggleGameSelection}
@@ -456,7 +440,7 @@
         </VirtualScroller>
       {:else if $viewModeStore === "list"}
         <GameListLayout sectioned
-          elementsStore={displayGamesWithPreview}
+          elementsStore={processedDisplayGames}
           selectedIdsStore={selectedGameIdsStore}
           previewTargetPlayStatus={$targetPlayStatusStore}
           onToggleSelection={toggleGameSelection}
@@ -519,7 +503,9 @@
   .bulk-apply .apply { color: white; background: var(--action); min-width: 110px; }
   .bulk-apply .apply:enabled:hover { background: var(--action-hover); }
   .bulk-apply button:disabled { background: rgb(var(--color-bg-tertiary)); color: rgb(var(--color-text-tertiary)); }
-  .session-bulk-empty { margin: auto; text-align: center; font-size: 14px; line-height: 2; }
+  .session-bulk-empty { margin: auto; text-align: center; font-size: 14px; overflow: auto; }
+  .session-bulk-empty h2 { font-size: 17px; font-weight: 600; }
+  .session-bulk-empty p { margin-top: 8px; color: rgb(var(--color-text-secondary)); }
   .bulk-results :global(.bulk-game-tile[aria-pressed=true]),.bulk-results :global(.bulk-game-row[aria-pressed=true]) {
     background: var(--selection) !important; border-color: var(--highlight) !important;
   }

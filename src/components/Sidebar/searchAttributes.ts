@@ -131,6 +131,9 @@ export const searchAttributes = () => {
       subscribe: attributes.subscribe,
     },
     toggleEnable,
+    clear: () => {
+      if (getAttributes().some(attr => attr.enabled)) attributes.set(createInitialAttributes());
+    },
   };
 };
 

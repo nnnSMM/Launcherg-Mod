@@ -41,10 +41,11 @@
 </script>
 
 <div class="flex gap-2 items-end">
-  <div class="flex-1">
+  <div class="flex-1 min-w-0">
     <Input value={path} {label} {placeholder} {disabled} on:update />
   </div>
   <Button
+    type="button"
     leftIcon="i-material-symbols-folder-outline-rounded"
     borderless={browseButtonBorderless}
     ariaLabel={browseButtonLabel}

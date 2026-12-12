@@ -376,6 +376,7 @@
     }),
   );
   $: releaseDecadeStats = buildBucketStats(elements.map(getReleaseDecadeLabel));
+  $: dailyPlaceholder = isDailyStatsLoading ? "読み込み中…" : hasDailyStatsError ? "日別記録を取得できません" : "";
   $: overviewCards = [
     {
       label: "登録",
@@ -385,17 +386,17 @@
     {
       label: "総プレイ",
       value: formatPlayTime(totalPlaySeconds),
-      caption: `今年 ${formatPlayTime(thisYearSeconds)}`,
+      caption: dailyPlaceholder ? "" : `今年 ${formatPlayTime(thisYearSeconds)}`,
     },
     {
       label: "今月",
-      value: formatPlayTime(thisMonthSeconds),
-      caption: `過去1年 ${heatmapSummary.activeDays}日`,
+      value: dailyPlaceholder ? "—" : formatPlayTime(thisMonthSeconds),
+      caption: dailyPlaceholder || `過去1年 ${heatmapSummary.activeDays}日`,
     },
     {
       label: "最長連続",
-      value: `${streakStats.longest}日`,
-      caption: `直近 ${streakStats.recent}日 / ${formatDateLabel(streakStats.latestDate)}`,
+      value: dailyPlaceholder ? "—" : `${streakStats.longest}日`,
+      caption: dailyPlaceholder ? "" : `直近 ${streakStats.recent}日 / ${formatDateLabel(streakStats.latestDate)}`,
     },
     {
       label: "クリア率",
@@ -422,6 +423,7 @@
       {#if latestPlayed}
         <button
           type="button"
+          title={latestPlayed.gamename}
           aria-label={`最終プレイ: ${latestPlayed.gamename}`}
           class="stats-panel stats-panel--interactive group flex min-w-0 max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
           on:click={() =>
@@ -538,8 +540,10 @@
       {/if}
 
       {#if hasDailyStatsError}
-        <div class="stats-notice stats-notice--warning rounded-xl px-4 py-3 text-body2 text-text-secondary">
-          日別プレイ記録の一部を読み込めませんでした。登録数、プレイ状態、累計時間の統計は表示しています。
+        <div class="stats-notice stats-notice--warning flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-body2 text-text-secondary" role="alert">
+          <span>日別の記録を読み込めませんでした。総プレイ時間とプレイ状態は引き続き確認できます。</span>
+          <button type="button" class="rounded border border-border-primary px-3 py-1 hover:bg-bg-tertiary"
+            on:click={() => void loadDailyStats(elements)}>日別の記録を再読み込み</button>
         </div>
       {/if}
       </section>
@@ -587,7 +591,7 @@
               <div class="min-w-0">
                 <h2 class="text-h3 font-bold tracking-tight">曜日リズム</h2>
                 <div class="mt-1 text-caption text-text-tertiary">
-                一番長い曜日: {activeWeekday?.value ? `${activeWeekday.label}曜` : "記録なし"}
+                {dailyPlaceholder || (activeWeekday?.value ? `最も長く遊んだ曜日は${activeWeekday.label}曜日` : "記録なし")}
               </div>
             </div>
             <div class="i-material-symbols-calendar-month-outline-rounded h-6 w-6 text-accent-primary" />
@@ -606,7 +610,7 @@
                   />
                 </div>
                 <div class="text-right text-caption text-text-tertiary">
-                  {stat.valueText}
+                  {dailyPlaceholder ? "—" : stat.valueText}
                 </div>
               </div>
             {/each}
@@ -634,6 +638,7 @@
               {#each topPlayedGames as game, index (game.id)}
                 <button
                   type="button"
+                  title={game.gamename}
                   class="stats-game-row stats-panel--interactive group grid w-full grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-bg-primary/60 p-2.5 text-left transition-colors sm:grid-cols-[2rem_3.25rem_minmax(0,1fr)_auto]"
                   on:click={() => push(workPath(game.id, game.gamename))}
                 >
@@ -645,7 +650,7 @@
                       src={game.thumbnail
                         ? `${convertFileSrc(game.thumbnail)}?v=${game.updatedAt}`
                         : "/images/dummy_thumbnail.svg"}
-                      alt={game.gamename}
+                      alt=""
                       class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       loading="lazy"
                       on:error={(e) => {
@@ -768,6 +773,7 @@
             {#each recentlyRegistered as game (game.id)}
               <button
                 type="button"
+                title={game.gamename}
                 class="stats-added-row stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
                   on:click={() => push(workPath(game.id, game.gamename))}
               >
@@ -793,6 +799,7 @@
 </div>
 
 <style>
+  .stats-page { font-variant-numeric: tabular-nums; }
   .stats-page.folio-records{background:rgb(var(--color-bg-primary))}
   .folio-records .stats-shell{min-height:0}
   .folio-records .session-stats-navigation{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:20px;border-bottom:1px solid var(--color-border-primary)}

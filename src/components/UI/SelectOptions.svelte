@@ -21,7 +21,22 @@
   }
 
   const localQuery = writable("");
-  const { filtered } = useFilter(localQuery, writableOptions, getOptions);
+  const { filtered } = useFilter(localQuery, writableOptions, getOptions, 0);
+
+  let results: HTMLDivElement;
+  function handleFilterKey(event: KeyboardEvent) {
+    if (event.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = results.querySelector<HTMLButtonElement>(
+      event.key === "ArrowUp" ? "button:last-child" : "button:first-child",
+    );
+    if (event.key === "Enter") {
+      if ($localQuery.trim()) target?.click();
+    } else {
+      target?.focus();
+    }
+  }
 
   const dispatcher = createEventDispatcher<{
     select: { value: string | number };
@@ -30,7 +45,7 @@
   }>();
 </script>
 
-<div class="max-h-80 overflow-hidden flex flex-col">
+<div class="max-h-80 overflow-hidden flex flex-col" class:search-options={enableFilter}>
   {#if title}
     <div class="flex items-center gap-8 border-b-1px border-border-primary border-solid">
       <div
@@ -41,21 +56,23 @@
     </div>
   {/if}
   {#if enableFilter}
-    <div class="p-2 border-b-1px border-border-primary border-solid">
+    <div class="p-2 border-b-1px border-border-primary border-solid" role="presentation" on:keydown={handleFilterKey}>
       <Input
         bind:value={$localQuery}
         placeholder={filterPlaceholder}
         bgClass="bg-bg-primary/20"
-        autofocus
       />
     </div>
   {/if}
-  <div class="flex flex-col overflow-y-auto min-h-full">
+  <div bind:this={results} class="flex flex-col overflow-y-auto min-h-0">
     {#each $filtered as option, i (option)}
       <button
+        type="button"
+        aria-pressed={option.value === value}
+        title={option.label}
         class={`${showSelectedBackground && value === option.value ? "bg-bg-tertiary/40" : "bg-transparent"}
                 p-x-4 p-y-1 ${
-                  options.length - 1 !== i
+                  $filtered.length - 1 !== i
                     ? "border-b-1px border-solid border-border-primary"
                     : ""
                 } hover:bg-accent-primary/16 w-full flex items-center gap-2 transition-colors cursor-pointer`}
@@ -68,15 +85,19 @@
       >
         {#if showSelectedCheck}
           <div
-            class="h-5 w-5 color-text-primary"
+            class="h-5 w-5 shrink-0 color-text-primary"
             class:i-material-symbols-check-small-rounded={value ===
               option.value}
           />
         {/if}
-        <div class="text-body2 text-text-primary font-medium">
+        <div class="text-body2 text-text-primary font-medium text-left truncate">
           {option.label}
         </div>
       </button>
+    {:else}
+      <p class="px-4 py-5 text-center text-body2 text-text-secondary" role="status">
+        該当するゲームがありません
+      </p>
     {/each}
   </div>
   {#if bottomCreateButtonText}
@@ -91,3 +112,9 @@
     </button>
   {/if}
 </div>
+
+<style>
+  .search-options { width: min(360px, calc(100vw - 20px)); }
+  .search-options :global(.ui-field:focus-within) { border-color: rgb(var(--color-text-link)); }
+  .search-options button { min-height: 34px; }
+</style>

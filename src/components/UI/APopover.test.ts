@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import Select from "./Select.svelte";
 import APopoverTestHelper from "./APopoverTestHelper.svelte";
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
@@ -18,6 +19,49 @@ describe("APopover", () => {
   afterEach(() => {
     component?.$destroy();
     component = undefined;
+  });
+
+  it("検索中のIME確定と候補選択を分け、閉じると選択ボタンに戻る", async () => {
+    const select = new Select({
+      target: document.body,
+      props: {
+        enableFilter: true,
+        options: [{ label: "指定なし", value: 0 }, { label: "作品名", value: 1, otherLabels: ["ブランド"] }],
+        value: 0,
+      },
+    });
+    try {
+      const trigger = document.querySelector<HTMLButtonElement>(".ui-select")!;
+      trigger.click();
+      const filter = () => document.querySelector<HTMLInputElement>(".glass-menu-surface input")!;
+      await vi.waitFor(() => expect(document.activeElement).toBe(filter()));
+      const press = (key: string, isComposing = false) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing, bubbles: true }));
+      const search = async (text: string) => {
+        filter().value = text;
+        filter().dispatchEvent(new Event("input", { bubbles: true }));
+        await tick();
+      };
+      await search("見つからない");
+      press("Enter");
+      expect(document.querySelector(".glass-menu-surface [role=status]")?.textContent).toContain("該当するゲームがありません");
+      await search("ブランド");
+      press("Enter", true);
+      press("Escape", true);
+      await tick();
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      press("ArrowDown");
+      expect(document.activeElement?.textContent).toContain("作品名");
+      press("ArrowUp");
+      expect(document.activeElement).toBe(filter());
+      press("Enter");
+      await tick();
+      expect(trigger.textContent).toContain("作品名");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      select.$destroy();
+    }
   });
 
   it("renders the glass menu surface when opened", async () => {

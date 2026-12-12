@@ -9,7 +9,7 @@
   import Button from "../components/UI/Button.svelte";
   import Select from "../components/UI/Select.svelte";
   import Input from "../components/UI/Input.svelte";
-  import type { Option } from "@/lib/filter";
+  import { collectionElementsToOptions, type Option } from "@/lib/filter";
   import Card from "@/components/UI/Card.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import { showErrorToast } from "@/lib/toast";
@@ -183,7 +183,7 @@
         games = loadedGames;
         gameOptions = [
           { label: "指定なし", value: 0 },
-          ...games.map((g) => ({ label: g.gamename, value: g.id })),
+          ...collectionElementsToOptions(games),
         ];
 
         const savedGameIdStr = await commandGetAppSetting("shortcut_game_id");
@@ -328,7 +328,8 @@
           bind:value={selectedGameId}
           title="ゲームを選択"
           enableFilter={true}
-          filterPlaceholder="ゲームを検索..."
+          showSelectedCheck
+          filterPlaceholder="タイトル・ブランドで検索"
           buttonBorderless
         />
       </Card>

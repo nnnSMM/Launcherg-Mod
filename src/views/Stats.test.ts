@@ -202,6 +202,24 @@ describe("Stats daily play time loading", () => {
     component.$destroy();
   });
 
+  it("通常表示でも日別記録の取得失敗を0分と区別し、全体統計を残したまま再試行できる", async () => {
+    mocks.getAllDailyPlayTimes.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([{ ...element(1), totalPlayTimeSeconds: 600 }]);
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".stats-notice--warning button")).not.toBeNull());
+      const metrics = () => Array.from(document.querySelectorAll("#stats-summary dd"), el => el.textContent);
+      expect(metrics().slice(1, 4)).toEqual(["10分", "—", "—"]);
+      document.querySelector<HTMLButtonElement>(".stats-notice--warning button")!.click();
+      await vi.waitFor(() => expect(metrics().slice(1, 4)).toEqual(["10分", "0分", "0日"]));
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
+      expect(document.querySelector(".stats-notice--warning")).toBeNull();
+    } finally {
+      component.$destroy();
+    }
+  });
+
   it("Folioは日別記録の失敗を表示して再取得でき、全体統計も残す", async () => {
     mocks.getAllDailyPlayTimes.mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce([{collectionElementId:1,playDate:"2024-02-01",playTimeSeconds:3600}]);

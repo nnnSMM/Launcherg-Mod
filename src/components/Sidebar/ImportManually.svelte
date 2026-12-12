@@ -5,7 +5,7 @@
   import { commandGetGameCandidates } from "@/lib/command";
   import { useImportManually } from "@/lib/importManually";
   import type { AllGameCacheOne } from "@/lib/types";
-  import { createEventDispatcher, onDestroy } from "svelte";
+  import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { getFriendlyErrorMessage } from "@/lib/errors";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
 
@@ -85,6 +85,14 @@
   }
 
   onDestroy(resetCandidateLookup);
+  const focusInput = (node: HTMLElement) => {
+    void tick().then(() => {
+      if (!isOpen) return;
+      const fields = Array.from(node.querySelectorAll<HTMLInputElement>("input:enabled"));
+      (fields.find(field => !field.value) ?? fields[0])?.focus();
+    });
+  };
+
   const clickCandidate = (id: number) => {
     idInput = `${id}`;
   };
@@ -122,15 +130,15 @@
     if (!isSubmitting) dispather("cancel");
   }}
   title={editing ? "ゲームの登録内容を変更" : "ゲームを手動で追加"}
-  confirmText={editing ? "変更を保存" : "追加"}
+  confirmText={isSubmitting ? "確認中…" : editing ? "変更を保存" : "追加"}
   {cancelText}
   footerButtonBorderless
   confirmDisabled={
-    isSubmitting || (!isDemoBuild && (!idInput || (!path && withInputPath)))
+    isSubmitting || (!isDemoBuild && (!idInput.trim() || (withInputPath && !path?.trim())))
   }
   on:confirm={onConfirm}
 >
-  <div class="space-y-4">
+  <div class="space-y-4" use:focusInput>
     {#if withInputPath}
       <InputPath
         {path}
@@ -144,15 +152,15 @@
     <div class="space-y-2">
       <Input
         bind:value={idInput}
-        disabled={isDemoBuild}
-        label="エロゲー批評空間 ID or URL"
-        placeholder="17909 or https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909"
+        disabled={isDemoBuild || isSubmitting}
+        label="エロゲー批評空間のIDまたはURL"
+        placeholder="例：17909 または作品ページのURL"
         on:update={(e) => (idInput = e.detail.value)}
       />
       {#if isLoadingCandidates}
         <p class="text-body2 text-text-tertiary" role="status">候補を検索中…</p>
       {:else if candidateError}
-        <p class="text-body2 text-accent-error" role="alert">{candidateError}</p>
+        <p class="text-body2 text-accent-error break-words" role="alert">{candidateError}</p>
       {:else if candidates.length !== 0}
         <div class="space-y-1 pl-2">
           <h4 class="text-text-primary text-body font-medium mb-1">候補</h4>
@@ -161,16 +169,19 @@
               <button
                 type="button"
                 disabled={isSubmitting}
-                class={`rounded hover:bg-bg-button-hover transition-all px-4 block max-w-full ${
+                title={`${gamename}（ID ${id}）`}
+                aria-pressed={idInput === `${id}`}
+                class={`rounded hover:bg-bg-button-hover transition-colors px-3 py-1.5 flex gap-2 items-center w-full ${
                   idInput === `${id}` ? "bg-bg-button" : "bg-inherit"
                 }`}
                 on:click={() => clickCandidate(id)}
               >
                 <div
-                  class="text-text-secondary text-left text-body2 overflow-ellipsis whitespace-nowrap overflow-hidden w-full"
+                  class="text-text-secondary text-left text-body2 truncate flex-1 min-w-0"
                 >
                   {gamename}
                 </div>
+                <span class="text-text-tertiary text-xs tabular-nums">ID {id}</span>
               </button>
             {/each}
           </div>

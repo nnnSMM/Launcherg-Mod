@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
@@ -80,6 +81,9 @@
     isSelected && previewTargetPlayStatus !== undefined
       ? previewTargetPlayStatus
       : game.playStatus;
+  $: originalLabel = playStatusLabel[game.playStatus] ?? "不明";
+  $: targetLabel = playStatusLabel[displayPlayStatus] ?? "不明";
+  $: changed = originalLabel !== targetLabel;
   $: currentStatusInfo = playStatusInfo[displayPlayStatus] || {
     label: "不明",
     icon: "i-material-symbols-help-outline-rounded",
@@ -142,8 +146,9 @@
 </script>
 
 <button
-  class="bulk-game-row w-full flex items-center p-3 rounded-lg border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
+  class="bulk-game-row w-full flex items-center text-left p-3 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
   aria-pressed={isSelected}
+  title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
   style="background-color: {sectioned ? `rgb(var(--color-bg-${isSelected || isHovered ? 'tertiary' : 'secondary'}))` : currentHoverBgColor};
          {visibleTileRingStyle}
          min-height: 4rem;
@@ -153,7 +158,6 @@
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
-  title={`${game.gamename}\n現在の状態: ${currentStatusInfo.label}`}
 >
   <div
     class="flex-shrink-0 w-10 h-10 mr-3 rounded-md overflow-hidden bg-gray-200 dark:bg-gray-700 flex items-center justify-center border border-gray-300 dark:border-gray-600"
@@ -165,7 +169,7 @@
     {:else}
       <img
         src={imageSrcToDisplay}
-        alt="{game.gamename}のアイコン"
+        alt=""
         class="w-full h-full object-contain"
         on:error={handleImageError}
         loading="lazy"
@@ -173,15 +177,15 @@
     {/if}
   </div>
 
-  <div class="flex-1 min-w-0 text-left">
+  <div class="flex-1 min-w-0" style="text-align: left;">
     <p
       class="text-sm font-medium text-gray-800 dark:text-gray-100 truncate"
       style="color: {textFillColor};"
     >
       {game.gamename}
     </p>
-    <p class="text-xs opacity-90" style="color: {textFillColorForLabel};">
-      {currentStatusInfo.label}
+    <p class="text-xs truncate" style="color: {textFillColorForLabel};">
+      {originalLabel}{#if changed}<span aria-hidden="true"> → </span><span class="sr-only">から変更先 </span><strong>{targetLabel}</strong>{/if}
     </p>
   </div>
 

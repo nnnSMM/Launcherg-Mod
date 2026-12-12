@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
@@ -79,6 +80,9 @@
     isSelected && previewTargetPlayStatus !== undefined
       ? previewTargetPlayStatus
       : game.playStatus;
+  $: originalLabel = playStatusLabel[game.playStatus] ?? "不明";
+  $: targetLabel = playStatusLabel[displayPlayStatus] ?? "不明";
+  $: changed = originalLabel !== targetLabel;
   $: currentStatusInfo = playStatusInfo[displayPlayStatus] || {
     label: "不明",
     icon: "i-material-symbols-help-outline-rounded",
@@ -150,6 +154,7 @@
     {visibleTileRingStyle}
   "
   aria-pressed={isSelected}
+  title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
   on:click={() => dispatch("toggle")}
   {disabled}
   on:mouseenter={() => (isHovered = true)}
@@ -173,7 +178,7 @@
     {:else}
       <img
         src={thumbnailSrc}
-        alt={game.gamename}
+        alt=""
         class="w-full h-full object-cover"
         on:error={handleImageError}
         loading="lazy"
@@ -201,8 +206,8 @@
     >
       {game.gamename}
     </p>
-    <p class="text-xs text-opacity-90" style="color: {textFillColorForLabel};">
-      {currentStatusInfo.label}
+    <p class="text-xs truncate" style="color: {textFillColorForLabel};">
+      {originalLabel}{#if changed}<span aria-hidden="true"> → </span><span class="sr-only">から変更先 </span><strong>{targetLabel}</strong>{/if}
     </p>
   </div>
 </button>

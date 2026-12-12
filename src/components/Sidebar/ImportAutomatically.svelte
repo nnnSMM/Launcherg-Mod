@@ -11,7 +11,7 @@
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import { createLocalStorageWritable } from "@/lib/utils";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
   import InputPath from "@/components/UI/InputPath.svelte";
@@ -34,7 +34,7 @@
 
   export let isOpen: boolean;
 
-  let inputContainer: HTMLDivElement | null = null;
+  let pathForm: HTMLFormElement | null = null;
   let useCache = true;
 
   const [paths, getPaths] = createLocalStorageWritable<{ id: number; path: string }[]>(
@@ -56,26 +56,30 @@
     });
   };
 
+  const focusPath = async (index: number) => {
+    await tick();
+    if (!isOpen || !pathForm) return;
+    const inputs = pathForm.querySelectorAll("input");
+    const next = inputs[Math.min(index, inputs.length - 1)] ?? pathForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+    next?.focus();
+  };
+
+  $: if (isOpen && pathForm && !isDemoBuild) void focusPath(0);
+
   const removePath = (index: number) => {
     if (isDemoBuild) return;
     paths.update((v) => [...v.slice(0, index), ...v.slice(index + 1)]);
+    void focusPath(index);
   };
 
-  const addEmptyPath = async () => {
+  const addEmptyPath = () => {
     if (isDemoBuild) return;
-    if (getPaths().length > 0 && getPaths()[getPaths().length - 1].path === "") {
-      return;
-    }
-    paths.update((v) => {
-      v.push({ id: Date.now(), path: "" });
-      return v;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (inputContainer) {
-      const inputs = inputContainer.getElementsByTagName("input");
-      if (inputs.length > 0) {
-        inputs[inputs.length - 1].focus();
-      }
+    const empty = getPaths().findIndex(entry => !entry.path.trim());
+    if (empty >= 0) {
+      void focusPath(empty);
+    } else {
+      paths.update((v) => [...v, { id: Date.now(), path: "" }]);
+      void focusPath(getPaths().length - 1);
     }
   };
 
@@ -121,7 +125,7 @@
       );
 
       const res = await commandCreateElementsInPc(
-        getPaths().map((v) => v.path),
+        getPaths().map((v) => v.path.trim()).filter(Boolean),
         useCache,
       );
       const hasNewElements = res.length > 0;
@@ -222,7 +226,7 @@
   confirmText="自動追加を開始"
   fullmodal
   footerButtonBorderless
-  confirmDisabled={!isDemoBuild && (!$paths.length || !$paths.some((v) => v.path) || $autoImportProgress.isRunning)}
+  confirmDisabled={!isDemoBuild && (!$paths.some((v) => v.path.trim()) || $autoImportProgress.isRunning)}
   on:confirm={confirm}
 >
   <div class="space-y-8">
@@ -247,12 +251,13 @@
       <div class="text-text-primary text-h4 font-medium">
         自動追加するフォルダ
       </div>
-      <form class="flex flex-col gap-2" on:submit|preventDefault={addEmptyPath}>
+      <form bind:this={pathForm} class="flex flex-col gap-2" on:submit|preventDefault={addEmptyPath}>
         {#each $paths as path, i (path.id)}
-          <div class="flex items-end gap-8" bind:this={inputContainer}>
-            <div class="flex-1">
+          <div class="flex items-end gap-2" role="group" aria-label={`フォルダーパス${i + 1}`}>
+            <div class="flex-1 min-w-0">
               <InputPath
                 label=""
+                browseButtonLabel={`フォルダー${i + 1}を選択`}
                 placeholder="C:\Program Files (x86)"
                 path={path.path}
                 directory
@@ -281,7 +286,6 @@
           type="submit"
           disabled={isDemoBuild || $autoImportProgress.isRunning}
           borderless
-          on:click={addEmptyPath}
         />
       </form>
     </div>

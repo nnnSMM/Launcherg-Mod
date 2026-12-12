@@ -10,6 +10,7 @@
   import { deleteTab, tabs, selected } from "@/store/tabs";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import { showErrorToast } from "@/lib/toast";
+  import { tick } from "svelte";
 
   export let isOpen: boolean;
   export let element: CollectionElement;
@@ -65,10 +66,15 @@
   };
 
   let isConfirmingPhysicalDelete = false;
+  let actions: HTMLDivElement;
 
-  const handlePhysicalDeleteClick = () => {
+  const setConfirmation = async (confirming: boolean) => {
     if (isDeleting) return;
-    isConfirmingPhysicalDelete = true;
+    deleteError = "";
+    isConfirmingPhysicalDelete = confirming;
+    await tick();
+    // 確認時はキャンセルに、戻るときは元の「完全削除」に戻す。
+    if (isOpen) actions?.querySelector<HTMLButtonElement>(".delete-step-focus")?.focus();
   };
 </script>
 
@@ -95,9 +101,10 @@
     class="bg-bg-warning border-b-1px border-solid border-border-warning border-opacity-40 flex gap-2 p-x-4 p-y-5"
   >
     <div
-      class="w-6 h-6 i-material-symbols-warning-outline-rounded color-accent-warning"
+      class="w-6 h-6 shrink-0 i-material-symbols-warning-outline-rounded color-accent-warning"
     />
-    <div class="space-y-1">
+    <div class="space-y-1 min-w-0">
+      <p class="text-body text-text-primary font-bold break-words">{element.gamename}</p>
       {#if isConfirmingPhysicalDelete}
         <div class="text-body text-text-primary font-medium">
           この操作は取り消せません
@@ -124,7 +131,7 @@
       {/if}
     </div>
   </div>
-  <div class="p-4 max-w-full flex flex-col gap-3" slot="footer">
+  <div bind:this={actions} class="p-4 max-w-full flex flex-col gap-3" slot="footer">
     {#if deleteError}
       <div class="rounded border border-accent-error/50 bg-accent-error/10 p-3 text-body2 text-accent-error" role="alert">
         {deleteError}
@@ -146,8 +153,8 @@
         disabled={isDeleting}
         wrappable
         borderless
-        appendClass="w-full justify-center"
-        on:click={() => (isConfirmingPhysicalDelete = false)}
+        appendClass="delete-step-focus w-full justify-center"
+        on:click={() => setConfirmation(false)}
       />
     {:else}
       <Button
@@ -165,8 +172,8 @@
         disabled={isDeleting}
         wrappable
         borderless
-        appendClass="w-full justify-center"
-        on:click={handlePhysicalDeleteClick}
+        appendClass="delete-step-focus w-full justify-center"
+        on:click={() => setConfirmation(true)}
       />
     {/if}
   </div>

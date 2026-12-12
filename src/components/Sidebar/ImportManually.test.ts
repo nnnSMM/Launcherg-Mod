@@ -64,6 +64,24 @@ describe("ImportManually - 候補取得", () => {
     vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
   });
 
+  it("パス指定済みならID欄を選び、同名候補のIDと選択状態を区別できる", async () => {
+    vi.mocked(commandGetGameCandidates).mockResolvedValueOnce([[1, "同名作品"], [2, "同名作品"]]);
+    component = new ImportManually({
+      target: document.body,
+      props: { isOpen: true, path: "C:\\Games\\game.exe" },
+    });
+    await tick();
+    const id = document.querySelector<HTMLInputElement>('input[placeholder*="17909"]')!;
+    expect(document.activeElement).toBe(id);
+    await vi.waitFor(() => expect(document.querySelectorAll("button[aria-pressed]")).toHaveLength(2));
+    const second = document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")[1];
+    expect(second.textContent).toContain("ID 2");
+    second.click();
+    await tick();
+    expect(id.value).toBe("2");
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("モーダルが閉じている間は既存パスがあっても候補検索を走らせないこと", async () => {
     component = new ImportManually({
       target: document.body,

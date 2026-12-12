@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
 import ImportAutomatically from "./ImportAutomatically.svelte";
 
-describe("ImportAutomatically - デモビルド環境", () => {
+vi.mock("@/lib/command", () => ({
+  commandGetStoreImportDirs: vi.fn().mockResolvedValue([]),
+  commandGetDefaultImportDirs: vi.fn().mockResolvedValue([]),
+}));
+
+describe("ImportAutomatically", () => {
   let component: ImportAutomatically | undefined;
 
   beforeEach(() => {
     document.body.innerHTML = "";
+    localStorage.removeItem("auto-import-dir-paths");
     vi.stubEnv("BASE_URL", "./");
     class MockIntersectionObserver {
       observe() {}
@@ -18,6 +25,35 @@ describe("ImportAutomatically - デモビルド環境", () => {
   afterEach(() => {
     component?.$destroy();
     component = undefined;
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    localStorage.removeItem("auto-import-dir-paths");
+  });
+
+  it("フォルダー選択では送信せず、行の追加・再利用・削除後は入力を続けられる", async () => {
+    vi.stubEnv("BASE_URL", "/");
+    component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
+    const form = document.querySelector("form")!;
+    const add = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const first = form.querySelector("input")!;
+    expect(form.querySelector<HTMLButtonElement>('[aria-label="フォルダー1を選択"]')?.type).toBe("button");
+    first.value = "C:\\Games";
+    first.dispatchEvent(new Event("input"));
+    add.click();
+    await tick();
+    expect(form.querySelectorAll("input")).toHaveLength(2);
+    expect(document.activeElement).toBe(form.querySelectorAll("input")[1]);
+    add.focus();
+    add.click();
+    await tick();
+    expect(form.querySelectorAll("input")).toHaveLength(2);
+    expect(document.activeElement).toBe(form.querySelectorAll("input")[1]);
+    form.querySelector<HTMLButtonElement>('[aria-label="フォルダーパス2を削除"]')!.click();
+    await tick();
+    expect(document.activeElement).toBe(first);
+    form.querySelector<HTMLButtonElement>('[aria-label="フォルダーパス1を削除"]')!.click();
+    await tick();
+    expect(document.activeElement).toBe(add);
   });
 
   it("デモビルドの時も通常ビルドと同じUIが表示され、各入力やボタンが非活性になっていること", async () => {
