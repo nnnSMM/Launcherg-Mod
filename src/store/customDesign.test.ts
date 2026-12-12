@@ -1,140 +1,80 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
-import { exampleDesignPack } from "@/lib/designPack";
+import { type DesignPack, exampleDesignPack } from "@/lib/designPack";
 
 describe("カスタムデザインの適用と復元", () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
-  it.each([0, 1])("トレイ未対応の同梱版%sだけを更新し、編集版を保持する", async index => {
+  const editCss = (pack: DesignPack) => ({ ...pack, extension: { ...pack.extension, css: pack.extension.css + ".my-edit{color:red}" } });
+  const editBar = (pack: DesignPack) => ({ ...pack, titlebar: { ...pack.titlebar!, css: pack.titlebar!.css + "button{color:red}" } });
+  const editGallery = (pack: DesignPack) => ({ ...pack, surfaces: { ...pack.surfaces,
+    screenshotWindow: (pack.surfaces?.screenshotWindow ?? "") + ".screenshot-window{color:red}" } });
+
+  it.each([
+    { revision: "previousTrayMenuSamples", index: 0, history: true, edit: editCss },
+    { revision: "previousTrayMenuSamples", index: 1, history: true, edit: editCss },
+    { revision: "previousToolOrderSamples", index: 0, history: true, edit: editBar },
+    { revision: "previousToolOrderSamples", index: 1, history: true, edit: editBar },
+    { revision: "previousFolioUnifiedSamples", index: 1, history: false, edit: editBar },
+    { revision: "previousRailSpacingDesignSamples", index: 0, history: false, edit: editCss },
+    { revision: "previousRailIconDesignSamples", index: 0, history: false, edit: editCss },
+    { revision: "previousRailDesignSamples", index: 0, history: false, edit: editCss },
+  ] as const)("$revision の同梱版 $index を更新し、履歴と編集版を保持する", async ({ revision, index, history, edit }) => {
+    const samples = await import("@/lib/designSamples");
+    const pack = samples[revision][index], edited = edit(pack), current = samples.designSamples[index];
+    const previous = history ? edited : null;
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({ active: true, pack, previous, designs: [pack, edited] }));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({ active: true, pack: current, previous });
+    expect(get(m.savedDesigns)).toEqual([current, edited]);
+  });
+
+  it.each([
+    { revision: "previousCompactDesignSamples", index: 0, edit: editCss },
+    { revision: "previousScreenshotDesignSamples", index: 1, edit: editGallery },
+    { revision: "previousTitlebarDesignSamples", index: 1, edit: editBar },
+    { revision: "previousSurfaceDesignSamples", index: 1, edit: editGallery },
+    { revision: "previousDesignSamples", index: 1, edit: editCss },
+    { revision: "legacyDesignSamples", index: 1, edit: editCss },
+  ] as const)("$revision のOrbitとFolioを更新し、編集版と保存内容は保持する", async ({ revision, index, edit }) => {
+    const samples = await import("@/lib/designSamples");
+    const [orbit, folio] = samples[revision], edited = edit(samples[revision][index]);
+    const [currentOrbit, currentFolio] = samples.designSamples;
+    const saved = JSON.stringify({ active: true, pack: folio, previous: orbit, designs: [orbit, folio, edited], hiddenSamples: [] });
+    localStorage.setItem("ai-extension-pack-v1", saved);
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({ active: true, pack: currentFolio, previous: currentOrbit });
+    expect(get(m.savedDesigns)).toEqual([currentOrbit, currentFolio, edited]);
+    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toBe(saved);
+    if (revision === "previousTitlebarDesignSamples") {
+      expect(get(m.customDesignState).pack?.titlebar?.html).not.toContain('data-titlebar-action="home"');
+      expect(get(m.savedDesigns)[2].titlebar?.html).toContain('data-titlebar-action="home"');
+    }
+  });
+
+  it.each([
+    { revision: "previousOrbitSamples", selected: 2, target: 0 },
+    { revision: "previousFolioSamples", selected: 1, target: 1 },
+  ] as const)("$revision の複数の旧版を一つにまとめ、独自編集は保持する", async ({ revision, selected, target }) => {
+    const samples = await import("@/lib/designSamples");
+    const pack = samples[revision][selected], previous = samples[revision][0], edited = editCss(pack);
+    const current = samples.designSamples[target];
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({ active: true, pack, previous, designs: [pack, edited], hiddenSamples: [] }));
+    const m = await import("./customDesign");
+    expect(get(m.customDesignState)).toEqual({ active: true, pack: current, previous: current });
+    expect(get(m.savedDesigns)).toEqual([current, edited]);
+  });
+
+  it("移行時はオブジェクトのキー順を無視し、配列順の変更と保存時の異なる表記は残す", async () => {
     const { previousTrayMenuSamples, designSamples } = await import("@/lib/designSamples");
-    const pack = previousTrayMenuSamples[index];
-    const edited = { ...pack, extension: { ...pack.extension, css: pack.extension.css + '.custom{color:red}' } };
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack,previous:edited,designs:[pack,edited]}));
+    const old = previousTrayMenuSamples[0];
+    const pack = Object.fromEntries(Object.entries(old).reverse());
+    const edited = { ...old, extension: { ...old.extension, permissions: [...old.extension.permissions].reverse() } };
+    const reordered = Object.fromEntries(Object.entries(edited).reverse());
+    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({ active: true, pack, previous: edited, designs: [edited, reordered, edited, null] }));
     const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[index]);
-    expect(get(m.customDesignState).previous).toEqual(edited);
-    expect(get(m.savedDesigns)).toEqual([designSamples[index],edited]);
-  });
-  it.each([0, 1])("旧順序の同梱デザイン%sだけを更新し、独自の編集版は保持する", async index => {
-    const {previousToolOrderSamples, designSamples} = await import("@/lib/designSamples");
-    const pack = previousToolOrderSamples[index];
-    const edited = {...pack, titlebar:{...pack.titlebar!, css:pack.titlebar!.css + "button{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack,previous:edited,designs:[pack,edited]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[index]);
-    expect(get(m.customDesignState).previous).toEqual(edited);
-    expect(get(m.savedDesigns)).toEqual([designSamples[index],edited]);
-  });
-  it("直前のFolioを更新し、編集版は保持する", async () => {
-    const {previousFolioUnifiedSamples, designSamples} = await import("@/lib/designSamples");
-    const folio = previousFolioUnifiedSamples[1];
-    const edited = {...folio, titlebar:{...folio.titlebar!, css:folio.titlebar!.css + "button{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:null,designs:[folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[1]);
-    expect(get(m.savedDesigns)).toEqual([designSamples[1],edited]);
-  });
-  it("旧間隔の同梱Orbitを更新し、編集版を保持する", async () => {
-    const {previousRailSpacingDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const orbit = previousRailSpacingDesignSamples[0];
-    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:orbit,previous:null,designs:[orbit,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[0]);
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],edited]);
-  });
-  it("小さいアイコンの同梱Orbitを更新し、編集版を保持する", async () => {
-    const {previousRailIconDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const orbit = previousRailIconDesignSamples[0];
-    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:orbit,previous:null,designs:[orbit,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[0]);
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],edited]);
-  });
-  it("直前のOrbit同梱版を更新し、編集版を保持する", async () => {
-    const {previousRailDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const orbit = previousRailDesignSamples[0];
-    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:orbit,previous:null,designs:[orbit,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState).pack).toEqual(designSamples[0]);
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],edited]);
-  });
-  it("旧寸法の同梱版を更新し、編集済みデザインを保持する", async () => {
-    const {previousCompactDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = previousCompactDesignSamples;
-    const edited = {...orbit, extension:{...orbit.extension, css:orbit.extension.css + ".custom{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-  });
-  it("全画面解除ボタンの旧同梱版を更新し、編集済みデザインは保持する", async () => {
-    const {previousScreenshotDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = previousScreenshotDesignSamples;
-    const edited = {...folio,surfaces:{...folio.surfaces,screenshotWindow:folio.surfaces!.screenshotWindow + ".custom{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-  });
-  it("タイトルバーホーム付きの同梱版を更新し、独自編集は保持する", async () => {
-    const {previousTitlebarDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = previousTitlebarDesignSamples;
-    const edited = {...folio,titlebar:{...folio.titlebar!,css:folio.titlebar!.css + "button{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-    expect(get(m.customDesignState).pack?.titlebar?.html).not.toContain('data-titlebar-action="home"');
-    expect(get(m.savedDesigns)[2].titlebar?.html).toContain('data-titlebar-action="home"');
-  });
-  it("スクリーンショット対応前の同梱版を更新し、編集済みの画面スタイルは保持する", async () => {
-    const {previousSurfaceDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = previousSurfaceDesignSamples;
-    const edited = {...folio,surfaces:{...folio.surfaces,screenshotWindow:'.screenshot-window{color:red}'}};
-    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-  });
-  it("旧同梱Orbitだけを更新し、独自編集を保持する", async () => {
-    const {previousOrbitSamples, designSamples} = await import("@/lib/designSamples");
-    const previous = previousOrbitSamples[2];
-    const edited = {...previous,extension:{...previous.extension,css:previous.extension.css + '.custom-orbit{color:red}'}};
-    localStorage.setItem("ai-extension-pack-v1",JSON.stringify({active:true,pack:previous,previous:previousOrbitSamples[0],designs:[previous,edited],hiddenSamples:[]}));
-    const m = await import('./customDesign');
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[0],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],edited]);
-  });
-  it("旧Orbit・Folioの同梱版だけツールチップ対応版へ更新し、編集版を維持する", async () => {
-    const {previousDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = previousDesignSamples;
-    const edited = {...folio, extension:{...folio.extension, css:folio.extension.css + ".my-edit{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-  });
-  it("旧Orbit・Folioの同梱版だけ画面スタイル付きへ更新し、同名の編集版を維持する", async () => {
-    const {legacyDesignSamples, designSamples} = await import("@/lib/designSamples");
-    const [orbit, folio] = legacyDesignSamples;
-    const edited = {...folio, extension:{...folio.extension, css:folio.extension.css + ".my-edit{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:folio,previous:orbit,designs:[orbit,folio,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[0]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[0],designSamples[1],edited]);
-    expect(localStorage.getItem(m.CUSTOM_DESIGN_KEY)).toContain("my-edit");
-  });
-  it("クリア表示修正前の同梱Folioを更新し、編集版は維持する", async () => {
-    const {designSamples, previousFolioSamples} = await import("@/lib/designSamples");
-    const [beforeSurfaces, beforeClearBadge] = previousFolioSamples;
-    const edited = {...beforeClearBadge, extension:{...beforeClearBadge.extension, css:beforeClearBadge.extension.css + ".my-edit{color:red}"}};
-    localStorage.setItem("ai-extension-pack-v1", JSON.stringify({active:true,pack:beforeClearBadge,previous:beforeSurfaces,designs:[beforeClearBadge,edited],hiddenSamples:[]}));
-    const m = await import("./customDesign");
-    expect(get(m.customDesignState)).toEqual({active:true,pack:designSamples[1],previous:designSamples[1]});
-    expect(get(m.savedDesigns)).toEqual([designSamples[1],edited]);
+    expect(get(m.customDesignState)).toEqual({ active: true, pack: designSamples[0], previous: edited });
+    expect(JSON.stringify(get(m.savedDesigns))).toBe(JSON.stringify([edited, reordered, designSamples[0]]));
   });
   it("別windowの保存済選択を読み直し、不正値の復元でもstorageへ書き戻さない", async () => {
     const m = await import("./customDesign");

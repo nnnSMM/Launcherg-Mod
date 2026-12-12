@@ -12,49 +12,34 @@ const empty: DesignStorage = { active: false, pack: null, previous: null, design
 function validate(pack: unknown): DesignPack {
   return validateDesignPack(JSON.stringify(pack));
 }
-function appendDesign(designs: DesignPack[], pack: DesignPack | null): DesignPack[] {
-  if (!pack || designs.some(design => JSON.stringify(design) === JSON.stringify(pack))) return designs;
-  return [...designs, pack];
+function appendDesign(designs: DesignPack[], pack: DesignPack): DesignPack[] {
+  const json = JSON.stringify(pack);
+  return designs.some(design => JSON.stringify(design) === json) ? designs : [...designs, pack];
 }
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
   return JSON.stringify(value);
 }
+const builtinRevisions = [
+  previousTrayMenuSamples, previousToolOrderSamples, previousFolioSlimSamples, previousFolioUnifiedSamples,
+  previousFolioChromeSamples, previousFolioRailSamples, previousRailSpacingDesignSamples, previousRailIconDesignSamples,
+  previousRailDesignSamples, previousCompactDesignSamples, previousScreenshotDesignSamples, previousTitlebarDesignSamples,
+  previousSurfaceDesignSamples, previousOrbitSamples, previousFolioSamples, previousDesignSamples, legacyDesignSamples,
+].flat();
 function upgradeBuiltin(pack: DesignPack): DesignPack {
-  const previous = canonical(pack);
-  const trayIndex = previousTrayMenuSamples.findIndex(sample => canonical(sample) === previous);
-  if (trayIndex >= 0) return designSamples[trayIndex];
-  const toolOrderIndex = previousToolOrderSamples.findIndex(sample => canonical(sample) === previous);
-  if (toolOrderIndex >= 0) return designSamples[toolOrderIndex];
-  const slimIndex = previousFolioSlimSamples.findIndex(sample => canonical(sample) === previous);
-  if (slimIndex >= 0) return designSamples[slimIndex];
-  const unifiedIndex = previousFolioUnifiedSamples.findIndex(sample => canonical(sample) === previous);
-  if (unifiedIndex >= 0) return designSamples[unifiedIndex];
-  const folioChromeIndex = previousFolioChromeSamples.findIndex(sample => canonical(sample) === previous);
-  if (folioChromeIndex >= 0) return designSamples[folioChromeIndex];
-  const folioRailIndex = previousFolioRailSamples.findIndex(sample => canonical(sample) === previous);
-  if (folioRailIndex >= 0) return designSamples[folioRailIndex];
-  const railSpacingIndex = previousRailSpacingDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (railSpacingIndex >= 0) return designSamples[railSpacingIndex];
-  const railIconIndex = previousRailIconDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (railIconIndex >= 0) return designSamples[railIconIndex];
-  const railIndex = previousRailDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (railIndex >= 0) return designSamples[railIndex];
-  const compactIndex = previousCompactDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (compactIndex >= 0) return designSamples[compactIndex];
-  const screenshotIndex = previousScreenshotDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (screenshotIndex >= 0) return designSamples[screenshotIndex];
-  const titlebarIndex = previousTitlebarDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (titlebarIndex >= 0) return designSamples[titlebarIndex];
-  const surfaceIndex = previousSurfaceDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (surfaceIndex >= 0) return designSamples[surfaceIndex];
-  if (previousOrbitSamples.some(sample => canonical(sample) === previous)) return designSamples[0];
-  if (previousFolioSamples.some(sample => canonical(sample) === previous)) return designSamples[1];
-  const oldIndex = previousDesignSamples.findIndex(sample => canonical(sample) === previous);
-  if (oldIndex >= 0) return designSamples[oldIndex];
-  const index = legacyDesignSamples.findIndex(sample => canonical(sample) === previous);
-  return index < 0 ? pack : designSamples[index];
+  // Most saved designs are already current or custom. Only canonicalize plausible matches.
+  let key: string | undefined;
+  const matches = builtinRevisions.some(sample =>
+    sample.name === pack.name && sample.surfaces?.trayMenu === pack.surfaces?.trayMenu &&
+    sample.titlebar?.css === pack.titlebar?.css && sample.extension.css === pack.extension.css &&
+    canonical(sample) === (key ??= canonical(pack)),
+  );
+  return matches ? designSamples.find(sample => sample.extension.id === pack.extension.id) ?? pack : pack;
+}
+function restorePack(value: unknown) {
+  try { return value === null ? null : upgradeBuiltin(validate(value)); }
+  catch { return null; } // A damaged entry must not hide other saved designs.
 }
 function restore(): DesignStorage {
   try {
@@ -62,19 +47,22 @@ function restore(): DesignStorage {
     if (!text || text.length > MAX_STORAGE_LENGTH) return empty;
     const value = JSON.parse(text);
     if (typeof value?.active !== "boolean") return empty;
-    let pack: DesignPack | null = null;
-    try { if (value.pack !== null) pack = upgradeBuiltin(validate(value.pack)); } catch { /* Keep the catalog available when the selected design is damaged. */ }
-    let previous: DesignPack | null = null;
-    if (value.previous !== null) {
-      try { previous = upgradeBuiltin(validate(value.previous)); } catch { /* Keep a valid current design when only its history is damaged. */ }
-    }
-    let designs: DesignPack[] = [];
+    const pack = restorePack(value.pack);
+    const previous = restorePack(value.previous);
+    const designs: DesignPack[] = [];
+    const seen = new Set<string>();
+    const append = (design: DesignPack | null) => {
+      if (!design) return;
+      const json = JSON.stringify(design);
+      if (seen.has(json)) return;
+      seen.add(json);
+      designs.push(design);
+    };
     if (Array.isArray(value.designs)) {
-      for (const design of value.designs) {
-        try { designs = appendDesign(designs, upgradeBuiltin(validate(design))); } catch { /* One damaged entry must not hide other saved designs. */ }
-      }
+      for (const design of value.designs) append(restorePack(design));
     }
-    designs = appendDesign(appendDesign(designs, pack), previous);
+    append(pack);
+    append(previous);
     const hiddenSamples = Array.isArray(value.hiddenSamples)
       ? [...new Set<string>(value.hiddenSamples.filter((id: unknown) => typeof id === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(id)))] : [];
     return { active: value.active && pack !== null, pack, previous, designs, hiddenSamples };
