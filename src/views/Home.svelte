@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { commandGetAppSetting } from "@/lib/command";
+  import type { CollectionElement } from "@/lib/types";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import RecentGames from "@/components/Home/RecentGames.svelte";
@@ -130,10 +131,13 @@
   // Keep the menu under the pointer while its live result count changes.
   let filterOpen = false;
   let compactHeader = false;
-  $: if (!filterOpen) compactHeader = filtering;
-  $: picks = shortcutGame
-    ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
-    : $recentlyPlayed;
+  let picks: CollectionElement[] = [];
+  $: if (!filterOpen) {
+    compactHeader = filtering;
+    picks = shortcutGame
+      ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
+      : $recentlyPlayed;
+  }
   $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder]);
   $: if (!collectionLayout && !filterOpen && lastView.key !== viewKey) {
     lastView = { key: viewKey, top: 0 };
@@ -202,6 +206,7 @@
     padding: 0 var(--inset) var(--inset);
     color: rgb(var(--color-text-primary));
     overflow-anchor: none;
+    scrollbar-gutter: stable;
   }
   .intro { padding-top: var(--inset); }
   .intro.compact { padding-top: calc(var(--inset) - 12px); }

@@ -182,7 +182,7 @@
   h2 button:hover, a:hover strong, p svg { color: var(--highlight); }
   h2 span { color: rgb(var(--color-text-tertiary)); }
   .closed { transform: rotate(-90deg); }
-  .recent { display: grid; grid-auto-flow: column; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x mandatory; padding: 12px 0 24px; border-bottom: 1px solid var(--color-border-primary); }
+  .recent { display: grid; grid-auto-flow: column; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none !important; scroll-snap-type: x mandatory; padding: 12px 0 24px; border-bottom: 1px solid var(--color-border-primary); }
   .scrollable { user-select: none; cursor: grab; }
   .scrollable a { cursor: grab; }
   .recent.dragging { scroll-snap-type: none; }
