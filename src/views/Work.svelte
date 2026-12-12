@@ -355,7 +355,13 @@
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
-      const w = await works.get(id);
+      let refreshed: WorkType | undefined;
+      const w = await works.get(id, (updated) => {
+        if (isDestroyed || requestId !== loadRequestId || updated.id !== id) return;
+        refreshed = updated;
+        if (pendingWork?.id === id) pendingWork = updated;
+        if (currentWork?.id === id) currentWork = updated;
+      });
       if (isDestroyed || requestId !== loadRequestId) return;
       if (!w) throw new Error("Work not found");
       const refreshRequestId = elementRefreshRequestId;
@@ -363,16 +369,16 @@
         const e = await requestInitialElement(w.id);
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId === elementRefreshRequestId) {
-          currentWork = w;
+          currentWork = refreshed ?? w;
           currentElement = e;
         } else {
-          pendingWork = w;
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
         }
       } catch (error) {
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId !== elementRefreshRequestId) {
-          pendingWork = w;
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
           return;
         }

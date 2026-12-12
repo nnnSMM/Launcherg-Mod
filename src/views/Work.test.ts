@@ -149,6 +149,22 @@ describe("Work view loading", () => {
     component.$destroy();
   });
 
+  it("説明文の更新を表示中の作品だけに反映する", async () => {
+    const component = new WorkView({ target: document.body, props: { params: { id: "1" } } });
+    try {
+      await vi.waitFor(() => expect(getCurrentElement(component)?.id).toBe(1));
+      const update = mocks.getWork.mock.calls[0][1];
+      update({ id: 1, description: "更新された本文" });
+      await tick();
+      expect((component as any).$capture_state().currentWork.description).toBe("更新された本文");
+      component.$set({ params: { id: "2" } });
+      await vi.waitFor(() => expect(getCurrentElement(component)?.id).toBe(2));
+      update({ id: 1, description: "前の作品" });
+      await tick();
+      expect((component as any).$capture_state().currentWork).toEqual({ id: 2 });
+    } finally { component.$destroy(); }
+  });
+
   it("古いルートの応答を新しいルートへ適用しない", async () => {
     const first = createDeferred<{ id: number }>();
     const second = createDeferred<{ id: number }>();
