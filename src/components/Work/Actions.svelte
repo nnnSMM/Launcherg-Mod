@@ -178,11 +178,11 @@
       >
         {#if isInstalled}
           <PlayButton
-            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "起動中") : "Play"}
+            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "Play"}
             icon="i-material-symbols-power-rounded"
             variant="success"
             wrapperClass="shrink-0"
-            buttonClass="!h-9 min-w-24 justify-center px-3"
+            buttonClass="!h-9 !min-w-34 justify-center px-3"
             menuClass="h-9 w-9"
             disabled={isLaunching}
             on:play={handlePlayClick}
