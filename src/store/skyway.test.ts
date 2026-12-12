@@ -30,7 +30,7 @@ vi.mock("@tauri-apps/plugin-http", () => ({
   fetch: mocks.httpFetch,
 }));
 
-vi.mock("../store/memo", () => ({
+vi.mock("../store/memoState", () => ({
   memo: { update: vi.fn() },
 }));
 

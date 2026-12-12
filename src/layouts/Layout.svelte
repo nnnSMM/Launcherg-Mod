@@ -42,6 +42,7 @@
   .catalog-pane :global(.library-item) { padding:8px 10px; margin-inline:12px; border-radius:6px; }
   .catalog-pane :global(.library-item img), .catalog-pane :global(.library-item .initial) { width:24px; height:24px; border-radius:5px; }
   .catalog-pane :global(.library-item .truncate) { font-size:13px; font-weight:400; }
+  .catalog-pane :global(.library-item:has([aria-current="page"])) { background:var(--selection); }
   .catalog-pane :global(.library-item:hover),.catalog-pane :global(nav > *:hover) { background:rgb(var(--color-bg-tertiary)); }
   .catalog-pane :global(nav .nav-current) { background: var(--selection); color: var(--highlight); font-weight:600; }
   @media(max-height:560px) {

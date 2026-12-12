@@ -6,7 +6,6 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { commandUpdateGameImage } from "@/lib/command";
   import { createEventDispatcher } from "svelte";
-  import { formatLastPlayed } from "@/lib/utils";
   import { workPath } from "@/lib/routeHelper";
 
   export let collectionElement: CollectionElement;
@@ -29,16 +28,7 @@
   ) : "";
 
   $: isActive = $location === `/works/${collectionElement.id}`;
-  $: lastPlayedText = formatLastPlayed(collectionElement.lastPlayAt);
-  $: isLightTheme =
-    document?.documentElement?.dataset.theme === "light";
-  $: itemStateClass = isActive
-    ? isLightTheme
-      ? "bg-bg-button-hover/50"
-      : "bg-bg-button-hover/35"
-    : isLightTheme
-      ? "hover:bg-bg-button-hover/50"
-      : "hover:bg-bg-button-hover/35";
+  $: itemStateClass = isActive ? "bg-bg-button-hover/50" : "hover:bg-bg-button-hover/50";
 
   const handleContextMenu = (e: MouseEvent) => {
     e.preventDefault();
@@ -90,7 +80,7 @@
 </script>
 
 <div
-  class="library-item flex items-center py-1 px-2 mx-2 rounded-lg transition-all overflow-hidden group relative {itemStateClass}"
+  class="library-item flex items-center py-1 px-2 mx-2 rounded-lg transition-colors overflow-hidden group relative {itemStateClass}"
   on:contextmenu={handleContextMenu}
 >
   {#if isActive}

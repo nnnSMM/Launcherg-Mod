@@ -8,7 +8,7 @@
     import ScreenshotGallery from "@/components/Work/ScreenshotGallery.svelte";
     import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
     import { formatLastPlayed, formatPlayTime, handleMarkdownClick } from "@/lib/utils";
-    import { memo } from "@/store/memo";
+    import { memo } from "@/store/memoState";
     import { reportError } from "@/lib/errors";
     import { memoPath } from "@/lib/routeHelper";
 

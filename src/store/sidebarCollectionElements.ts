@@ -36,6 +36,17 @@ const withCollectionElementsDeadline = <T>(operation: Promise<T>) =>
     );
   });
 
+// IPC returns flat records. Avoid invalidating every list and search index on an unchanged refresh.
+function sameCollection(current: CollectionElement[], next: CollectionElement[]) {
+  return current.length === next.length && next.every((entry, index) => {
+    const old = current[index];
+    if (entry === old) return true;
+    const keys = Object.keys(entry) as (keyof CollectionElement)[];
+    return keys.length === Object.keys(old).length &&
+      keys.every((key) => entry[key] === old[key]);
+  });
+}
+
 function createSidebarCollectionElements() {
   const [{ subscribe, update, set }, value] = createWritable<
     CollectionElement[]
@@ -81,7 +92,7 @@ function createSidebarCollectionElements() {
 
         // If a mutation requested a trailing refresh, only that newer result
         // may become the confirmed store value.
-        if (!trailingRefresh) {
+        if (!trailingRefresh && !sameCollection(value(), freshElements)) {
           set(freshElements);
         }
         return freshElements;
@@ -141,7 +152,7 @@ function createSidebarCollectionElements() {
       }-${now.getDate()}`;
     update((elements) =>
       elements.map((v) =>
-        v.id === id ? { ...v, likeAt: isLike ? likeAt : null } : { ...v }
+        v.id === id ? { ...v, likeAt: isLike ? likeAt : null } : v
       )
     );
   };
@@ -149,7 +160,7 @@ function createSidebarCollectionElements() {
   const updatePlayStatus = (id: number, playStatus: PlayStatus) => {
     update((elements) =>
       elements.map((v) =>
-        v.id === id ? { ...v, playStatus } : { ...v }
+        v.id === id ? { ...v, playStatus } : v
       )
     );
   };

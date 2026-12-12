@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { derived, writable } from "svelte/store";
+  import { derived, get, writable } from "svelte/store";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
@@ -120,7 +120,8 @@
   const { filtered: textFilteredGameIdOptions } = useTextQueryFilter<number>(
     textQueryStore,
     textFilterOptionsForThisPage,
-    () => convertElementsToOptionsForFilter($allGamesFromApi),
+    () => get(textFilterOptionsForThisPage),
+    0,
   );
 
   const processedDisplayGames = derived<

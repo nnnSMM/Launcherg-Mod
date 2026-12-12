@@ -8,7 +8,7 @@
   } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { memo } from "@/store/memo";
+  import { memo } from "@/store/memoState";
   import { startProcessMap } from "@/store/startProcessMap";
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";

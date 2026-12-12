@@ -18,7 +18,7 @@ vi.mock("@/store/seiya", () => ({
   seiya: { getUrl: mocks.getSeiyaUrl },
 }));
 
-vi.mock("@/store/memo", async () => {
+vi.mock("@/store/memoState", async () => {
   const { writable } = await import("svelte/store");
   return { memo: writable([]) };
 });

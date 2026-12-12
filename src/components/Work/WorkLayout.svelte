@@ -76,7 +76,7 @@
     },
   });
 
-  $: if (bgImage) {
+  $: if (bgImage && !sectioned) {
     actualRenderedH = 0;
     loadedImage = null;
     imageLoader.load(bgImage);
@@ -205,8 +205,9 @@
   $: glassTopY = heroHeight - defaultNegativeMargin - effectiveOffset;
 
   onMount(() => {
+    if (!containerEl) return;
     resizeObserver = new ResizeObserver(() => renderScheduler.request());
-    if (containerEl) resizeObserver.observe(containerEl);
+    resizeObserver.observe(containerEl);
     renderScheduler.request();
   });
 

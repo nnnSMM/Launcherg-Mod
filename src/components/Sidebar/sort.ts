@@ -78,12 +78,10 @@ export const sort = (
 const sortByGamename = (elements: CollectionElement[], multiplyer: number) => [
   {
     label: "すべて",
-    elements: [...elements].sort((a, b) =>
-      createCompareNameAndRuby(multiplyer, {
-        name: "gamename",
-        ruby: "gamenameRuby",
-      })(a, b)
-    ),
+    elements: [...elements].sort(createCompareNameAndRuby(multiplyer, {
+      name: "gamename",
+      ruby: "gamenameRuby",
+    })),
   },
 ];
 

@@ -93,12 +93,10 @@
   const recentlyPlayed = derived(flattenShown, ($flattenShown) =>
     $flattenShown
       .filter((v) => v.lastPlayAt)
-      .sort((a, b) => {
-        const dateA = new Date(a.lastPlayAt!);
-        const dateB = new Date(b.lastPlayAt!);
-        return dateB.getTime() - dateA.getTime();
-      })
-      .slice(0, 10),
+      .map((game) => ({ game, time: Date.parse(game.lastPlayAt!) }))
+      .sort((a, b) => b.time - a.time)
+      .slice(0, 10)
+      .map(({ game }) => game),
   );
 
   const isAdminRecord = localStorageWritable<Record<number, boolean>>(

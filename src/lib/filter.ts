@@ -4,17 +4,24 @@ import type { CollectionElement } from "@/lib/types";
 import { readable, writable, type Readable, type Writable } from "svelte/store";
 import { toHiragana, toRomaji } from "wanakana";
 
+// 同じ読みを使う作品やブランドは、検索時に一度だけ変換する。
+const readings = new Map<string, string[]>();
+function aliases(ruby: string) {
+  const known = readings.get(ruby);
+  if (known) return known;
+  const result = [toHiragana(ruby), toRomaji(ruby)];
+  if (readings.size >= 8192) readings.clear();
+  readings.set(ruby, result);
+  return result;
+}
+
 export const collectionElementsToOptions = (elements: CollectionElement[]) =>
-  elements.map((v) => ({
-    label: v.gamename,
-    value: v.id,
-    otherLabels: [
-      toHiragana(v.gamenameRuby),
-      toRomaji(v.gamenameRuby),
-      v.brandname,
-      toHiragana(v.brandnameRuby),
-      toRomaji(v.brandnameRuby),
-    ],
+  elements.map(({ id, gamename, gamenameRuby, brandname, brandnameRuby }) => ({
+    label: gamename,
+    value: id,
+    get otherLabels() {
+      return [...aliases(gamenameRuby), brandname, ...aliases(brandnameRuby)];
+    },
   }));
 
 export const useFilter = <T>(
@@ -40,10 +47,10 @@ export const useFilter = <T>(
       );
       const targetOptions = cached ? cached[1] : getOptions();
       const nextFiltered = targetOptions.filter((option) =>
-        [option.label, ...(option.otherLabels ?? [])].some((key) =>
-          key.toLowerCase().includes(normalizedQuery),
-        ),
+        option.label.toLowerCase().includes(normalizedQuery) ||
+        option.otherLabels?.some((key) => key.toLowerCase().includes(normalizedQuery)),
       );
+      if (cache.size >= 32) cache.clear();
       cache.set(normalizedQuery, nextFiltered);
       set(nextFiltered);
     };

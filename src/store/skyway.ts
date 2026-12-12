@@ -7,7 +7,7 @@ import {
   type LocalStream,
   type RemoteRoomMember,
 } from "@skyway-sdk/room";
-import { memo } from "../store/memo";
+import { memo } from "../store/memoState";
 import { fetch } from "@tauri-apps/plugin-http";
 import {
   commandSaveFullscreenScreenshot,

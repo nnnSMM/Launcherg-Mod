@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { toRomaji } from "wanakana";
 import { collectionElementsToOptions, useFilter, type Option } from './filter';
 import type { CollectionElement } from './types';
 import { get, writable, type Writable } from 'svelte/store';
@@ -6,7 +7,7 @@ import { get, writable, type Writable } from 'svelte/store';
 // wanakanaのモック
 vi.mock('wanakana', () => ({
     toHiragana: (s: string) => `hiragana(${s})`,
-    toRomaji: (s: string) => `romaji(${s})`,
+    toRomaji: vi.fn((s: string) => `romaji(${s})`),
 }));
 
 describe('collectionElementsToOptions', () => {
@@ -33,6 +34,15 @@ describe('collectionElementsToOptions', () => {
         thumbnailHeight: null,
         updatedAt: '2024-01-01',
         ...overrides,
+    });
+
+    it('一覧の準備では変換せず、同じ読みを検索で再利用する', () => {
+        vi.mocked(toRomaji).mockClear();
+        const game = createMockElement({ gamenameRuby: "るび", brandnameRuby: "るび" });
+        const options = collectionElementsToOptions([game, { ...game, id: 2 }]);
+        expect(toRomaji).not.toHaveBeenCalled();
+        for (const option of options) expect(option.otherLabels).toContain("romaji(るび)");
+        expect(toRomaji).toHaveBeenCalledTimes(1);
     });
 
     it('空配列は空配列を返す', () => {

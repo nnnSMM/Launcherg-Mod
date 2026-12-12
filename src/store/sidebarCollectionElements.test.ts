@@ -29,6 +29,27 @@ describe("sidebarCollectionElements.refetch", () => {
     vi.resetModules();
   });
 
+  it("同じ内容の再取得は通知せず、作品の変更や並べ替えは反映する", async () => {
+    const { sidebarCollectionElements: list } = await import("./sidebarCollectionElements");
+    const notify = vi.fn();
+    const stop = list.subscribe(notify);
+    const rows = [element(1, "A"), element(2, "B")];
+    mocks.commandGetAllElements
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce(rows.map((row) => ({ ...row })))
+      .mockResolvedValueOnce([...rows].reverse())
+      .mockResolvedValueOnce([{ ...rows[1], gamename: "C" }, rows[0]]);
+    await list.load();
+    notify.mockClear();
+    await list.refetch();
+    expect(notify).not.toHaveBeenCalled();
+    await list.refetch();
+    await list.refetch();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(list.value().map(row => row.gamename)).toEqual(["C", "A"]);
+    stop();
+  });
+
   it("起動時の複数loadを単一のIPC要求へまとめる", async () => {
     const first = deferred<any[]>();
     mocks.commandGetAllElements.mockReturnValueOnce(first.promise);
