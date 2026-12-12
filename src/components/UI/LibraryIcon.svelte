@@ -15,6 +15,9 @@
     previous: "m12 5-5 5 5 5",
     search: "M14.5 8.5a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l4.5 4.5",
     close: "m5 5 10 10M5 15 15 5",
+    check: "m3.5 10 4.3 4.3L16.6 5.5",
+    ascending: "M10 16V4m-5 5 5-5 5 5",
+    descending: "M10 4v12m-5-5 5 5 5-5",
   };
 </script>
 

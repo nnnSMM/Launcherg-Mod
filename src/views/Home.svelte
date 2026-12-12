@@ -127,11 +127,15 @@
   const recentExpanded = localStorageWritable("home-recent-expanded", true);
   const selectedList = localStorageWritable("library-list-view", false);
   $: filtering = !!$query.trim() || $currentAttributes.some(attr => attr.enabled);
+  // Keep the menu under the pointer while its live result count changes.
+  let filterOpen = false;
+  let compactHeader = false;
+  $: if (!filterOpen) compactHeader = filtering;
   $: picks = shortcutGame
     ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
     : $recentlyPlayed;
   $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder]);
-  $: if (!collectionLayout && lastView.key !== viewKey) {
+  $: if (!collectionLayout && !filterOpen && lastView.key !== viewKey) {
     lastView = { key: viewKey, top: 0 };
     scroller?.scrollToTop();
   }
@@ -142,7 +146,7 @@
 {:else}
   <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:contentsScrollTo let:setVirtualHeight
     stickyHeight={toolbarHeight}>
-    <div slot="header" class="intro" class:compact={!initialLoad && (filtering || !picks.length)}>
+    <div slot="header" class="intro" class:compact={!initialLoad && (compactHeader || !picks.length)}>
       {#if initialLoad}
         <div class="loading" bind:clientWidth={loadingWidth} class:stacked={loadingWidth < 490} role="status" aria-label="ゲーム一覧を読み込み中">
           {#if !filtering}<div class="loading-recent" class:collapsed={!$recentExpanded}></div>{/if}
@@ -160,7 +164,7 @@
           <button on:click={() => window.dispatchEvent(new Event("launcherg-open-import"))}>＋ ゲーム追加</button>
         </div>
       {:else}
-        {#if !filtering && picks.length}
+        {#if !compactHeader && picks.length}
           <RecentGames initialGameId={recentFirstId} on:position={event => recentFirstId = event.detail}
             bind:expanded={$recentExpanded} games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
         {/if}
@@ -168,7 +172,7 @@
     </div>
     <div slot="toolbar" let:pinned class="library-controls" class:pinned bind:clientHeight={toolbarHeight}>
       {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length}
-        <LibraryToolbar count={$flattenShown.length} list={$selectedList} {pinned}
+        <LibraryToolbar bind:filterOpen count={$flattenShown.length} list={$selectedList} {pinned}
           on:top={() => scroller.scrollToTop()} on:view={event => selectedList.set(event.detail)} />
       {/if}
     </div>

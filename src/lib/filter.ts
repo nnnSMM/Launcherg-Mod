@@ -1,4 +1,4 @@
-export type Option<T> = { label: string; value: T; otherLabels?: string[] };
+export type Option<T> = { label: string; value: T; detail?: string; icon?: string; otherLabels?: string[] };
 
 import type { CollectionElement } from "@/lib/types";
 import { readable, writable, type Readable, type Writable } from "svelte/store";
@@ -18,6 +18,7 @@ function aliases(ruby: string) {
 export const collectionElementsToOptions = (elements: CollectionElement[]) =>
   elements.map(({ id, gamename, gamenameRuby, brandname, brandnameRuby }) => ({
     label: gamename,
+    detail: brandname,
     value: id,
     get otherLabels() {
       return [...aliases(gamenameRuby), brandname, ...aliases(brandnameRuby)];

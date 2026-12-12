@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Button from "@/components/UI/Button.svelte";
   import Checkbox from "@/components/UI/Checkbox.svelte";
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import Modal from "@/components/UI/Modal.svelte";
   import {
     commandCreateElementsInPc,
@@ -229,34 +229,38 @@
   confirmDisabled={!isDemoBuild && (!$paths.some((v) => v.path.trim()) || $autoImportProgress.isRunning)}
   on:confirm={confirm}
 >
-  <div class="space-y-8">
+  <div class="folder-import">
     {#if !isDemoBuild && $autoImportProgress.isRunning}
-      <div class="rounded-md border border-border-primary bg-bg-primary/70 p-4">
-        <div class="text-text-primary text-body font-medium">
-          フォルダ読み取りはバックグラウンドで進行中です
-        </div>
-        <div class="mt-1 text-text-tertiary text-body2">
-          この画面を閉じても処理は続きます。
-        </div>
-        <div class="mt-3 text-text-secondary text-body2">
-          {$autoImportProgress.message}
+      <div class="scan-status">
+        <div class="section-heading">
+          <strong>フォルダーを読み取り中</strong>
           {#if $autoImportProgress.total > 0}
-            : {$autoImportProgress.processed}/{$autoImportProgress.total}
+            <span>{$autoImportProgress.processed} / {$autoImportProgress.total}</span>
           {/if}
         </div>
+        {#if $autoImportProgress.total > 0}
+          <progress aria-label="フォルダーの読み取り" max={$autoImportProgress.total}
+            value={$autoImportProgress.processed}></progress>
+        {/if}
+        <p>{$autoImportProgress.message}</p>
+        <p>この画面を閉じても処理は続きます。</p>
       </div>
     {/if}
 
-    <div class="space-y-4">
-      <div class="text-text-primary text-h4 font-medium">
-        自動追加するフォルダ
+    <div>
+      <div class="section-heading">
+        <h4 class="text-h4">自動追加するフォルダー</h4>
+        {#if $paths.length > 1}
+          <span>指定済み {$paths.filter(item => item.path.trim()).length}件</span>
+        {/if}
       </div>
-      <form bind:this={pathForm} class="flex flex-col gap-2" on:submit|preventDefault={addEmptyPath}>
+      <form bind:this={pathForm} on:submit|preventDefault={addEmptyPath}>
         {#each $paths as path, i (path.id)}
           <div class="flex items-end gap-2" role="group" aria-label={`フォルダーパス${i + 1}`}>
             <div class="flex-1 min-w-0">
               <InputPath
                 label=""
+                ariaLabel={`フォルダーパス${i + 1}`}
                 browseButtonLabel={`フォルダー${i + 1}を選択`}
                 placeholder="C:\Program Files (x86)"
                 path={path.path}
@@ -273,41 +277,78 @@
               aria-label={`フォルダーパス${i + 1}を削除`}
               title={`フォルダーパス${i + 1}を削除`}
               disabled={isDemoBuild || $autoImportProgress.isRunning}
-              class="ml-auto p-2 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+              class="remove-path"
             >
-              <div class="w-5 h-5 i-iconoir-cancel color-text-tertiary hover:color-text-primary transition-all" />
+              <LibraryIcon name="close" size={18} />
             </button>
           </div>
         {/each}
-        <Button
-          appendClass="m-auto"
-          leftIcon="i-iconoir-plus"
-          text="フォルダーパスを追加"
+        <button
+          class="add-path"
           type="submit"
           disabled={isDemoBuild || $autoImportProgress.isRunning}
-          borderless
-        />
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          フォルダーを追加
+        </button>
       </form>
     </div>
 
-    <div class="space-y-2">
-      <div class="text-text-primary text-h4 font-medium">オプション</div>
-      <!-- svelte-ignore a11y-label-has-associated-control -->
-      <label
-        class="flex gap-2 {(isDemoBuild || $autoImportProgress.isRunning)
-          ? 'cursor-not-allowed opacity-50'
-          : 'cursor-pointer'}"
-      >
-        <Checkbox bind:value={useCache} disabled={isDemoBuild || $autoImportProgress.isRunning} />
-        <div>
-          <div class="text-text-primary text-body font-medium">
-            過去にスキャンしたファイルだけを確認する
-          </div>
-          <div class="text-text-tertiary text-body2">
-            新しく追加したファイルも探す場合は、チェックを外してフォルダー全体をスキャンしてください。
-          </div>
-        </div>
-      </label>
-    </div>
+    <!-- svelte-ignore a11y-label-has-associated-control -->
+    <label class="skip-scanned" class:disabled={isDemoBuild || $autoImportProgress.isRunning}>
+      <Checkbox bind:value={useCache} disabled={isDemoBuild || $autoImportProgress.isRunning} />
+      <span>
+        確認済みのファイルをスキップ
+        <small>チェックを外すと、フォルダー内のすべての起動ファイルを再確認します。</small>
+      </span>
+    </label>
   </div>
 </Modal>
+
+<style>
+  .folder-import {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    color: rgb(var(--color-text-primary));
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .section-heading > span { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+  form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  button { display: flex; align-items: center; justify-content: center; border-radius: 7px; background: transparent; }
+  button:disabled, .skip-scanned.disabled { opacity: .55; cursor: not-allowed; }
+  .remove-path { flex: none; width: 34px; height: 38px; color: rgb(var(--color-text-tertiary)); }
+  .remove-path:enabled:hover { color: rgb(var(--color-accent-error)); background: rgba(var(--color-accent-error), .09); }
+  .add-path {
+    align-self: flex-start;
+    min-height: 34px;
+    margin-left: -6px;
+    gap: 6px;
+    padding: 0 8px;
+    color: rgb(var(--color-text-link));
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .add-path:enabled:hover { background: rgba(var(--color-text-link), .1); }
+  .skip-scanned {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    border-top: 1px solid var(--color-border-primary);
+    padding-top: 18px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .skip-scanned :global(input) { flex: none; align-self: flex-start; margin-top: 3px; }
+  .skip-scanned small, .scan-status p { display: block; color: rgb(var(--color-text-tertiary)); margin-top: 3px; font-size: 13px; font-weight: 400; }
+  .scan-status { background: rgb(var(--color-bg-primary)); border-radius: 8px; padding: 12px 14px; overflow-wrap: anywhere; }
+  .scan-status progress { display: block; width: 100%; height: 6px; margin-block: 8px; accent-color: rgb(var(--color-accent-accent)); }
+  @media (max-height: 550px) {
+    .folder-import { gap: 10px; }
+    .skip-scanned { padding-top: 12px; }
+  }
+</style>

@@ -397,7 +397,8 @@
       "screenshot-window",
       "shell",
       "shortcuts",
-      "stats"
+      "stats",
+      "work-overview"
     ]
   },
   {
@@ -437,7 +438,6 @@
     "areas": [
       "bulk",
       "library",
-      "shell",
       "work-overview"
     ]
   },

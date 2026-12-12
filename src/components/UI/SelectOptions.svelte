@@ -1,7 +1,7 @@
 <script lang="ts">
   import Input from "@/components/UI/Input.svelte";
-  import { useFilter } from "@/lib/filter";
-  import { type Option } from "@/lib/trieFilter";
+  import { useFilter, type Option } from "@/lib/filter";
+  import LibraryIcon from "./LibraryIcon.svelte";
   import { createWritable } from "@/lib/utils";
   import { createEventDispatcher } from "svelte";
   import { writable } from "svelte/store";
@@ -24,6 +24,7 @@
   const { filtered } = useFilter(localQuery, writableOptions, getOptions, 0);
 
   let results: HTMLDivElement;
+  $: if (results && $filtered) results.scrollTop = 0;
   function handleFilterKey(event: KeyboardEvent) {
     if (event.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
     event.preventDefault();
@@ -45,37 +46,26 @@
   }>();
 </script>
 
-<div class="max-h-80 overflow-hidden flex flex-col" class:search-options={enableFilter}>
+<div class="choices" class:search-options={enableFilter} role="group" aria-label={title}>
   {#if title}
-    <div class="flex items-center gap-8 border-b-1px border-border-primary border-solid">
-      <div
-        class="whitespace-nowrap p-x-4 p-y-2 text-body2 text-text-primary font-bold"
-      >
-        {title}
-      </div>
+    <div class="caption">
+      {title}
+      {#if enableFilter}<span aria-live="polite">{$filtered.length}件</span>{/if}
     </div>
   {/if}
   {#if enableFilter}
-    <div class="p-2 border-b-1px border-border-primary border-solid" role="presentation" on:keydown={handleFilterKey}>
-      <Input
-        bind:value={$localQuery}
-        placeholder={filterPlaceholder}
-        bgClass="bg-bg-primary/20"
-      />
+    <div class="lookup" role="presentation" on:keydown={handleFilterKey}>
+      <Input bind:value={$localQuery} placeholder={filterPlaceholder} bgClass="bg-bg-primary" />
+      <span class="search-icon"><LibraryIcon name="search" size={16} /></span>
     </div>
   {/if}
-  <div bind:this={results} class="flex flex-col overflow-y-auto min-h-0">
-    {#each $filtered as option, i (option)}
+  <div bind:this={results} class="results">
+    {#each $filtered as option (option)}
       <button
         type="button"
         aria-pressed={option.value === value}
         title={option.label}
-        class={`${showSelectedBackground && value === option.value ? "bg-bg-tertiary/40" : "bg-transparent"}
-                p-x-4 p-y-1 ${
-                  $filtered.length - 1 !== i
-                    ? "border-b-1px border-solid border-border-primary"
-                    : ""
-                } hover:bg-accent-primary/16 w-full flex items-center gap-2 transition-colors cursor-pointer`}
+        class:marked={showSelectedBackground && value === option.value}
         on:click={() => {
           value = option.value;
           dispatcher("select", { value: option.value });
@@ -83,38 +73,60 @@
           dispatcher("close");
         }}
       >
-        {#if showSelectedCheck}
-          <div
-            class="h-5 w-5 shrink-0 color-text-primary"
-            class:i-material-symbols-check-small-rounded={value ===
-              option.value}
-          />
-        {/if}
-        <div class="text-body2 text-text-primary font-medium text-left truncate">
-          {option.label}
-        </div>
+        {#if option.icon}<span class="symbol {option.icon}" aria-hidden="true"></span>{/if}
+        <span class="option-name">
+          <span>{option.label}</span>
+          {#if option.detail}<small>{option.detail}</small>{/if}
+        </span>
+        {#if showSelectedCheck && value === option.value}<LibraryIcon name="check" size={17} />{/if}
       </button>
     {:else}
-      <p class="px-4 py-5 text-center text-body2 text-text-secondary" role="status">
-        該当するゲームがありません
-      </p>
+      <p role="status">該当するゲームがありません</p>
     {/each}
   </div>
   {#if bottomCreateButtonText}
-    <button
-      class="bg-transparent hover:bg-accent-primary/16 transition-all w-full p-l-4 p-r-5 p-y-2 flex items-center border-t-1px border-solid border-border-primary"
-      on:click={() => dispatcher("create")}
-    >
-      <div class="w-5 h-5 i-iconoir-plus color-text-primary" />
-      <div class="text-text-primary text-body2 text-left font-bold whitespace-nowrap">
-        {bottomCreateButtonText}
-      </div>
+    <button type="button" class="create" on:click={() => dispatcher("create")}>
+      <span class="i-iconoir-plus symbol" aria-hidden="true"></span>
+      {bottomCreateButtonText}
     </button>
   {/if}
 </div>
 
 <style>
-  .search-options { width: min(360px, calc(100vw - 20px)); }
-  .search-options :global(.ui-field:focus-within) { border-color: rgb(var(--color-text-link)); }
-  .search-options button { min-height: 34px; }
+  .choices {
+    width: min(208px, calc(100vw - 20px));
+    display: flex;
+    flex-direction: column;
+    max-height: min(368px, var(--menu-height, 100vh) - 2px);
+    padding: 6px;
+    font-size: 13px;
+  }
+  .search-options { width: min(372px, calc(100vw - 20px)); }
+  .caption {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 7px 10px 9px; color: rgb(var(--color-text-secondary)); font-weight: 650;
+  }
+  .caption span { font-weight: 500; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .lookup { position: relative; margin: 0 6px 8px; }
+  .lookup :global(.ui-field) { border-radius: 7px; border-width: 1px; overflow: hidden; }
+  .lookup :global(.ui-field:focus-within) { border-color: rgb(var(--color-text-link)); box-shadow: 0 0 0 2px rgba(var(--color-accent-primary), .14); }
+  .lookup :global(input) { padding-left: 32px; min-height: 34px; font-size: 13px; }
+  .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: rgb(var(--color-text-tertiary)); pointer-events: none; }
+  .results { overflow-y: auto; min-height: 44px; overscroll-behavior: contain; scrollbar-width: thin; }
+  button {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    text-align: left; min-height: 37px; font-weight: 500; border-radius: 7px;
+    color: rgb(var(--color-text-primary)); background: transparent; line-height: 1.45;
+  }
+  .option-name { flex: 1; min-width: 0; }
+  .option-name > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .option-name small { font-size: 12px; margin-top: 2px; color: rgb(var(--color-text-tertiary)); font-weight: 400; }
+  .symbol { flex: none; width: 18px; height: 18px; color: rgb(var(--color-text-tertiary)); }
+  button:hover { background: rgb(var(--color-bg-tertiary)); }
+  button.marked { background: var(--selection, rgba(var(--color-accent-primary), .16)); }
+  button[aria-pressed=true] { color: var(--highlight, rgb(var(--color-text-link))); font-weight: 650; }
+  button[aria-pressed=true] .symbol { color: inherit; }
+  .create { margin-top: 6px; }
+  p { margin: 0; padding: 12px 0; text-align: center; color: rgb(var(--color-text-secondary)); }
+  @media (pointer: coarse) { button { min-height: 44px; } }
 </style>

@@ -7,9 +7,10 @@
   export let focusOptions = false;
   export let isRelativeRoot = true;
   export let panelClass = "";
+  export let centered = false;
   export let placement: "auto" | "top" | "bottom" = "auto";
 
-  let open = false;
+  export let open = false;
   let root: HTMLDivElement | null = null;
   let buttonAnchor: HTMLDivElement | null = null;
   let panelElement: HTMLDivElement | null = null;
@@ -28,6 +29,8 @@
       },
     };
   };
+
+  $: buttonAnchor?.querySelector("button")?.setAttribute("aria-expanded", String(open));
 
   const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, button:enabled") ?? []);
   const close = (_?: unknown) => {
@@ -58,26 +61,32 @@
     const desiredTop = useTop ? rect.top - height - gap : rect.bottom + gap;
     const top = Math.max(margin, Math.min(desiredTop, window.innerHeight - height - margin));
     const width = panelElement.offsetWidth;
-    const anchor = panelClass.includes("right-0") ? rect.right - width : rect.left;
+    const anchor = centered
+      ? rect.left + (rect.width - width) / 2
+      : panelClass.includes("right-0") ? rect.right - width : rect.left;
     const left = Math.max(margin, Math.min(anchor, window.innerWidth - width - margin));
 
-    panelStyle = `top: ${top}px; left: ${left}px; right: auto; bottom: auto; max-height: ${available}px;`;
+    panelStyle = `top: ${top}px; left: ${left}px; right: auto; bottom: auto; max-height: ${available}px; --menu-height: ${available}px; --menu-enter-y: ${useTop ? 4 : -4}px;`;
     positioned = true;
   };
 
-  const toggle = async () => {
+  const toggle = async (fromEnd = false) => {
     if (open) return close();
     open = true;
     await updatePanelPosition();
     if (focusOptions) {
       await tick();
-      if (open) options()[0]?.focus({ preventScroll: true });
+      if (!open || panelElement?.contains(document.activeElement)) return;
+      const controls = options();
+      if (fromEnd) controls[controls.length - 1]?.focus();
+      else controls[0]?.focus({ preventScroll: true });
     }
   };
 
   function onPanelKey(event: KeyboardEvent) {
     if (!focusOptions || event.isComposing) return;
-    if (!["Escape", "Tab", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+      !["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const controls = options();
     const index = controls.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape") {
@@ -86,10 +95,12 @@
     } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === controls.length - 1)) {
       if (event.shiftKey) event.preventDefault();
       close();
-    } else if (!(event.target instanceof HTMLInputElement) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    } else if (event.key !== "Tab" && !(event.target instanceof HTMLInputElement) && controls.length) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      controls[(index + controls.length + step) % controls.length]?.focus();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1
+        : (index + controls.length + step) % controls.length;
+      controls[next].focus();
     }
   }
 
@@ -119,10 +130,15 @@
   function watchPanel(node: HTMLDivElement) {
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePanelPosition);
     observer?.observe(node);
+    if (buttonAnchor) observer?.observe(buttonAnchor);
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && node.contains(event.target)) return;
+      void updatePanelPosition();
+    };
     window.addEventListener("pointerdown", handleWindowPointerDown, { capture: true });
     window.addEventListener("click", handleWindowClick, { capture: true });
     window.addEventListener("resize", updatePanelPosition);
-    window.addEventListener("scroll", updatePanelPosition, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("keydown", handleKeydown);
 
     return {
@@ -131,7 +147,7 @@
         window.removeEventListener("pointerdown", handleWindowPointerDown, { capture: true });
         window.removeEventListener("click", handleWindowClick, { capture: true });
         window.removeEventListener("resize", updatePanelPosition);
-        window.removeEventListener("scroll", updatePanelPosition, true);
+        window.removeEventListener("scroll", onScroll, true);
         window.removeEventListener("keydown", handleKeydown);
       },
     };
@@ -148,13 +164,13 @@
     bind:this={buttonAnchor}
     class="inline-block"
     role="presentation"
-    on:click={toggle}
+    on:click={() => toggle()}
     on:keydown={(event) => {
       if (event.isComposing) return;
       if (event.key === "Escape") close();
-      if (event.key === "Enter" || event.key === " " || (focusOptions && !open && event.key === "ArrowDown")) {
+      if (event.key === "Enter" || event.key === " " || (focusOptions && !open && ["ArrowDown", "ArrowUp"].includes(event.key))) {
         event.preventDefault();
-        toggle();
+        toggle(event.key === "ArrowUp");
       }
     }}
   >

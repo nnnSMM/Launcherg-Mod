@@ -18,14 +18,15 @@
     if (disabled) return;
     value = e.currentTarget.checked;
   }}
-  class="hidden"
 />
-{#if value}
-  <div
-    class="i-material-symbols-check-box-rounded color-border-button w-6 h-6 {disabled ? 'opacity-50 cursor-not-allowed' : ''}"
-  />
-{:else}
-  <div
-    class="i-material-symbols-check-box-outline-blank color-border-button w-6 h-6 {disabled ? 'opacity-50 cursor-not-allowed' : ''}"
-  />
-{/if}
+
+<style>
+  input {
+    width: 16px;
+    height: 16px;
+    accent-color: rgb(var(--color-accent-accent));
+    cursor: pointer;
+  }
+  input:disabled { cursor: not-allowed; }
+  input:focus-visible { outline: 2px solid rgb(var(--color-text-link)); outline-offset: 3px; }
+</style>

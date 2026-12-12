@@ -96,4 +96,19 @@ describe("ImportManually - 候補取得", () => {
 
     expect(commandGetGameCandidates).not.toHaveBeenCalled();
   });
+
+  it("候補がないときも入力案内を残し、パスをクリアすると初期案内に戻る", async () => {
+    component = new ImportManually({
+      target: document.body,
+      props: { isOpen: true, path: "C:\\Games\\unknown.exe" },
+    });
+    const status = document.querySelector(".lookup-state")!;
+    expect(status.textContent).toContain("検索中");
+    await vi.waitFor(() => expect(status.textContent).toContain("作品IDまたはURLを入力"));
+    const path = document.querySelector<HTMLInputElement>('input[placeholder*="Monkeys!!"]')!;
+    path.value = " ";
+    path.dispatchEvent(new Event("input"));
+    await tick();
+    expect(status.textContent).toContain("起動ファイルを選ぶ");
+  });
 });

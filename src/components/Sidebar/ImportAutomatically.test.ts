@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { autoImportProgress, finishAutoImportProgress } from "@/store/autoImportProgress";
 import ImportAutomatically from "./ImportAutomatically.svelte";
 
 vi.mock("@/lib/command", () => ({
@@ -25,6 +26,7 @@ describe("ImportAutomatically", () => {
   afterEach(() => {
     component?.$destroy();
     component = undefined;
+    finishAutoImportProgress();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     localStorage.removeItem("auto-import-dir-paths");
@@ -36,6 +38,7 @@ describe("ImportAutomatically", () => {
     const form = document.querySelector("form")!;
     const add = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     const first = form.querySelector("input")!;
+    expect(first.getAttribute("aria-label")).toBe("フォルダーパス1");
     expect(form.querySelector<HTMLButtonElement>('[aria-label="フォルダー1を選択"]')?.type).toBe("button");
     first.value = "C:\\Games";
     first.dispatchEvent(new Event("input"));
@@ -54,6 +57,25 @@ describe("ImportAutomatically", () => {
     form.querySelector<HTMLButtonElement>('[aria-label="フォルダーパス1を削除"]')!.click();
     await tick();
     expect(document.activeElement).toBe(add);
+  });
+
+  it("確認済みのスキップを切り替えられ、実行中は変更を止めて進捗を表示する", async () => {
+    vi.stubEnv("BASE_URL", "/");
+    component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
+    const skip = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(skip.labels?.[0].textContent).toContain("確認済みのファイルをスキップ");
+    expect(skip.checked).toBe(true);
+    skip.click();
+    await tick();
+    expect(skip.checked).toBe(false);
+    autoImportProgress.set({ isRunning: true, message: "確認中", total: 10, processed: 4 });
+    await tick();
+    expect(skip.disabled).toBe(true);
+    expect(document.querySelector("progress")?.position).toBe(0.4);
+    finishAutoImportProgress();
+    await tick();
+    expect(skip.disabled).toBe(false);
+    expect(document.querySelector("progress")).toBeNull();
   });
 
   it("デモビルドの時も通常ビルドと同じUIが表示され、各入力やボタンが非活性になっていること", async () => {

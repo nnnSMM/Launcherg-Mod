@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type { CollectionElement } from "@/lib/types";
 import LibraryShelf from "./LibraryShelf.svelte";
+import { currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
+import { query } from "@/store/query";
 import LibraryToolbar from "./LibraryToolbar.svelte";
 import RecentGames from "./RecentGames.svelte";
 
@@ -17,6 +19,63 @@ const games = Array.from({ length: 500 }, (_, i) => ({
 
 let component: LibraryShelf | RecentGames | LibraryToolbar;
 afterEach(() => component?.$destroy());
+
+it("絞り込みの条件を続けて選べてリセット後も検索とお気に入りは維持する", async () => {
+  const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
+  const active = () => get(currentAttributes).filter(item => item.enabled).map(item => item.key);
+  const before = active();
+  const search = get(query);
+  try {
+    before.forEach(toggleAttribute);
+    query.set("作品");
+    toggleAttribute("like");
+    component = new LibraryToolbar({ target: document.body, props: { count: 12, list: false } });
+    button('[aria-label="絞り込み"]').click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(".states button")));
+    button(".states button").click();
+    button(".states button:nth-child(2)").click();
+    button(".filters .option:last-of-type").click();
+    await tick();
+    expect(active()).toEqual(["playing", "like", "exist_path"]);
+    button(".filter-footer button").focus();
+    button(".filter-footer button").click();
+    await tick();
+    expect(active()).toEqual(["like"]);
+    expect(get(query)).toBe("作品");
+    expect(document.activeElement).toBe(button(".done"));
+    button(".done").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(document.activeElement).toBe(button('[aria-label="絞り込み"]'));
+    expect(document.querySelector(".filters")).toBeNull();
+  } finally {
+    active().forEach(toggleAttribute);
+    before.forEach(toggleAttribute);
+    query.set(search);
+  }
+});
+
+it("日付の並べ替えは新しい順で開き、古い順を明示して別の年月にも引き継げる", async () => {
+  const order = get(currentSortOrder);
+  const choose = async (label: string) => {
+    document.querySelector<HTMLButtonElement>('[aria-label="ゲームの並べ替え"]')!.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".sort-menu button"))
+      .find(button => button.textContent?.trim() === label)!.click();
+    await tick();
+  };
+  try {
+    currentSortOrder.set("gamename-asc");
+    component = new LibraryToolbar({ target: document.body, props: { count: 12, list: false } });
+    await choose("発売年");
+    expect(get(currentSortOrder)).toBe("sellyear-desc");
+    await choose("古い順");
+    expect(get(currentSortOrder)).toBe("sellyear-asc");
+    await choose("登録した年");
+    expect(get(currentSortOrder)).toBe("registered-asc");
+  } finally {
+    currentSortOrder.set(order);
+  }
+});
 
 it("表紙とリストで表示範囲だけを描き、検索後は古い行に空白を残さない", async () => {
   const setVirtualHeight = vi.fn();

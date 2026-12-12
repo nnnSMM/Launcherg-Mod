@@ -64,6 +64,22 @@ describe("APopover", () => {
     }
   });
 
+  it("上矢印で末尾から開き、HomeとEndで両端を選べる", async () => {
+    const select = new Select({ target: document.body, props: {
+      focusOptions: true, options: [{ label: "先頭", value: 1 }, { label: "末尾", value: 2 }], value: 1,
+    } });
+    try {
+      const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      document.querySelector<HTMLButtonElement>(".ui-select")!.focus();
+      key("ArrowUp");
+      await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe("末尾"));
+      key("Home");
+      expect(document.activeElement?.textContent?.trim()).toBe("先頭");
+      key("End");
+      expect(document.activeElement?.textContent?.trim()).toBe("末尾");
+    } finally { select.$destroy(); }
+  });
+
   it("renders the glass menu surface when opened", async () => {
     const target = document.body;
     component = new APopoverTestHelper({

@@ -2,7 +2,7 @@
   import SelectOptions from "@/components/UI/SelectOptions.svelte";
   import APopover from "@/components/UI/APopover.svelte";
   import { createEventDispatcher } from "svelte";
-  import { type Option } from "@/lib/trieFilter";
+  import { type Option } from "@/lib/filter";
 
   export let options: Option<string | number>[];
   export let value: Option<string | number>["value"];

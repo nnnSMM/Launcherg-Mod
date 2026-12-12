@@ -564,7 +564,9 @@ a {
   -webkit-user-drag: none;
 }
 
-.desktop-shell {
+// Portaled panels are siblings of the shell, so they need the same theme tokens.
+.desktop-shell,
+body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   --action: #3369dc;
   --action-hover: #2558c1;
   --highlight: #8ab4ff;
@@ -597,7 +599,8 @@ a {
   }
 }
 
-html[data-theme="light"] .desktop-shell {
+html[data-theme="light"] .desktop-shell,
+html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   --highlight: #255ac7;
   --selection: #e4edff;
   --color-accent-accent: 44, 94, 199;
@@ -636,7 +639,7 @@ html[data-theme="light"] {
   }
   body:has(.desktop-shell) [data-design-dialog] {
     .modal-frame > .absolute { background: #1023444a; }
-    .presentation-modal-panel { box-shadow: 0 16px 54px #0d1c3933, 0 2px 6px #0d1c3914; }
+    .modal-box { box-shadow: 0 16px 54px #0d1c3933, 0 2px 6px #0d1c3914; }
   }
 }
 
@@ -865,12 +868,33 @@ body:has(.desktop-shell) .glass-menu-surface :is(button, a):focus-visible {
   outline-offset: -2px;
 }
 
-body:has(.desktop-shell) .glass-menu-surface {
+body:has(.desktop-shell) :is(.glass-menu-surface, .update-dialog) {
   background: rgb(var(--color-bg-secondary));
-  border-color: var(--color-border-primary);
-  border-radius: 10px;
-  box-shadow: 0 8px 28px #08152924, 0 1px 4px #08152912;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px -8px #03071280, 0 2px 6px #03071230;
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  scrollbar-width: thin;
+  scroll-padding-block: 6px;
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(.invisible) { animation: menu-reveal 130ms cubic-bezier(.2,.8,.3,1); }
+  }
+  :is(a, button):focus-visible { outline-offset: -2px; }
+  button { transition: color 100ms ease, background-color 100ms ease, border-color 100ms ease; }
+  button:not(:disabled):active { filter: brightness(.94); }
+}
+html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .update-dialog) {
+  box-shadow: 0 10px 32px -6px #11284a30, 0 2px 6px #11284a10;
+}
+@keyframes menu-reveal {
+  from { opacity: 0; transform: translateY(var(--menu-enter-y, -4px)); }
+}
+@keyframes dialog-reveal {
+  from { transform: translateY(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-motion { transition-duration: 0s !important; }
 }
 .desktop-shell {
   .tab-content-area { background: rgb(var(--color-bg-secondary)); color: rgb(var(--color-text-tertiary)); }
@@ -1110,7 +1134,18 @@ body:has(.desktop-shell) [data-design-dialog] {
     padding-top: 68px;
     @media (max-width: 800px) { padding-top: 104px; }
   }
-  .modal-box { align-self: center; max-height: 100%; height: auto; display: flex; border-radius: 14px; }
+  .modal-box {
+    align-self: center;
+    max-height: 100%;
+    min-width: 0;
+    height: auto;
+    display: flex;
+    border-radius: 16px;
+    box-shadow: 0 20px 72px -8px #02050caa, 0 2px 8px #02050c42;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: dialog-reveal 160ms cubic-bezier(.2,.8,.3,1);
+    }
+  }
   .presentation-modal-panel {
     height: auto;
     max-height: 100%;
@@ -1121,11 +1156,15 @@ body:has(.desktop-shell) [data-design-dialog] {
     --dialog-space: clamp(16px, 2vw, 24px);
     .modal-heading { padding: 12px var(--dialog-space); gap: 12px; min-height: 58px; }
     .modal-heading .text-body { padding: 0; font-size: 17px; font-weight: 650; line-height: 1.4; }
-    .modal-heading button { padding: 7px; margin-right: -7px; }
+    .modal-heading button { padding: 7px; margin-right: -7px; flex: none; }
+    .modal-heading button, .ui-button { transition: background-color 120ms, color 120ms, border-color 120ms; }
+    .modal-heading button:active, .ui-button:not(:disabled):active { filter: brightness(.92); }
+    .overflow-y-auto { overscroll-behavior: contain; scrollbar-width: thin; }
     .modal-heading button:hover { background: rgb(var(--color-bg-tertiary)); }
-    .modal-actions { padding: 14px var(--dialog-space); }
+    .modal-actions { padding: 14px var(--dialog-space); background: rgba(var(--color-bg-primary), .42); }
     .modal-actions > div { flex-wrap: wrap; justify-content: flex-end; }
-    .modal-actions .ui-button { min-height: 36px; padding-inline: 16px; }
+    .modal-actions .ui-button { min-height: 36px; min-width: 84px; justify-content: center; padding-inline: 16px; }
+    .modal-actions .ui-button:disabled { opacity: .64; }
     .p-4.overflow-y-auto { padding: var(--dialog-space); line-height: 1.6; }
     .p-4.overflow-y-auto .text-h4 { font-size: 16px; font-weight: 650; }
     .p-4.overflow-y-auto .text-body { font-size: 14px; font-weight: 550; }
@@ -1137,7 +1176,7 @@ body:has(.desktop-shell) [data-design-dialog] {
     }
     .ui-field { border-radius: 7px; border-width: 1px; overflow: hidden; }
     .ui-field input { min-height: 36px; font-size: 14px; }
-    .ui-field:focus-within { border-color: rgb(var(--color-text-link)); }
+    .ui-field:focus-within { border-color: rgb(var(--color-text-link)); box-shadow: 0 0 0 3px rgba(var(--color-accent-primary), .14); }
     button { border-radius: 7px; }
     button:focus-visible { outline: 2px solid rgb(var(--color-text-link)) !important; outline-offset: -2px; }
   }
