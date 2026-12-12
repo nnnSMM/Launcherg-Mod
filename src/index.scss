@@ -614,6 +614,32 @@ html[data-theme="light"] .desktop-shell {
   --color-text-link: 37, 90, 199;
 }
 
+// 不透明なデスクトップ面の背後をスクロールのたびに再合成しない。
+.desktop-shell :is(.library-sidebar, .tab-content-area, .work-information, [class*="backdrop-blur"]),
+body:has(.desktop-shell) [data-design-dialog] .presentation-modal-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-theme="light"] {
+  .desktop-shell .session-work {
+    .session-work-hero { background: #edf2fa; }
+    .session-art-backdrop::after {
+      background: linear-gradient(90deg, #fcfdfffa, #f8faffd9 32%, #f5f8ff4d 65%, transparent 85%);
+    }
+    .work-hero-heading h1 { color: #151e30; }
+    .work-hero-heading p { color: #3f506b; }
+    .cover-framed .work-hero-cover > div { box-shadow: 0 6px 22px #20325129, 0 1px 3px #2032511a; }
+    @container work (max-width: 635px) {
+      .session-art-backdrop::after { background: linear-gradient(0deg, #fafcfffc, #f4f7ffdb 37%, #eef4ff66); }
+    }
+  }
+  body:has(.desktop-shell) [data-design-dialog] {
+    .modal-frame > .absolute { background: #1023444a; }
+    .presentation-modal-panel { box-shadow: 0 16px 54px #0d1c3933, 0 2px 6px #0d1c3914; }
+  }
+}
+
 .desktop-shell .session-work {
   container: work / inline-size;
   .session-work-hero {
@@ -630,7 +656,7 @@ html[data-theme="light"] .desktop-shell {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      filter: blur(30px) saturate(1.2);
+      filter: blur(20px) saturate(1.2);
       transform: scale(1.15);
     }
     &::after {
@@ -648,7 +674,7 @@ html[data-theme="light"] .desktop-shell {
       right: calc(var(--art-width) - 7cqw);
       object-position: left;
       transform: scale(-1.08, 1.08);
-      filter: blur(22px) saturate(1.18);
+      filter: blur(15px) saturate(1.18);
     }
   }
   .work-hero-content {
@@ -732,6 +758,7 @@ html[data-theme="light"] .desktop-shell {
     .session-art-backdrop { display: none; }
     .work-hero-cover-row { width: min(32cqw, 240px); margin: 18px 3.6cqw 18px 0; }
     .work-hero-cover > div { aspect-ratio: 16 / 9; border-radius: 8px; }
+    .work-hero-cover::after { display: none; }
     img { mask-image: none; }
     h1 { color: rgb(var(--color-text-primary)); }
     p { color: rgb(var(--color-text-tertiary)); }
@@ -822,7 +849,7 @@ body:has(.desktop-shell) .glass-menu-surface {
   .tab-selected .tab-content-area { background: rgb(var(--color-bg-primary)); box-shadow: inset 0 2px var(--highlight); }
   .shortcut-settings { padding: clamp(16px, 2.3vw, 42px); }
   .shortcut-settings > div { max-width: 940px; margin-inline: auto; }
-  .shortcut-settings-fields .ui-card, .stats-shell .stats-panel {
+  .shortcut-settings-fields .ui-card, .stats-page .stats-shell .stats-panel {
     background: rgb(var(--color-bg-secondary));
     border: 1px solid var(--color-border-primary);
     border-radius: 12px;
@@ -835,7 +862,7 @@ body:has(.desktop-shell) .glass-menu-surface {
   .shortcut-settings-fields p { color: rgb(var(--color-text-tertiary)); line-height: 1.7; }
   .stats-page { background: rgb(var(--color-bg-primary)); }
   .stats-shell header { align-items: center; }
-  .stats-shell .stats-panel--interactive:hover { border-color: var(--highlight); }
+  .stats-page .stats-shell .stats-panel--interactive:hover { border-color: var(--highlight); }
   .session-work .work-information > div > div[aria-label="作品情報"] { margin-top: 16px; }
 
   .session-work {

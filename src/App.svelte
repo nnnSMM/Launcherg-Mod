@@ -214,7 +214,9 @@
   };
 
   onMount(() => {
+    const syncTheme = (event: StorageEvent) => theme.onStorage(event);
     if (!isCompanionRoute) {
+      window.addEventListener("storage", syncTheme);
       void theme.initialize().catch((error) => {
         reportError("startup.theme", error);
       });
@@ -289,6 +291,7 @@
       isMounted = false;
       window.removeEventListener("keydown", handleKeydown);
       if (!isCompanionRoute) {
+        window.removeEventListener("storage", syncTheme);
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
       }
@@ -347,9 +350,7 @@
   {/await}
 {:else}
   <main
-    class="relative h-full w-full font-sans overflow-hidden flex flex-col transition-colors duration-300"
-    class:bg-bg-primary={!isWorkDetail || $location.startsWith("/works/")}
-    class:bg-transparent={isWorkDetail && !$location.startsWith("/works/")}
+    class="relative h-full w-full font-sans overflow-hidden flex flex-col bg-bg-primary"
     class:desktop-shell={!isBigPictureRoute}
     class:big-picture-shell={isBigPictureRoute}
     on:scroll={handleMainScroll}
@@ -361,17 +362,12 @@
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
-    {#if $backgroundState.imageUrl && !$location.startsWith("/works/")}
+    {#if $backgroundState.imageUrl && !isWorkDetail && !isBigPictureRoute}
       {#key $backgroundState.imageUrl}
         <div
           transition:fade={{ duration: 300 }}
-          class="absolute inset-0 bg-cover bg-center z-0 transition-all duration-500 ease-out transform"
-          class:opacity-85={isWorkDetail}
-          class:scale-100={isWorkDetail}
-          class:blur-2xl={!isWorkDetail}
-          class:opacity-50={!isWorkDetail}
-          class:hidden={isBigPictureRoute}
-          style="background-image: url('{$backgroundState.imageUrl}'); {isWorkDetail ? 'filter: blur(64px) brightness(1.0);' : ''}"
+          class="absolute inset-0 bg-cover bg-center z-0 blur-2xl opacity-50"
+          style="background-image: url('{$backgroundState.imageUrl}')"
         />
       {/key}
     {/if}

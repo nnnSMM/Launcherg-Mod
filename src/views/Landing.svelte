@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { theme } from "@/store/theme";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
   import { withRequestTimeout } from "@/lib/requestTimeout";
@@ -85,7 +86,7 @@
   />
 </svelte:head>
 
-<div class="landing">
+<div class="landing desktop-shell">
   <header>
     <a class="brand" href="#/"><BrandMark /> Launcherg-Mod</a>
     <nav aria-label="サイトメニュー">
@@ -105,7 +106,7 @@
     </div>
     <div class="showcase">
       <figure>
-        <img src={activeImage.src} width="1360" height="900" alt={activeImage.title} />
+        <img src={$theme === "light" ? activeImage.src.replace(".webp", "-light.webp") : activeImage.src} width="1360" height="900" alt={activeImage.title} />
         <figcaption aria-live="polite">{activeImage.caption}</figcaption>
       </figure>
       <div class="screens" role="group" aria-label="画面を選択">
@@ -139,41 +140,41 @@
   .landing {
     height: 100%;
     overflow-y: auto;
-    background: #13151a;
-    color: #f4f6fa;
+    background: rgb(var(--color-bg-primary));
+    color: rgb(var(--color-text-primary));
     font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
     padding-inline: clamp(20px, 5vw, 90px);
   }
   header, .intro, .guide { max-width: 1350px; margin: auto; }
   header, nav, .brand, .actions, .screens, summary { display: flex; align-items: center; }
   header, summary { justify-content: space-between; }
-  header { min-height: 72px; border-bottom: 1px solid #ffffff1a; }
-  nav { gap: 22px; color: #c2ccdf; font-size: 14px; }
+  header { min-height: 72px; border-bottom: 1px solid var(--color-border-primary); }
+  nav { gap: 22px; color: rgb(var(--color-text-secondary)); font-size: 14px; }
   .brand { gap: 9px; font-size: 18px; font-weight: 650; }
-  .brand :global(svg) { color: #8ab4ff; font-size: 23px; }
+  .brand :global(svg) { color: var(--highlight); font-size: 23px; }
   .intro, .guide { display: grid; gap: clamp(30px, 5vw, 96px); align-items: center; padding-block: clamp(42px, 5vw, 96px); grid-template-columns: minmax(0, .85fr) minmax(0, 1.35fr); }
   h1 { font: 700 clamp(34px, 4vw, 66px)/1.2 "Segoe UI", sans-serif; letter-spacing: -.04em; }
-  p { font-size: 15px; color: #bac4d5; margin: 14px 0; line-height: 1.9; }
+  p { font-size: 15px; color: rgb(var(--color-text-secondary)); margin: 14px 0; line-height: 1.9; }
   .copy p { font-size: 17px; }
   .actions { gap: 12px; flex-wrap: wrap; margin-top: 28px; }
-  .actions a, button { font-size: 14px; font-weight: 600; border-radius: 8px; padding: 12px 18px; background: #282c35; }
+  .actions a, button { font-size: 14px; font-weight: 600; border-radius: 8px; padding: 12px 18px; background: rgb(var(--color-bg-tertiary)); }
   .actions .download { background: #3369dc; color: white; }
   .actions .download:hover { background: #2558c1; }
-  nav a:hover, .guide a { color: #8ab4ff; }
+  nav a:hover, .guide a { color: var(--highlight); }
   .showcase { display: flex; flex-direction: column; gap: 14px; }
   .screens { order: -1; gap: 4px; flex-wrap: wrap; }
-  button { padding: 9px 14px; color: #c2ccdf; background: transparent; }
-  button:hover, .actions a:hover { background: #303746; }
-  button[aria-pressed=true] { color: #9abfff; background: #273856; }
-  img { display: block; width: 100%; height: auto; border: 1px solid #ffffff26; border-radius: 12px; }
-  figcaption { margin-top: 12px; font-size: 14px; color: #aeb9cc; }
-  .guide { border-top: 1px solid #ffffff1a; align-items: start; }
+  button { padding: 9px 14px; color: rgb(var(--color-text-secondary)); background: transparent; }
+  button:hover, .actions a:hover { background: rgb(var(--color-bg-button-hover)); }
+  button[aria-pressed=true] { color: var(--highlight); background: var(--selection); }
+  img { display: block; width: 100%; height: auto; border: 1px solid var(--color-border-primary); border-radius: 12px; }
+  figcaption { margin-top: 12px; font-size: 14px; color: rgb(var(--color-text-tertiary)); }
+  .guide { border-top: 1px solid var(--color-border-primary); align-items: start; }
   h2 { font-size: 22px; font-weight: 650; margin-bottom: 16px; }
   summary { list-style: none; cursor: pointer; padding-block: 15px; }
-  details { border-bottom: 1px solid #ffffff1a; }
+  details { border-bottom: 1px solid var(--color-border-primary); }
   details[open] summary span { transform: rotate(180deg); }
   details p { margin-top: 0; }
-  .landing :focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: 2px; }
+  .landing :focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: 2px; }
   @media (max-width: 960px) {
     .intro, .guide { grid-template-columns: minmax(0, 1fr); }
     h1 { font-size: clamp(30px, 8vw, 48px); }

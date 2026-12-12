@@ -1190,11 +1190,11 @@
     const appEl = document.querySelector("#app") as HTMLElement | null;
     if (htmlEl) {
       htmlEl.style.height = "100dvh";
-      htmlEl.style.backgroundColor = "#13151a";
+      htmlEl.style.backgroundColor = "var(--companion-base)";
     }
     if (bodyEl) {
       bodyEl.style.height = "100dvh";
-      bodyEl.style.backgroundColor = "#13151a";
+      bodyEl.style.backgroundColor = "var(--companion-base)";
     }
     if (appEl) {
       appEl.style.overflow = "hidden";
@@ -1610,6 +1610,32 @@
 </main>
 
 <style>
+  :global(html:has(.mobile-shell)) { --companion-base: #13151a; }
+  .mobile-shell {
+    color-scheme: dark;
+    --surface: #1b1e24;
+    --ink: 244 246 250;
+    --muted: #aeb8cc;
+    --field: #101217;
+    --accent: 154 192 255;
+    --selected: #21304c;
+    --warning: #fbd38d;
+    --error: #feb2b2;
+  }
+  @media (prefers-color-scheme: light) {
+    :global(html:has(.mobile-shell)) { --companion-base: #f7f8fb; }
+    .mobile-shell {
+      color-scheme: light;
+      --surface: #fff;
+      --ink: 26 32 45;
+      --muted: #56657e;
+      --field: white;
+      --accent: 32 82 180;
+      --selected: #e4edff;
+      --warning: #844306;
+      --error: #b21e35;
+    }
+  }
   :global(body), :global(html) {
     overscroll-behavior-y: none;
     overflow: hidden;
@@ -1626,8 +1652,8 @@
     right: 0;
     bottom: 0;
     height: 100%;
-    background: #13151a;
-    color: white;
+    background: var(--companion-base);
+    color: rgb(var(--ink));
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1651,14 +1677,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    border-bottom: 1px solid rgb(255 255 255 / 0.1);
-    background: #1b1e24;
+    border-bottom: 1px solid rgb(var(--ink) / 0.1);
+    background: var(--surface);
   }
 
   .subtle {
     font-size: 11px;
     font-weight: 600;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
   }
 
   h1,
@@ -1682,28 +1708,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border: 1px solid rgb(255 255 255 / 0.14);
+    border: 1px solid rgb(var(--ink) / 0.14);
     border-radius: 999px;
     padding: 5px 8px;
-    color: rgb(255 255 255 / 0.72);
-    background: rgb(255 255 255 / 0.06);
+    color: rgb(var(--ink) / 0.72);
+    background: rgb(var(--ink) / 0.06);
     font-size: 11px;
     font-weight: 700;
   }
 
   .status-pill.connected {
-    border-color: rgb(138 180 255 / 0.55);
-    color: #97bcff;
+    border-color: rgb(var(--accent) / 0.55);
+    color: rgb(var(--accent));
   }
 
   .status-pill.offline {
     border-color: rgb(245 158 11 / 0.5);
-    color: #fbd38d;
+    color: var(--warning);
   }
 
   .status-pill.error {
     border-color: rgb(252 129 129 / 0.45);
-    color: #feb2b2;
+    color: var(--error);
   }
 
   .content {
@@ -1726,9 +1752,9 @@
   .section,
   .empty-state,
   .toast-line {
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
+    background: rgb(var(--ink) / 0.045);
   }
 
   .section {
@@ -1747,7 +1773,7 @@
   .back-button {
     border: 0;
     background: transparent;
-    color: #97bcff;
+    color: rgb(var(--accent));
     font-size: 13px;
     font-weight: 800;
   }
@@ -1773,7 +1799,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: rgb(255 255 255 / 0.5);
+    color: var(--muted);
     font-size: 12px;
     font-weight: 600;
   }
@@ -1782,17 +1808,17 @@
     height: 42px;
     min-width: 0;
     flex: 1;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: white;
+    background: var(--field);
+    color: rgb(var(--ink));
     padding: 0 12px;
     outline: none;
     font-size: 14px;
   }
 
   .search-input::placeholder {
-    color: rgb(255 255 255 / 0.35);
+    color: var(--muted);
   }
 
   .filter-strip {
@@ -1805,10 +1831,10 @@
   .filter-strip button {
     min-height: 36px;
     min-width: 0;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.05);
-    color: rgb(255 255 255 / 0.68);
+    background: rgb(var(--ink) / 0.05);
+    color: rgb(var(--ink) / 0.68);
     padding: 0 8px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1818,9 +1844,9 @@
   }
 
   .filter-strip button.active {
-    border-color: rgb(138 180 255 / 0.55);
-    background: rgb(138 180 255 / 0.16);
-    color: #c6dcff;
+    border-color: rgb(var(--accent) / 0.55);
+    background: rgb(var(--accent) / 0.16);
+    color: rgb(var(--accent));
   }
 
   .library-toolbar {
@@ -1836,10 +1862,10 @@
     align-items: center;
     gap: 8px;
     margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: rgb(255 255 255 / 0.45);
+    background: var(--field);
+    color: var(--muted);
     padding: 0 12px;
   }
 
@@ -1855,12 +1881,12 @@
   .game-card-list { display: grid; gap: 0; margin-top: 8px; }
   .game-card {
     min-width: 0; width: 100%; display: flex; align-items: center; gap: 14px;
-    border: 0; border-bottom: 1px solid #ffffff16; border-radius: 0;
-    background: transparent; color: white; padding: 12px 0; text-align: left; overflow: hidden;
+    border: 0; border-bottom: 1px solid rgb(var(--ink) / 0.1); border-radius: 0;
+    background: transparent; color: rgb(var(--ink)); padding: 12px 0; text-align: left; overflow: hidden;
   }
   .game-thumb {
     position: relative; flex: 0 0 88px; width: 88px; height: 74px; display: grid;
-    place-items: center; overflow: hidden; border-radius: 8px; background: #282c35; color: #a1aaba;
+    place-items: center; overflow: hidden; border-radius: 8px; background: rgb(var(--ink) / 0.08); color: var(--muted);
   }
   .game-thumb :global(img) {
     width: 100% !important;
@@ -1906,7 +1932,7 @@
     margin-top: 8px;
   }
 
-  .meta-chips span { color: #aeb8cc; font-size: 12px; font-weight: 500; }
+  .meta-chips span { color: var(--muted); font-size: 12px; font-weight: 500; }
   .meta-chips span + span::before { content: "·"; margin-right: 5px; }
   .detail-title,
   .controller-game {
@@ -1919,7 +1945,7 @@
   .detail-brand,
   .controller-status {
     margin-top: 6px;
-    color: rgb(255 255 255 / 0.5);
+    color: var(--muted);
     font-size: 13px;
     font-weight: 700;
   }
@@ -1946,10 +1972,10 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    border: 1px solid rgb(255 255 255 / 0.15);
+    border: 1px solid rgb(var(--ink) / 0.15);
     border-radius: 4px;
-    background: rgb(255 255 255 / 0.05);
-    color: rgb(255 255 255 / 0.7);
+    background: rgb(var(--ink) / 0.05);
+    color: rgb(var(--ink) / 0.7);
     padding: 3px 8px;
     font-size: 11px;
     font-weight: 800;
@@ -1959,7 +1985,7 @@
   .detail-kicker,
   .controller-kicker {
     margin-top: 8px;
-    color: #97bcff;
+    color: rgb(var(--accent));
     font-size: 12px;
     font-weight: 900;
   }
@@ -1973,12 +1999,12 @@
     justify-content: center;
     align-items: center;
     overflow: hidden;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
     background:
-      linear-gradient(135deg, rgb(138 180 255 / 0.16), transparent),
-      rgb(255 255 255 / 0.055);
-    color: rgb(255 255 255 / 0.32);
+      linear-gradient(135deg, rgb(var(--accent) / 0.16), transparent),
+      rgb(var(--ink) / 0.055);
+    color: var(--muted);
   }
 
   .detail-thumb.has-image {
@@ -1996,7 +2022,7 @@
   .detail-stats div {
     min-height: 66px;
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.055);
+    background: rgb(var(--ink) / 0.055);
     padding: 10px;
   }
 
@@ -2012,7 +2038,7 @@
 
   .detail-stats small {
     margin-top: 7px;
-    color: rgb(255 255 255 / 0.45);
+    color: var(--muted);
     font-size: 11px;
     font-weight: 700;
   }
@@ -2026,29 +2052,29 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border: 1px solid rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(var(--ink) / 0.12);
     border-radius: 8px;
     font-size: 14px;
     font-weight: 900;
   }
 
   .primary-action {
-    background: #3369dc;
+    background: #2e61ce;
     color: white;
   }
 
   .secondary-action,
   .textless-button,
   .secondary-full-action {
-    background: rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.9);
+    background: rgb(var(--ink) / 0.06);
+    color: rgb(var(--ink) / 0.9);
   }
 
   .secondary-action.paused-action,
   .pause-button.paused-action {
     border-color: rgb(245 158 11 / 0.5);
     background: rgb(245 158 11 / 0.18);
-    color: #fbd38d;
+    color: var(--warning);
   }
 
   .textless-button {
@@ -2074,10 +2100,10 @@
     min-height: 120px;
     width: 100%;
     resize: vertical;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: white;
+    background: var(--field);
+    color: rgb(var(--ink));
     padding: 12px;
     outline: none;
     font-size: 14px;
@@ -2085,7 +2111,7 @@
   }
 
   .detail-memo-editor textarea::placeholder {
-    color: rgb(255 255 255 / 0.36);
+    color: var(--muted);
   }
 
   .detail-memo-editor button {
@@ -2108,14 +2134,14 @@
     align-items: center;
     gap: 12px;
     margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
+    background: rgb(var(--ink) / 0.045);
     padding: 12px;
   }
 
   .connect-card.connected {
-    border-color: rgb(138 180 255 / 0.45);
+    border-color: rgb(var(--accent) / 0.45);
   }
 
   .connect-card.offline {
@@ -2138,14 +2164,14 @@
 
   .connect-card div > span {
     margin-top: 4px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 12px;
     font-weight: 700;
   }
 
   .connect-copy {
     margin-top: 12px;
-    color: rgb(255 255 255 / 0.62);
+    color: rgb(var(--ink) / 0.62);
     font-size: 13px;
     line-height: 1.65;
   }
@@ -2165,10 +2191,10 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    border: 1px solid rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(var(--ink) / 0.12);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.9);
+    background: rgb(var(--ink) / 0.06);
+    color: rgb(var(--ink) / 0.9);
     font-size: 18px;
     font-weight: 950;
   }
@@ -2183,7 +2209,7 @@
     gap: 4px;
     border: 0;
     border-radius: 8px;
-    background: #3369dc;
+    background: #2e61ce;
     color: white;
     font-size: 16px;
     font-weight: 950;
@@ -2197,12 +2223,12 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    border: 1px solid rgb(138 180 255 / 0.4);
+    border: 1px solid rgb(var(--accent) / 0.4);
     border-radius: 8px;
-    background: #21304c;
-    color: white;
+    background: var(--selected);
+    color: rgb(var(--ink));
     padding: 10px 12px;
-    box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
+    box-shadow: 0 12px 28px rgb(12 24 52 / 0.16);
   }
 
   .now-playing-copy {
@@ -2226,7 +2252,7 @@
 
   .now-playing-copy small {
     margin-top: 4px;
-    color: #c6dcff;
+    color: rgb(var(--accent));
     font-size: 11px;
     font-weight: 800;
   }
@@ -2236,7 +2262,7 @@
     display: grid;
     place-items: center;
     gap: 8px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 13px;
     font-weight: 700;
     text-align: center;
@@ -2254,14 +2280,14 @@
   }
 
   .controller-waiting strong {
-    color: rgb(255 255 255 / 0.84);
+    color: rgb(var(--ink) / 0.84);
     font-size: 17px;
     font-weight: 900;
   }
 
   .controller-waiting small {
     max-width: 280px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 12px;
     line-height: 1.6;
   }
@@ -2272,7 +2298,7 @@
 
   .toast-line {
     padding: 10px 12px;
-    color: rgb(255 255 255 / 0.72);
+    color: rgb(var(--ink) / 0.72);
     font-size: 13px;
     font-weight: 700;
   }
@@ -2287,9 +2313,8 @@
     height: 72px;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid rgb(255 255 255 / 0.1);
-    background: rgb(27 30 36 / 0.98);
-    backdrop-filter: blur(14px);
+    border-top: 1px solid rgb(var(--ink) / 0.1);
+    background: var(--surface);
   }
 
   @media (display-mode: standalone) {
@@ -2307,13 +2332,13 @@
     gap: 4px;
     border: 0;
     background: transparent;
-    color: rgb(255 255 255 / 0.54);
+    color: var(--muted);
     font-size: 11px;
     font-weight: 800;
   }
 
   .bottom-nav button.active {
-    color: #97bcff;
+    color: rgb(var(--accent));
   }
 
   button:disabled {
@@ -2327,16 +2352,16 @@
 
   .mobile-shell { font: 15px/1.5 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-variant-numeric: tabular-nums; }
   .topbar h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; }
-  .topbar :global(svg) { color: #8ab4ff; font-size: 20px; }
+  .topbar :global(svg) { color: rgb(var(--accent)); font-size: 20px; }
   .library-toolbar h2 { font-size: 21px; font-weight: 650; }
   .library-view, .detail-panel, .connect-view { min-width: 0; }
   .mobile-shell .filter-strip button { font-size: 13px; font-weight: 600; border-radius: 8px; min-height: 40px; }
   .mobile-shell .game-title { font-weight: 600; font-size: 15px; }
   .detail-memo-editor textarea, .search-shell .search-input { font-size: 16px; }
-  .detail-memo-editor textarea { background: #1b1e24; }
+  .detail-memo-editor textarea { background: var(--surface); }
   .detail-memo-editor button { background: #e5edff; color: #1c355c; font-weight: 650; }
-  .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: #8ab4ff; }
-  .mobile-shell button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -2px; }
+  .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: rgb(var(--accent)); }
+  .mobile-shell button:focus-visible { outline: 2px solid rgb(var(--accent)) !important; outline-offset: -2px; }
   .mobile-shell .bottom-nav button { font-weight: 600; font-size: 12px; }
   .hidden {
     display: none !important;

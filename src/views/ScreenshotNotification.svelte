@@ -50,7 +50,7 @@
   });
 </script>
 
-<main class="h-full w-full overflow-hidden p-1 font-sans text-white select-none">
+<main class="h-full w-full overflow-hidden p-1 font-sans desktop-shell select-none">
   {#if visible}
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <button
@@ -88,16 +88,16 @@
     height: 100%;
     align-items: center;
     gap: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--color-border-primary);
     border-radius: 10px;
-    background: #1b1e24;
+    background: rgb(var(--color-bg-secondary));
     box-shadow:
-      0 12px 32px rgba(0, 0, 0, 0.42),
+      0 2px 6px rgba(10, 25, 50, 0.2),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
     padding: 7px;
-    color: white;
+    color: rgb(var(--color-text-primary));
     outline: none;
-    backdrop-filter: blur(10px);
+
   }
 
   .preview-frame {

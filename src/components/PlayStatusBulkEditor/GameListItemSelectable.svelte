@@ -148,7 +148,7 @@
          {visibleTileRingStyle}
          min-height: 4rem;
          z-index: {isHovered ? 10 : 1};"
-  class:shadow-md={isHovered || isSelected}
+  class:shadow-md={!sectioned && (isHovered || isSelected)}
   on:click={() => dispatch("toggle")}
   {disabled}
   on:mouseenter={() => (isHovered = true)}
@@ -173,7 +173,7 @@
     {/if}
   </div>
 
-  <div class="flex-1 min-w-0">
+  <div class="flex-1 min-w-0 text-left">
     <p
       class="text-sm font-medium text-gray-800 dark:text-gray-100 truncate"
       style="color: {textFillColor};"

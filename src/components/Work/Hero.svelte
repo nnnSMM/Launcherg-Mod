@@ -5,7 +5,8 @@
     import { launchGame } from "@/store/startProcessMap";
 
     import { open } from "@tauri-apps/plugin-dialog";
-    import { commandUpdateGameImage } from "@/lib/command";
+    import { commandGetCollectionElement, commandUpdateGameImage } from "@/lib/command";
+    import { showErrorToast } from "@/lib/toast";
     import ContextMenu from "@/components/UI/ContextMenu.svelte";
     import ZoomableImage from "@/components/UI/ZoomableImage.svelte";
 
@@ -43,10 +44,9 @@
 
     const dispatch = createEventDispatcher();
 
-    $: bgImage =
-        element.thumbnail && element.thumbnail.trim() !== ""
-            ? `${convertFileSrc(element.thumbnail)}?v=${element.updatedAt}`
-            : "/images/dummy_thumbnail.svg";
+    $: coverSource = element.thumbnail?.trim() ? convertFileSrc(element.thumbnail) : "";
+    $: bgImage = !coverSource ? "/images/dummy_thumbnail.svg"
+        : /^(blob:|data:)/.test(coverSource) ? coverSource : `${coverSource}?v=${element.updatedAt}`;
 
     const handleImageError = (e: Event) => {
         const img = e.target as HTMLImageElement;
@@ -72,27 +72,42 @@
         };
     };
 
-    const menuOptions = [
-        {
-            label: "サムネイルを変更",
-            onSelect: async () => {
-                const selected = await open({
-                    multiple: false,
-                    filters: [
-                        { name: "Images", extensions: ["png", "jpg", "jpeg"] },
-                    ],
-                });
-                if (typeof selected?.path === "string") {
-                    await commandUpdateGameImage(
-                        element.id,
-                        "thumbnail",
-                        selected.path,
-                    );
-                    element.updatedAt = new Date().toISOString();
-                }
-            },
-        },
-    ];
+    let changingCover = false;
+    async function changeCover() {
+        if (changingCover) return;
+        const id = element.id;
+        changingCover = true;
+        try {
+            const selected = await open({
+                multiple: false,
+                filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg"] }],
+            });
+            if (!selected?.path || element.id !== id) return;
+            await commandUpdateGameImage(id, "thumbnail", selected.path);
+            const fresh = await commandGetCollectionElement(id);
+            if (element.id !== id) return;
+            element = {
+                ...element,
+                thumbnail: fresh.thumbnail,
+                thumbnailWidth: fresh.thumbnailWidth,
+                thumbnailHeight: fresh.thumbnailHeight,
+                // Native replaces the file in place and may omit updatedAt.
+                updatedAt: new Date().toISOString(),
+            };
+        } catch (error) {
+            console.error("Failed to update cover:", error);
+            showErrorToast("サムネイルを更新できませんでした");
+        } finally {
+            changingCover = false;
+        }
+    }
+
+    const menuOptions = [{ label: "サムネイルを変更", onSelect: changeCover }];
+
+    function activateCover() {
+        if (sessioned && noArt) void changeCover();
+        else showFullscreenImage = true;
+    }
 
     const handlePlay = async (
         e: CustomEvent<{ isAdmin: boolean | undefined }>,
@@ -204,24 +219,28 @@
             >
                 <div
                     class="rounded-lg overflow-hidden shadow-2xl border border-border-primary transform transition-transform hover:scale-105 duration-300 cursor-pointer"
-                    on:click={() => (showFullscreenImage = true)}
+                    on:click={activateCover}
                     bind:this={coverButton}
-                    aria-label="カバー画像を拡大"
+                    aria-label={sessioned && noArt ? "サムネイルを変更" : "カバー画像を拡大"}
                     on:keydown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            showFullscreenImage = true;
+                            activateCover();
                         }
                     }}
                     role="button"
                     tabindex="0"
                 >
-                    <img
-                        src={bgImage}
-                        alt="カバー画像"
-                        class="w-full h-auto"
-                        on:error={handleImageError}
-                    />
+                    {#if sessioned && noArt}
+                        <span class="missing-cover">サムネイルを変更</span>
+                    {:else}
+                        <img
+                            src={bgImage}
+                            alt="カバー画像"
+                            class="w-full h-auto"
+                            on:error={handleImageError}
+                        />
+                    {/if}
                 </div>
             </div>
         </div>
@@ -296,6 +315,17 @@
 </div>
 
 <style>
+    .missing-cover {
+        display: grid;
+        place-items: center;
+        height: 100%;
+        background: rgb(var(--color-bg-tertiary));
+        color: var(--highlight);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .missing-cover:hover { background: var(--selection); }
     .cover-viewer {
         width: 100%;
         height: 100%;
@@ -304,8 +334,8 @@
         padding: 0;
         margin: 0;
         border: 0;
-        background: #0d0f14;
-        color: #edf1fb;
+        background: rgb(var(--color-bg-primary));
+        color: rgb(var(--color-text-primary));
         pointer-events: auto;
         overflow: hidden;
         font-variant-numeric: tabular-nums;
@@ -314,7 +344,7 @@
     .viewer-image { min-width: 0; cursor: zoom-out; }
     header, footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px; }
     header strong { font-size: 14px; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    header > span { color: #aeb8c9; font-size: 12px; white-space: nowrap; }
+    header > span { color: rgb(var(--color-text-tertiary)); font-size: 12px; white-space: nowrap; }
     footer { justify-content: center; font-size: 13px; }
     output { min-width: 54px; text-align: center; }
     button {
@@ -328,10 +358,10 @@
         cursor: pointer;
     }
     button span { width: 20px; height: 20px; }
-    footer button:last-child { padding-inline: 12px; background: #252932; }
-    button:hover, footer button:last-child:hover { background: #363b45; }
+    footer button:last-child { padding-inline: 12px; background: rgb(var(--color-bg-button)); }
+    button:hover, footer button:last-child:hover { background: rgb(var(--color-bg-button-hover)); }
     button[aria-disabled="true"] { color: #858c99; cursor: default; background: transparent; }
-    .cover-viewer button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -2px; }
+    .cover-viewer button:focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: -2px; }
     @media (max-width: 480px) {
         header > span { display: none; }
         header, footer { padding-inline: 8px; gap: 4px; }

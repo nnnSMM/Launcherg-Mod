@@ -942,7 +942,7 @@
             <TitleBar variant="screenshot" heightClass="h-12">
                 <div slot="left" class="flex items-center pl-1 pr-4 shrink-0">
                     <button
-                        class="screenshot-back flex items-center gap-0 px-1 py-1.5 cursor-pointer outline-none bg-transparent border-none text-white/60 hover:text-white/80 transition-colors text-[16px] font-medium h-fit"
+                        class="screenshot-back flex items-center gap-0 px-1 py-1.5 cursor-pointer outline-none bg-transparent border-none text-text-secondary hover:text-text-primary transition-colors text-[16px] font-medium h-fit"
                         on:click={backToGrid}
                     >
                         <span class="i-material-symbols-chevron-left text-2xl" />
@@ -961,7 +961,7 @@
                             class="i-material-symbols-image text-accent-primary"
                         />
                     {/if}
-                    <span class="screenshot-game-name text-sm text-[#c0c0c0]"
+                    <span class="screenshot-game-name text-sm text-text-primary truncate"
                         >{currentGameName || "すべてのメディア"}</span
                     >
                 </div>
@@ -1087,11 +1087,11 @@
         <!-- Bottom Bar -->
         {#if !isFullscreenViewer}
             <div
-                class="screenshot-viewer-footer h-12 flex items-center px-4 shrink-0 bg-[#1a1a1c] border-t border-[#333] justify-between z-10"
+                class="screenshot-viewer-footer h-12 flex items-center px-4 shrink-0 bg-bg-secondary border-t border-border-primary justify-between z-10"
                 class:opacity-0={isZoomed}
                 class:pointer-events-none={isZoomed}
             >
-                <div class="text-sm text-[#8b8b8b]">
+                <div class="text-sm text-text-secondary">
                     撮影: {currentScreenshotCreatedAtText}
                     {#if currentFileSize !== null}
                         <span class="mx-2">•</span>
@@ -1101,14 +1101,14 @@
 
                 <div class="flex items-center space-x-2">
                     <button
-                        class="flex items-center space-x-1 px-3 py-1.5 rounded bg-[#333] text-white hover:bg-[#444] transition-colors"
+                        class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
                         on:click={toggleFullscreenViewer}
                         title="全画面"
                     >
                         <span class="i-material-symbols-fullscreen-rounded text-lg" />
                     </button>
                     <button
-                        class="flex items-center space-x-1 px-3 py-1.5 rounded bg-[#333] text-white hover:bg-[#444] transition-colors"
+                        class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
                         on:click={confirmDelete}
                         title="削除"
                     >
@@ -1286,10 +1286,7 @@
     .shot-count { color: rgb(var(--color-text-tertiary)); margin-left: 8px; font-size: 13px; }
     .screenshot-window :global(.screenshot-card) { border-radius: 8px; }
     .screenshot-window :global(.screenshot-card:focus-visible) { outline-offset: -3px; }
-    .screenshot-window .screenshot-viewer-footer { background: #1b1e24; border-color: #30343d; }
-    .screenshot-viewer-footer > div:first-child { color: #c6ccda; }
-    .screenshot-viewer-footer button { border-radius: 7px; background: #282c35; }
-    .screenshot-viewer-footer button:hover { background: #393f4b; }
+    .screenshot-viewer-footer { font-variant-numeric: tabular-nums; }
     .fullscreen-viewer-stage.fullscreen-cursor-hidden,
     .fullscreen-viewer-stage.fullscreen-cursor-hidden :global(*) {
         cursor: none !important;

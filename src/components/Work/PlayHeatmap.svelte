@@ -77,7 +77,7 @@
     $: isDailyDataUnavailable = hasLoadError || dailyDataUnavailable;
     $: displayColor = journal
         ? $theme === "light" ? { r: 36, g: 87, b: 124 } : { r: 156, g: 205, b: 232 }
-        : baseColor;
+        : $theme === "light" ? { r: 34, g: 85, b: 190 } : baseColor;
     $: baseColorText = `${displayColor.r}, ${displayColor.g}, ${displayColor.b}`;
     $: latestActiveDay =
         [...heatmap.days].reverse().find((day) => day.seconds > 0) ?? null;
@@ -378,7 +378,7 @@
             rgba(var(--heatmap-rgb), 0.08) 0%,
             rgba(var(--heatmap-rgb), 0.04) 100%
         );
-        backdrop-filter: blur(8px);
+
         transition: all 0.2s ease;
     }
 
@@ -424,22 +424,14 @@
         max-width: 100%;
         margin-inline: auto;
         box-sizing: border-box;
-        border-radius: 14px;
-        border: 1px solid #30363d;
-        background: #0d1117;
+        border-radius: 10px;
+        border: 1px solid var(--color-border-primary);
+        background: rgb(var(--color-bg-secondary));
         padding: 1rem;
-        backdrop-filter: blur(12px);
-        box-shadow:
-            0 1px 0 rgba(255, 255, 255, 0.03) inset,
-            0 4px 20px rgba(0, 0, 0, 0.28);
-        transition: border-color 0.3s ease, box-shadow 0.3s ease;
     }
 
-    .heatmap-container:hover {
-        border-color: #3d444d;
-        box-shadow:
-            0 1px 0 rgba(255, 255, 255, 0.04) inset,
-            0 6px 24px rgba(0, 0, 0, 0.34);
+    :global(html[data-theme="light"]) [data-heatmap-level="0"] {
+        background-color: #e7ecf4 !important;
     }
 
     /* ヒートマップシェル */
@@ -467,8 +459,7 @@
         font-weight: 600;
         line-height: 1rem;
         letter-spacing: 0.03em;
-        color: #8b949e;
-        opacity: 0.8;
+        color: rgb(var(--color-text-tertiary));
     }
 
     .heatmap-body {
@@ -482,12 +473,11 @@
         display: grid;
         grid-template-rows: repeat(7, var(--heatmap-cell));
         gap: var(--heatmap-gap);
-        color: #8b949e;
+        color: rgb(var(--color-text-tertiary));
         font-size: 0.63rem;
         font-weight: 500;
         line-height: var(--heatmap-cell);
         text-align: right;
-        opacity: 0.7;
         user-select: none;
     }
 
@@ -548,7 +538,7 @@
     }
 
     .heatmap-footer {
-        color: #8b949e;
+        color: rgb(var(--color-text-tertiary));
     }
 
     /* 凡例 */
@@ -560,8 +550,7 @@
 
     .legend-text {
         font-size: 0.67rem;
-        color: #8b949e;
-        opacity: 0.7;
+        color: rgb(var(--color-text-tertiary));
         font-weight: 500;
         user-select: none;
     }

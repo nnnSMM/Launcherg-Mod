@@ -146,9 +146,9 @@
 
 <svelte:window on:focus={() => void reloadMenu()} on:keydown={handleKeydown} />
 
-<main class="tray-root h-screen w-screen overflow-hidden font-sans select-none">
+<main class="tray-root desktop-shell h-screen w-screen overflow-hidden font-sans select-none">
   <section
-    class="tray-surface h-full w-full flex flex-col rounded-lg border border-border-primary bg-bg-primary backdrop-blur-xl shadow-[0_16px_48px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.05)]"
+    class="tray-surface h-full w-full flex flex-col rounded-lg border border-border-primary bg-bg-secondary"
   >
     <header
       class="flex items-center gap-2.5 min-w-0 px-3 pt-2.5 pb-2 border-b border-border-primary"
@@ -277,7 +277,7 @@
       {/if}
     </div>
 
-    <footer class="mt-auto border-t border-border-primary px-2.5 py-2 bg-bg-backdrop/40">
+    <footer class="mt-auto border-t border-border-primary px-2.5 py-2 bg-bg-primary">
       <button
         type="button"
         class="tray-quit focus-ring w-full justify-center"
@@ -291,17 +291,9 @@
 </main>
 
 <style lang="scss">
-  header :global(svg) { font-size: 26px; color: #8ab4ff; }
-  .tray-root button:focus-visible { outline: 2px solid #8ab4ff !important; outline-offset: -3px; }
+  header :global(svg) { font-size: 26px; color: var(--highlight); }
+  .tray-root button:focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: -3px; }
   .tray-root {
-    color-scheme: dark;
-    --color-bg-primary: 27, 30, 36;
-    --color-bg-secondary: 37, 41, 50;
-    --color-bg-backdrop: 15, 17, 21;
-    --color-border-primary: rgba(205, 217, 229, 0.12);
-    --color-text-primary: 238, 241, 248;
-    --color-text-tertiary: 182, 191, 206;
-    --color-accent-accent: 138, 180, 255;
     background: transparent;
   }
 
@@ -317,7 +309,7 @@
     font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0.02em;
-    color: #e6edf3;
+    color: white;
     background: #3369dc;
     border: 1px solid rgba(205, 217, 229, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -350,7 +342,7 @@
     text-align: left;
     border-radius: 0.375rem;
     border: 1px solid rgba(72, 122, 249, 0.28);
-    background: #273856;
+    background: var(--selection);
     transition:
       background 160ms ease,
       border-color 160ms ease,
@@ -360,7 +352,7 @@
     &:hover:not(:disabled) {
       border-color: rgba(72, 122, 249, 0.55);
       box-shadow: 0 0 0 1px rgba(72, 122, 249, 0.12);
-      background: #304567;
+      background: color-mix(in srgb, var(--selection), var(--highlight) 10%);
     }
 
     &:active:not(:disabled) {
@@ -379,7 +371,7 @@
     flex-shrink: 0;
     border-radius: 0.375rem;
     overflow: hidden;
-    background: #21262d;
+    background: rgb(var(--color-bg-tertiary));
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   }
 
@@ -402,16 +394,16 @@
       transform 120ms ease;
 
     &:hover:not(.tray-recent-row--busy) {
-      background: rgba(205, 217, 229, 0.06);
+      background: rgb(var(--color-bg-tertiary));
       border-color: rgba(205, 217, 229, 0.08);
     }
 
     &:hover:not(.tray-recent-row--busy) .tray-recent-name {
-      color: #cdd9e5 !important;
+      color: rgb(var(--color-text-primary)) !important;
     }
 
     &:hover:not(.tray-recent-row--busy) .tray-recent-meta {
-      color: #9dacbc !important;
+      color: rgb(var(--color-text-tertiary)) !important;
     }
 
     &:active:not(.tray-recent-row--busy) {
@@ -430,7 +422,7 @@
     font-size: 0.8rem;
     line-height: 1.45;
     font-weight: 500;
-    color: #eef1f8 !important;
+    color: rgb(var(--color-text-primary)) !important;
   }
 
   .tray-recent-meta {
@@ -438,12 +430,12 @@
     margin-top: 1px;
     font-size: 0.72rem;
     line-height: 1.4;
-    color: #a1aaba !important;
+    color: rgb(var(--color-text-tertiary)) !important;
   }
 
   /* 三角アイコンはアクセント青のまま（変更不要とのこと） */
   .tray-play-glyph {
-    color: #8ab4ff !important;
+    color: var(--highlight) !important;
     opacity: 0.92;
     transition:
       opacity 160ms ease,
@@ -464,9 +456,9 @@
     border-radius: 0.375rem;
     font-size: 0.72rem;
     font-weight: 700;
-    color: #adbac7;
-    background: rgba(48, 54, 61, 0.65);
-    border: 1px solid rgba(205, 217, 229, 0.1);
+    color: rgb(var(--color-text-secondary));
+    background: rgb(var(--color-bg-tertiary));
+    border: 1px solid var(--color-border-primary);
     transition:
       background-color 160ms ease,
       border-color 160ms ease,
@@ -474,7 +466,7 @@
       transform 120ms ease;
 
     &:hover {
-      color: #fdaeb7;
+      color: rgb(var(--color-accent-error));
       background: rgba(234, 78, 96, 0.14);
       border-color: rgba(234, 78, 96, 0.38);
     }
