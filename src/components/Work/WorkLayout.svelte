@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { hasContext, onDestroy, onMount, setContext } from "svelte";
+  import { writable } from "svelte/store";
+  import { theme } from "@/store/theme";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_PALETTE, channels, type WorkPalette } from "./workPalette";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import Hero from "@/components/Work/Hero.svelte";
   import GlassInfo from "@/components/Work/GlassInfo.svelte";
@@ -20,6 +24,12 @@
   export let element: CollectionElement;
   export let scrollY: number = 0;
   const isDemoBuild = import.meta.env.BASE_URL === "./";
+
+  // A palette belongs to this detail view only. Embedded designs own their colors.
+  const palette = writable<WorkPalette | null>(null);
+  if (sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)) {
+    setContext(WORK_PALETTE, palette);
+  }
 
   let actualRenderedH = 0;
   let heroHeight = 0;
@@ -241,7 +251,13 @@
     <GlassInfo {work} {element} />
   </div>
 {:else if sectioned}
-  <div class="session-work w-full min-w-0">
+  <div
+    class="session-work w-full min-w-0"
+    class:work-tinted={!!$palette}
+    style:--work-tint={$palette?.tint}
+    style:--work-action={$palette?.action}
+    style:--work-ink={$palette && channels($palette[$theme])}
+  >
     <Hero {element} sessioned />
     <GlassInfo {work} {element} journal={presentation === "folio"} />
   </div>

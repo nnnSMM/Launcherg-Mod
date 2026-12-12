@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { get, writable } from "svelte/store";
+import { WORK_PALETTE, type WorkPalette } from "./workPalette";
 import { getCollectionElementSeed } from "@/mock/demoCatalog";
 import Hero from "./Hero.svelte";
 
@@ -21,6 +23,7 @@ vi.mock("@/lib/command", async (original) => ({
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -95,4 +98,65 @@ it.each(["", "saved.png"])("画像の保存後は登録先を読み直し、同�
   } finally {
     hero.$destroy();
   }
+});
+
+it("作品の配色を寸法測定から一度だけ取得し、遅れた結果と読めない表紙を無視する", async () => {
+  const requests: HTMLImageElement[] = [];
+  vi.stubGlobal("Image", class {
+    constructor() {
+      const image = document.createElement("img");
+      Object.defineProperties(image, { naturalWidth: { value: 720 }, naturalHeight: { value: 405 } });
+      requests.push(image);
+      return image;
+    }
+  });
+  const pixels = vi.fn(() => ({ data: [190, 30, 84, 255] }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(), getImageData: pixels,
+  } as unknown as CanvasRenderingContext2D);
+  const palette = writable<WorkPalette | null>(null);
+  const element = { ...getCollectionElementSeed(39837)!, thumbnail: "http://asset.localhost/test.png" };
+  const hero = new Hero({
+    target: document.body,
+    props: { element, sessioned: true },
+    context: new Map([[WORK_PALETTE, palette]]),
+  });
+  const finish = async (image: HTMLImageElement) => {
+    image.dispatchEvent(new Event("load"));
+    await tick();
+    await tick();
+  };
+  try {
+    expect(requests[0].crossOrigin).toBe("anonymous");
+    hero.$set({ element: { ...element, updatedAt: "new" } });
+    await tick();
+    await finish(requests[1]);
+    expect(get(palette)?.dark.r).toBeGreaterThan(get(palette)!.dark.g);
+    await finish(requests[0]);
+    hero.$set({ element: { ...element, updatedAt: "new", playStatus: 1 } });
+    await tick();
+    expect(pixels).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(2);
+
+    hero.$set({ element: { ...element, updatedAt: "unreadable" } });
+    await tick();
+    expect(get(palette)).toBeNull();
+    requests[2].dispatchEvent(new Event("error"));
+    expect(requests[2].hasAttribute("crossorigin")).toBe(false);
+    pixels.mockImplementationOnce(() => { throw new DOMException("tainted", "SecurityError"); });
+    await finish(requests[2]);
+    expect(get(palette)).toBeNull();
+    expect(document.querySelector(".cover-wide [aria-label='カバー画像を拡大']")).not.toBeNull();
+
+    hero.$set({ element: { ...element, thumbnail: "images/dummy_thumbnail.svg" } });
+    await tick();
+    await finish(requests[3]);
+    expect(pixels).toHaveBeenCalledTimes(2);
+    hero.$set({ element });
+    await tick();
+  } finally {
+    hero.$destroy();
+  }
+  await finish(requests[4]);
+  expect(pixels).toHaveBeenCalledTimes(2);
 });

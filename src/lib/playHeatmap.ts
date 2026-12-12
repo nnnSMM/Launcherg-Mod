@@ -220,6 +220,7 @@ const HISTOGRAM_BLOCKS = 8;
 
 export const calculateDominantColorFromImageData = (
   data: ArrayLike<number>,
+  mode: "heatmap" | "cover" = "heatmap",
 ): RgbColor | null => {
   interface PixelInfo {
     r: number;
@@ -247,6 +248,7 @@ export const calculateDominantColorFromImageData = (
     const lightness = (max + min) / 2;
     const chroma = max - min;
 
+    if (mode === "cover" && chroma < 0.07) continue;
     let hue = 0;
     if (chroma !== 0) {
       if (max === r) {
@@ -260,8 +262,10 @@ export const calculateDominantColorFromImageData = (
       if (hue < 0) hue += 360;
     }
 
-    // HSL明度で白・黒ピクセルの影響を半減
-    const w = (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
+    // 表紙の差し色は白地・黒帯を除き、小さくても鮮やかなモチーフを優先する。
+    const w = mode === "cover"
+      ? alpha * chroma * chroma
+      : (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
 
     pixels.push({ r: data[i], g: data[i + 1], b: data[i + 2], hue, w });
 
@@ -271,6 +275,8 @@ export const calculateDominantColorFromImageData = (
   }
 
   if (totalWeight <= 0 || pixels.length === 0) return null;
+  // ほぼ無彩色の表紙で圧縮ノイズだけを拾わない。
+  if (mode === "cover" && totalWeight < data.length / 4 * 0.003) return null;
 
   // 最もピクセルが多く集まっている（重みの大きい）支配的な色相ピーク P を探す
   let maxWeight = -1;
@@ -303,23 +309,23 @@ export const calculateDominantColorFromImageData = (
     blockWeight[bin] += p.w;
   }
 
-  const half = totalWeight / 2;
-  let cumulative = 0;
-  let medianBin = HISTOGRAM_BLOCKS - 1;
-  for (let bin = 0; bin < HISTOGRAM_BLOCKS; bin++) {
-    cumulative += blockWeight[bin];
-    if (cumulative >= half) {
-      medianBin = bin;
-      break;
+  let selected: number;
+  if (mode === "cover") {
+    selected = blockWeight.indexOf(Math.max(...blockWeight));
+  } else {
+    let cumulative = 0;
+    selected = HISTOGRAM_BLOCKS - 1;
+    for (let bin = 0; bin < HISTOGRAM_BLOCKS; bin++) {
+      cumulative += blockWeight[bin];
+      if (cumulative >= totalWeight / 2) {
+        selected = bin;
+        break;
+      }
     }
   }
-
-  const bw = blockWeight[medianBin];
-  const rAvg = bw > 0 ? Math.round(blockSumR[medianBin] / bw) : 0;
-  const gAvg = bw > 0 ? Math.round(blockSumG[medianBin] / bw) : 0;
-  const bAvg = bw > 0 ? Math.round(blockSumB[medianBin] / bw) : 0;
-
-  return { r: rAvg, g: gAvg, b: bAvg };
+  const weight = blockWeight[selected];
+  const average = (sum: Float64Array) => weight > 0 ? Math.round(sum[selected] / weight) : 0;
+  return { r: average(blockSumR), g: average(blockSumG), b: average(blockSumB) };
 };
 
 export const heatmapColorForLevel = (baseColor: RgbColor, level: number) => {

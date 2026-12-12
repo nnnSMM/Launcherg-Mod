@@ -630,6 +630,7 @@ html[data-theme="light"] {
     .session-work-hero:not(.cover-wide) .session-art-backdrop::after {
       background: linear-gradient(90deg, #fcfdfffa, #f8faffd9 32%, #f5f8ff4d 65%, transparent 85%);
     }
+    &.work-tinted .work-information { --color-text-tertiary: 81, 94, 115; }
     .work-hero-heading h1 { color: #151e30; }
     .work-hero-heading p { color: #3f506b; }
     .cover-framed .work-hero-cover > div { box-shadow: 0 6px 22px #20325129, 0 1px 3px #2032511a; }
@@ -789,7 +790,8 @@ html[data-theme="light"] {
       filter: blur(12px) saturate(1.12);
     }
     .session-art-backdrop::after {
-      background: linear-gradient(0deg, rgb(var(--color-bg-primary)), rgba(var(--color-bg-primary), .92) 12%,
+      background: linear-gradient(0deg, var(--work-edge, rgb(var(--color-bg-primary))),
+        var(--work-fade, rgba(var(--color-bg-primary), .92)) 12%,
         rgba(var(--color-bg-primary), var(--art-veil)) 55%, rgba(var(--color-bg-primary), .64));
     }
     .work-hero-heading {
@@ -861,6 +863,44 @@ html[data-theme="light"] {
   }
   .work-information { background: rgb(var(--color-bg-primary)); box-shadow: none; }
   .work-information > div > .work-actions { --color-accent-success: 51, 105, 220; --color-bg-success-hover: 37, 88, 193; }
+
+  [data-detail-page="screenshots"] button.bg-accent-accent {
+    background-color: rgb(var(--work-action, 51, 105, 220));
+    &:enabled:hover { background-color: var(--work-action-hover, var(--action-hover)); }
+  }
+
+  &.work-tinted {
+    --work-action-hover: color-mix(in srgb, rgb(var(--work-action)) 88%, black);
+    --work-edge: color-mix(in srgb, rgb(var(--work-tint)) 12%, rgb(var(--color-bg-primary)));
+    --work-fade: color-mix(in srgb, var(--work-edge) 92%, transparent);
+    --work-paper: color-mix(in srgb, rgb(var(--work-tint)) 3%, rgb(var(--color-bg-primary)));
+
+    .cover-wide .session-work-brand { color: rgb(var(--work-ink)); }
+    @container work (max-width: 635px) {
+      .cover-framed .work-hero-heading { background: linear-gradient(transparent, var(--work-edge)); }
+    }
+    .work-information {
+      --highlight: rgb(var(--work-ink));
+      --selection: rgba(var(--work-ink), .13);
+      --color-text-link: var(--work-ink);
+      --color-accent-accent: var(--work-ink);
+      background: linear-gradient(var(--work-edge), var(--work-paper) 240px);
+      [role="tablist"] { border-color: rgba(var(--work-ink), .2); }
+      [role="tablist"] button:is([aria-selected="true"], :hover) { color: var(--highlight); }
+      button.work-metric:is(:hover, [aria-expanded="true"]) { background: var(--selection); }
+      #work-overview h2 > div, #work-creators-title > div { color: var(--highlight); }
+      [data-detail-page="overview"] > div > div > div:last-child {
+        background: color-mix(in srgb, rgb(var(--work-tint)) 6%, rgb(var(--color-bg-secondary)));
+        border-color: rgba(var(--work-ink), .18);
+      }
+    }
+    .work-information > div > .work-actions {
+      --color-accent-success: var(--work-action);
+      --color-bg-success-disabled: rgba(var(--work-action), .3);
+      [data-variant="success"]:enabled:hover { background-color: var(--work-action-hover); }
+      &.sticky > div { background: var(--work-edge); }
+    }
+  }
 }
 
 body:has(.desktop-shell) .glass-menu-surface :is(button, a):focus-visible {

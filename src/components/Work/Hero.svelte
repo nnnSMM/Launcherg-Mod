@@ -1,7 +1,8 @@
 <script lang="ts">
     import { convertFileSrc } from "@tauri-apps/api/core";
     import type { CollectionElement } from "@/lib/types";
-    import { createEventDispatcher } from "svelte";
+    import { createEventDispatcher, onDestroy } from "svelte";
+    import { getWorkPalette, sampleCover } from "./workPalette";
     import { launchGame } from "@/store/startProcessMap";
 
     import { open } from "@tauri-apps/plugin-dialog";
@@ -124,7 +125,9 @@
     let innerWidth = 0;
     let measuredImageWidth = 0;
     let measuredImageHeight = 0;
+    const palette = getWorkPalette();
     let imageMeasureToken = 0;
+    onDestroy(() => { imageMeasureToken++; });
     let failedImage = "";
 
     // 登録時の寸法で領域を予約し、差し替え後は読み込んだ原画の寸法を優先する。
@@ -145,16 +148,27 @@
         measuredImageWidth = 0;
         measuredImageHeight = 0;
         failedImage = "";
+        palette?.set(null);
+        const sample = palette && !/(?:^|\/)images\/dummy_thumbnail\.svg(?:\?|$)/.test(src);
         const img = new Image();
+        if (sample && /^(?:asset:|https?:\/\/asset\.localhost\/)/i.test(src)) {
+            img.crossOrigin = "anonymous";
+        }
         try {
             await new Promise<void>((resolve, reject) => {
                 img.onload = () => resolve();
-                img.onerror = () => reject();
+                img.onerror = () => {
+                    // If the asset host disallows canvas reads, still measure it normally.
+                    if (!img.crossOrigin || token !== imageMeasureToken) return reject();
+                    img.removeAttribute("crossorigin");
+                    img.src = src;
+                };
                 img.src = src;
             });
             if (token !== imageMeasureToken) return;
             measuredImageWidth = img.naturalWidth;
             measuredImageHeight = img.naturalHeight;
+            if (sample && img.naturalWidth && img.naturalHeight) palette.set(sampleCover(img));
         } catch {
             if (token !== imageMeasureToken) return;
             failedImage = src;

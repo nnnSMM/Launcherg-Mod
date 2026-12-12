@@ -20,6 +20,7 @@
     import { withRequestTimeout } from "@/lib/requestTimeout";
     import { loadImageWithTimeout } from "@/lib/imageLoading";
     import { theme } from "@/store/theme";
+    import { channels, getWorkPalette } from "./workPalette";
 
     export let element: CollectionElement | null = null;
     export let isTotalHeatmap = false;
@@ -34,6 +35,7 @@
     let loadedElementId: number | null = null;
     let loadedPlayTimeVersion = "";
     let playTimeRequestId = 0;
+    const palette = getWorkPalette();
     let loadedThumbnailSrc = "";
     let colorRequestId = 0;
     export let selectedYear = new Date().getFullYear();
@@ -47,7 +49,7 @@
     }
 
     $: thumbnailSrc =
-        !journal && !isTotalHeatmap && element?.thumbnail && element.thumbnail.trim() !== ""
+        !palette && !journal && !isTotalHeatmap && element?.thumbnail && element.thumbnail.trim() !== ""
             ? convertFileSrc(element.thumbnail)
             : "";
 
@@ -85,8 +87,8 @@
     $: isDailyDataUnavailable = hasLoadError || dailyDataUnavailable;
     $: displayColor = journal
         ? $theme === "light" ? { r: 36, g: 87, b: 124 } : { r: 156, g: 205, b: 232 }
-        : $theme === "light" ? { r: 34, g: 85, b: 190 } : baseColor;
-    $: baseColorText = `${displayColor.r}, ${displayColor.g}, ${displayColor.b}`;
+        : (!isTotalHeatmap ? $palette?.[$theme] : null) ?? ($theme === "light" ? { r: 34, g: 85, b: 190 } : baseColor);
+    $: baseColorText = channels(displayColor);
     $: latestActiveDay =
         [...heatmap.days].reverse().find((day) => day.seconds > 0) ?? null;
     $: latestActiveDayText = latestActiveDay
