@@ -36,7 +36,9 @@
 
     const handleImageError = (e: Event) => {
         const img = e.target as HTMLImageElement;
-        img.src = "/images/dummy_thumbnail.svg";
+        if (img.getAttribute("src") !== "/images/dummy_thumbnail.svg") {
+            img.src = "/images/dummy_thumbnail.svg";
+        }
     };
 
     let heroWidth = 0;
@@ -94,6 +96,13 @@
     let measuredImageWidth = 0;
     let measuredImageHeight = 0;
     let imageMeasureToken = 0;
+    let failedImage = "";
+
+    // 登録時の寸法で領域を予約し、差し替え後は読み込んだ原画の寸法を優先する。
+    $: coverWidth = measuredImageWidth || element.thumbnailWidth || 0;
+    $: coverHeight = measuredImageHeight || element.thumbnailHeight || 0;
+    $: coverRatio = coverWidth > 0 && coverHeight > 0 ? coverWidth / coverHeight : 16 / 9;
+    $: noArt = bgImage === "/images/dummy_thumbnail.svg" || failedImage === bgImage;
 
     $: TARGET_AREA = innerWidth < 1280 ? 90000 : 130000;
 
@@ -103,6 +112,9 @@
 
     async function measureImageSize(src: string) {
         const token = ++imageMeasureToken;
+        measuredImageWidth = 0;
+        measuredImageHeight = 0;
+        failedImage = "";
         const img = new Image();
         try {
             await new Promise<void>((resolve, reject) => {
@@ -115,8 +127,7 @@
             measuredImageHeight = img.naturalHeight;
         } catch {
             if (token !== imageMeasureToken) return;
-            measuredImageWidth = 0;
-            measuredImageHeight = 0;
+            failedImage = src;
         }
     }
 
@@ -147,6 +158,10 @@
     bind:clientHeight={heroHeight}
     class="relative z-30 w-full min-h-[60vh] min-h-[300px] group flex flex-col pointer-events-none"
     class:session-work-hero={sessioned}
+    class:cover-missing={sessioned && noArt}
+    class:cover-framed={sessioned && (coverRatio < 1.24 || (coverWidth > 0 && coverWidth < 360))}
+    style:--cover-ratio={sessioned ? coverRatio : null}
+    style:--cover-limit={sessioned && coverWidth > 0 ? `${coverWidth * 1.5}px` : null}
     class:atelier-work-hero={editorial}
     class:orbit-work-hero={inspector}
     class:orbit-hero-overlay={inspector && (showFullscreenImage || menu.isOpen)}
@@ -176,8 +191,13 @@
                 <div
                     class="rounded-lg overflow-hidden shadow-2xl border border-border-primary transform transition-transform hover:scale-105 duration-300 cursor-pointer"
                     on:click={() => (showFullscreenImage = true)}
-                    on:keydown={(e) =>
-                        e.key === "Enter" && (showFullscreenImage = true)}
+                    aria-label="カバー画像を拡大"
+                    on:keydown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            showFullscreenImage = true;
+                        }
+                    }}
                     role="button"
                     tabindex="0"
                 >
@@ -229,11 +249,15 @@
     {#if showFullscreenImage}
         <div
             use:focusViewer
+            aria-label="カバー画像を閉じる"
             class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm pointer-events-auto"
             on:click={() => (showFullscreenImage = false)}
-            on:keydown={(e) =>
-                (e.key === "Escape" || e.key === "Enter") &&
-                (showFullscreenImage = false)}
+            on:keydown={(e) => {
+                if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    showFullscreenImage = false;
+                }
+            }}
             role="button"
             tabindex="0"
         >

@@ -615,32 +615,170 @@ html[data-theme="light"] .desktop-shell {
 }
 
 .desktop-shell .session-work {
-  .session-work-hero { min-height: 0; }
-  .session-art-backdrop { display: none; }
+  container: work / inline-size;
+  .session-work-hero {
+    min-height: 0;
+    background: #101520;
+    --art-height: clamp(200px, 42vh, 440px);
+    --art-width: min(57cqw, var(--art-height) * var(--cover-ratio), var(--cover-limit, 100%));
+  }
+  .session-art-backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: blur(30px) saturate(1.2);
+      transform: scale(1.15);
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, #080e1bc9, #080e1b96 36%, #080e1b28 72%),
+                  linear-gradient(0deg, #070c1799, transparent 70%);
+    }
+  }
+  // 横長の絵は左端の色を見出し側へ延ばし、主画像との境界だけをなじませる。
+  @container work (min-width: 636px) {
+    .session-work-hero:not(.cover-framed, .cover-missing) .session-art-backdrop img {
+      position: absolute;
+      right: calc(var(--art-width) - 7cqw);
+      object-position: left;
+      transform: scale(-1.08, 1.08);
+      filter: blur(22px) saturate(1.18);
+    }
+  }
   .work-hero-content {
     display: flex;
-    flex-direction: row;
-    justify-content: flex-start;
+    flex-direction: row-reverse;
+    justify-content: space-between;
     align-items: center;
-    gap: clamp(18px, 2.5vw, 40px);
-    padding: clamp(20px, 2.5vw, 40px);
-    background: rgb(var(--color-bg-secondary));
+    padding: 0;
   }
-  .work-hero-cover-row { display: block; width: 23%; max-width: 226px; flex-shrink: 0; }
+  .work-hero-cover-row {
+    display: block;
+    flex: none;
+    width: var(--art-width);
+    > :first-child { display: none; }
+  }
   .work-hero-cover {
     display: block;
-    > div { box-shadow: 0 3px 12px #0001; }
-    img { max-height: 26vh; object-fit: contain; background: rgb(var(--color-bg-tertiary)); }
+    > div {
+      aspect-ratio: var(--cover-ratio);
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      transform: none;
+      cursor: zoom-in;
+      &:focus-visible { outline: 3px solid white; outline-offset: -5px; }
+    }
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      mask-image: linear-gradient(90deg, #0002, #000b 5%, black 12%);
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: 36px;
+      height: 36px;
+      background: #10141dc9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5'/%3E%3C/svg%3E") center/19px no-repeat;
+      border-radius: 7px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 140ms ease;
+    }
+    &:is(:hover, :focus-within)::after { opacity: 1; }
   }
   .work-hero-heading {
     display: flex;
-    align-items: flex-start;
     flex-direction: column;
     min-width: 0;
-    gap: 12px;
-    h1 { overflow-wrap: anywhere; line-height: 1.35; color: rgb(var(--color-text-primary)); text-wrap: balance; filter: none; font-size: clamp(21px, 2.1vw, 34px); }
-    > div { order: 1; margin: 0; color: var(--highlight); border: none; background: var(--selection); border-radius: 5px; font-size: 12px; }
-    p { order: -1; font-size: 14px; color: rgb(var(--color-text-tertiary)); }
+    padding: clamp(24px, 3cqw, 46px);
+    gap: 14px;
+    align-items: flex-start;
+    overflow-wrap: anywhere;
+    h1 {
+      line-height: 1.3;
+      color: white;
+      text-wrap: balance;
+      filter: none;
+      font-size: clamp(25px, 3.35cqw, 52px);
+      letter-spacing: -.025em;
+      line-break: strict;
+    }
+    h1.text-2xl { font-size: clamp(20px, 2.35cqw, 34px); }
+    > div { display: none; } // 状態は直下のプレイ欄に表示
+    p { font-size: clamp(14px, 1.55cqw, 20px); font-weight: 500; color: #f3f6ffdb; }
+  }
+  .cover-framed {
+    .work-hero-cover-row {
+      width: min(40cqw, min(33cqw, var(--art-height)) * var(--cover-ratio), var(--cover-limit, 100%));
+      margin: clamp(16px, 2cqw, 30px) 10cqw clamp(16px, 2cqw, 30px) 0;
+    }
+    .work-hero-cover > div { border-radius: 8px; box-shadow: 0 8px 32px #07081466, 0 1px 3px #07081433; }
+    img { mask-image: none; }
+  }
+  .cover-missing {
+    background: rgb(var(--color-bg-secondary));
+    .session-art-backdrop { display: none; }
+    .work-hero-cover-row { width: min(32cqw, 240px); margin: 18px 3.6cqw 18px 0; }
+    .work-hero-cover > div { aspect-ratio: 16 / 9; border-radius: 8px; }
+    img { mask-image: none; }
+    h1 { color: rgb(var(--color-text-primary)); }
+    p { color: rgb(var(--color-text-tertiary)); }
+  }
+  @container work (max-width: 635px) {
+    .work-hero-content { flex-direction: column; }
+    .work-hero-cover-row { width: min(100cqw, var(--art-height) * var(--cover-ratio), var(--cover-limit, 100%)); }
+    .work-hero-cover img { mask-image: none; }
+    .cover-framed .work-hero-cover-row { width: min(75cqw, min(56cqw, var(--art-height)) * var(--cover-ratio), var(--cover-limit, 100%)); margin: 20px 0 0; }
+    .session-art-backdrop::after { background: linear-gradient(0deg, #080e1bef, #080e1b70); }
+    .work-hero-heading { width: 100%; gap: 6px; padding: 18px; }
+    .cover-missing .work-hero-cover-row { margin: 16px 0 0; width: 160px; }
+    .work-information > div > div[aria-label="作品情報"] > div {
+      gap: 8px;
+      justify-content: space-between;
+      > div { gap: 6px; }
+      .w-24 { width: auto; }
+      .h-8.w-8 > div { width: 24px; height: 24px; margin: auto; }
+    }
+  }
+
+  [data-detail-page="overview"] {
+    margin-top: 24px;
+    > div {
+      border: none;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+      backdrop-filter: none;
+      > div {
+        gap: clamp(22px, 3vw, 54px);
+        > div:last-child {
+          border: 1px solid var(--color-border-primary);
+          border-radius: 10px;
+          align-self: start;
+          background: rgb(var(--color-bg-secondary));
+          overflow: hidden;
+          font-variant-numeric: tabular-nums;
+        }
+      }
+    }
+    #work-overview {
+      > div { padding: 0; background: none; border: none; }
+      > div + div { padding-top: 20px; }
+      h2 { font-size: 18px; }
+      a { color: rgb(var(--color-text-link)); font-size: 12px; background: none; border: 0; padding: 6px 4px; }
+      a:hover { text-decoration: underline; transform: none; }
+      p { max-width: 44em; line-height: 2; letter-spacing: .02em; filter: none; }
+    }
   }
   .work-information { background: rgb(var(--color-bg-primary)); box-shadow: none; }
   .work-information > div > .work-actions { --color-accent-success: 51, 105, 220; --color-bg-success-hover: 37, 88, 193; }
@@ -680,9 +818,9 @@ body:has(.desktop-shell) .glass-menu-surface {
   .session-work .work-information > div > div[aria-label="作品情報"] { margin-top: 24px; }
 
   .session-work {
-    .work-hero-content { padding-block: clamp(18px, 2vw, 30px); }
-    .work-hero-cover-row { max-width: 212px; }
     .work-information { padding-top: 22px; }
+    .work-actions.relative > div { padding-inline: 0; }
+    .work-information > div > div[aria-label="作品情報"] { padding-inline: 0; }
     .work-information [role="tablist"] {
       display: flex;
       margin-top: 18px;
@@ -691,7 +829,7 @@ body:has(.desktop-shell) .glass-menu-surface {
       button:is(:hover, [aria-selected="true"]) { color: rgb(var(--color-text-primary)); }
       button[aria-selected="true"] { font-weight: 650; border-color: var(--highlight); }
     }
-    @media (min-width: 1200px) {
+    @container work (min-width: 840px) {
       .work-information > div > div[aria-label="作品情報"] { margin: 0 0 0 auto; padding: 0; grid-column: 2; grid-row: 1; }
       .work-information > div:has(.work-actions) {
         display: grid;
