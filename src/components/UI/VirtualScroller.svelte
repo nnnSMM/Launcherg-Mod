@@ -3,6 +3,11 @@
 
   export let className = "";
   export let scrollToTopOnMount = false;
+  let viewport: HTMLDivElement;
+  export function scrollToTop() {
+    viewport.scrollTop = 0;
+  }
+
   const {
     container,
     header,
@@ -17,6 +22,7 @@
 </script>
 
 <div
+  bind:this={viewport}
   use:container={{ scrollToTop: scrollToTopOnMount }}
   class="w-full h-full overflow-y-auto {className}"
 >

@@ -149,48 +149,10 @@ describe("MobileCompanion connection and drafts", () => {
     } finally { random.mockRestore(); vi.unstubAllGlobals(); }
   });
 
-  it("PCからスマホ用デザインを受け取り、切替と解除を反映する", async () => {
+  it("旧PCから送信されたスタイルを適用しない", async () => {
     await mount();
     await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:red}"});
-    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".mobile-shell");
     await receive({type:"design_surface", companionCss:".game-card{color:blue}"});
-    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".game-card");
-    await receive({type:"design_surface", companionCss:null});
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
-    room.onMemberLeft.emit({ member: { id: "pc" } });
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-  });
-
-  it("スマホで説明だけのデザインを受け取り、標準復帰と切断で解除する", async () => {
-    await mount();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{color:red}'});
-    expect(document.getElementById('launcherg-design-tooltip')?.textContent).toContain('.tippy-box');
-    document.getElementById('launcherg-ai-surface-recovery')!.shadowRoot!.querySelector('button')!.click();
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{color:blue}'});
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-    room.onMemberLeft.emit({ member: { id: "pc" } });
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-  });
-
-  it("スマホで危険なCSSを受け取っても適用しない", async () => {
-    await mount();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    await receive({type:"design_surface", companionCss:'.mobile-shell{background:url(https://bad.test)}'});
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{background:url(https://bad.test)}'});
-    expect(document.getElementById("launcherg-design-tooltip")).toBeNull();
-    expect(document.getElementById("launcherg-ai-surface-recovery")).toBeNull();
-  });
-
-  it("スマホで標準表示へ戻すと、同じ接続の遅延応答では再適用しない", async () => {
-    await mount();
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
-    document.getElementById("launcherg-ai-surface-recovery")!.shadowRoot!.querySelector("button")!.click();
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:green}"});
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:red}"});
     expect(document.getElementById("launcherg-ai-surface")).toBeNull();
   });
 

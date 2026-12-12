@@ -27,7 +27,6 @@
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { createCleanupRegistry } from "@/lib/asyncCleanup";
   import { releaseOwnedWakeLock } from "@/lib/wakeLock";
-  import { applySurfaceStyles, applyTooltipStyles, clearSurfaceStyles } from "@/lib/designSurfaceStyles";
 
   type ConnectionState =
     | "idle"
@@ -61,7 +60,6 @@
     | MemoAckMessage
     | ImageMetadataMessage
     | LibraryResponseMessage
-    | { type: "design_surface"; companionCss: string | null; tooltipCss?: string | null }
     | ScreenshotResultMessage
     | ControlStatusMessage
     | {
@@ -74,7 +72,6 @@
     games: RemoteGameSummary[];
     syncedAt: string;
   };
-  let companionRecovery = false;
 
   type PendingImage = {
     path: string;
@@ -471,13 +468,8 @@
       case "library_response":
         return (
           Array.isArray(value.games) &&
-          value.games.every((game) => isRemoteGameSummary(game)) &&
-          (value.companionCss === undefined || value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
-          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192)
+          value.games.every((game) => isRemoteGameSummary(game))
         );
-      case "design_surface":
-        return (value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
-          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192);
       case "image_metadata":
         return (
           typeof value.path === "string" &&
@@ -627,9 +619,6 @@
 
   const disconnect = (connection: Connection, text = "PC接続が切れました") => {
     if (!isCurrentConnection(connection)) return;
-    clearSurfaceStyles("companion");
-    applyTooltipStyles(null);
-    companionRecovery = false;
     currentConnection = null;
     dataStream = undefined;
     connectionState = "offline";
@@ -876,16 +865,6 @@
   };
 
   const handlePcMessage = (message: PcMessage) => {
-    if (message.type === "design_surface" || message.type === "library_response" && (message.companionCss !== undefined || message.tooltipCss !== undefined)) {
-      if (!companionRecovery) {
-        try {
-          applyTooltipStyles(message.tooltipCss);
-          applySurfaceStyles("companion", message.companionCss, () => { companionRecovery = true; applyTooltipStyles(null); }, !!message.tooltipCss);
-        }
-        catch (error) { console.warn("Invalid companion design", error); clearSurfaceStyles("companion"); applyTooltipStyles(null); }
-      }
-      if (message.type === "design_surface") return;
-    }
     if (message.type === "library_response") {
       applyLibrary(message.games);
       return;
@@ -1257,8 +1236,6 @@
   });
 
   onDestroy(() => {
-    clearSurfaceStyles("companion");
-    applyTooltipStyles(null);
     if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;

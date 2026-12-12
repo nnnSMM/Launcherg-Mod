@@ -230,9 +230,9 @@ const createTabs = () => {
     selected.set(activeTab ? restoredTabs.findIndex(tab => tab.id === activeTab.id) : -1);
 
     const lastPath = localStorage.getItem("last-path");
-    const isRemovedDiscoverPath = lastPath?.startsWith("/discover") ?? false;
+    const isRetiredPath = lastPath?.startsWith("/discover") || lastPath === DESIGN_SETTINGS_PATH || lastPath === "/extensions/current";
     const normalizedLastPath =
-      isRemovedDiscoverPath
+      isRetiredPath
         ? null
         : lastPath === LEGACY_DISPLAY_SETTINGS_PATH
         ? SHORTCUT_SETTINGS_PATH
@@ -245,7 +245,7 @@ const createTabs = () => {
       isDemo: isDemoBuild(),
     });
 
-    if (isRemovedDiscoverPath) {
+    if (isRetiredPath) {
       localStorage.removeItem("last-path");
     }
 

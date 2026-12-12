@@ -10,7 +10,7 @@
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import WorkLoading from "@/components/Work/WorkLoading.svelte";
 
-  export let sectioned = false;
+  export let sectioned = true;
   export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let params: { id: string };
 

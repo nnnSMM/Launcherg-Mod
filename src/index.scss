@@ -563,3 +563,85 @@ img,
 a {
   -webkit-user-drag: none;
 }
+
+.desktop-shell {
+  --record-ink: #ff865b;
+  --color-accent-accent: 244, 112, 64;
+  --color-accent-primary: 204, 73, 32;
+  --color-accent-primary-hover: 182, 58, 22;
+  --color-bg-primary: 24, 24, 24;
+  --color-bg-secondary: 32, 32, 32;
+  --color-bg-tertiary: 51, 51, 50;
+  --color-bg-button: 54, 53, 52;
+  --color-bg-button-hover: 68, 67, 65;
+  --color-border-primary: rgba(252, 246, 235, .13);
+  --color-text-primary: 249, 246, 240;
+  --color-text-secondary: 225, 222, 215;
+  --color-text-tertiary: 183, 179, 172;
+  --color-text-link: 255, 148, 109;
+
+  .record-library h1 { text-wrap: balance; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+}
+
+html[data-theme="light"] .desktop-shell {
+  --record-ink: #b5320b;
+  --color-accent-accent: 188, 58, 18;
+  --color-bg-primary: 249, 247, 241;
+  --color-bg-secondary: 240, 237, 228;
+  --color-bg-tertiary: 228, 224, 213;
+  --color-bg-button: 229, 225, 215;
+  --color-bg-button-hover: 215, 210, 201;
+  --color-border-primary: rgba(43, 36, 30, .15);
+  --color-text-primary: 32, 30, 27;
+  --color-text-secondary: 56, 53, 48;
+  --color-text-tertiary: 101, 96, 89;
+  --color-text-link: 165, 55, 19;
+}
+
+.desktop-shell .session-work {
+  .session-work-hero { min-height: 0; }
+  .session-art-backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #1d1b18;
+
+    img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; }
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(85deg, #13110ff5 0%, #13110fc4 35%, #13110f35 92%);
+    }
+  }
+  .work-hero-content {
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 5%;
+    padding: clamp(24px, 4vw, 64px);
+    min-height: clamp(230px, 31vh, 400px);
+  }
+  .work-hero-cover-row { display: block; width: 26%; max-width: 260px; flex-shrink: 0; }
+  .work-hero-cover {
+    display: block;
+    transform: rotate(4deg);
+    img { max-height: 31vh; object-fit: contain; background: #191817; }
+  }
+  .work-hero-heading {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    min-width: 0;
+    gap: 12px;
+    color: white;
+
+    h1 { overflow-wrap: anywhere; line-height: 1.35; text-wrap: balance; }
+    > div { margin: 0; color: #221c16; border: none; background: #ff865b; border-radius: 4px; font-size: 12px; }
+    p { order: -1; font-weight: 600; letter-spacing: .06em; font-size: 14px; }
+  }
+  .work-information { background: rgb(var(--color-bg-primary)); box-shadow: none; }
+  @media (max-width: 850px) {
+    .work-hero-heading h1 { font-size: 22px; }
+  }
+}

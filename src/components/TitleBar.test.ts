@@ -5,7 +5,7 @@ describe("TitleBar bulk edit action", () => {
   it("keeps the play-status bulk edit action icon-only", () => {
     expect(titleBarSource).toContain('"play-status": navLabels.bulkEdit');
     expect(titleBarSource).toContain('"play-status": "i-material-symbols:fact-check-outline-rounded"');
-    expect(titleBarSource).toContain('aria-label={actionLabel(action)}');
+    expect(titleBarSource).toContain('aria-label={actionLabel(action, themeButtonLabel)}');
     expect(titleBarSource).toContain('class={`${titlebarIconButtonClass}');
   });
 

@@ -48,6 +48,12 @@
     ]
   },
   {
+    "path": "src/components/Home/LibraryShelf.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
     "path": "src/components/Home/OrbitList.svelte",
     "areas": [
       "library"
@@ -61,6 +67,12 @@
   },
   {
     "path": "src/components/Home/RecentlyPlayedScroller.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/RecordShelf.svelte",
     "areas": [
       "library"
     ]
@@ -279,19 +291,19 @@
   {
     "path": "src/components/UI/DesignStudioFrame.svelte",
     "areas": [
-      "host-shell"
+      "design"
     ]
   },
   {
     "path": "src/components/UI/ExtensionAccess.svelte",
     "areas": [
-      "shell"
+      "design"
     ]
   },
   {
     "path": "src/components/UI/ExtensionWorkspace.svelte",
     "areas": [
-      "host-shell"
+      "design"
     ]
   },
   {
@@ -309,7 +321,7 @@
   {
     "path": "src/components/UI/GeneratedTitlebar.svelte",
     "areas": [
-      "shell"
+      "design"
     ]
   },
   {

@@ -38,8 +38,6 @@ import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import type { CollectionElement } from "@/lib/types";
 import { createCleanupRegistry } from "@/lib/asyncCleanup";
 import { readManagedMemoImage } from "@/lib/memoImageSecurity";
-import { get } from "svelte/store";
-import { customDesignState } from "@/store/customDesign";
 
 const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
@@ -193,8 +191,6 @@ const createSkyWay = () => {
       return {
         type: "library_response",
         games,
-        companionCss: get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null,
-        tooltipCss: get(customDesignState).active ? get(customDesignState).pack?.surfaces?.tooltip ?? null : null,
       };
     };
 
@@ -472,9 +468,6 @@ const createSkyWay = () => {
         await (publication.publisher as RemoteRoomMember).subscribe(
           myPublication.id,
         );
-        if (!isActiveConnection(connection)) return;
-        const design = get(customDesignState);
-        sendMessage({type:"design_surface", companionCss:design.active ? design.pack?.surfaces?.companion ?? null : null, tooltipCss:design.active ? design.pack?.surfaces?.tooltip ?? null : null}, connection);
       };
 
       const onPublicateSafely = (
@@ -490,16 +483,6 @@ const createSkyWay = () => {
       connection.dataStream = nextDataStream;
       myPublication = await me.publish(nextDataStream);
       ensureConnectionIsActive(connection);
-      let previousCompanionCss = get(customDesignState).active ? get(customDesignState).pack?.surfaces?.companion ?? null : null;
-      let previousTooltipCss = get(customDesignState).active ? get(customDesignState).pack?.surfaces?.tooltip ?? null : null;
-      connection.cleanupRegistry.add(customDesignState.subscribe(state => {
-        const companionCss = state.active ? state.pack?.surfaces?.companion ?? null : null;
-        const tooltipCss = state.active ? state.pack?.surfaces?.tooltip ?? null : null;
-        if (companionCss === previousCompanionCss && tooltipCss === previousTooltipCss) return;
-        previousCompanionCss = companionCss;
-        previousTooltipCss = tooltipCss;
-        sendMessage({type:"design_surface", companionCss, tooltipCss}, connection);
-      }));
 
       const pingTimer = setInterval(() => {
         if (!isActiveConnection(connection)) return;
@@ -646,9 +629,6 @@ const createSkyWay = () => {
         const packet = typeof data === "string" ? {text:data} : {binary:Array.from(new Uint8Array(data))};
         sendQueue = sendQueue.then(async () => { if(isActiveConnection(connection)) await invoke("send_lan_companion", {packet, token}); }).catch(error => reportError("lan.send", error));
       }};
-      connection.cleanupRegistry.add(customDesignState.subscribe(design => {
-        sendMessage({type:"design_surface",companionCss:design.active ? design.pack?.surfaces?.companion ?? null : null,tooltipCss:design.active ? design.pack?.surfaces?.tooltip ?? null : null}, connection);
-      }));
       if(workId !== undefined) params.set("gameId", String(workId));
       if(seiyaUrl) params.set("seiyaUrl", seiyaUrl);
       parsed.hash = '/companion?' + params;
