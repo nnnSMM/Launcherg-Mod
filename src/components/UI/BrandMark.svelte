@@ -1,1 +1,7 @@
-<svg viewBox="0 0 26 24" width="1.08em" height="1em" aria-hidden="true"><path fill="currentColor" d="M1 21 10 3h6L7 21zm9 0 6-12h6l-6 12zm9 0 3-6h4l-3 6z"/></svg>
+<script lang="ts">
+  import rocket from "../../../src-tauri/icons/128x128.png";
+</script>
+
+<svg viewBox="0 0 26 24" width="1.08em" height="1em" aria-hidden="true">
+  <image href={rocket} x="1" width="24" height="24" />
+</svg>
