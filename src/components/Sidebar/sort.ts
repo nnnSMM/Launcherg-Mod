@@ -35,170 +35,67 @@ export const SORT_ORDER_BY = {
 } as const;
 
 const NULL_DATE = "不明";
+const compareRuby = new Intl.Collator("ja").compare;
 
-export const sort = (
-  filteredElements: CollectionElement[],
-  order: SortOrder
-): CollectionElementsWithLabel[] => {
-  const isGamename = order.includes(SORT_ORDER_TYPES.GAMENAME);
-  const isSellyear = order.includes(SORT_ORDER_TYPES.SELLYEAR);
-  const isBrandname = order.includes(SORT_ORDER_TYPES.BRANDNAME);
-  const isInstall = order.includes(SORT_ORDER_TYPES.INSTALL);
-  const isLastPlay = order.includes(SORT_ORDER_TYPES.LAST_PLAY);
-  const isRegistered = order.includes(SORT_ORDER_TYPES.REGISTERED);
-  const isAsc = order.includes(SORT_ORDER_BY.ASC);
-  const multiplyer = isAsc ? 1 : -1;
+const dateFields = {
+  install: "installAt",
+  last_play: "lastPlayAt",
+  registered: "registeredAt",
+} as const;
 
-  if (isGamename) {
-    return sortByGamename(filteredElements, multiplyer);
-  }
-  if (isSellyear) {
-    return sortBySellyear(filteredElements, multiplyer);
-  }
-  if (isBrandname) {
-    return sortByBrandname(filteredElements, multiplyer);
-  }
-  if (isInstall) {
-    return sortByInstall(filteredElements, multiplyer);
-  }
-  if (isLastPlay) {
-    return sortByLastPlay(filteredElements, multiplyer);
-  }
-  if (isRegistered) {
-    return sortByRegistered(filteredElements, multiplyer);
-  }
-  return [
-    {
-      label: "すべて",
-      elements: filteredElements,
-    },
-  ];
-};
+function compareNames(a: CollectionElement, b: CollectionElement, name: "gamename" | "brandname") {
+  const asciiA = a[name].charCodeAt(0) < 128;
+  const asciiB = b[name].charCodeAt(0) < 128;
+  if (asciiA !== asciiB) return asciiA ? -1 : 1;
+  if (asciiA) return a[name].localeCompare(b[name]);
+  const ruby = name === "gamename" ? "gamenameRuby" : "brandnameRuby";
+  return compareRuby(a[ruby], b[ruby]);
+}
 
-const sortByGamename = (elements: CollectionElement[], multiplyer: number) => [
-  {
-    label: "すべて",
-    elements: [...elements].sort(createCompareNameAndRuby(multiplyer, {
-      name: "gamename",
-      ruby: "gamenameRuby",
-    })),
-  },
-];
+export function sort(items: CollectionElement[], order: SortOrder): CollectionElementsWithLabel[] {
+  const kind = Object.values(SORT_ORDER_TYPES).find(key => order.includes(key));
+  const direction = order.includes(SORT_ORDER_BY.ASC) ? 1 : -1;
+  if (!kind) return [{ label: "すべて", elements: items }];
+  if (kind === "gamename") {
+    const elements = items.slice().sort((a, b) => direction * compareNames(a, b, kind));
+    return [{ label: "すべて", elements }];
+  }
 
-const createCompareNameAndRuby =
-  (
-    multiplyer: number,
-    prop:
-      | { name: "gamename"; ruby: "gamenameRuby" }
-      | { name: "brandname"; ruby: "brandnameRuby" }
-  ) =>
-  (a: CollectionElement, b: CollectionElement) => {
-    const aCode = a[prop.name].charCodeAt(0);
-    const bCode = b[prop.name].charCodeAt(0);
-
-    if (aCode < 128 && bCode < 128) {
-      // ASCII characters
-      return a[prop.name].localeCompare(b[prop.name]) * multiplyer;
-    } else if (aCode < 128) {
-      // a is ASCII, b is non-ASCII
-      return -1 * multiplyer;
-    } else if (bCode < 128) {
-      // a is non-ASCII, b is ASCII
-      return 1 * multiplyer;
+  const byBrand = kind === "brandname";
+  const field = byBrand || kind === "sellyear" ? "sellday" : dateFields[kind];
+  const groups = new Map<string, CollectionElementsWithLabel>();
+  const times = new Map<CollectionElement, number>();
+  for (const item of items) {
+    const value = item[field];
+    let label: string;
+    if (field === "sellday") {
+      label = byBrand ? item.brandname : item.sellday.split("-", 1)[0];
     } else {
-      // both non-ASCII
-      return a[prop.ruby].localeCompare(b[prop.ruby], "ja") * multiplyer;
+      const date = value ? new Date(value) : null;
+      label = date ? String(date.getFullYear()) : NULL_DATE;
+      times.set(item, date?.getTime() ?? 0);
     }
-  };
+    const group = groups.get(label);
+    if (group) group.elements.push(item);
+    else groups.set(label, { label, elements: [item] });
+  }
 
-const sortBySellyear = (elements: CollectionElement[], multiplyer: number) =>
-  elements
-    .reduce((acc, cur) => {
-      const year = cur.sellday.split("-")[0];
-      const index = acc.findIndex((v) => v.label === year);
-      if (index !== -1) {
-        acc[index].elements.push(cur);
-      } else {
-        acc.push({ label: year, elements: [cur] });
-      }
-      return acc;
-    }, [] as CollectionElementsWithLabel[])
-    .sort((a, b) => createCompareDay(multiplyer)(a.label, b.label))
-    .map((v) => ({
-      ...v,
-      elements: v.elements.sort((a, b) =>
-        createCompareDay(multiplyer)(a.sellday, b.sellday)
-      ),
-    }));
-
-const sortByBrandname = (elements: CollectionElement[], multiplyer: number) =>
-  elements
-    .reduce((acc, cur) => {
-      const brandname = cur.brandname;
-      const index = acc.findIndex((v) => v.label === brandname);
-      if (index !== -1) {
-        acc[index].elements.push(cur);
-      } else {
-        acc.push({ label: brandname, elements: [cur] });
-      }
-      return acc;
-    }, [] as CollectionElementsWithLabel[])
-    .sort((a, b) =>
-      createCompareNameAndRuby(multiplyer, {
-        name: "brandname",
-        ruby: "brandnameRuby",
-      })(a.elements[0], b.elements[0])
-    )
-    .map((v) => ({
-      ...v,
-      elements: v.elements.sort((a, b) =>
-        createCompareDay(1)(a.sellday, b.sellday)
-      ),
-    }));
-
-const createCompareDay = (multiplyer: number) => (a: string, b: string) => {
-  const dateA = new Date(a);
-  const dateB = new Date(b);
-  return (dateA.getTime() - dateB.getTime()) * multiplyer;
-};
-
-const createCompareNullableDay =
-  (multiplyer: number) => (a: string | null, b: string | null) => {
-    return (
-      ((a ? new Date(a).getTime() : 0) - (b ? new Date(b).getTime() : 0)) *
-      multiplyer
-    );
-  };
-
-const createSortByNullableDate =
-  (key: "installAt" | "lastPlayAt" | "registeredAt") =>
-  (elements: CollectionElement[], multiplyer: number) =>
-    elements
-      .reduce((acc, cur) => {
-        const value = cur[key];
-        const year = value ? `${new Date(value).getFullYear()}` : NULL_DATE;
-        const index = acc.findIndex((v) => v.label === year);
-        if (index !== -1) {
-          acc[index].elements.push(cur);
-        } else {
-          acc.push({ label: year, elements: [cur] });
-        }
-        return acc;
-      }, [] as CollectionElementsWithLabel[])
-      .sort((a, b) =>
-        a.label === NULL_DATE
-          ? 1
-          : b.label === NULL_DATE
-          ? -1
-          : createCompareDay(multiplyer)(a.label, b.label)
-      )
-      .map((v) => ({
-        ...v,
-        elements: v.elements.sort((a, b) =>
-          createCompareNullableDay(multiplyer)(a[key], b[key])
-        ),
-      }));
-
-const sortByInstall = createSortByNullableDate("installAt");
-const sortByLastPlay = createSortByNullableDate("lastPlayAt");
-const sortByRegistered = createSortByNullableDate("registeredAt");
+  // ブランドの読みは入力の先頭作品で決まり、ブランド内は常に発売日昇順。
+  const result = [...groups.values()].sort((a, b) => {
+    if (byBrand) return direction * compareNames(a.elements[0], b.elements[0], "brandname");
+    if (field !== "sellday") {
+      if (a.label === NULL_DATE) return 1;
+      if (b.label === NULL_DATE) return -1;
+    }
+    return direction * (Date.parse(a.label) - Date.parse(b.label));
+  });
+  const dateOrder = byBrand ? 1 : direction;
+  for (const { elements } of result) {
+    if (elements.length < 2) continue;
+    if (field === "sellday") {
+      for (const item of elements) times.set(item, Date.parse(item.sellday));
+    }
+    elements.sort((a, b) => dateOrder * (times.get(a)! - times.get(b)!));
+  }
+  return result;
+}

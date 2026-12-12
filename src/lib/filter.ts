@@ -1,7 +1,7 @@
 export type Option<T> = { label: string; value: T; detail?: string; icon?: string; otherLabels?: string[] };
 
 import type { CollectionElement } from "@/lib/types";
-import { readable, writable, type Readable, type Writable } from "svelte/store";
+import { readable, type Readable, type Writable } from "svelte/store";
 import { toHiragana, toRomaji } from "wanakana";
 
 // 同じ読みを使う作品やブランドは、検索時に一度だけ変換する。
@@ -16,14 +16,19 @@ function aliases(ruby: string) {
 }
 
 export const collectionElementsToOptions = (elements: CollectionElement[]) =>
-  elements.map(({ id, gamename, gamenameRuby, brandname, brandnameRuby }) => ({
-    label: gamename,
-    detail: brandname,
-    value: id,
-    get otherLabels() {
-      return [...aliases(gamenameRuby), brandname, ...aliases(brandnameRuby)];
-    },
-  }));
+  elements.map(({ id, gamename, gamenameRuby, brandname, brandnameRuby }) => {
+    // 共有キャッシュを超える一覧でも、入力するたびに同じ読みを変換し直さない。
+    let labels: string[] | undefined;
+    return {
+      label: gamename,
+      detail: brandname,
+      value: id,
+      get otherLabels() {
+        labels ??= [...aliases(gamenameRuby), brandname, ...aliases(brandnameRuby)];
+        return labels.slice();
+      },
+    };
+  });
 
 export const useFilter = <T>(
   query: Writable<string>,

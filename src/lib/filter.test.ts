@@ -50,6 +50,18 @@ describe('collectionElementsToOptions', () => {
         expect(result).toEqual([]);
     });
 
+    it('共有キャッシュが入れ替わっても同じ候補の読みは再変換せず、呼び出し側の変更を持ち越さない', () => {
+        const game = createMockElement();
+        const options = collectionElementsToOptions(Array.from({ length: 8200 }, (_, id) =>
+            ({ ...game, id, gamenameRuby: "タイトル" + id })));
+        const first = options[0].otherLabels;
+        first.pop();
+        for (const option of options) void option.otherLabels;
+        vi.mocked(toRomaji).mockClear();
+        expect(options[0].otherLabels).toHaveLength(5);
+        expect(toRomaji).not.toHaveBeenCalled();
+    });
+
     it('要素をOption形式に変換する', () => {
         const elements = [createMockElement({ id: 1, gamename: 'Game1' })];
         const result = collectionElementsToOptions(elements);
