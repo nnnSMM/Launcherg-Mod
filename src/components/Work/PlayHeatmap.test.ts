@@ -34,6 +34,36 @@ describe("PlayHeatmap daily play time refresh", () => {
     document.body.replaceChildren();
   });
 
+  it("日別記録ではタブ移動先を1つに保ち、矢印で日・週を移動できる", async () => {
+    const component = new PlayHeatmap({target: document.body, props: {isTotalHeatmap: true}});
+    const entries = () => [...document.querySelectorAll<HTMLElement>('[role="gridcell"][tabindex="0"]')];
+    const move = async (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true}));
+      await tick();
+      expect(entries()).toEqual([document.activeElement]);
+    };
+    try {
+      expect(entries()).toHaveLength(1);
+      const initial = entries()[0];
+      document.querySelector<HTMLElement>('[role="grid"]')!.focus();
+      await tick();
+      expect(entries()).toEqual([initial]);
+      expect(document.querySelector(".heatmap-cell.outside[tabindex]")).toBeNull();
+      initial.focus();
+      await move("Home");
+      const first = Number(entries()[0].dataset.dayIndex);
+      await move("ArrowUp");
+      expect(Number(entries()[0].dataset.dayIndex)).toBe(first);
+      await move("ArrowRight");
+      expect(Number(entries()[0].dataset.dayIndex)).toBe(first + 7);
+      await move("ArrowDown");
+      expect(Number(entries()[0].dataset.dayIndex)).toBe(first + 8);
+      expect(document.querySelector(".heatmap-footer")?.textContent).toContain(entries()[0].getAttribute("aria-label"));
+      await move("End");
+      expect(entries()[0].classList.contains("outside")).toBe(false);
+    } finally { component.$destroy(); }
+  });
+
   it("作品別と全体のヒートマップにデザイン用の記録レベルを公開する", async () => {
     const today = formatLocalDateKey(new Date());
     const rows = [{collectionElementId:1, playDate:today, playTimeSeconds:600}];
@@ -149,6 +179,7 @@ describe("PlayHeatmap daily play time refresh", () => {
     const today = formatLocalDateKey(new Date());
     mocks.getDailyPlayTimes.mockResolvedValue([
       { collectionElementId: 1, playDate: "2000-01-01", playTimeSeconds: 120 },
+      { collectionElementId: 1, playDate: "2000-02-01", playTimeSeconds: 240 },
       { collectionElementId: 1, playDate: today, playTimeSeconds: 600 },
     ]);
     const component = new PlayHeatmap({
@@ -174,6 +205,9 @@ describe("PlayHeatmap daily play time refresh", () => {
 
     await vi.waitFor(() => {
       expect(periodSelect.value).toBe("2000");
+      const summary = document.querySelector(".heatmap-footer")?.textContent;
+      expect(summary).toContain("合計 6分");
+      expect(summary).toContain("記録日平均 3分");
       expect(document.querySelector('[title*="2分"]')).not.toBeNull();
     });
     component.$destroy();

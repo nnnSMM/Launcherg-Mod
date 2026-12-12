@@ -56,6 +56,8 @@
 
     $: if (!isTotalHeatmap && element?.id && element.id !== loadedElementId) {
         loadedElementId = element.id;
+        dailyPlayTimes = [];
+        colorRequestId += 1;
         selectedYear = new Date().getFullYear();
         baseColor = fallbackHeatmapColor;
         loadedThumbnailSrc = "";
@@ -66,9 +68,13 @@
         void loadDailyPlayTimes(element.id);
     }
 
-    $: if (!isTotalHeatmap && thumbnailSrc && thumbnailSrc !== loadedThumbnailSrc) {
+    $: if (thumbnailSrc !== loadedThumbnailSrc) {
         loadedThumbnailSrc = thumbnailSrc;
-        void loadThumbnailColor(thumbnailSrc);
+        if (thumbnailSrc) void loadThumbnailColor(thumbnailSrc);
+        else {
+            colorRequestId += 1;
+            if (!isTotalHeatmap) baseColor = fallbackHeatmapColor;
+        }
     }
 
     $: heatmapSource = isTotalHeatmap ? totalPlayTimes : dailyPlayTimes;
@@ -119,9 +125,10 @@
             objectUrl = URL.createObjectURL(blob);
 
             const image = await loadImageWithTimeout(objectUrl);
+            if (requestId !== colorRequestId) return;
 
             const canvas = document.createElement("canvas");
-            const size = 256; // 64pxのぼかしを正常に適用するためにサイズを拡張
+            const size = 32; // 色の抽出だけに使うため、低解像度で処理する
             canvas.width = size;
             canvas.height = size;
             const context = canvas.getContext("2d", {
@@ -129,13 +136,15 @@
             });
             if (!context) return;
 
-            // 64pxで画像をぼかすフィルターを適用
-            context.filter = "blur(64px)";
+            context.filter = "blur(8px)";
             context.drawImage(image, 0, 0, size, size);
             const imageData = context.getImageData(0, 0, size, size);
             const color = calculateDominantColorFromImageData(imageData.data);
             if (requestId === colorRequestId && color) {
-                baseColor = color;
+                // Keep the darkest covers legible against the empty cells.
+                const lift = Math.max(0, 166 - (color.r * .21 + color.g * .72 + color.b * .07));
+                const channel = (value: number) => Math.min(255, Math.round(value + lift));
+                baseColor = { r: channel(color.r), g: channel(color.g), b: channel(color.b) };
             }
         } catch (e) {
             console.error("Failed to extract thumbnail color", e);
@@ -147,15 +156,12 @@
         }
     };
 
+    const dayFormatter = new Intl.DateTimeFormat("ja-JP", {
+        month: "long", day: "numeric", weekday: "short",
+    });
     const formatHeatmapDate = (dateKey: string) => {
         const date = parseLocalDateKey(dateKey);
-        return date
-            ? date.toLocaleDateString("ja-JP", {
-                  month: "long",
-                  day: "numeric",
-                  weekday: "short",
-              })
-            : dateKey;
+        return date ? dayFormatter.format(date) : dateKey;
     };
 
     const getHeatmapDayLabel = (day: PlayHeatmapDay) => {
@@ -170,6 +176,48 @@
         }
         return `${formatHeatmapDate(day.date)}: ${formatPlayTime(day.seconds)}`;
     };
+
+    // Cells are stored in date order, with one week per column.
+    let focusedLabel = "";
+    $: entryDay = latestActiveDay ?? heatmap.days.find(day => day.isToday)
+        ?? heatmap.days.find(day => !day.isOutsideRange);
+
+    function focusDay(event: FocusEvent) {
+        if (!(event.target instanceof HTMLElement)) return;
+        const day = heatmap.days[Number(event.target.dataset.dayIndex)];
+        if (!day || day.isOutsideRange) return;
+        entryDay = day;
+        focusedLabel = event.target.getAttribute("aria-label") ?? "";
+    }
+
+    let scroller: HTMLDivElement;
+    let calendarWidth = 0;
+    let viewportWidth = 0;
+    let scrollLeft = 0;
+    const scrollWeeks = (direction: number) => {
+        scroller.scrollBy({ left: direction * Math.max(1, viewportWidth - 48) });
+    };
+
+    function moveDay(event: KeyboardEvent) {
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const cell = event.target as HTMLElement;
+        if (cell.getAttribute("role") !== "gridcell") return;
+        const index = Number(cell.dataset.dayIndex);
+        const offset = event.key === "ArrowLeft" ? -7 : event.key === "ArrowRight" ? 7
+            : event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        const target = event.key === "Home" ? heatmap.days.findIndex(day => !day.isOutsideRange)
+            : event.key === "End" ? heatmap.days.findLastIndex(day => !day.isOutsideRange)
+            : offset ? index + offset : null;
+        if (target === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const day = heatmap.days[target];
+        if (!day || day.isOutsideRange) return;
+        const grid = event.currentTarget as HTMLElement;
+        const next = grid.children[target] as HTMLElement;
+        next.focus({ preventScroll: true });
+        next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
 
     const legendLevels = [0, 1, 2, 3, 4, 5];
 
@@ -215,6 +263,16 @@
                             <option value={year}>{year}年</option>
                         {/each}
                     </select>
+                    {#if viewportWidth && calendarWidth > viewportWidth + 1}
+                        <div class="calendar-controls">
+                            <button type="button" aria-label="前の期間" disabled={scrollLeft < 1} on:click={() => scrollWeeks(-1)}>
+                                <span class="i-material-symbols-chevron-left-rounded" />
+                            </button>
+                            <button type="button" aria-label="次の期間" disabled={scrollLeft + viewportWidth >= calendarWidth - 1} on:click={() => scrollWeeks(1)}>
+                                <span class="i-material-symbols-chevron-right-rounded" />
+                            </button>
+                        </div>
+                    {/if}
                 </div>
             </div>
         </div>
@@ -248,8 +306,9 @@
     <!-- ヒートマップ本体 -->
     <div class="heatmap-container">
         <!-- グリッドエリア（min-height でローディング前後の高さ変化を抑止） -->
-        <div class="overflow-x-auto custom-scrollbar pb-2 heatmap-scroll-area">
-            <div class="heatmap-shell" style="--heatmap-weeks: {heatmap.weekCount};">
+        <div class="overflow-x-auto custom-scrollbar pb-2 heatmap-scroll-area"
+            bind:this={scroller} bind:clientWidth={viewportWidth} on:scroll={() => scrollLeft = scroller.scrollLeft}>
+            <div class="heatmap-shell" bind:clientWidth={calendarWidth} style="--heatmap-weeks: {heatmap.weekCount};">
                 <div
                     class="heatmap-months"
                     style="grid-template-columns: repeat({heatmap.weekCount}, var(--heatmap-cell));"
@@ -277,9 +336,14 @@
                         class="heatmap-grid"
                         style="grid-template-columns: repeat({heatmap.weekCount}, var(--heatmap-cell));"
                         role="grid"
+                        tabindex="-1"
                         aria-label="日別プレイ記録"
+                        on:keydown={moveDay}
+                        on:focusin={focusDay}
+                        on:focusout={() => focusedLabel = ""}
                     >
-                        {#each heatmap.days as day (day.date)}
+                        {#each heatmap.days as day, index (day.date)}
+                            {@const label = getHeatmapDayLabel(day)}
                             <div
                                 class="heatmap-cell"
                                 class:today={day.isToday}
@@ -288,8 +352,10 @@
                                 class:active={day.seconds > 0 && !day.isFuture}
                                 data-heatmap-level={day.level}
                                 role="gridcell"
-                                title={getHeatmapDayLabel(day)}
-                                aria-label={getHeatmapDayLabel(day)}
+                                tabindex={day.isOutsideRange ? undefined : entryDay === day ? 0 : -1}
+                                data-day-index={index}
+                                title={label}
+                                aria-label={label}
                                 style="grid-column: {day.weekIndex + 1}; grid-row: {day.weekday + 1}; background-color: {heatmapColorForLevel(displayColor, day.level)};"
                             />
                         {/each}
@@ -307,9 +373,14 @@
                 {:else if isDailyDataUnavailable}
                     <div class="i-material-symbols-error-outline-rounded w-3.5 h-3.5 opacity-60" />
                     <span>読み込み失敗</span>
+                {:else if focusedLabel}
+                    <span>{focusedLabel}</span>
+                {:else if heatmap.activeDays > 0}
+                    <span>合計 {formatPlayTime(heatmap.totalSeconds)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>記録日平均 {formatPlayTime(heatmap.totalSeconds / heatmap.activeDays)}</span>
                 {:else}
-                    <div class="i-material-symbols-check-circle-outline-rounded w-3.5 h-3.5 opacity-60" />
-                    <span>{heatmap.activeDays > 0 ? `${heatmap.activeDays}日の記録` : "記録なし"}</span>
+                    <span>{selectedYear}年の記録はありません</span>
                 {/if}
             </div>
 
@@ -333,6 +404,20 @@
 </section>
 
 <style>
+    .calendar-controls { display: flex; gap: 4px; }
+    .calendar-controls button {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary);
+        background: rgb(var(--color-bg-secondary));
+        font-size: 19px;
+    }
+    .calendar-controls button:disabled { opacity: .4; }
+    .calendar-controls button:enabled:hover { background: rgb(var(--color-bg-tertiary)); }
+    .calendar-controls button:focus-visible { outline: 2px solid rgb(var(--color-text-link)); }
     .play-heatmap {
         min-width: 0;
     }
@@ -521,8 +606,15 @@
         z-index: 10;
     }
 
+    .heatmap-cell:focus-visible {
+        outline: 2px solid rgb(var(--color-text-primary));
+        outline-offset: 1px;
+        scroll-margin: 8px;
+        z-index: 11;
+    }
+
     /* 今日のセル */
-    .heatmap-cell.today {
+    .heatmap-cell.today:not(:focus-visible) {
         outline: 2px solid rgba(var(--heatmap-rgb), 0.9);
         outline-offset: 1px;
         border-radius: 2px;

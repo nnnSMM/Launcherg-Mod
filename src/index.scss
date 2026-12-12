@@ -826,6 +826,45 @@ html[data-theme="light"] {
   }
   [role="tab"] { scroll-margin-top: 56px; }
   [role="tabpanel"] { scroll-margin-top: 64px; }
+  // 概要以外は作品を識別できる大きさに抑え、タブの本文に高さを譲る。
+  &:has([data-detail-page]:not([data-detail-page="overview"])) .session-work-hero {
+    --summary-inset: 32px;
+    background: rgb(var(--color-bg-secondary));
+    .work-hero-content {
+      width: 100%;
+      max-width: calc(1440px + 2 * var(--summary-inset));
+      margin-inline: auto;
+      padding: clamp(14px, 2.5vh, 24px) var(--summary-inset);
+      flex-direction: row;
+      gap: clamp(14px, 2cqw, 26px);
+      justify-content: flex-start;
+    }
+    .work-hero-cover-row {
+      margin: 0;
+      width: min(26cqw, 224px, clamp(80px, 13vh, 128px) * var(--cover-ratio), var(--cover-limit, 100%));
+    }
+    .work-hero-cover > div { border-radius: 7px; box-shadow: 0 2px 10px var(--art-shade); }
+    .work-hero-cover::after { inset: calc(50% - 16px) auto auto calc(50% - 16px); width: 32px; height: 32px; }
+    .session-art-backdrop { opacity: .18; }
+    .work-hero-heading {
+      width: auto;
+      padding: 0;
+      gap: 6px;
+      h1 { font-size: clamp(19px, 2.25cqw, 28px); color: rgb(var(--color-text-primary)); }
+      p { font-size: 14px; color: rgb(var(--color-text-secondary)); }
+      p:empty { display: none; }
+    }
+    @media (max-width: 1023px) { --summary-inset: 24px; }
+    @media (max-width: 639px) { --summary-inset: 16px; }
+  }
+  [data-detail-page]:not([data-detail-page="overview"]) {
+    margin-top: 22px;
+    min-width: 0;
+    > section { padding: 0; border: 0; background: none; box-shadow: none; transition: none; }
+  }
+  @container work (max-width: 500px) {
+    .record-summary section:first-child dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   [data-detail-page="overview"] {
     margin-top: 24px;
     > div {
@@ -877,7 +916,7 @@ body:has(.desktop-shell) .glass-menu-surface {
   .tab-selected .tab-content-area { background: rgb(var(--color-bg-primary)); box-shadow: inset 0 2px var(--highlight); }
   .shortcut-settings { padding: clamp(16px, 2.3vw, 42px); }
   .shortcut-settings > div { max-width: 940px; margin-inline: auto; }
-  .shortcut-settings-fields .ui-card, .stats-page .stats-shell .stats-panel {
+  .shortcut-settings-fields .ui-card, .stats-page .stats-shell :is(section, div, button).stats-panel {
     background: rgb(var(--color-bg-secondary));
     border: 1px solid var(--color-border-primary);
     border-radius: 12px;
@@ -888,6 +927,43 @@ body:has(.desktop-shell) .glass-menu-surface {
   .shortcut-settings-fields .ui-card + .ui-card { margin-top: 16px; }
   .shortcut-settings-fields h2 { font-weight: 650; font-size: 16px; }
   .shortcut-settings-fields p { color: rgb(var(--color-text-tertiary)); line-height: 1.7; }
+  .play-heatmap:not(.journal-heatmap) {
+    margin-top: 0;
+    border: none;
+    padding-top: 0;
+    font-variant-numeric: tabular-nums;
+    > :first-child { align-items: center; margin-bottom: 16px; }
+    h3 { font-size: 18px; font-weight: 650; filter: none; }
+    .heatmap-title-icon, .stat-card-icon { display: none; }
+    select { border: 1px solid var(--color-border-primary); border-radius: 6px; min-height: 30px; font-size: 13px; }
+    .stat-card {
+      border: none;
+      border-left: 1px solid var(--color-border-primary);
+      padding: 4px clamp(8px, 1.4vw, 24px);
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+      transform: none;
+      &:last-child { padding-right: 0; }
+    }
+    .stat-card-label { font-size: 12px; letter-spacing: normal; color: rgb(var(--color-text-tertiary)); }
+    .stat-card-value { font-size: 15px; font-weight: 600; margin-top: 6px; }
+    .heatmap-container { width: 100%; padding: clamp(12px, 1.65vw, 24px); }
+    .heatmap-scroll-area { container-type: inline-size; padding: 3px 0 6px; }
+    .heatmap-shell {
+      --heatmap-gap: 3px;
+      --heatmap-cell: clamp(10px, (100cqw - 2.5rem) / var(--heatmap-weeks) - var(--heatmap-gap), 18px);
+      width: calc((var(--heatmap-cell) + var(--heatmap-gap)) * var(--heatmap-weeks) + 2rem);
+      margin: 0 auto;
+    }
+    .heatmap-months { margin-left: 2.15rem; margin-bottom: 8px; }
+    .month-label, .weekday-labels, .legend-text { font-size: 11px; }
+    [data-heatmap-level="0"] { background-color: rgb(var(--color-bg-tertiary)) !important; }
+    .heatmap-cell:hover { box-shadow: none; outline: 1px solid rgb(var(--color-text-primary)); transform: none; }
+    .heatmap-footer { margin-top: 10px; min-height: 20px; }
+    .heatmap-footer .text-caption { font-size: 13px; }
+    .heatmap-cell { scroll-margin: 6px; }
+  }
   .stats-page { background: rgb(var(--color-bg-primary)); }
   .stats-shell header { align-items: center; }
   .stats-page .stats-shell .stats-panel--interactive:hover { border-color: var(--highlight); }
@@ -920,6 +996,26 @@ body:has(.desktop-shell) .glass-menu-surface {
       .work-information [role="tablist"] { gap: 0; justify-content: space-between; button { padding-inline: 5px; font-size: 13px; } }
     }
   }
+  :is(#work-memo .markdown-body, [data-design-memo] .editor-preview, [data-design-memo] .editor-preview-side) {
+    ul { list-style: disc; }
+    ol { list-style: decimal; }
+    table {
+      display: block;
+      max-width: 100%;
+      overflow-x: auto;
+      margin-block: 1em;
+      border-collapse: collapse;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    td, th {
+      padding: 8px 14px;
+      border: 1px solid var(--color-border-primary);
+      white-space: nowrap;
+    }
+    th { text-align: left; background: rgb(var(--color-bg-secondary)); font-weight: 600; }
+    pre { background: rgb(var(--color-bg-secondary)) !important; box-shadow: none; }
+  }
   &:has([data-design-memo]) .app-frame { background: rgb(var(--color-bg-primary)); }
   [data-design-memo] {
     background: rgb(var(--color-bg-primary));
@@ -928,6 +1024,23 @@ body:has(.desktop-shell) .glass-menu-surface {
     .editor-toolbar button { border-radius: 6px; height: 34px; min-width: 34px; }
     .editor-toolbar button:hover { background: rgb(var(--color-bg-tertiary)); }
     .editor-toolbar button:focus-visible { outline: 2px solid var(--highlight) !important; }
+    .editor-statusbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 10px 22px;
+      color: rgb(var(--color-text-tertiary));
+      border-top: 1px solid var(--color-border-primary);
+      font-variant-numeric: tabular-nums;
+      span { min-width: 0; margin: 0; }
+      .autosave { margin-right: auto; }
+      .lines::before { content: ""; }
+      .lines::after { content: " 行"; }
+      .cursor::before { content: "カーソル　"; }
+      @media (max-width: 510px) { .cursor { display: none; } }
+    }
+    .CodeMirror-placeholder { color: rgb(var(--color-text-tertiary)); }
+    .editor-toolbar button.active { background: var(--selection); color: var(--highlight); }
     .CodeMirror-lines { margin-inline: auto; max-width: 860px; padding: 26px 18px 64px; }
     .CodeMirror pre { font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-size: 15px; line-height: 1.85; }
   }

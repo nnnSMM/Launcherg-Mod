@@ -113,9 +113,13 @@
       sideBySideFullscreen: false,
       previewImagesInEditor: true,
       autofocus: false,
+      placeholder: "セーブ位置や次の目標などをメモ…",
+      status: ["autosave", "lines", "cursor"],
       autosave: {
         enabled: true,
         delay: 1000,
+        text: "自動保存　",
+        timeFormat: { locale: "ja-JP", format: { hour: "2-digit", minute: "2-digit", second: "2-digit" } },
         uniqueId: `memo-${editorId}`,
       },
       toolbar: [

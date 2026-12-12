@@ -32,7 +32,8 @@
   {
     "path": "src/components/Home/GameArtwork.svelte",
     "areas": [
-      "library"
+      "library",
+      "stats"
     ]
   },
   {

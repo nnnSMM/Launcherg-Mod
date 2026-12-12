@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { push } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
+  import GameArtwork from "@/components/Home/GameArtwork.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
@@ -422,12 +423,12 @@
         <button
           type="button"
           aria-label={`最終プレイ: ${latestPlayed.gamename}`}
-          class="stats-panel stats-panel--interactive group flex max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
+          class="stats-panel stats-panel--interactive group flex min-w-0 max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
           on:click={() =>
             push(workPath(latestPlayed.id, latestPlayed.gamename))}
         >
-          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-primary/12 text-accent-primary transition-transform group-hover:scale-105">
-            <div class="i-material-symbols-history-rounded h-5 w-5" />
+          <div class="h-13 w-18 shrink-0 overflow-hidden rounded-md">
+            <GameArtwork game={latestPlayed} />
           </div>
           <div class="min-w-0">
             <div class="text-[11px] font-semibold tracking-[0.06em] text-accent-primary">

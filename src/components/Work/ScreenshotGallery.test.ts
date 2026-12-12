@@ -91,6 +91,23 @@ describe("ScreenshotGallery loading", () => {
     document.body.innerHTML = "";
   });
 
+  it("撮影日時と件数を表示し、不明な日時でも画像を開ける", async () => {
+    mocks.getScreenshots.mockReset().mockResolvedValueOnce([
+      {...screenshot(1, "a.png"), createdAt: "2026-07-24T20:09:00"},
+      {...screenshot(2, "b.png"), createdAt: ""},
+    ]);
+    const component = new ScreenshotGallery({target: document.body, props: {gameId: 1}});
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".shot-count")?.textContent).toContain("2枚"));
+      expect(document.querySelector('[aria-label="a.pngを開く"]')?.textContent).toContain("20:09");
+      const unknown = document.querySelector<HTMLButtonElement>('[aria-label="b.pngを開く"]')!;
+      expect(unknown.textContent).toContain("日時不明");
+      unknown.click();
+      const { commandOpenScreenshotWindow } = await import("@/lib/command");
+      expect(commandOpenScreenshotWindow).toHaveBeenCalledWith(1, 2, expect.objectContaining({id: 2}));
+    } finally { component.$destroy(); }
+  });
+
   it("更新イベントを実行中1件と末尾1件に集約する", async () => {
     const component = new ScreenshotGallery({
       target: document.body,

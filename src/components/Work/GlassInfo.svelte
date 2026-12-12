@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from "svelte";
     import Actions from "@/components/Work/Actions.svelte";
     import Info from "@/components/Work/Info.svelte";
     import { PlayStatus, type Work, type CollectionElement } from "@/lib/types";
@@ -159,7 +160,14 @@
         event.stopPropagation();
         activePage = pageTabs[next].id;
         const tab = event.currentTarget as HTMLButtonElement;
-        tab.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        const target = tab.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
+        target?.focus({ preventScroll: true });
+        // Returning to the overview increases the cover height after the DOM update.
+        void tick().then(() => {
+            if (target?.matches(":focus")) {
+                target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+            }
+        });
     }
 
     $: {

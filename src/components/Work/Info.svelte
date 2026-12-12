@@ -20,6 +20,7 @@
         "overview";
     let markdownRequestId = 0;
     let renderedMemoHtml = "";
+    let memoPending = false;
 
     $: if (work && work.id) {
         if (!$memo.find((v) => v.workId === work.id)) {
@@ -36,7 +37,10 @@
     $: {
         const memoValue = currentMemoValue;
         const requestId = ++markdownRequestId;
-        if (page === "memo" && memoValue) {
+        const shouldRender = page === "memo" && !!memoValue.trim();
+        memoPending = shouldRender;
+        renderedMemoHtml = "";
+        if (shouldRender) {
             import("@/lib/markdown")
                 .then(({ parseMarkdown }) => {
                     if (requestId === markdownRequestId) {
@@ -48,9 +52,10 @@
                     if (requestId === markdownRequestId) {
                         renderedMemoHtml = "";
                     }
+                })
+                .finally(() => {
+                    if (requestId === markdownRequestId) memoPending = false;
                 });
-        } else {
-            renderedMemoHtml = "";
         }
     }
 
@@ -74,22 +79,18 @@
         {
             label: "総プレイ時間",
             value: formatPlayTime(element.totalPlayTimeSeconds),
-            icon: "i-material-symbols-hourglass-outline-rounded",
         },
         {
             label: "初プレイ",
             value: formatDate(element.firstPlayAt),
-            icon: "i-material-symbols-play-circle-outline-rounded",
         },
         {
             label: "最終プレイ",
             value: formatLastPlayed(element.lastPlayAt) || formatDate(element.lastPlayAt),
-            icon: "i-material-symbols-history-rounded",
         },
         {
             label: "プレイ状況",
             value: playStatusLabel[element.playStatus] ?? playStatusLabel[PlayStatus.Unplayed],
-            icon: "i-material-symbols-check-circle-outline-rounded",
         },
     ]
         : [];
@@ -241,56 +242,27 @@
         <section
             id="work-record"
             class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md p-5 lg:p-7"
-            aria-labelledby="work-record-title"
+            aria-label="プレイ記録"
         >
-            <div class="flex items-center gap-3 mb-6">
-                <div class="i-material-symbols-history-rounded w-6 h-6 color-ui-tertiary drop-shadow-sm" />
-                <h2 id="work-record-title" class="text-h3 text-text-primary font-bold drop-shadow-sm">
-                    記録
-                </h2>
-            </div>
-            <div class="mb-8 flex flex-wrap items-center gap-x-6 gap-y-4">
-                {#each recordRows as row (row.label)}
-                    <div class="flex min-w-[10rem] items-center gap-3 rounded-lg border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-sm px-3 py-2 transition-all hover:-translate-y-0.5 hover:bg-black/10 dark:hover:bg-white/10 hover:shadow-md">
-                        <div class="{row.icon} h-7 w-7 shrink-0 color-ui-tertiary drop-shadow-sm" />
-                        <div class="min-w-0">
-                            <div class="text-[11px] tracking-widest text-text-tertiary uppercase">
-                                {row.label}
-                            </div>
-                            <div class="mt-0.5 max-w-44 truncate text-body2 font-bold text-text-primary drop-shadow-sm">
-                                {row.value}
-                            </div>
-                        </div>
-                    </div>
-                {/each}
-            </div>
-            <div class="rounded-lg border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-sm p-5">
-                <div class="text-[11px] tracking-widest text-text-tertiary uppercase mb-4 flex items-center gap-1.5">
-                    <div class="i-material-symbols-public-rounded w-4 h-4 opacity-80" />
-                    コミュニティ統計
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div class="min-w-0 flex flex-col gap-1.5">
-                        <div class="text-[10px] tracking-widest text-text-tertiary uppercase">平均プレイ時間</div>
-                        <div class="rounded border border-black/5 dark:border-white/5 bg-black/5 dark:bg-white/5 px-3 py-2 text-body2 text-text-primary font-bold truncate backdrop-blur-sm drop-shadow-sm">
-                            {work.statistics.playTime}
-                        </div>
-                    </div>
-                    <div class="min-w-0 flex flex-col gap-1.5">
-                        <div class="text-[10px] tracking-widest text-text-tertiary uppercase">中央値</div>
-                        <div class="rounded border border-black/5 dark:border-white/5 bg-black/5 dark:bg-white/5 px-3 py-2 text-body2 text-text-primary font-bold truncate backdrop-blur-sm drop-shadow-sm">
-                            {work.statistics.median}
-                        </div>
-                    </div>
-                    <div class="min-w-0 flex flex-col gap-1.5">
-                        <div class="text-[10px] tracking-widest text-text-tertiary uppercase">データ数</div>
-                        <div class="rounded border border-black/5 dark:border-white/5 bg-black/5 dark:bg-white/5 px-3 py-2 text-body2 text-text-primary font-bold truncate backdrop-blur-sm drop-shadow-sm">
-                            {work.statistics.count}
-                        </div>
-                    </div>
-                </div>
-            </div>
             <PlayHeatmap {element} {journal} />
+            <div class="record-summary">
+                <section>
+                    <h2 id="work-record-title">自分の記録</h2>
+                    <dl>
+                        {#each recordRows as row (row.label)}
+                            <div><dt>{row.label}</dt><dd>{row.value}</dd></div>
+                        {/each}
+                    </dl>
+                </section>
+                <section>
+                    <h2>コミュニティ統計</h2>
+                    <dl>
+                        <div><dt>平均プレイ時間</dt><dd>{work.statistics.playTime || "—"}</dd></div>
+                        <div><dt>中央値</dt><dd>{work.statistics.median ?? "—"}</dd></div>
+                        <div><dt>データ数</dt><dd>{work.statistics.count}件</dd></div>
+                    </dl>
+                </section>
+            </div>
         </section>
     {:else if page === "memo"}
         <section
@@ -298,44 +270,27 @@
             class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md p-5 lg:p-7 transition-all duration-300"
             aria-labelledby="work-memo-title"
         >
-            <div class="flex items-start gap-4">
-                <div class="i-material-symbols-drive-file-rename-outline w-6 h-6 color-ui-tertiary shrink-0 mt-1 drop-shadow-sm" />
-                <div class="min-w-0 flex-1">
-                    <h2 id="work-memo-title" class="text-h3 text-text-primary font-bold drop-shadow-sm">
-                        メモ
-                    </h2>
-                    <a
-                        href={memoPath(work.id, element.gamename)}
-                        use:link
-                        class="mt-4 inline-flex items-center gap-2 rounded border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 backdrop-blur-md px-3 py-1.5 text-[13px] font-medium text-text-primary transition-all hover:-translate-y-0.5 hover:bg-black/10 dark:hover:bg-white/15 hover:shadow-lg focus-visible:ring-2 focus-visible:ring-accent-accent drop-shadow-sm"
-                    >
-                        <div class="i-material-symbols-open-in-new-rounded w-4 h-4 opacity-80" />
-                        メモを開く
-                    </a>
-
-                    <div class="mt-6 border-t border-black/10 dark:border-white/10 pt-6">
-                        <h3 class="text-[11px] tracking-widest text-text-tertiary uppercase mb-4 flex items-center gap-2 font-bold">
-                            <div class="i-material-symbols-auto-stories-outline-rounded w-4 h-4 color-ui-tertiary" />
-                            内容
-                        </h3>
-                        <div class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-secondary/40 backdrop-blur-lg p-6 text-text-primary overflow-auto max-h-[600px] shadow-lg inset-shadow-sm transition-all duration-300 hover:border-black/15 dark:hover:border-white/15">
-                            {#if renderedMemoHtml}
-                                <!-- svelte-ignore a11y-click-events-have-key-events -->
-                                <!-- svelte-ignore a11y-no-static-element-interactions -->
-                                <!-- svelte-ignore svelte/no-at-html-tags -->
-                                <div class="markdown-body" on:click={handleMarkdownClick}>
-                                    {@html renderedMemoHtml}
-                                </div>
-                            {:else}
-                                <div class="text-caption text-text-tertiary italic flex items-center gap-2">
-                                    <div class="i-material-symbols-edit-note-rounded w-4 h-4 opacity-60" />
-                                    メモは空です。「メモを開く」ボタンから編集できます。
-                                </div>
-                            {/if}
-                        </div>
-                    </div>
+            <header class="memo-tools">
+                <h2 id="work-memo-title">メモ</h2>
+                <a href={memoPath(work.id, element.gamename)} use:link>
+                    <span class="i-material-symbols-edit-outline-rounded" aria-hidden="true" />
+                    {currentMemoValue.trim() ? "メモを編集" : "メモを書く"}
+                </a>
+            </header>
+            {#if memoPending}
+                <p class="memo-placeholder" role="status">メモを読み込み中…</p>
+            {:else if renderedMemoHtml}
+                <!-- svelte-ignore a11y-click-events-have-key-events -->
+                <!-- svelte-ignore a11y-no-static-element-interactions -->
+                <!-- svelte-ignore svelte/no-at-html-tags -->
+                <div class="markdown-body" on:click={handleMarkdownClick}>
+                    {@html renderedMemoHtml}
                 </div>
-            </div>
+            {:else if currentMemoValue.trim()}
+                <p class="memo-source">{currentMemoValue}</p>
+            {:else}
+                <p class="memo-placeholder">次に遊ぶときのために、セーブ位置や気になったことを残せます。</p>
+            {/if}
         </section>
     {:else if page === "screenshots"}
         <section
@@ -343,8 +298,67 @@
             class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md p-5 lg:p-7"
             aria-label="スクリーンショット"
         >
-            <ScreenshotGallery gameId={work.id} />
+            {#key work.id}
+                <ScreenshotGallery gameId={work.id} />
+            {/key}
         </section>
     {/if}
 </div>
 {/if}
+
+<style>
+    .record-summary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        margin-top: 24px;
+        font-variant-numeric: tabular-nums;
+    }
+    .record-summary section:first-child { flex: 4 1 480px; }
+    .record-summary section:last-child { flex: 3 1 360px; }
+    .record-summary section { border-top: 1px solid var(--color-border-primary); padding-top: 20px; }
+    .record-summary h2 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+    .record-summary dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .record-summary section:last-child dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .record-summary dt { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+    .record-summary dd { margin-top: 5px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+    @media (max-width: 550px) {
+        .record-summary dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .memo-tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--color-border-primary);
+        color: rgb(var(--color-text-primary));
+    }
+    .memo-tools h2 { font-size: 18px; font-weight: 650; }
+    .memo-tools a {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 14px;
+        min-height: 36px;
+        border: 1px solid var(--color-border-primary);
+        background: rgb(var(--color-bg-secondary));
+        border-radius: 7px;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .memo-tools a:hover { background: rgb(var(--color-bg-tertiary)); }
+    .memo-tools a:focus-visible { outline: 2px solid rgb(var(--color-text-link)); outline-offset: 2px; }
+    .memo-tools span { font-size: 17px; }
+    .memo-placeholder { padding: 32px 0; color: rgb(var(--color-text-secondary)); line-height: 1.8; }
+    .memo-source { white-space: pre-wrap; }
+    #work-memo .markdown-body, .memo-source {
+        max-width: 52rem;
+        margin: 0 auto;
+        padding: 28px 0;
+        overflow-wrap: anywhere;
+        font-size: 15px;
+        line-height: 1.95;
+    }
+    #work-memo .markdown-body :global(> :first-child) { margin-top: 0; }
+</style>
