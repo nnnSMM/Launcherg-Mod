@@ -40,12 +40,20 @@ function dimensions(width: number, min: number, gap: number) {
   return { columns, itemWidth: Math.floor((width - gap * (columns - 1)) / columns) };
 }
 
-function place<T extends Tile>(items: CollectionElement[], columns: number, width: number, grid: Grid<T>) {
+type Placement = { columns: number; heights: number[]; order: number[] };
+
+function place<T extends Tile>(items: CollectionElement[], columns: number, width: number, grid: Grid<T>, last?: Placement) {
   const tiles = items.map(item => grid.measure(item, width));
-  const placement = chooseColumns(tiles.map(tile => tile.height), columns, grid.itemGap, grid.bulk);
+  // Only the column count and ordered heights affect placement within one grid.
+  // Keep the last search separate from resize-only layouts, which retain their columns.
+  const heights = tiles.map(tile => tile.height);
+  const order = last && last.columns === columns && last.heights.length === heights.length &&
+    heights.every((h, i) => Object.is(h, last.heights[i]))
+    ? last.order : chooseColumns(heights, columns, grid.itemGap, grid.bulk);
+  if (last) Object.assign(last, { columns, heights, order });
   const layout: (T & Position)[][] = Array.from({ length: columns }, () => []);
   tiles.forEach((tile, i) => {
-    const col = placement[i];
+    const col = order[i];
     const top = nextTop(bottom(layout[col]), grid.itemGap);
     layout[col].push({ top, left: col * (width + grid.itemGap), width, ...tile });
   });
@@ -75,6 +83,7 @@ export function useMasonry<T extends Tile>(
   grid: Grid<T>,
 ) {
   const { itemGap, minItemWidth, bulk, measure } = grid;
+  let placement: Placement = { columns: 0, heights: [], order: [] };
   let layout: (T & Position)[][] = [];
   const snapshot = ({ id, playStatus, thumbnail, thumbnailWidth, thumbnailHeight }: CollectionElement) =>
     ({ id, playStatus, thumbnail, thumbnailWidth, thumbnailHeight });
@@ -82,6 +91,7 @@ export function useMasonry<T extends Tile>(
 
   const layouts = derived([elements, contentsWidth], ([items, container]) => {
     if (!container || !items.length) {
+      placement = { columns: 0, heights: [], order: [] };
       layout = [];
       previous = [];
       setVirtualHeight(0);
@@ -96,7 +106,7 @@ export function useMasonry<T extends Tile>(
     });
 
     if (columns !== layout.length || changed) {
-      layout = place(items, columns, width, grid);
+      layout = place(items, columns, width, grid, placement);
     } else {
       // Preserve column assignments on resize. Only the status editor refreshes
       // matching objects in place, including changes unrelated to geometry.

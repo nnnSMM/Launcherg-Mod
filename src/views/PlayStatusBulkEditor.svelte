@@ -31,20 +31,15 @@
     clearLibraryFilters,
     toggleAttribute,
   } from "@/store/viewSettings";
-  import { matchesAttribute } from "@/components/Sidebar/searchAttributes";
-  import { sort as sortElementsOriginal } from "@/components/Sidebar/sort";
-  import {
-    collectionElementsToOptions as convertElementsToOptionsForFilter,
-    type Option as FilterOption,
-  } from "@/lib/filter";
-  import { useFilter as useTextQueryFilter } from "@/lib/filter";
+  import { search } from "@/components/Sidebar/search";
+  import { collectionElementsToOptions, useFilter } from "@/lib/filter";
 
   import { selectAll, deselectAll, toggleAll } from "@/lib/selection";
   export let sectioned = false;
   export let journal = false;
   let controlsOpen = window.innerWidth >= 850;
 
-  let allGamesFromApi = writable<CollectionElement[]>([]);
+  const allGamesFromApi = writable<CollectionElement[]>([]);
   const selectedGameIdsStore = bulkEditorSelection;
   let targetPlayStatusStore = localStorageWritable<PlayStatusType>(
     "bulkEditorTargetPlayStatus",
@@ -112,67 +107,13 @@
     };
   });
 
-  const textFilterOptionsForThisPage = derived(
-    allGamesFromApi,
-    ($allGames): FilterOption<number>[] =>
-      convertElementsToOptionsForFilter($allGames),
-  );
-
-  const { filtered: textFilteredGameIdOptions } = useTextQueryFilter<number>(
-    textQueryStore,
-    textFilterOptionsForThisPage,
-    () => get(textFilterOptionsForThisPage),
-    0,
-  );
-
-  const processedDisplayGames = derived<
-    [
-      typeof allGamesFromApi,
-      typeof textFilteredGameIdOptions,
-      typeof currentAttributes,
-      typeof currentSortOrder,
-    ],
-    CollectionElement[]
-  >(
-    [
-      allGamesFromApi,
-      textFilteredGameIdOptions,
-      currentAttributes,
-      currentSortOrder,
-    ],
-    ([$allGames, $textFilteredIdOpts, $attributeFilters, $sortOrder], set) => {
-      let filteredByText = $allGames;
-      if ($textFilteredIdOpts.length !== $allGames.length) {
-        const textFilteredIdSet = new Set(
-          $textFilteredIdOpts.map((opt) => opt.value),
-        );
-        filteredByText = $allGames.filter((game) =>
-          textFilteredIdSet.has(game.id),
-        );
-      }
-
-      const activeAttributeFilters = $attributeFilters.filter(
-        (attr) => attr.enabled,
-      );
-      let filteredByAttributes = filteredByText;
-      if (activeAttributeFilters.length > 0) {
-        const activeAttributeKeys = activeAttributeFilters.map(
-          (attribute) => attribute.key,
-        );
-        filteredByAttributes = filteredByText.filter((game) =>
-          activeAttributeKeys.every((key) => matchesAttribute(game, key)),
-        );
-      }
-
-      const sortedGroupedGames = sortElementsOriginal(
-        filteredByAttributes,
-        $sortOrder,
-      );
-      const sortedFlatGames = sortedGroupedGames.flatMap(
-        (group) => group.elements,
-      );
-
-      set(sortedFlatGames);
+  const options = derived(allGamesFromApi, collectionElementsToOptions);
+  const { filtered } = useFilter(textQueryStore, options, () => get(options), 0);
+  const processedDisplayGames = derived(
+    [allGamesFromApi, filtered, currentAttributes, currentSortOrder],
+    ([games, matches, attributes, order]) => {
+      const subset = matches.length === games.length ? null : matches;
+      return search(subset, attributes, order, games).flatMap(group => group.elements);
     },
   );
 
@@ -192,40 +133,17 @@
       }
     }
     lastClickedGameId = gameId;
-    selectedGameIdsStore.update((currentSet) => {
-      const newSet = new Set(currentSet);
-      if (newSet.has(gameId)) {
-        newSet.delete(gameId);
-      } else {
-        newSet.add(gameId);
-      }
-      return newSet;
-    });
+    selectedGameIdsStore.update(ids => toggleAll([{ id: gameId }], ids));
   };
 
-  const handleSelectAll = () => {
+  const changeVisibleSelection = (apply: typeof selectAll) => () => {
     if (isSaving) return;
     lastClickedGameId = null;
-    selectedGameIdsStore.update((currentSet) =>
-      selectAll($processedDisplayGames, currentSet),
-    );
+    selectedGameIdsStore.update(ids => apply($processedDisplayGames, ids));
   };
-
-  const handleDeselectAll = () => {
-    if (isSaving) return;
-    lastClickedGameId = null;
-    selectedGameIdsStore.update((currentSet) =>
-      deselectAll($processedDisplayGames, currentSet),
-    );
-  };
-
-  const handleToggleAll = () => {
-    if (isSaving) return;
-    lastClickedGameId = null;
-    selectedGameIdsStore.update((currentSet) =>
-      toggleAll($processedDisplayGames, currentSet),
-    );
-  };
+  const handleSelectAll = changeVisibleSelection(selectAll);
+  const handleDeselectAll = changeVisibleSelection(deselectAll);
+  const handleToggleAll = changeVisibleSelection(toggleAll);
 
   const handleTargetPlayStatusChange = (newStatus: PlayStatusType) => {
     if (isSaving) return;
@@ -254,7 +172,7 @@
           await commandUpdateElementPlayStatus(gameId, targetPlayStatus);
           successCount++;
           if (isDisposed) return;
-          selectedGameIdsStore.update(ids => new Set([...ids].filter(id => id !== gameId)));
+          selectedGameIdsStore.update(ids => deselectAll([{ id: gameId }], ids));
           saveProgress = successCount;
           allGamesFromApi.update((games) => games.map((game) =>
             game.id === gameId ? { ...game, playStatus: targetPlayStatus } : game,

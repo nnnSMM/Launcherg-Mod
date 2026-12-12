@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as placement from "./masonryPlacement";
 import { writable } from "svelte/store";
 import { usePlayStatusVirtualScrollerMasonry } from "@/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry";
 import {
@@ -59,6 +60,32 @@ describe("virtualScrollerMasonry", () => {
         expect(cells.map(c => c.element.id)).toEqual(ids);
         expect(cells[0]).toMatchObject({ imgDisplayWidth: 219, element: { gamename: "更新" } });
         stop();
+    });
+    it("状態だけの変更では配置を再利用し、寸法変更後は新しい高さで選び直す", () => {
+        const choose = vi.spyOn(placement, "chooseColumns");
+        const game = createMockElement(1, 100, 150);
+        const items = writable([game, createMockElement(2, 100, 100)]);
+        const width = writable(700);
+        const { visibleLayouts } = usePlayStatusVirtualScrollerMasonry(
+            items, () => {}, width, writable(0), writable(1500),
+            { minItemWidth: 216, itemGap: 12, tileInternalPadding: 8 },
+        );
+        let cells: Cell[] = [];
+        const stop = visibleLayouts.subscribe(value => cells = value);
+        try {
+            expect(choose).toHaveBeenCalledTimes(1);
+            items.update(([first, second]) => [{ ...first, playStatus: 1 }, second]);
+            expect(cells[0].element.playStatus).toBe(1);
+            width.set(730);
+            expect(choose).toHaveBeenCalledTimes(1);
+            items.update(([, second]) => [game, second]);
+            expect(choose).toHaveBeenCalledTimes(2);
+            items.update(([, second]) => [{ ...game, thumbnailHeight: 120 }, second]);
+            expect(choose).toHaveBeenCalledTimes(3);
+        } finally {
+            stop();
+            choose.mockRestore();
+        }
     });
     describe("evaluateGreedy", () => {
         it("should return correct height and diff for empty input", () => {
