@@ -58,7 +58,7 @@ use crate::infrastructure::util::{
 use super::{
     all_game_cache::{AllGameCache, AllGameCacheOne},
     collection::CollectionElement,
-    distance::get_comparable_distance,
+    distance::scorer,
     Id,
 };
 
@@ -152,28 +152,22 @@ fn get_path_specific_game_id(grandparent: Option<&str>, parent: &str) -> Option<
 }
 
 pub fn get_file_name_without_extension(file_path: &str) -> Option<String> {
-    let path = Path::new(file_path);
-    if let Some(file_name) = path.file_name() {
-        if let Some(file_name_str) = file_name.to_str() {
-            let file_name_without_extension = Path::new(file_name_str)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned());
-            return file_name_without_extension;
-        }
-    }
-    None
+    let name = Path::new(file_path).file_name()?.to_str()?;
+    Path::new(name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
 }
 
 pub fn normalize(s: &str) -> String {
-    let mut result = String::new();
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    let mut result = String::with_capacity(s.len());
     for ch in s.chars() {
-        if ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch) {
-            result.push((ch as u32 - 'Ａ' as u32 + 'A' as u32) as u8 as char);
-        } else if ('０'..='９').contains(&ch) {
-            result.push((ch as u32 - '０' as u32 + '0' as u32) as u8 as char);
-        } else {
-            result.push(ch);
-        }
+        result.push(match ch {
+            'Ａ'..='Ｚ' | 'ａ'..='ｚ' | '０'..='９' => char::from((ch as u32 - 0xfee0) as u8),
+            _ => ch,
+        });
     }
     result.to_lowercase()
 }
@@ -981,18 +975,17 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
 }
 
 pub fn get_most_probable_game_candidate(
-    id_name_pairs: &AllGameCache,
+    cache: &AllGameCache,
     filepath: String,
 ) -> anyhow::Result<Option<(AllGameCacheOne, String)>> {
-    let candidates: AllGameCache =
-        get_game_candidates_by_exe_path(id_name_pairs, &filepath, 0.8, 1)?;
-    Ok(candidates
-        .first()
-        .map(|candidate| (candidate.clone(), filepath)))
+    Ok(get_game_candidates_by_exe_path(cache, &filepath, 0.8, 1)?
+        .into_iter()
+        .next()
+        .map(|candidate| (candidate, filepath)))
 }
 
 pub fn get_game_candidates_by_exe_path(
-    id_name_pairs: &AllGameCache,
+    cache: &AllGameCache,
     filepath: &str,
     threshold: f32,
     candidate_limit: usize,
@@ -1020,7 +1013,7 @@ pub fn get_game_candidates_by_exe_path(
         .into_iter()
         .filter_map(|(name, id)| (name == filename).then_some(id));
     for id in folder_id.into_iter().chain(file_ids) {
-        if let Some(game) = id_name_pairs.iter().find(|game| game.id == id) {
+        if let Some(game) = cache.iter().find(|game| game.id == id) {
             return Ok(vec![game.clone()]);
         }
     }
@@ -1029,40 +1022,31 @@ pub fn get_game_candidates_by_exe_path(
         return Ok(vec![]);
     }
 
-    let terms: Vec<_> = [
+    let terms = [
         (!skip_file).then_some(filename.as_str()),
         match_folders.then_some(parent.as_str()),
         grandparent.as_deref().filter(|_| match_folders),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|s| (s, s.chars().count()))
-    .collect();
-    let games = id_name_pairs
-        .iter()
-        .filter(|g| !IGNORE_GAME_ID.contains(&g.id));
+    ];
+    let exact = terms.map(Option::unwrap_or_default);
+    let games = cache.iter().filter(|g| !IGNORE_GAME_ID.contains(&g.id));
 
     // 自動登録では最初の満点が勝つ。巨大な入力は f32 の丸めで非一致でも満点になり得る。
     const EXACT_LIMIT: usize = 1 << f32::MANTISSA_DIGITS;
-    if candidate_limit == 1 && threshold < 1.0 && terms.iter().all(|(s, _)| s.len() < EXACT_LIMIT) {
+    if candidate_limit == 1 && threshold < 1.0 && exact.iter().all(|s| s.len() < EXACT_LIMIT) {
         for game in games.clone().take_while(|g| g.gamename.len() < EXACT_LIMIT) {
-            if !game.gamename.is_empty() && terms.iter().any(|(s, _)| *s == game.gamename) {
+            if !game.gamename.is_empty() && exact.contains(&game.gamename.as_str()) {
                 return Ok(vec![game.clone()]);
             }
         }
     }
 
+    let scorers: Vec<_> = terms.into_iter().flatten().map(scorer).collect();
     let mut cutoff = threshold;
     let mut matches = Vec::new();
     for game in games {
-        let n = game.gamename.chars().count();
         let mut score = 0.0f32;
-        for &(term, m) in &terms {
-            // 挿入削除の最小回数は文字数の差以上。スコアの分母は従来どおりバイト数。
-            let best = 1.0 - m.abs_diff(n) as f32 / term.len().max(game.gamename.len()) as f32;
-            if best > cutoff.max(score) {
-                score = score.max(get_comparable_distance(term, &game.gamename));
-            }
+        for compare in &scorers {
+            score = score.max(compare(&game.gamename, cutoff.max(score)));
         }
         if score > cutoff {
             matches.push((game, score));
@@ -1076,7 +1060,7 @@ pub fn get_game_candidates_by_exe_path(
     }
     if matches.is_empty() {
         // 部分一致は従来どおり除外IDも対象。ファイルと親の両方に一致したら両方を残す。
-        for game in id_name_pairs {
+        for game in cache {
             if filename.len() > 5 && game.gamename.contains(&filename) {
                 matches.push((game, filename.len() as f32));
             }
@@ -1086,11 +1070,8 @@ pub fn get_game_candidates_by_exe_path(
         }
     }
     matches.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Ok(matches
-        .into_iter()
-        .take(candidate_limit)
-        .map(|(g, _)| g.clone())
-        .collect())
+    matches.truncate(candidate_limit);
+    Ok(matches.into_iter().map(|(game, _)| game.clone()).collect())
 }
 
 #[cfg(test)]
@@ -1610,7 +1591,7 @@ mod tests {
             (5, "あいえ"),
         ];
         let path = "D:/a/あいえ.url";
-        let cutoff = get_comparable_distance("あいえ", "あい");
+        let cutoff = crate::domain::distance::get_comparable_distance("あいえ", "あい");
         assert_eq!(candidate_ids(&cache, path, 0.2, 2), [5, 1]);
         assert_eq!(candidate_ids(&cache, path, cutoff, 5), [5]);
     }
