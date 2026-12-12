@@ -9,6 +9,7 @@
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import { commandGetAllCollectionElementDailyPlayTimes } from "@/lib/command";
   import {
+    addDays,
     buildPlayHeatmap,
     formatLocalDateKey,
     parseLocalDateKey,
@@ -49,16 +50,6 @@
     caption: string;
   };
 
-  type StatusStat = {
-    status: PlayStatusType;
-    label: string;
-    icon: string;
-    count: number;
-    percent: number;
-    barClass: string;
-    softClass: string;
-  };
-
   type BarStat = {
     label: string;
     value: number;
@@ -76,38 +67,21 @@
     ? $theme === "light" ? { r: 24, g: 99, b: 79 } : { r: 151, g: 224, b: 201 }
     : { r: 72, g: 122, b: 249 };
   const now = new Date();
-  const statusOrder: PlayStatusType[] = [
-    PlayStatus.Unplayed,
-    PlayStatus.Playing,
-    PlayStatus.Cleared,
-    PlayStatus.Interrupted,
+  const statuses = [
+    { status: PlayStatus.Unplayed, barClass: "bg-ui-tertiary", softClass: "bg-ui-tertiary/12 text-text-tertiary" },
+    { status: PlayStatus.Playing, barClass: "bg-accent-primary", softClass: "bg-accent-primary/12 text-accent-primary" },
+    { status: PlayStatus.Cleared, barClass: "bg-accent-success", softClass: "bg-accent-success/12 text-accent-success" },
+    { status: PlayStatus.Interrupted, barClass: "bg-accent-warning", softClass: "bg-accent-warning/12 text-accent-warning" },
   ];
 
-  const statusStyles: Record<
-    PlayStatusType,
-    { barClass: string; softClass: string }
-  > = {
-    [PlayStatus.Unplayed]: {
-      barClass: "bg-ui-tertiary",
-      softClass: "bg-ui-tertiary/12 text-text-tertiary",
-    },
-    [PlayStatus.Playing]: {
-      barClass: "bg-accent-primary",
-      softClass: "bg-accent-primary/12 text-accent-primary",
-    },
-    [PlayStatus.Cleared]: {
-      barClass: "bg-accent-success",
-      softClass: "bg-accent-success/12 text-accent-success",
-    },
-    [PlayStatus.Interrupted]: {
-      barClass: "bg-accent-warning",
-      softClass: "bg-accent-warning/12 text-accent-warning",
-    },
-    [PlayStatus.LegacyShelved]: {
-      barClass: "bg-accent-warning",
-      softClass: "bg-accent-warning/12 text-accent-warning",
-    },
-  };
+  function countStatuses(games: CollectionElement[]) {
+    const counts = new Map<PlayStatusType, number>();
+    for (const { playStatus } of games) {
+      const status = playStatus === PlayStatus.LegacyShelved ? PlayStatus.Interrupted : playStatus;
+      counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return counts;
+  }
 
   const weekdayLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -126,14 +100,19 @@
     return Number.isNaN(date.getTime()) ? null : date;
   };
 
-  const sortByNullableDateDesc = (
-    a: string | null | undefined,
-    b: string | null | undefined,
-  ) => {
-    return (
-      (parseDateTime(b)?.getTime() ?? 0) - (parseDateTime(a)?.getTime() ?? 0)
-    );
-  };
+  function lastPlayed(games: CollectionElement[]) {
+    let latest: CollectionElement | undefined;
+    let newest = -Infinity;
+    for (const game of games) {
+      if (!game.lastPlayAt) continue;
+      const time = parseDateTime(game.lastPlayAt)?.getTime() ?? 0;
+      if (time > newest) {
+        latest = game;
+        newest = time;
+      }
+    }
+    return latest;
+  }
 
   const createPercent = (value: number, max: number) =>
     max > 0 ? Math.round((value / max) * 100) : 0;
@@ -150,22 +129,14 @@
       : dateKey;
   };
 
-  const addDays = (date: Date, days: number) => {
-    const next = new Date(date);
-    next.setDate(next.getDate() + days);
-    return next;
-  };
-
   const calculateStreakStats = (
     rows: CollectionElementDailyPlayTime[],
   ): StreakStats => {
-    const activeDates = Array.from(
-      new Set(
-        rows
-          .filter((row) => row.playTimeSeconds > 0)
-          .map((row) => row.playDate.slice(0, 10)),
-      ),
-    ).sort();
+    const dates = new Set<string>();
+    for (const row of rows) {
+      if (row.playTimeSeconds > 0) dates.add(row.playDate.slice(0, 10));
+    }
+    const activeDates = [...dates].sort();
 
     let longest = 0;
     let currentRun = 0;
@@ -187,7 +158,7 @@
     let recent = 0;
     if (latestDate) {
       let cursor = parseLocalDateKey(latestDate);
-      while (cursor && activeDates.includes(formatLocalDateKey(cursor))) {
+      while (cursor && dates.has(formatLocalDateKey(cursor))) {
         recent += 1;
         cursor = addDays(cursor, -1);
       }
@@ -196,23 +167,29 @@
     return { longest, recent, latestDate };
   };
 
-  const buildWeekdayStats = (
-    rows: CollectionElementDailyPlayTime[],
-  ): BarStat[] => {
+  const summarizeDailyTimes = (rows: CollectionElementDailyPlayTime[]) => {
     const totals = new Array(7).fill(0) as number[];
-    for (const row of rows) {
-      const date = parseLocalDateKey(row.playDate);
-      if (!date || row.playTimeSeconds <= 0) continue;
-      totals[date.getDay()] += row.playTimeSeconds;
+    let thisYearSeconds = 0;
+    let thisMonthSeconds = 0;
+    for (const { playDate, playTimeSeconds } of rows) {
+      const date = parseLocalDateKey(playDate);
+      if (!date) continue;
+      if (date.getFullYear() === now.getFullYear()) {
+        thisYearSeconds += playTimeSeconds;
+        if (date.getMonth() === now.getMonth()) thisMonthSeconds += playTimeSeconds;
+      }
+      if (playTimeSeconds <= 0) continue;
+      totals[date.getDay()] += playTimeSeconds;
     }
 
     const max = Math.max(...totals, 0);
-    return weekdayLabels.map((label, index) => ({
+    const weekdayStats = weekdayLabels.map((label, index) => ({
       label,
       value: totals[index],
       valueText: formatPlayTime(totals[index]),
       percent: createPercent(totals[index], max),
     }));
+    return { thisMonthSeconds, thisYearSeconds, weekdayStats };
   };
 
   const buildBucketStats = (labels: string[], limit = 6): BarStat[] => {
@@ -241,15 +218,6 @@
     }
     return `${Math.floor(year / 10) * 10}年代`;
   };
-
-  const sumDailyPlayTimes = (
-    rows: CollectionElementDailyPlayTime[],
-    predicate: (date: Date) => boolean,
-  ) =>
-    rows.reduce((total, row) => {
-      const date = parseLocalDateKey(row.playDate);
-      return date && predicate(date) ? total + row.playTimeSeconds : total;
-    }, 0);
 
   const loadDailyStats = async (elements: CollectionElement[]) => {
     const requestId = ++dailyStatsRequestId;
@@ -330,57 +298,38 @@
   $: brandCount = new Set(
     elements.map((element) => element.brandname).filter(Boolean),
   ).size;
-  $: clearCount = elements.filter(
-    (element) => element.playStatus === PlayStatus.Cleared,
-  ).length;
-  $: clearRate = totalGames > 0 ? Math.round((clearCount / totalGames) * 100) : 0;
-  $: thisMonthSeconds = sumDailyPlayTimes(
-    totalPlayTimes,
-    (date) =>
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth(),
-  );
-  $: thisYearSeconds = sumDailyPlayTimes(
-    totalPlayTimes,
-    (date) => date.getFullYear() === now.getFullYear(),
-  );
+  $: statusCounts = countStatuses(elements);
+  $: clearCount = statusCounts.get(PlayStatus.Cleared) ?? 0;
+  $: clearRate = createPercent(clearCount, totalGames);
+  $: ({ thisMonthSeconds, thisYearSeconds, weekdayStats } = summarizeDailyTimes(totalPlayTimes));
   $: heatmapSummary = buildPlayHeatmap(totalPlayTimes, now);
   $: streakStats = calculateStreakStats(totalPlayTimes);
-  $: topPlayedGames = [...elements]
-    .filter((element) => element.totalPlayTimeSeconds > 0)
+  $: topPlayedGames = [...playedGames]
     .sort((a, b) => b.totalPlayTimeSeconds - a.totalPlayTimeSeconds)
     .slice(0, 6);
-  $: recentlyRegistered = [...elements]
-    .sort((a, b) => sortByNullableDateDesc(a.registeredAt, b.registeredAt))
-    .slice(0, 5);
-  $: latestPlayed = [...elements]
-    .filter((element) => element.lastPlayAt)
-    .sort((a, b) => sortByNullableDateDesc(a.lastPlayAt, b.lastPlayAt))[0];
-  $: statusStats = statusOrder.map((status): StatusStat => {
-    const count = elements.filter((element) =>
-      status === PlayStatus.Interrupted
-        ? element.playStatus === PlayStatus.Interrupted ||
-          element.playStatus === PlayStatus.LegacyShelved
-        : element.playStatus === status,
-    ).length;
+  $: latestPlayed = standard ? undefined : lastPlayed(elements);
+  $: analysisElements = !standard || $showLibraryAnalysis ? elements : [];
+  $: registrations = analysisElements.map(game => ({ game, date: parseDateTime(game.registeredAt) }));
+  $: recentlyRegistered = [...registrations]
+    .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0))
+    .slice(0, 5).map(({ game }) => game);
+  $: statusStats = statuses.map(({ status, barClass, softClass }) => {
+    const count = statusCounts.get(status) ?? 0;
     return {
       status,
       label: playStatusLabel[status],
       icon: playStatusIcon[status],
       count,
-      percent: totalGames > 0 ? Math.round((count / totalGames) * 100) : 0,
-      ...statusStyles[status],
+      percent: createPercent(count, totalGames),
+      barClass,
+      softClass,
     };
   });
-  $: weekdayStats = buildWeekdayStats(totalPlayTimes);
   $: activeWeekday = [...weekdayStats].sort((a, b) => b.value - a.value)[0];
   $: registeredYearStats = buildBucketStats(
-    elements.map((element) => {
-      const date = parseDateTime(element.registeredAt);
-      return date ? `${date.getFullYear()}年` : "登録年不明";
-    }),
+    registrations.map(({ date }) => date ? `${date.getFullYear()}年` : "登録年不明"),
   );
-  $: releaseDecadeStats = buildBucketStats(elements.map(getReleaseDecadeLabel));
+  $: releaseDecadeStats = buildBucketStats(analysisElements.map(getReleaseDecadeLabel));
   $: dailyPlaceholder = isDailyStatsLoading ? "読み込み中…" : hasDailyStatsError ? "日別記録を取得できません" : "";
   $: overviewCards = [
     {
@@ -437,7 +386,7 @@
           aria-label={`最終プレイ: ${latestPlayed.gamename}`}
           class="stats-panel stats-panel--interactive group flex min-w-0 max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
           on:click={() =>
-            push(workPath(latestPlayed.id, latestPlayed.gamename))}
+            latestPlayed && push(workPath(latestPlayed.id, latestPlayed.gamename))}
         >
           <div class="h-13 w-18 shrink-0 overflow-hidden rounded-md">
             <GameArtwork game={latestPlayed} />

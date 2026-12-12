@@ -48,7 +48,7 @@ export const fallbackHeatmapColor: RgbColor = {
 const startOfLocalDay = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
-const addDays = (date: Date, days: number) => {
+export const addDays = (date: Date, days: number) => {
   const next = new Date(date);
   next.setDate(next.getDate() + days);
   return next;
@@ -153,7 +153,8 @@ const buildPlayHeatmapInRange = (
     secondsByDate.set(key, (secondsByDate.get(key) ?? 0) + seconds);
   }
 
-  const rawDays = Array.from({ length: weekCount * DAYS_IN_WEEK }, (_, index) => {
+  const todayKey = formatLocalDateKey(normalizedToday);
+  const days = Array.from({ length: weekCount * DAYS_IN_WEEK }, (_, index) => {
     const date = addDays(firstDate, index);
     const key = formatLocalDateKey(date);
     const isFuture = date.getTime() > normalizedToday.getTime();
@@ -165,64 +166,51 @@ const buildPlayHeatmapInRange = (
       level: 0,
       weekIndex: Math.floor(index / DAYS_IN_WEEK),
       weekday: date.getDay(),
-      isToday: key === formatLocalDateKey(normalizedToday),
+      isToday: key === todayKey,
       isFuture,
       isOutsideRange,
     };
   });
 
-  const maxDailySeconds = rawDays.reduce(
-    (max, day) => Math.max(max, day.seconds),
-    0,
-  );
-  const days = rawDays.map((day) => ({
-    ...day,
-    level:
-      day.seconds <= 0 || maxDailySeconds <= 0
-        ? 0
-        : Math.max(1, Math.ceil((day.seconds / maxDailySeconds) * 5)),
-  }));
-  const activeDays = days.filter((day) => day.seconds > 0);
-  const activeWeeks = new Set(activeDays.map((day) => day.weekIndex)).size;
+  const maxDailySeconds = days.reduce((max, day) => Math.max(max, day.seconds), 0);
+  const activeWeeks = new Set<number>();
+  const months: PlayHeatmapMonth[] = [];
+  let previousMonthKey = "";
+  let totalSeconds = 0;
+  let activeDays = 0;
   let longestStreakDays = 0;
   let currentStreakDays = 0;
   for (const day of days) {
+    day.level = day.seconds <= 0 || maxDailySeconds <= 0
+      ? 0
+      : Math.max(1, Math.ceil((day.seconds / maxDailySeconds) * 5));
+    totalSeconds += day.seconds;
     if (day.seconds > 0) {
+      activeDays++;
+      activeWeeks.add(day.weekIndex);
       currentStreakDays += 1;
       longestStreakDays = Math.max(longestStreakDays, currentStreakDays);
     } else {
       currentStreakDays = 0;
     }
-  }
-
-  const months: PlayHeatmapMonth[] = [];
-  let previousMonthKey = "";
-  for (const day of rawDays) {
     if (day.isOutsideRange) continue;
+    const monthKey = day.date.slice(0, 7);
+    if (monthKey === previousMonthKey) continue;
     const date = parseLocalDateKey(day.date);
     if (!date) continue;
-    const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-    if (monthKey !== previousMonthKey) {
-      const month = {
-        label: `${date.getMonth() + 1}月`,
-        weekIndex: day.weekIndex,
-      };
-      if (months.at(-1)?.weekIndex === day.weekIndex) {
-        months[months.length - 1] = month;
-      } else {
-        months.push(month);
-      }
-      previousMonthKey = monthKey;
-    }
+    const month = { label: `${date.getMonth() + 1}月`, weekIndex: day.weekIndex };
+    if (months.at(-1)?.weekIndex === day.weekIndex) months[months.length - 1] = month;
+    else months.push(month);
+    previousMonthKey = monthKey;
   }
 
   return {
     days,
     months,
     weekCount,
-    totalSeconds: days.reduce((sum, day) => sum + day.seconds, 0),
-    activeDays: activeDays.length,
-    activeWeeks,
+    totalSeconds,
+    activeDays,
+    activeWeeks: activeWeeks.size,
     maxDailySeconds,
     longestStreakDays,
   };

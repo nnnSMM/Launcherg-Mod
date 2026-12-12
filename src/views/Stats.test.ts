@@ -206,6 +206,27 @@ describe("Stats daily play time loading", () => {
     component.$destroy();
   });
 
+  it("履歴と分析を切り替えても同日・欠損日の登録順、旧中断状態、連続日数を保つ", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue(["2024-03-01", "2024-02-28", "2024-02-29", "2024-03-04"]
+      .map(playDate => ({ collectionElementId: 1, playDate, playTimeSeconds: 60 })));
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit(["invalid", "2024-01-01", null, "2024-01-01", "1960-01-01"].map((date, index) =>
+      ({ ...element(index + 1), playStatus: index, registeredAt: date, lastPlayAt: date })));
+    await vi.waitFor(() => expect(document.querySelector("#stats-summary")?.textContent).toContain("直近 1日"));
+    expect(document.querySelector("#stats-summary")?.textContent).toContain("3日");
+    expect(document.querySelector(".stats-added-row")).toBeNull();
+    showLibraryAnalysis.set(true);
+    await tick();
+    expect([...document.querySelectorAll(".stats-added-row")].map(row => row.getAttribute("title")))
+      .toEqual(["Game 2", "Game 4", "Game 1", "Game 3", "Game 5"]);
+    expect(document.querySelector(".stats-status-row:last-child")?.textContent).toMatch(/中断\s*2本/);
+    component.$set({ sectioned: true });
+    await tick();
+    expect(document.querySelector('[aria-label^="最終プレイ:"]')?.getAttribute("title")).toBe("Game 2");
+    component.$destroy();
+  });
+
   it("カレンダーの選択と前後の移動、年ごとの時間順を履歴に反映する", async () => {
     mocks.getAllDailyPlayTimes.mockResolvedValue([
       { collectionElementId: 1, playDate: "2023-05-01", playTimeSeconds: 120 },
