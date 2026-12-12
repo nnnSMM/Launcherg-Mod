@@ -30,12 +30,58 @@
     return { destroy: () => node.removeEventListener("scrollend", reset) };
   }
 
-  function move(direction: number, event: MouseEvent) {
-    // Repeated presses advance from the requested item, even mid-scroll.
-    const next = Math.min(last, Math.max(0, index + direction));
-    const smooth = event.detail > 0 && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
+  function goTo(target: number, animate: boolean) {
+    const next = Math.min(last, Math.max(0, target));
+    const smooth = animate && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
     destination = smooth && Math.abs(next * step - viewport.scrollLeft) > 1 ? next : null;
     viewport.scrollTo({ left: next * step, behavior: smooth ? "smooth" : "auto" });
+  }
+
+  function moveBy(direction: number, event: MouseEvent) {
+    // A second press can arrive before the browser dispatches scroll.
+    const current = destination ?? Math.round(viewport.scrollLeft / step);
+    goTo(current + direction, event.detail > 0);
+  }
+
+  // Touch keeps its native scrolling. Capture the pressed child so a normal
+  // click still reaches its link or launch button, even with a little jitter.
+  let press: { id: number; x: number; y: number; left: number } | null = null;
+  let dragged = false;
+
+  function startDrag(event: PointerEvent) {
+    dragged = false;
+    destination = null;
+    if (!last || event.pointerType !== "mouse" || event.button !== 0) return;
+    (event.target as Element).setPointerCapture(event.pointerId);
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft };
+  }
+
+  function drag(event: PointerEvent) {
+    if (!press || event.pointerId !== press.id) return;
+    const distance = press.x - event.clientX;
+    if (!dragged && Math.hypot(distance, event.clientY - press.y) < 6) return;
+    if (!dragged) dragged = true;
+    viewport.scrollLeft = press.left + distance;
+  }
+
+  function endDrag(event: PointerEvent) {
+    if (!press || event.pointerId !== press.id) return;
+    const start = press.left;
+    // Re-enabling CSS snapping can immediately rewind scrollLeft to the
+    // previous card. Decide the destination from the pointer first.
+    const distance = event.type === "pointerup" ? press.x - event.clientX : 0;
+    press = null;
+    if (!dragged) return;
+    const shift = Math.abs(distance) < Math.min(52, step * 0.16)
+      ? 0 : Math.sign(distance) * Math.max(1, Math.round(Math.abs(distance) / step));
+    goTo(Math.round(start / step) + shift, true);
+  }
+
+  function preventDragClick(event: MouseEvent) {
+    if (!dragged || !event.detail) return;
+    dragged = false;
+    event.preventDefault();
+    event.stopPropagation();
   }
 </script>
 
@@ -48,18 +94,20 @@
       </button>
     </h2>
     {#if expanded && last}
-      <span class="range">{visible + 1}–{visible + count} / {games.length}</span>
-      <button class="arrow" aria-label="前の作品" disabled={index === 0} on:click={event => move(-1, event)}>
-        <LibraryIcon name="previous" />
+      <span class="range" aria-live="polite" aria-atomic="true">{index + 1}{count > 1 ? "–" + (index + count) : ""} / {games.length}</span>
+      <button type="button" class="arrow" aria-label="前の作品" disabled={index === 0} on:click={event => moveBy(-1, event)}>
+        <LibraryIcon name="previous" size={20} />
       </button>
-      <button class="arrow" aria-label="次の作品" disabled={index === last} on:click={event => move(1, event)}>
-        <LibraryIcon name="next" />
+      <button type="button" class="arrow" aria-label="次の作品" disabled={index === last} on:click={event => moveBy(1, event)}>
+        <LibraryIcon name="next" size={20} />
       </button>
     {/if}
   </header>
-  <div class="recent" class:hidden={!expanded} bind:this={viewport} use:trackScrollEnd
+  <div class="recent" role="presentation" class:dragging={!!press && dragged} class:scrollable={last > 0} class:hidden={!expanded} bind:this={viewport} use:trackScrollEnd
     on:scroll={() => left = viewport.scrollLeft}
-    on:focusin={() => destination = null} on:wheel={() => destination = null} on:pointerdown={() => destination = null}
+    on:focusin={() => destination = null} on:wheel={() => destination = null} on:pointerdown={startDrag}
+    on:pointermove={drag} on:pointerup={endDrag} on:pointercancel={endDrag} on:lostpointercapture={endDrag}
+    on:click|capture={preventDragClick}
     style:gap={gap + "px"} style:grid-auto-columns={step - gap + "px"}>
     {#each games as game (game.id)}
       <article>
@@ -94,16 +142,28 @@
   header { gap: 4px; }
   h2 { margin-right: auto; }
   button { background: transparent; height: 36px; border-radius: 8px; }
-  .arrow { width: 36px; justify-content: center; color: rgb(var(--color-text-secondary)); }
-  .arrow:disabled { opacity: .32; }
+  .arrow {
+    width: 38px;
+    justify-content: center;
+    border: 1px solid var(--color-border-primary);
+    background: rgb(var(--color-bg-secondary));
+    color: rgb(var(--color-text-primary));
+  }
+  .arrow + .arrow { margin-left: 2px; }
+  .arrow:disabled { color: rgb(var(--color-text-tertiary)); opacity: .5; }
   .arrow:enabled:hover { background: rgb(var(--color-bg-tertiary)); }
+  .arrow:enabled:active { color: var(--highlight); background: var(--selection); }
   .range, p, .unavailable { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
-  .range { margin-right: 8px; white-space: nowrap; }
+  .range { font-variant-numeric: tabular-nums; margin-right: 8px; white-space: nowrap; }
   h2 button { font-size: 19px; font-weight: 700; color: inherit; gap: 6px; }
   h2 button:hover, a:hover strong, p svg { color: var(--highlight); }
   h2 span { color: rgb(var(--color-text-tertiary)); }
   .closed { transform: rotate(-90deg); }
   .recent { display: grid; grid-auto-flow: column; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x mandatory; padding: 12px 0 24px; border-bottom: 1px solid var(--color-border-primary); }
+  .scrollable { user-select: none; cursor: grab; }
+  .scrollable a { cursor: grab; }
+  .recent.dragging { scroll-snap-type: none; }
+  .recent.dragging, .recent.dragging :global(*) { cursor: grabbing; }
   .recent.hidden { display: none; }
   article { gap: 10px; scroll-snap-align: start; min-width: 0; position: relative; }
   article + article::before { content: ""; position: absolute; left: -16px; height: 54px; border-left: 1px solid var(--color-border-primary); }
@@ -113,5 +173,6 @@
   .info { min-width: 0; }
   strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 21px; overflow-wrap: anywhere; }
   p { gap: 5px; margin-top: 5px; line-height: 18px; }
+  @media (pointer: coarse) { .arrow { height: 42px; width: 42px; } }
   @media (max-width: 480px) { .range { display: none; } }
 </style>

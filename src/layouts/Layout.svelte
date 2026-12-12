@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DesktopNavigation from "@/components/Sidebar/DesktopNavigation.svelte";
   import Sidebar from "@/components/Sidebar/Sidebar.svelte";
   import ATabList from "@/components/Tab/ATabList.svelte";
   import { showSidebar } from "@/store/showSidebar";
@@ -17,7 +18,15 @@
   {#if !hideChrome && $showSidebar}
     <button class="scrim" aria-label="サイドバーを閉じる" on:click={() => showSidebar.set(false)}></button>
   {/if}
-  <div class="catalog-pane h-full min-h-0" class:hidden={hideChrome}><Sidebar redesigned desktop /></div>
+  <div class="catalog-pane h-full min-h-0" class:hidden={hideChrome} class:collapsed={!$showSidebar}>
+    <Sidebar redesigned desktop />
+    {#if !hideChrome && !$showSidebar}
+      <div class="nav-rail">
+        <DesktopNavigation iconsOnly />
+        <DesktopNavigation tools iconsOnly />
+      </div>
+    {/if}
+  </div>
   <div
     class="h-full min-w-0 min-h-0 flex flex-col overflow-hidden"
   >
@@ -45,12 +54,45 @@
   .catalog-pane :global(.library-item:has([aria-current="page"])) { background:var(--selection); }
   .catalog-pane :global(.library-item:hover),.catalog-pane :global(nav > *:hover) { background:rgb(var(--color-bg-tertiary)); }
   .catalog-pane :global(nav .nav-current) { background: var(--selection); color: var(--highlight); font-weight:600; }
+  .catalog-pane.collapsed :global(.library-sidebar) { display: none; }
+  .nav-rail {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    width: 65px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-right: 1px solid var(--color-border-primary);
+    background: rgb(var(--color-bg-secondary));
+  }
+  .catalog-pane .nav-rail :global(nav) { margin: 0; padding: 12px 0; gap: 6px; justify-items: center; border: 0; }
+  .catalog-pane .nav-rail :global(nav > *) {
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: 10px;
+  }
+  .catalog-pane .nav-rail :global(nav > :hover svg),
+  .catalog-pane .nav-rail :global(nav > :hover span) { color: rgb(var(--color-text-primary)); }
+  .catalog-pane .nav-rail :global(.nav-current) { position: relative; }
+  .catalog-pane .nav-rail :global(.nav-current)::before {
+    content: "";
+    position: absolute;
+    left: -11px;
+    width: 3px;
+    height: 20px;
+    border-radius: 0 3px 3px 0;
+    background: var(--highlight);
+  }
   @media(max-height:560px) {
     .catalog-pane :global(nav) { padding: 4px 0; }
     .catalog-pane :global(nav > *) { padding-block:5px; }
   }
   @media(max-width:760px) {
     .app-frame { grid-template-columns:minmax(0,1fr); }
+    .nav-rail { display:none; }
     .catalog-pane { position:absolute; left:0; top:0; z-index:41; background:rgb(var(--color-bg-secondary)); }
     .catalog-pane :global(.library-sidebar) { max-width:85vw; }
     .scrim { display:block; position:absolute; inset:0; background:#0008; z-index:40; }

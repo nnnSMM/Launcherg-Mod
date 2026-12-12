@@ -153,6 +153,7 @@
   {
     "path": "src/components/Sidebar/DesktopNavigation.svelte",
     "areas": [
+      "host-shell",
       "library",
       "shell"
     ]
@@ -383,6 +384,7 @@
     "path": "src/components/UI/LibraryIcon.svelte",
     "areas": [
       "bulk",
+      "host-shell",
       "library",
       "shell"
     ]

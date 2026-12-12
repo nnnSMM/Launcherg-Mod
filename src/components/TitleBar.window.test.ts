@@ -6,10 +6,9 @@ import { appUpdate } from "@/store/update";
 const mocks = vi.hoisted(() => ({
   maximized:false, resized:null as (()=>void) | null,
   save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
-  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), open:vi.fn().mockResolvedValue(undefined), toggleUpdate:vi.fn(),
+  isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), toggleUpdate:vi.fn(),
 }));
 vi.mock("@/store/update",async()=>{const {writable}=await import("svelte/store");const store=writable({status:"idle",update:null as object|null,isDialogOpen:false});return {appUpdate:{...store,toggleDialog:()=>{mocks.toggleUpdate();store.update(value=>({...value,isDialogOpen:!value.isDialogOpen}));},closeDialog:()=>store.update(value=>({...value,isDialogOpen:false}))}};});
-vi.mock("@tauri-apps/plugin-shell",()=>({open:mocks.open}));
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
   return {...actual,onMount:(callback:()=>void | (()=>void))=>{
@@ -58,7 +57,6 @@ beforeEach(()=>{
   mocks.isMaximized.mockReset().mockImplementation(async()=>mocks.maximized);
   mocks.onResized.mockReset().mockImplementation(async(callback:()=>void)=>{mocks.resized=callback;return mocks.unlisten;});
   mocks.unlisten.mockReset();mocks.report.mockReset();
-  mocks.open.mockClear();
 });
 afterEach(()=>{component?.$destroy();component=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();(appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"idle",update:null,isDialogOpen:false});mocks.toggleUpdate.mockClear();});
 
@@ -134,16 +132,20 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
       showSidebar.set(true);
     }
   });
-  it("サイドバーの管理ツールを重複させず、閉じたときにも使用できる", async () => {
+  it("サイドバーの開閉でタイトルバーの操作を移動させない", async () => {
     const { showSidebar } = await import("@/store/showSidebar");
     showSidebar.set(true);
     const root = await mount();
-    expect(root.querySelector('[aria-label="統計"]')).toBeNull();
-    showSidebar.set(false);
+    const toggle = root.querySelector<HTMLButtonElement>('[aria-label="サイドバーの切り替え"]')!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const buttons = root.querySelectorAll('.titlebar-right [data-titlebar-action]');
+    toggle.click();
     await tick();
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([
-      'ゲーム追加', '統計', 'プレイ状態一括編集', 'ショートカット', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード', 'ヘルプ',
+      'ゲーム追加', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード',
     ]);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')]).toEqual([...buttons]);
     expect(root.querySelectorAll('[aria-label="デザインを変更"]')).toHaveLength(0);
     showSidebar.set(true);
   });
@@ -176,15 +178,6 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     activate(root,"更新があります");
     expect(mocks.toggleUpdate).toHaveBeenCalledOnce();
     await vi.waitFor(()=>expect(document.querySelector(".update-dialog:not(.invisible)")).toBeTruthy());
-  });
-  it("ヘルプを外部ブラウザーで開く", async () => {
-    const { showSidebar } = await import("@/store/showSidebar");
-    showSidebar.set(false);
-    vi.stubGlobal('__TAURI_INTERNALS__', {});
-    const root = await mount();
-    root.querySelector<HTMLAnchorElement>('a[aria-label="ヘルプ"]')!.click();
-    showSidebar.set(true);
-    expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
   });
   it("最大化→復元の絵が変わり、最小化・閉じる前に保存を完了する",async()=>{
     const root=await mount();

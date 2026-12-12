@@ -6,11 +6,6 @@
   import { link, push, location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import { BIG_PICTURE_PATH } from "@/lib/bigPicture";
-  import {
-    openSettingsTab,
-    openShortcutSettingsTab,
-    openStatsTab,
-  } from "@/store/tabs";
 
   $: isWorkDetail = isWorkDetailRoute($location);
   import APopover from "@/components/UI/APopover.svelte";
@@ -39,7 +34,6 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
-  import { handleExternalLink, handleMarkdownClick } from "@/lib/utils";
 
   export let variant: "main" | "screenshot" = "main";
   export let heightClass: string = "h-8";
@@ -53,15 +47,10 @@
   $: { $location; isOpenImportPanel = false; }
   const regions = {
     left: ["home", "sidebar", "back", "forward"],
-    right: ["add", "stats", "play-status", "shortcuts", "theme", "companion", "big-picture", "help"],
+    right: ["add", "theme", "companion", "big-picture"],
   } as const;
   type TitlebarAction = typeof regions[keyof typeof regions][number];
 
-  const sidebarActions = new Set<TitlebarAction>(["stats", "play-status", "shortcuts", "help"]);
-
-  function visibleActions(actions: readonly TitlebarAction[], showTools: boolean) {
-    return actions.filter(action => showTools || !sidebarActions.has(action));
-  }
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
   const navLabels = {
@@ -70,14 +59,10 @@
     home: "\u30db\u30fc\u30e0",
     gameAdd: "\u30b2\u30fc\u30e0\u8ffd\u52a0",
     addShort: "\u8ffd\u52a0",
-    shortcut: "\u30b7\u30e7\u30fc\u30c8\u30ab\u30c3\u30c8",
     mobileCompanion: "\u30b3\u30f3\u30c8\u30ed\u30fc\u30e9\u30fc",
     bigPicture: "ビッグピクチャーモード",
     dark: "\u30c0\u30fc\u30af\u30e2\u30fc\u30c9",
     light: "\u30e9\u30a4\u30c8\u30e2\u30fc\u30c9",
-    stats: "\u7d71\u8a08",
-    bulkEdit: "\u30d7\u30ec\u30a4\u72b6\u614b\u4e00\u62ec\u7de8\u96c6",
-    help: "\u30d8\u30eb\u30d7",
     toggleSidebar: "\u30b5\u30a4\u30c9\u30d0\u30fc\u306e\u5207\u308a\u66ff\u3048",
   };
   const demoRegistrationDisabledMessage =
@@ -262,10 +247,10 @@
   $: if (isOpenImportPanel && importPanel) void positionImportPanel();
   $: if (!isOpenImportPanel) importPositioned = false;
   function actionLabel(action: TitlebarAction, themeButtonLabel: string) {
-    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, shortcuts: navLabels.shortcut, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel, stats: navLabels.stats, "play-status": navLabels.bulkEdit, help: navLabels.help })[action];
+    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel })[action];
   }
   function actionIcon(action: TitlebarAction, sidebarVisible: boolean, mode: AppTheme) {
-    return ({ sidebar: sidebarVisible ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", shortcuts: "i-material-symbols:keyboard-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: mode === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded", stats: "i-material-symbols-bar-chart-rounded", "play-status": "i-material-symbols:fact-check-outline-rounded", help: "i-material-symbols:help-outline-rounded" })[action];
+    return ({ sidebar: sidebarVisible ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: mode === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded" })[action];
   }
   function focusResults({ detail }: CustomEvent<KeyboardEvent>) {
     const result = document.querySelector<HTMLAnchorElement>(".library-page .shelf a");
@@ -280,16 +265,12 @@
       isOpenImportPanel = !isOpenImportPanel;
     }
     else if (action === "home") void push(isDemoBuild ? "/demo" : "/");
-    else if (action === "help") void handleExternalLink("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md");
     else if (action === "sidebar") showSidebar.update(v => !v);
     else if (action === "back") goBack();
     else if (action === "forward") goForward();
-    else if (action === "shortcuts") openShortcutSettingsTab();
     else if (action === "companion") openMobileCompanion();
     else if (action === "big-picture") void push(BIG_PICTURE_PATH);
     else if (action === "theme") void toggleTheme();
-    else if (action === "stats") openStatsTab();
-    else if (action === "play-status") openSettingsTab();
   }
 </script>
 
@@ -311,7 +292,7 @@
       {/if}
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
-          {#each visibleActions(regions[side], !$showSidebar && innerWidth > 570) as action (action)}
+          {#each regions[side] as action (action)}
             {#if action === "add"}
               <APopover focusOptions panelClass="right-0" let:close>
                 <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:add-rounded text-[18px]" /><span class="add-label">ゲームを追加</span></button>
@@ -319,10 +300,11 @@
               </APopover>
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
-            {:else if action === "help"}
-              <a data-titlebar-action href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer" aria-label={navLabels.help} use:titlebarTooltipAction={navLabels.help} class={titlebarIconButtonClass + " titlebar-help"}><div class="i-material-symbols:help-outline-rounded text-[18px]" /></a>
             {:else}
-              <button data-titlebar-action type="button" aria-label={actionLabel(action, themeButtonLabel)} use:titlebarTooltipAction={actionLabel(action, themeButtonLabel)} class={`${titlebarIconButtonClass} disabled:opacity-30`} class:titlebar-play={action === "companion"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
+              <button data-titlebar-action type="button" aria-label={actionLabel(action, themeButtonLabel)}
+                aria-expanded={action === "sidebar" ? $showSidebar : undefined}
+                use:titlebarTooltipAction={action === "sidebar" ? ($showSidebar ? "サイドバーを閉じる" : "サイドバーを開く") : actionLabel(action, themeButtonLabel)}
+                class={`${titlebarIconButtonClass} disabled:opacity-30`} class:titlebar-play={action === "companion"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 <div class="{actionIcon(action, $showSidebar, $theme)} text-[18px]" />
               </button>
             {/if}
@@ -398,7 +380,7 @@
     user-select: none;
   }
   .titlebar-actions { gap: 4px; }
-  .titlebar-play, .titlebar-help { margin-left: 8px; }
+  .titlebar-play { margin-left: 8px; }
   .import-panel { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
@@ -421,7 +403,7 @@
     .wordmark { padding-inline: 7px; }
     [data-standard-add] { width: 32px; padding: 0; margin: 0; }
     .main-bar .titlebar-actions { gap: 1px; }
-    .titlebar-play,.titlebar-help { margin: 0; }
+    .titlebar-play { margin: 0; }
   }
   @media(max-width:800px) {
     .main-bar { height: 92px; align-items: flex-start; }

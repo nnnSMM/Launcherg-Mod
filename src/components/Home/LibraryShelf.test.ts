@@ -57,6 +57,49 @@ it("最近の各作品は選択操作なしで直接起動でき、起動先未�
   expect(play).toHaveBeenCalledWith(2);
 });
 
+it("最近のプレイはドラッグで送り、離した位置での起動を防ぎ、通常クリックは維持する", async () => {
+  const picks = new RecentGames({
+    target: document.body,
+    props: { games: games.slice(0, 10), shortcutId: null, startingIds: new Set() },
+  });
+  component = picks;
+  const play = vi.fn();
+  picks.$on("play", e => play(e.detail.id));
+  const row = document.querySelector<HTMLElement>(".recent")!;
+  const launch = row.querySelector("button")!;
+  const scrollTo = vi.fn((value?: ScrollToOptions | number) => {
+    row.scrollLeft = typeof value === "number" ? value : value?.left ?? 0;
+  });
+  row.scrollTo = scrollTo;
+  launch.setPointerCapture = vi.fn();
+  function pointer(type: string, x: number) {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, detail: 1, cancelable: true });
+    Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } });
+    launch.dispatchEvent(event);
+  }
+  pointer("pointerdown", 200);
+  pointer("pointermove", 90);
+  expect(row.scrollLeft).toBe(110);
+  pointer("pointerup", 90);
+  pointer("click", 90);
+  expect(row.scrollLeft).toBeGreaterThan(0);
+  expect(play).not.toHaveBeenCalled();
+
+  pointer("pointerdown", 90);
+  pointer("pointermove", 92);
+  pointer("pointerup", 92);
+  pointer("click", 92);
+  expect(play).toHaveBeenCalledWith(2);
+  expect(scrollTo).toHaveBeenCalledOnce();
+  row.scrollLeft = 0;
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="次の作品"]')!;
+  next.click();
+  const step = row.scrollLeft;
+  next.click();
+  expect(step).toBeGreaterThan(0);
+  expect(row.scrollLeft).toBeCloseTo(step * 2);
+});
+
 it.each(["絞り込み", "ゲームの並べ替え"])("%s をキーボードで開き、候補間を移動して元のボタンへ戻れる", async label => {
   component = new LibraryToolbar({ target: document.body, props: { count: 12, list: false } });
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!;
