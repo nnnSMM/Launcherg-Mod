@@ -445,12 +445,6 @@ export const invoke = async <T = unknown>(
       element.id === id
         ? {
             ...element,
-            firstPlayAt:
-              appliedSeconds > 0
-                ? element.firstPlayAt ?? playedAt
-                : element.firstPlayAt,
-            lastPlayAt:
-              appliedSeconds > 0 ? playedAt : element.lastPlayAt,
             totalPlayTimeSeconds:
               element.totalPlayTimeSeconds + appliedSeconds,
             updatedAt: playedAt,

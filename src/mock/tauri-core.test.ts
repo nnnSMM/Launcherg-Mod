@@ -78,6 +78,17 @@ describe("demo tauri core", () => {
     expect(await invoke("get_tracking_state", {})).toMatchObject(idle);
   });
 
+  it("手動の加算は累計だけを補正し、プレイ日時を変更しない", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const [before] = await invoke<CollectionElement[]>("get_all_elements", {});
+    const { id, totalPlayTimeSeconds, firstPlayAt, lastPlayAt } = before;
+    await invoke("adjust_untracked_play_time_seconds", { id, seconds: 60 });
+    const after = (await invoke<CollectionElement[]>("get_all_elements", {})).find(game => game.id === id);
+    expect(after?.totalPlayTimeSeconds).toBe(totalPlayTimeSeconds + 60);
+    expect(after?.firstPlayAt).toBe(firstPlayAt);
+    expect(after?.lastPlayAt).toBe(lastPlayAt);
+  });
+
   it("adds a matched game from a folder path through the automatic import command", async () => {
     const { invoke } = await import("@/mock/tauri-core");
 

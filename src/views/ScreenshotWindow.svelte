@@ -1277,7 +1277,7 @@
     <!-- Delete Confirmation Dialog -->
     {#if showDeleteConfirm}
         <div
-            class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+            class="delete-backdrop fixed inset-0 z-[60] flex items-center justify-center"
             bind:this={deleteDialog}
             use:focusDeleteDialog
             on:click|self={cancelDelete}
@@ -1288,29 +1288,34 @@
             aria-describedby="delete-description"
             tabindex="-1"
         >
-            <div
-                class="bg-bg-secondary border border-border-primary rounded-lg shadow-2xl p-6 max-w-md w-full mx-4"
-            >
-                <h3 id="delete-title" class="text-lg font-bold text-text-primary mb-2">
-                    削除の確認
-                </h3>
-                <p id="delete-description" class="text-text-secondary mb-6">
+            <div class="delete-panel">
+                <h3 id="delete-title">
                     {#if deleteTarget?.mode === "grid"}
-                        選択した {deleteTarget.ids.length} 件のスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
+                        選択した{deleteTarget.ids.length}件を削除しますか？
                     {:else}
-                        このスクリーンショットを削除してもよろしいですか？この操作は取り消せません。
+                        この画像を削除しますか？
                     {/if}
-                </p>
-                <div class="flex justify-end gap-3">
+                </h3>
+                {#if deleteTarget?.mode === "viewer" && currentScreenshot?.id === deleteTarget.ids[0] && currentScreenshot}
+                    <div class="delete-preview">
+                        <img src={currentScreenshotSrc ?? convertFileSrc(currentScreenshot.filename)} alt="" />
+                        <div>
+                            <strong>{currentGameName || "スクリーンショット"}</strong>
+                            <span>{currentScreenshotCreatedAtText}</span>
+                        </div>
+                    </div>
+                {/if}
+                <p id="delete-description">削除したスクリーンショットは元に戻せません。</p>
+                <div class="delete-actions">
                     <button
-                        class="px-4 py-2 rounded bg-bg-tertiary text-text-primary hover:bg-bg-button transition-colors"
+                        type="button"
                         on:click={cancelDelete}
                         disabled={isDeleting}
                     >
                         キャンセル
                     </button>
                     <button
-                        class="px-4 py-2 rounded bg-red-500 text-white hover:bg-red-600 transition-colors font-medium"
+                        type="button"
                         on:click={handleDelete}
                         disabled={isDeleting}
                     >
@@ -1332,6 +1337,35 @@
         --gallery-inset: clamp(16px, 2.3vw, 42px);
         --gallery-button: rgb(var(--color-bg-tertiary));
     }
+    .delete-backdrop { padding: 16px; background: #06091499; }
+    :global(html[data-theme="light"]) .delete-backdrop { background: #10234455; }
+    .delete-panel {
+        width: min(410px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain;
+        padding: clamp(16px, 3vw, 24px);
+        border-radius: 16px; background: rgb(var(--color-bg-secondary)); border: 1px solid var(--color-border-primary);
+        box-shadow: 0 16px 56px #02050c3d, 0 2px 8px #02050c24;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        .delete-panel { animation: reveal-delete 140ms ease-out; }
+    }
+    @keyframes reveal-delete { from { opacity: 0; transform: translateY(5px); } }
+    .delete-panel h3 { font-size: 17px; font-weight: 650; line-height: 1.5; }
+    .delete-preview { display: flex; align-items: center; gap: 12px; padding: 16px 0 4px; }
+    .delete-preview img { width: 84px; height: 56px; object-fit: cover; border-radius: 7px; }
+    .delete-preview div { min-width: 0; font-size: 13px; }
+    .delete-preview strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .delete-preview span { display: block; margin-top: 4px; color: rgb(var(--color-text-tertiary)); }
+    #delete-description { margin: 12px 0 22px; line-height: 1.6; color: rgb(var(--color-text-secondary)); font-size: 13px; }
+    .delete-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .delete-actions button {
+        min-width: 84px; min-height: 36px; border-radius: 7px; padding-inline: 16px;
+        background: var(--gallery-button); color: inherit; font-size: 13px; font-weight: 600;
+        transition: background-color 120ms;
+    }
+    .delete-actions button:hover { background: rgb(var(--color-bg-button-hover)); }
+    .delete-actions button:last-child { background: #bd2c41; color: white; }
+    .delete-actions button:last-child:hover { background: #a12133; }
+    .delete-actions button:disabled { opacity: .6; }
     .gallery-brand {
         display: flex;
         align-items: center;

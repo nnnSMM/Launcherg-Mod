@@ -194,6 +194,8 @@ describe("スクリーンショット一覧", () => {
     trigger.focus();
     trigger.click();
     await tick();
+    expect(document.querySelector("#delete-title")?.textContent).toContain("選択した1件");
+    expect(document.querySelector(".delete-preview")).toBeNull();
     const [cancel, confirm] = document.querySelectorAll("[role=dialog] button");
     expect(document.activeElement).toBe(cancel);
     key("Tab");
@@ -208,6 +210,19 @@ describe("スクリーンショット一覧", () => {
     key("Escape");
     await tick();
     expect(button(".screenshot-card").hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("個別の削除確認には対象画像と作品名を表示してキャンセルにフォーカスする", async () => {
+    button(".screenshot-card").click();
+    await tick();
+    button(".screenshot-viewer-footer button:last-child").click();
+    await tick();
+    expect(document.querySelector(".delete-preview")?.textContent).toContain("作品1");
+    expect(document.querySelector(".delete-preview img")?.getAttribute("src")).toContain("1.png");
+    expect(document.activeElement?.textContent).toContain("キャンセル");
+    key("Escape");
+    await tick();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 
   it("画像を開いて戻ったときに一覧のスクロール位置を復元する", async () => {

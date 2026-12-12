@@ -225,7 +225,7 @@
         class:items-center={sticky}
         class:gap-2={sticky}
       >
-        <APopover focusOptions let:close panelClass="right-0">
+        <APopover focusOptions let:close centered>
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
             iconClass="h-6 w-6"
@@ -233,6 +233,7 @@
             slot="button"
           />
           <SettingPopover
+            canOpenFolder={!!(element.exePath || element.lnkPath)}
             on:close={() => close(null)}
             on:selectChange={() => (isOpenImportManually = true)}
             on:selectDelete={() => (isOpenDelete = true)}

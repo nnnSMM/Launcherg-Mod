@@ -4,6 +4,7 @@ import { getCollectionElementSeed, getWorkById } from "@/mock/demoCatalog";
 
 const mocks = vi.hoisted(() => ({
   getSeiyaUrl: vi.fn(),
+  adjustTime: vi.fn(),
   reportError: vi.fn(),
   open: vi.fn().mockResolvedValue(undefined),
 }));
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
 vi.mock("@/lib/command", async () => ({
   ...await vi.importActual<typeof import("@/lib/command")>("@/lib/command"),
+  commandAdjustUntrackedPlayTimeSeconds: mocks.adjustTime,
   commandGetCollectionElementDailyPlayTimes: vi.fn().mockResolvedValue([]),
 }));
 
@@ -29,6 +31,7 @@ vi.mock("@/lib/errors", () => ({
 }));
 
 import Info from "./Info.svelte";
+import GlassInfo from "./GlassInfo.svelte";
 import WorkLayout from "./WorkLayout.svelte";
 
 describe("Work Info optional links", () => {
@@ -36,6 +39,50 @@ describe("Work Info optional links", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("プレイ時間の候補は調整後の総時間を表示し、入力の誤りでは調整できない", async () => {
+    const work = getWorkById(20988)!;
+    mocks.getSeiyaUrl.mockResolvedValue("");
+    const component = new GlassInfo({ target: document.body, props: {
+      work, element: { id: work.id, gamename: work.name, playStatus: 0, totalPlayTimeSeconds: 3600 } as any,
+    } });
+    try {
+      document.querySelector<HTMLButtonElement>('[aria-label="プレイ時間の詳細と手動調整"]')!.click();
+      await tick();
+      const input = document.querySelector<HTMLInputElement>(".time-sheet input")!;
+      const add = document.querySelector<HTMLButtonElement>('[aria-label="増やす"]')!;
+      const reduce = document.querySelector<HTMLButtonElement>('[aria-label="減らす"]')!;
+      expect(add.disabled).toBe(true);
+      document.querySelector<HTMLButtonElement>(".presets button:last-child")!.click();
+      await tick();
+      expect(input.value).toBe("2:00");
+      expect(add.textContent).toContain("3時間");
+      expect(reduce.textContent).toContain("0分");
+      for (const value of ["1.5", "999999:59", "0:00", "abc"]) {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await tick();
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(add.disabled && reduce.disabled).toBe(true);
+      }
+      input.value = "１：３０";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("blur"));
+      await tick();
+      expect(input.value).toBe("1:30");
+      expect(add.disabled).toBe(false);
+      expect(add.textContent).toContain("2時間30分");
+      mocks.adjustTime.mockResolvedValueOnce(5400);
+      const dates = document.querySelector(".time-sheet dl")?.textContent;
+      add.click();
+      await vi.waitFor(() => expect(document.querySelector(".time-sheet")).toBeNull());
+      expect(mocks.adjustTime).toHaveBeenCalledWith(work.id, 5400);
+      document.querySelector<HTMLButtonElement>('[aria-label="プレイ時間の詳細と手動調整"]')!.click();
+      await tick();
+      expect(document.querySelector(".time-summary strong")?.textContent).toBe("2時間30分");
+      expect(document.querySelector(".time-sheet dl")?.textContent).toBe(dates);
+    } finally { component.$destroy(); localStorage.removeItem("last_active_detail_page"); }
   });
 
   it("Folioの作品記録ではプレイ記録と同じヒートマップを使う", async () => {
