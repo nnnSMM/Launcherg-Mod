@@ -111,6 +111,24 @@
     ]
   },
   {
+    "path": "src/components/Landing/PlayWeek.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
+    "path": "src/components/Landing/ScreenPreview.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
+    "path": "src/components/Landing/ScreenTour.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
     "path": "src/components/PlayStatusBulkEditor/GameListItemSelectable.svelte",
     "areas": [
       "bulk"
@@ -640,6 +658,12 @@
     "path": "src/layouts/Layout.svelte",
     "areas": [
       "host-shell"
+    ]
+  },
+  {
+    "path": "src/mock/Pages.svelte",
+    "areas": [
+      "public-site"
     ]
   },
   {

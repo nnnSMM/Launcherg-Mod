@@ -1,187 +1,380 @@
 <script lang="ts">
-  import { theme } from "@/store/theme";
-  import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
+  import BrandMark from "@/components/UI/BrandMark.svelte";
+  import ScreenTour from "@/components/Landing/ScreenTour.svelte";
+  import PlayWeek from "@/components/Landing/PlayWeek.svelte";
   import { withRequestTimeout } from "@/lib/requestTimeout";
+  import { theme } from "@/store/theme";
 
   const repo = "https://github.com/nnnSMM/Launcherg-Mod";
   const usage = `${repo}/blob/main/USAGE.md`;
-  const releaseApi = "https://api.github.com/repos/nnnSMM/Launcherg-Mod/releases/latest";
-  const fallbackDownloadZip =
-    `${repo}/releases/download/20260505/Launcherg-Mod_20260505_x64_ja-JP.zip`;
-  const pageTitle =
-    "Launcherg-Mod | VN・ノベルゲームのプレイ時間とスクリーンショット管理";
-  const pageDescription =
-    "Launcherg-Mod は、PC上のノベルゲームを登録して起動し、プレイ時間、スクリーンショット、メモをゲームごとに整理できる Windows アプリです。";
-
-  const screenshots = [
-    { title: "ライブラリ", src: "./demo-images/screens/home.webp", caption: "タイトルやブランドで検索し、一覧からゲームを起動できます。" },
-    { title: "ゲーム詳細", src: "./demo-images/screens/work.webp", caption: "作品情報、プレイ履歴、メモ、撮影した画像をまとめて確認できます。" },
-    { title: "プレイ記録", src: "./demo-images/screens/stats.webp", caption: "カレンダーから遊んだ日の作品をたどり、年ごとのプレイ時間を比較できます。" },
-    { title: "画像一覧", src: "./demo-images/screens/gallery.webp", caption: "作品で絞り込み、グリッドとリストを切り替えて撮影した画像を探せます。" },
-    { title: "画像表示", src: "./demo-images/screens/viewer.webp", caption: "画像を拡大し、全画面で見返せます。" },
-  ];
-
+  const latest = `${repo}/releases/latest`;
   const faqItems = [
-    [
-      "対象ゲームは？",
-      "エロゲー批評空間に登録されているノベルゲームを対象にしています。",
-    ],
-    [
-      "データ収集はありますか？",
-      "ユーザーのデータは収集しません。",
-    ],
-    [
-      "詳細な使い方は？",
-      "「使い方を見る」から確認できます。",
-    ],
-    [
-      "Launchergとの関係は？",
-      "ryoha000さんのLaunchergをクローンし、独自に改造した派生版です。",
-    ],
+    ["どのゲームを登録できますか？", "「エロゲー批評空間」に登録されているノベルゲームが対象です。一般向けの作品も含まれます。未登録の作品は正しく追加できない場合があります。"],
+    ["ブラウザのデモでは何ができますか？", "サンプルのライブラリで、作品の検索や絞り込み、詳細画面やプレイ記録の閲覧を試せます。PC上のゲームを実際に起動して記録するには、Windows版をお使いください。"],
+    ["プレイ時間はいつ記録されますか？", "Launcherg-Mod からゲームを起動すると計測が始まり、ゲームを終了すると記録されます。離席するときは計測を一時停止できます。"],
+    ["個人情報は収集されますか？", "Launcherg-Mod は、個人情報やキー入力、開いたファイルの情報を収集しません。作品情報の取得や更新の確認などには通信を使います。"],
+    ["オリジナルの Launcherg との関係は？", "ryoha000 さんが開発した Launcherg をベースに、独自の変更を加えた派生版です。"],
   ];
 
-  let imageIndex = 0;
-  let downloadZip = fallbackDownloadZip;
-  $: activeImage = screenshots[imageIndex];
+  let download = latest;
+  let version = "";
+  let top: HTMLElement;
+  let tour: HTMLElement;
+  let history: HTMLElement;
+  let guide: HTMLElement;
+  let faq: HTMLElement;
 
-  const updateLatestDownloadZip = async () => {
+  async function toggleTheme() {
     try {
-      const release = await withRequestTimeout(async (signal) => {
-        const response = await fetch(releaseApi, {
-          headers: { Accept: "application/vnd.github+json" },
-          signal,
-        });
-        if (!response.ok) {
-          return null;
-        }
-        return (await response.json()) as {
-          assets?: Array<{ name?: string; browser_download_url?: string }>;
-        };
-      });
-      if (!release) {
-        return;
-      }
-      const zipAsset = release.assets?.find(
-        (asset) => asset.name?.endsWith(".zip") && asset.browser_download_url,
-      );
-      if (zipAsset?.browser_download_url) {
-        downloadZip = zipAsset.browser_download_url;
-      }
+      await theme.set($theme === "light" ? "dark" : "light");
     } catch {
-      // Keep the bundled fallback URL when GitHub API is unavailable.
+      // Keep the in-memory theme if browser storage is unavailable.
     }
-  };
+  }
 
+  // GitHub Pages can be deployed before the matching release is published.
   onMount(() => {
-    void updateLatestDownloadZip();
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const previousViewport = viewport?.content;
+    if (viewport) viewport.content = "width=device-width, initial-scale=1.0, viewport-fit=cover";
+
+    void withRequestTimeout(async (signal) => {
+      const response = await fetch("https://api.github.com/repos/nnnSMM/Launcherg-Mod/releases/latest", { signal });
+      if (!response.ok) return;
+      const release = await response.json();
+      const tag = release.tag_name;
+      if (!/^\d{8}$/.test(tag)) return;
+      const file = `Launcherg_${tag}_x64_ja-JP.msi.zip`;
+      const url = `${repo}/releases/download/${tag}/${file}`;
+      if (release.assets?.some((asset: { browser_download_url: string }) => asset.browser_download_url === url)) {
+        download = url;
+        if (/^v?\d+\.\d+\.\d+$/.test(release.name)) version = "v" + release.name.replace(/^v/, "");
+      }
+    }, 6000).catch(() => {
+      // The latest release page also works without the API or a known asset name.
+    });
+    return () => {
+      if (viewport && previousViewport) viewport.content = previousViewport;
+    };
   });
+
+  function jump(target: HTMLElement) {
+    // Hashes belong to the demo router.
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  }
 </script>
 
-<svelte:head>
-  <title>{pageTitle}</title>
-  <meta
-    name="description"
-    content={pageDescription}
-  />
-</svelte:head>
-
 <div class="landing desktop-shell">
-  <header>
-    <a class="brand" href="#/"><BrandMark /> Launcherg-Mod</a>
+  <header bind:this={top} tabindex="-1">
+    <a class="brand" href="#/"><BrandMark />Launcherg-Mod</a>
     <nav aria-label="サイトメニュー">
-      <a href={usage} target="_blank" rel="noreferrer">使い方</a>
-      <a href={repo} target="_blank" rel="noreferrer">GitHub</a>
+      <button type="button" on:click={() => jump(tour)}>画面紹介</button>
+      <button type="button" on:click={() => jump(history)}>プレイ記録</button>
+      <button type="button" on:click={() => jump(guide)}>はじめ方</button>
+      <button type="button" on:click={() => jump(faq)}>よくある質問</button>
     </nav>
+    <div class="utilities">
+      <a class="manual" href={usage} target="_blank" rel="noreferrer">使い方<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      <a href={repo} aria-label="GitHub" target="_blank" rel="noreferrer"><span class="i-iconoir-github" aria-hidden="true" /></a>
+      <button type="button" aria-label={$theme === "light" ? "ダークモードに切り替え" : "ライトモードに切り替え"}
+        on:click={toggleTheme}>
+        <span class={$theme === "light" ? "i-iconoir-half-moon" : "i-iconoir-sun-light"} aria-hidden="true" />
+      </button>
+    </div>
   </header>
 
-  <section class="intro">
-    <div class="copy">
-      <h1>Launcherg-Mod</h1>
-      <p>Windowsで遊ぶノベルゲームを一か所に。ゲームを起動するとプレイ時間を記録し、メモやスクリーンショットも作品ごとにまとめられます。</p>
+  <main>
+    <section class="hero">
+      <svg class="lines" aria-hidden="true" viewBox="0 0 1440 640" preserveAspectRatio="none" fill="none">
+        {#each Array(32) as _, i}
+          <path d={`M-10 ${100 + i * 10} C 180 ${136 + i * 16}, 250 ${496 - i * 7}, 650 ${525 + i * 4} S 1180 ${182 + i * 13}, 1450 ${255 - i * 4}`} />
+        {/each}
+      </svg>
+      <h1>ノベルゲームを、<br />ひとつの場所に<span>。</span></h1>
+      <p>ゲームを起動して、プレイ時間を自動記録。<br />メモもスクリーンショットも、作品ごとに。</p>
       <div class="actions">
-        <a class="download" href={downloadZip} download target="_blank" rel="noreferrer">最新版をダウンロード</a>
-        <a href="#/demo">デモを試す</a>
+        <a class="download" href={download} target="_blank" rel="noreferrer">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="currentColor" aria-hidden="true">
+            <path d="M0 0h8v8H0zM9 0h8v8H9zM0 9h8v8H0zM9 9h8v8H9z" />
+          </svg>
+          Windows版をダウンロード
+        </a>
+        <a class="demo" href="#/demo">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M3 2.6Q3 1.1 4.4 1.9L13.2 7.2Q14.5 8 13.2 8.8L4.4 14.1Q3 14.9 3 13.4Z" />
+          </svg>
+          デモを試す
+        </a>
       </div>
-    </div>
-    <div class="showcase">
-      <figure>
-        <img src={$theme === "light" ? activeImage.src.replace(".webp", "-light.webp") : activeImage.src} width="1360" height="900" alt={activeImage.title} />
-        <figcaption aria-live="polite">{activeImage.caption}</figcaption>
-      </figure>
-      <div class="screens" role="group" aria-label="画面を選択">
-        {#each screenshots as screen, index}
-          <button type="button" aria-pressed={imageIndex === index} on:click={() => imageIndex = index}>{screen.title}</button>
+      <div class="release">
+        Windows x64 <span>·</span> ZIP形式 <span>·</span>
+        <a href={latest} target="_blank" rel="noreferrer">{version || "リリース情報"}<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      </div>
+    </section>
+
+    <section bind:this={tour} aria-label="画面紹介" tabindex="-1" class="showcase">
+      <ScreenTour />
+    </section>
+    <section bind:this={history} aria-label="プレイ記録の体験" tabindex="-1" class="history">
+      <PlayWeek />
+    </section>
+
+    <section bind:this={guide} aria-labelledby="guide-title" tabindex="-1" class="columns">
+      <div>
+        <h2 id="guide-title">はじめ方</h2>
+        <a class="more" href={usage} target="_blank" rel="noreferrer">使い方を詳しく見る<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      </div>
+      <ol>
+        <li>
+          <h3>Windows版をインストール</h3>
+          <p>
+            {#if download === latest}
+              <a href={latest} target="_blank" rel="noreferrer">最新リリース</a>の Assets から、名前が「.msi.zip」で終わるファイルを選びます。
+            {:else}
+              <a href={download} target="_blank" rel="noreferrer">最新版のZIPファイル</a>をダウンロードします。
+            {/if}
+            ZIPを展開し、中のインストーラー（.msi）を実行してください。
+          </p>
+        </li>
+        <li>
+          <h3>ゲームを登録</h3>
+          <p>ゲームの実行ファイルやショートカットをライブラリにドロップします。「ゲームを追加」からフォルダをまとめて検索することもできます。</p>
+        </li>
+        <li>
+          <h3>ライブラリからプレイ</h3>
+          <p>作品を選んで「プレイ」を押すと、プレイ時間の計測が始まります。次回は「最近のプレイ」からすぐに起動できます。</p>
+        </li>
+      </ol>
+    </section>
+
+    <section bind:this={faq} aria-labelledby="faq-title" tabindex="-1" class="columns">
+      <h2 id="faq-title">よくある質問</h2>
+      <div>
+        {#each faqItems as [question, answer]}
+          <details>
+            <summary>{question}<span aria-hidden="true" /></summary>
+            <p>{answer}</p>
+          </details>
         {/each}
       </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
-  <div class="guide">
-    <section>
-      <h2>使い始めるには</h2>
-      <p>ダウンロードしたZIPファイルを展開し、インストーラーを実行します。</p>
-      <p>「ゲームを追加」からフォルダーを選ぶか、ゲームの実行ファイルをライブラリにドロップしてください。</p>
-      <a href={usage} target="_blank" rel="noreferrer">使い方を見る</a>
-    </section>
-    <section>
-      <h2>よくある質問</h2>
-      {#each faqItems as [question, answer]}
-        <details>
-          <summary>{question}<span aria-hidden="true" class="i-material-symbols-expand-more-rounded" /></summary>
-          <p>{answer}</p>
-        </details>
-      {/each}
-    </section>
-  </div>
+  <footer>
+    <button type="button" class="brand" on:click={() => jump(top)}><BrandMark />Launcherg-Mod</button>
+    <a href="#/demo">デモを試す</a>
+    <a href={latest} target="_blank" rel="noreferrer">最新リリース</a>
+    <a href={repo} target="_blank" rel="noreferrer">GitHub</a>
+    <button type="button" aria-label="先頭に戻る" on:click={() => jump(top)}><span class="i-iconoir-nav-arrow-up" aria-hidden="true" /></button>
+  </footer>
 </div>
 
 <style>
   .landing {
+    --canvas: #0b0f18;
+    --surface: #151c29;
+    --ink: #f4f7ff;
+    --copy: #c1cada;
+    --muted: #98a9c1;
+    --accent: #91baff;
+    --line: #d4e4ff26;
+    --wash: 54, 112, 207;
+    --shadow: #03071180;
+    --gutter: clamp(20px, 5vw, 84px);
+    --content: min(1080px, 100% - 2 * var(--gutter));
+    --space: clamp(60px, 7vw, 100px);
     height: 100%;
-    overflow-y: auto;
-    background: rgb(var(--color-bg-primary));
-    color: rgb(var(--color-text-primary));
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
-    padding-inline: clamp(20px, 5vw, 90px);
+    overflow: auto;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+    font-weight: 500;
+    line-height: 1.6;
+    -webkit-user-select: text;
+    user-select: text;
+    scroll-behavior: smooth;
   }
-  header, .intro, .guide { max-width: 1350px; margin: auto; }
-  header, nav, .brand, .actions, .screens, summary { display: flex; align-items: center; }
-  header, summary { justify-content: space-between; }
-  header { min-height: 72px; border-bottom: 1px solid var(--color-border-primary); }
-  nav { gap: 22px; color: rgb(var(--color-text-secondary)); font-size: 14px; }
-  .brand { gap: 9px; font-size: 18px; font-weight: 650; }
-  .brand :global(svg) { color: var(--highlight); font-size: 23px; }
-  .intro, .guide { display: grid; gap: clamp(30px, 5vw, 96px); align-items: center; padding-block: clamp(42px, 5vw, 96px); grid-template-columns: minmax(0, .85fr) minmax(0, 1.35fr); }
-  h1 { font: 700 clamp(34px, 4vw, 66px)/1.2 "Segoe UI", sans-serif; letter-spacing: -.04em; }
-  p { font-size: 15px; color: rgb(var(--color-text-secondary)); margin: 14px 0; line-height: 1.9; }
-  .copy p { font-size: 17px; }
-  .actions { gap: 12px; flex-wrap: wrap; margin-top: 28px; }
-  .actions a, button { font-size: 14px; font-weight: 600; border-radius: 8px; padding: 12px 18px; background: rgb(var(--color-bg-tertiary)); }
-  .actions .download { background: #3369dc; color: white; }
-  .actions .download:hover { background: #2558c1; }
-  nav a:hover, .guide a { color: var(--highlight); }
-  .showcase { display: flex; flex-direction: column; gap: 14px; }
-  .screens { order: -1; gap: 4px; flex-wrap: wrap; }
-  button { padding: 9px 14px; color: rgb(var(--color-text-secondary)); background: transparent; }
-  button:hover, .actions a:hover { background: rgb(var(--color-bg-button-hover)); }
-  button[aria-pressed=true] { color: var(--highlight); background: var(--selection); }
-  img { display: block; width: 100%; height: auto; border: 1px solid var(--color-border-primary); border-radius: 12px; }
-  figcaption { margin-top: 12px; font-size: 14px; color: rgb(var(--color-text-tertiary)); }
-  .guide { border-top: 1px solid var(--color-border-primary); align-items: start; }
-  h2 { font-size: 22px; font-weight: 650; margin-bottom: 16px; }
-  summary { list-style: none; cursor: pointer; padding-block: 15px; }
-  details { border-bottom: 1px solid var(--color-border-primary); }
-  details[open] summary span { transform: rotate(180deg); }
-  details p { margin-top: 0; }
-  .landing :focus-visible { outline: 2px solid var(--highlight) !important; outline-offset: 2px; }
-  @media (max-width: 960px) {
-    .intro, .guide { grid-template-columns: minmax(0, 1fr); }
-    h1 { font-size: clamp(30px, 8vw, 48px); }
-    .copy p { font-size: 15px; }
-    .brand { font-size: 15px; }
-    nav { gap: 12px; font-size: 13px; }
-    button { font-size: 13px; padding: 9px; }
-    .actions a { padding: 12px; font-size: 13px; }
+  :global(html[data-theme="light"]) .landing {
+    --canvas: #f7f9fd;
+    --surface: #fff;
+    --ink: #131d30;
+    --copy: #40516c;
+    --muted: #516380;
+    --accent: #2158b5;
+    --line: #263e661f;
+    --wash: 137, 191, 255;
+    --shadow: #294d8226;
+  }
+
+  .landing :global(:where(button)) { background-color: transparent; }
+  main > section:not(.hero), footer {
+    width: var(--content);
+    margin: auto;
+    scroll-margin-top: 32px;
+  }
+  [tabindex="-1"]:focus { outline: none; }
+  header, nav, .brand, .utilities, .actions, .release, summary, footer { display: flex; align-items: center; }
+  header, footer { color: var(--copy); font-size: 14px; font-weight: 600; }
+  header {
+    position: relative;
+    z-index: 1;
+    width: min(1320px, 100% - 2 * var(--gutter));
+    margin: auto;
+    justify-content: space-between;
+    height: 74px;
+  }
+  a, button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; }
+  header :is(button, a), footer :is(button, a) { min-height: 44px; }
+  :is(button, a, summary) { transition: color .15s, background-color .15s, transform .15s; }
+  :is(button, a, summary):hover { color: var(--accent); }
+  .brand { gap: 8px; font-size: 21px; font-weight: 720; letter-spacing: -.045em; color: var(--ink); }
+  .brand :global(svg) { font-size: 29px; }
+  nav { gap: clamp(20px, 2.6vw, 40px); }
+  .utilities { gap: 2px; margin-right: -10px; }
+  .utilities > :not(.manual), footer button:last-child { width: 44px; border-radius: 50%; font-size: 21px; }
+  .utilities > :not(.manual):hover, footer button:last-child:hover { background: var(--line); }
+  .manual { margin-right: 14px; }
+  .manual::after { content: ""; height: 18px; border-right: 1px solid var(--line); margin-left: 14px; }
+
+  .hero {
+    position: relative;
+    isolation: isolate;
+    overflow: clip visible;
+    text-align: center;
+    padding: clamp(46px, 4.3vw, 76px) var(--gutter) clamp(34px, 3vw, 54px);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset: -74px 0 -610px;
+    background: radial-gradient(ellipse 65% 48% at 50% 52%, rgba(var(--wash), .38), transparent),
+                radial-gradient(ellipse 38% 32% at 0% 35%, rgba(var(--wash), .3), transparent),
+                radial-gradient(ellipse 38% 35% at 100% 34%, rgba(57, 165, 197, .19), transparent);
+  }
+  .lines {
+    position: absolute;
+    z-index: -1;
+    inset: -28px 0 auto;
+    width: 100%;
+    height: 640px;
+    stroke: var(--accent);
+    stroke-width: .9;
+    opacity: .25;
+    mask-image: linear-gradient(90deg, black, #0002 26%, transparent 42% 58%, #0002 74%, black);
+  }
+  h1 br { display: none; }
+  h1 {
+    font-size: clamp(38px, 4.5vw, 72px);
+    font-weight: 750;
+    line-height: 1.22;
+    letter-spacing: -.055em;
+    padding-left: .5em;
+  }
+  h1 span { color: var(--accent); }
+  .hero p { color: var(--copy); font-size: clamp(16px, 1.24vw, 19px); margin: 16px 0 26px; line-height: 1.83; }
+  .actions, .release { justify-content: center; gap: 12px; }
+  .actions a {
+    min-height: 52px;
+    padding: 0 24px;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 700;
+    gap: 11px;
+  }
+  .download { color: #fff; background: #2f65de; box-shadow: inset 0 1px #ffffff42, 0 5px 18px #0c3b9830; }
+  .download:hover { background: #2555c1; color: #fff; }
+  .demo { background: var(--surface); border: 1px solid var(--line); }
+  .actions a:active { transform: scale(.98); }
+  .release { font-size: 13px; color: var(--muted); margin-top: 8px; gap: 9px; }
+  .release a { min-height: 36px; }
+  .showcase { position: relative; }
+  .history, .columns { padding-block: var(--space); }
+  .columns, footer { border-top: 1px solid var(--line); }
+  .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 40px; }
+  h2 { font-size: clamp(30px, 3.2vw, 42px); line-height: 1.4; font-weight: 700; letter-spacing: -.035em; }
+  .more, li a { color: var(--accent); font-weight: 600; }
+  .more { margin-top: 12px; min-height: 40px; }
+  .more:hover, li a:hover { text-decoration: underline; text-underline-offset: 4px; }
+  li { position: relative; padding: 0 0 32px 60px; }
+  li:last-child { padding-bottom: 0; }
+  li::before {
+    content: counter(list-item, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: -3px;
+    color: var(--accent);
+    background: rgba(var(--wash), .14);
+    border-radius: 50%;
+    width: 38px;
+    line-height: 38px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  li:not(:last-child)::after { content: ""; position: absolute; inset: 42px auto 10px 18px; border-left: 1px solid var(--line); }
+  h3, summary { font-weight: 650; font-size: 18px; }
+  li p, details p { margin-top: 8px; line-height: 1.95; color: var(--copy); font-size: 15px; }
+  details { border-bottom: 1px solid var(--line); }
+  details:first-child { border-top: 1px solid var(--line); }
+  details p { margin: 0 24px 20px 0; }
+  summary { list-style: none; cursor: pointer; justify-content: space-between; gap: 18px; min-height: 72px; padding-block: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary span, summary span::after { width: 16px; height: 2px; background: currentColor; border-radius: 2px; flex: none; }
+  summary span::after { content: ""; display: block; transform: rotate(90deg); transition: transform .18s; }
+  details[open] summary span::after { transform: rotate(0); }
+  footer { gap: 26px; padding-block: 30px max(30px, env(safe-area-inset-bottom)); }
+  footer .brand { margin-right: auto; font-size: 18px; }
+  footer button:last-child { border: 1px solid var(--line); }
+
+  @media (max-width: 1060px) {
+    nav { gap: 18px; }
+  }
+  @media (max-width: 900px) {
+    header { flex-wrap: wrap; height: auto; padding-top: 8px; }
+    nav {
+      order: 1;
+      width: 100%;
+      gap: 0;
+      justify-content: space-between;
+      font-size: clamp(12px, 3.4vw, 14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .hero::before { top: -98px; }
+    .columns { grid-template-columns: 1fr; gap: 24px; }
+    .more { margin-top: 2px; }
+  }
+  @media (max-width: 670px) {
+    .brand { font-size: 17px; gap: 5px; }
+    .brand :global(svg) { font-size: 24px; }
+    .manual { margin: 0; font-size: 13px; }
+    .manual::after { display: none; }
+    .hero { padding-block: 32px 28px; }
+    .lines { height: 555px; opacity: .17; }
+    h1 br { display: block; }
+    h1 { font-size: clamp(33px, 9.8vw, 50px); }
+    .hero p { font-size: clamp(12px, 3.55vw, 16px); line-height: 1.85; margin: 16px auto 24px; }
+    .actions { gap: 8px; }
+    .actions a { font-size: 13px; padding-inline: 12px; gap: 7px; min-height: 48px; border-radius: 10px; }
+    .release { font-size: 12px; }
+    li { padding-left: 46px; }
+    li::before { width: 32px; line-height: 32px; }
+    li:not(:last-child)::after { left: 15px; top: 36px; }
+    h3, summary { font-size: 16px; }
+    summary { min-height: 62px; }
+    footer { flex-wrap: wrap; gap: 8px 20px; font-size: 13px; padding-block: 24px; }
+    footer .brand { flex-basis: 70%; justify-content: start; order: -2; }
+    footer button:last-child { order: -1; }
+  }
+  @media (max-width: 375px) {
+    .manual { display: none; }
+    .actions { flex-direction: column; }
+    .actions a { width: 232px; }
+    .hero { padding-block: 28px 22px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .landing { scroll-behavior: auto; }
   }
 </style>

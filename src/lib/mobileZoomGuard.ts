@@ -11,6 +11,8 @@ export const setupMobileZoomGuard = () => {
   }
 
   const preventDefault = (event: Event) => {
+    // The public website allows browser zoom, including after Back from the demo.
+    if (event.target instanceof Element && event.target.closest(".landing")) return;
     event.preventDefault();
   };
 
@@ -23,7 +25,7 @@ export const setupMobileZoomGuard = () => {
     "touchmove",
     (event) => {
       if (event.touches.length > 1) {
-        event.preventDefault();
+        preventDefault(event);
       }
     },
     { passive: false },
@@ -35,7 +37,7 @@ export const setupMobileZoomGuard = () => {
     (event) => {
       const now = Date.now();
       if (now - lastTouchEndAt <= 300) {
-        event.preventDefault();
+        preventDefault(event);
       }
       lastTouchEndAt = now;
     },

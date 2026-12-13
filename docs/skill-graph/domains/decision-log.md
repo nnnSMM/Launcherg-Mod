@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-12
+updated: 2026-12-13
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,12 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-13 公開ページで操作と記録を試せるようにする
+
+- GitHub Pages の入口では紹介ページを先に描画し、デモを開いた時点でアプリ本体にナビゲーションを引き継ぐ。PWA とスマホ連携の起動先、デスクトップ版の入口は維持する。
+- 掲載する作品画像はサンプルデータを表示したアプリの全画面写真に限る。表紙を単体で使わない。画面紹介とデモの1週間の記録は手動で切り替え、両テーマで同じ拡大操作を使えるようにする。
+- Pages は main 更新時にリリースより先に公開される。最新リリースの Windows 用 MSI ZIP を確認できたときだけ直接リンクし、未取得時は GitHub の最新リリースに案内する。
 
 ## 2026-12-12 読み込み中も実画面の配置を使う
 
