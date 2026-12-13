@@ -185,6 +185,12 @@
     ]
   },
   {
+    "path": "src/components/Sidebar/ImportFolderGroup.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
     "path": "src/components/Sidebar/ImportManually.svelte",
     "areas": [
       "host-shell",

@@ -9,7 +9,9 @@
   } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import { createLocalStorageWritable } from "@/lib/utils";
+  import { readLocalStorageJson, writeLocalStorageJson } from "@/lib/utils";
+  import ImportFolderGroup from "./ImportFolderGroup.svelte";
+  import { folderKey, splitFolders, uniqueFolders, type FolderPath } from "./importFolders";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
@@ -37,23 +39,44 @@
   let pathForm: HTMLFormElement | null = null;
   let useCache = true;
 
-  const [paths, getPaths] = createLocalStorageWritable<{ id: number; path: string }[]>(
-    "auto-import-dir-paths",
-    isDemoBuild
-      ? [{ id: 1, path: "C:\\Program Files (x86)\\demo-games" }]
-      : [{ id: Math.floor(Math.random() * 100000), path: "" }],
+  const storageKey = "auto-import-dir-paths";
+  const saved = isDemoBuild
+    ? [{ id: 0, path: "C:\\Program Files (x86)\\demo-games" }]
+    : readLocalStorageJson<FolderPath[] | null>(storageKey, null);
+  const initial = splitFolders(
+    saved ?? [{ id: 0, path: "" }],
+    isDemoBuild ? [] : readLocalStorageJson<string[]>("auto-import-presented-store-paths", []),
   );
+  let paths = initial.manual;
+  let nextId = paths.length;
+  let storeFolders = uniqueFolders(initial.store);
+  let menuFolders = uniqueFolders(initial.menu);
+  let selectedStore = new Set(storeFolders.keys());
+  let selectedMenu = new Set(menuFolders.keys());
+  let edited = false;
+  $: disabled = isDemoBuild || $autoImportProgress.isRunning;
+  $: scanFolders = [...uniqueFolders([
+    ...paths.map(entry => entry.path),
+    ...Array.from(selectedMenu, key => menuFolders.get(key)!),
+    ...Array.from(selectedStore, key => storeFolders.get(key)!),
+  ]).values()];
 
-  const [presentedStorePaths] = createLocalStorageWritable<string[]>(
-    "auto-import-presented-store-paths", [],
-  );
+  function savePaths() {
+    edited = true;
+    const entries = paths.map((entry, id) => ({ ...entry, id }));
+    for (const key of selectedMenu) {
+      entries.push({ id: entries.length, path: menuFolders.get(key)!, source: "menu" });
+    }
+    for (const key of selectedStore) {
+      entries.push({ id: entries.length, path: storeFolders.get(key)!, source: "store" });
+    }
+    writeLocalStorageJson(storageKey, entries);
+  }
 
   const updatePath = (index: number, value: string) => {
-    if (isDemoBuild) return;
-    paths.update((v) => {
-      v[index].path = value;
-      return v;
-    });
+    if (disabled || !paths[index]) return;
+    paths[index] = { id: paths[index].id, path: value, source: "manual" };
+    savePaths();
   };
 
   const focusPath = async (index: number) => {
@@ -67,19 +90,21 @@
   $: if (isOpen && pathForm && !isDemoBuild) void focusPath(0);
 
   const removePath = (index: number) => {
-    if (isDemoBuild) return;
-    paths.update((v) => [...v.slice(0, index), ...v.slice(index + 1)]);
+    if (disabled) return;
+    paths = paths.filter((_, i) => i !== index);
+    savePaths();
     void focusPath(index);
   };
 
   const addEmptyPath = () => {
-    if (isDemoBuild) return;
-    const empty = getPaths().findIndex(entry => !entry.path.trim());
+    if (disabled) return;
+    const empty = paths.findIndex(entry => !entry.path.trim());
     if (empty >= 0) {
       void focusPath(empty);
     } else {
-      paths.update((v) => [...v, { id: Date.now(), path: "" }]);
-      void focusPath(getPaths().length - 1);
+      paths = [...paths, { id: nextId++, path: "", source: "manual" }];
+      savePaths();
+      void focusPath(paths.length - 1);
     }
   };
 
@@ -95,6 +120,8 @@
       return;
     }
 
+    const folders = scanFolders;
+    if (!folders.length) return;
     startAutoImportProgress();
     setAutoImportProgressMessage("フォルダを読み取り中");
     isOpen = false;
@@ -124,10 +151,7 @@
         },
       );
 
-      const res = await commandCreateElementsInPc(
-        getPaths().map((v) => v.path.trim()).filter(Boolean),
-        useCache,
-      );
+      const res = await commandCreateElementsInPc(folders, useCache);
       const hasNewElements = res.length > 0;
       const text = hasNewElements
         ? `${res[0]}${res.length === 1 ? "" : ` など${res.length}件`}追加しました`
@@ -173,43 +197,25 @@
   };
 
   onMount(() => {
-    if (isDemoBuild) {
-      return;
-    }
+    if (isDemoBuild) return;
     let mounted = true;
-    void commandGetStoreImportDirs().then((storePaths) => {
+    void commandGetStoreImportDirs().then((found) => {
       if (!mounted) return;
-      const presented = new Set(get(presentedStorePaths));
-      const normalizePath = (value: string) => value.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
-      const current = new Set(getPaths().map((entry) => normalizePath(entry.path)));
-      const additions = storePaths.flatMap((path) => {
-        const key = normalizePath(path);
-        if (presented.has(key)) return [];
-        presented.add(key);
-        return current.has(key) ? [] : [{ id: Math.floor(Math.random() * 100000), path }];
-      });
-      if (additions.length) paths.update((items) => [...additions, ...items]);
-      presentedStorePaths.set([...presented]);
+      storeFolders = uniqueFolders([...found, ...initial.store]);
     }).catch((error) => reportError("import.auto.storePaths", error));
 
-    void commandGetDefaultImportDirs()
-      .then((defaultPaths) => {
-        paths.update((v) => {
-          const appendPaths = [];
-          for (const defaultPath of defaultPaths) {
-            if (!v.some((item) => item.path === defaultPath)) {
-              appendPaths.push({
-                id: Math.floor(Math.random() * 100000),
-                path: defaultPath,
-              });
-            }
-          }
-          return [...appendPaths, ...v];
-        });
-      })
-      .catch((error) => {
-        reportError("import.auto.defaultPaths", error);
-      });
+    void commandGetDefaultImportDirs().then((found) => {
+      if (!mounted) return;
+      menuFolders = uniqueFolders([...found, ...initial.menu]);
+      // Only a first-time user starts with the Windows shortcuts selected.
+      // Never put a removed folder back, or override edits made during discovery.
+      if (!saved && !edited) selectedMenu = new Set(menuFolders.keys());
+      const legacy = paths.filter(entry => !entry.source && menuFolders.has(folderKey(entry.path)));
+      if (legacy.length) {
+        selectedMenu = new Set([...selectedMenu, ...legacy.map(entry => folderKey(entry.path))]);
+        paths = paths.filter(entry => !legacy.includes(entry));
+      }
+    }).catch((error) => reportError("import.auto.defaultPaths", error));
     return () => { mounted = false; };
   });
 </script>
@@ -226,7 +232,7 @@
   confirmText="自動追加を開始"
   fullmodal
   footerButtonBorderless
-  confirmDisabled={!isDemoBuild && (!$paths.some((v) => v.path.trim()) || $autoImportProgress.isRunning)}
+  confirmDisabled={!isDemoBuild && (!scanFolders.length || $autoImportProgress.isRunning)}
   on:confirm={confirm}
 >
   <div class="folder-import">
@@ -250,12 +256,10 @@
     <div>
       <div class="section-heading">
         <h4 class="text-h4">自動追加するフォルダー</h4>
-        {#if $paths.length > 1}
-          <span>指定済み {$paths.filter(item => item.path.trim()).length}件</span>
-        {/if}
+        <span aria-live="polite">指定済み {scanFolders.length}件</span>
       </div>
       <form bind:this={pathForm} on:submit|preventDefault={addEmptyPath}>
-        {#each $paths as path, i (path.id)}
+        {#each paths as path, i (path.id)}
           <div class="flex items-end gap-2" role="group" aria-label={`フォルダーパス${i + 1}`}>
             <div class="flex-1 min-w-0">
               <InputPath
@@ -265,7 +269,7 @@
                 placeholder="C:\Program Files (x86)"
                 path={path.path}
                 directory
-                disabled={isDemoBuild || $autoImportProgress.isRunning}
+                {disabled}
                 withFilter={false}
                 browseButtonBorderless
                 on:update={(e) => updatePath(i, e.detail.value)}
@@ -276,7 +280,7 @@
               type="button"
               aria-label={`フォルダーパス${i + 1}を削除`}
               title={`フォルダーパス${i + 1}を削除`}
-              disabled={isDemoBuild || $autoImportProgress.isRunning}
+              {disabled}
               class="remove-path"
             >
               <LibraryIcon name="close" size={18} />
@@ -286,7 +290,7 @@
         <button
           class="add-path"
           type="submit"
-          disabled={isDemoBuild || $autoImportProgress.isRunning}
+          {disabled}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -296,9 +300,22 @@
       </form>
     </div>
 
+    {#if menuFolders.size || storeFolders.size}
+      <div class="candidates">
+        {#if menuFolders.size}
+          <ImportFolderGroup label="スタートメニュー" folders={menuFolders} selected={selectedMenu} {disabled}
+            on:change={event => { selectedMenu = event.detail; savePaths(); }} />
+        {/if}
+        {#if storeFolders.size}
+          <ImportFolderGroup label="Steam・DMM" folders={storeFolders} selected={selectedStore} {disabled}
+            on:change={event => { selectedStore = event.detail; savePaths(); }} />
+        {/if}
+      </div>
+    {/if}
+
     <!-- svelte-ignore a11y-label-has-associated-control -->
-    <label class="skip-scanned" class:disabled={isDemoBuild || $autoImportProgress.isRunning}>
-      <Checkbox bind:value={useCache} disabled={isDemoBuild || $autoImportProgress.isRunning} />
+    <label class="skip-scanned" class:disabled>
+      <Checkbox bind:value={useCache} {disabled} />
       <span>
         確認済みのファイルをスキップ
         <small>チェックを外すと、フォルダー内のすべての起動ファイルを再確認します。</small>
@@ -316,6 +333,7 @@
     font-size: 14px;
     font-variant-numeric: tabular-nums;
   }
+  .candidates { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
   .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .section-heading > span { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
   form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }

@@ -1,18 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { autoImportProgress, finishAutoImportProgress } from "@/store/autoImportProgress";
+import { commandCreateElementsInPc, commandGetDefaultImportDirs, commandGetStoreImportDirs } from "@/lib/command";
 import ImportAutomatically from "./ImportAutomatically.svelte";
 
+vi.mock("svelte", async () => ({
+  ...await vi.importActual<typeof import("svelte")>("svelte"),
+  onMount: (await import("svelte/internal")).onMount,
+}));
 vi.mock("@/lib/command", () => ({
   commandGetStoreImportDirs: vi.fn().mockResolvedValue([]),
   commandGetDefaultImportDirs: vi.fn().mockResolvedValue([]),
+  commandCreateElementsInPc: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@/lib/toast", () => ({ showInfoToast: vi.fn(), showErrorToast: vi.fn() }));
+vi.mock("@/lib/registerCollectionElementDetails", () => ({ registerCollectionElementDetails: vi.fn() }));
+vi.mock("@/store/sidebarCollectionElements", () => ({ sidebarCollectionElements: { refetch: vi.fn() } }));
 
 describe("ImportAutomatically", () => {
   let component: ImportAutomatically | undefined;
 
+  async function openDesktop() {
+    vi.stubEnv("BASE_URL", "/");
+    component?.$destroy();
+    component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
+    await vi.waitFor(() => expect(group("Steam・DMM")).not.toBeNull());
+  }
+
+  const group = (label: string) => document.querySelector<HTMLElement>('.folder-group[aria-label="' + label + '"]')!;
+  const start = () => document.querySelector<HTMLButtonElement>(".modal-actions button:last-child")!;
+
   beforeEach(() => {
     document.body.innerHTML = "";
+    vi.mocked(commandGetDefaultImportDirs).mockReset().mockResolvedValue([]);
+    vi.mocked(commandGetStoreImportDirs).mockReset().mockResolvedValue([]);
     localStorage.removeItem("auto-import-dir-paths");
     vi.stubEnv("BASE_URL", "./");
     class MockIntersectionObserver {
@@ -30,6 +52,108 @@ describe("ImportAutomatically", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     localStorage.removeItem("auto-import-dir-paths");
+  });
+
+  it("新しいストア候補は未選択にし、スタートメニューの解除を再表示後も維持する", async () => {
+    for (let i = 0; i < 2; i++) {
+      vi.mocked(commandGetDefaultImportDirs).mockResolvedValueOnce(["C:\\Users\\Programs", "C:\\Programs"]);
+      vi.mocked(commandGetStoreImportDirs).mockResolvedValueOnce(["D:\\Game"]);
+    }
+    await openDesktop();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("指定済み 2件"));
+    expect(group("Steam・DMM").textContent).toContain("0 / 1件");
+    group("スタートメニュー").querySelector<HTMLButtonElement>(".actions button:last-child")!.click();
+    await tick();
+    expect(start().disabled).toBe(true);
+    await openDesktop();
+    expect(document.body.textContent).toContain("指定済み 0件");
+    expect(start().disabled).toBe(true);
+    group("スタートメニュー").querySelector<HTMLButtonElement>(".expand")!.click();
+    await tick();
+    group("スタートメニュー").querySelector("input")!.click();
+    await tick();
+    start().click();
+    await vi.waitFor(() => expect(commandCreateElementsInPc).toHaveBeenCalledWith(["C:\\Users\\Programs"], true));
+  });
+
+  it("旧設定の多数の候補は折り畳み、検索結果とストア全体を手入力と別に解除できる", async () => {
+    const dirs = Array.from({ length: 125 }, (_, i) => "D:\\Games\\Title" + i);
+    const paths = ["E:\\Manual", ...dirs, "C:\\Programs"].map(path => ({ id: 1, path }));
+    localStorage.setItem("auto-import-dir-paths", JSON.stringify(paths));
+    localStorage.setItem("auto-import-presented-store-paths", JSON.stringify(dirs.map(path => path.toLowerCase())));
+    for (let i = 0; i < 2; i++) {
+      vi.mocked(commandGetDefaultImportDirs).mockResolvedValueOnce(["C:\\Programs"]);
+      vi.mocked(commandGetStoreImportDirs).mockResolvedValueOnce([...dirs, "D:\\New", "\\\\?\\D:\\GAMES\\Title1"]);
+    }
+    await openDesktop();
+    await vi.waitFor(() => expect(document.querySelectorAll("form input")).toHaveLength(1));
+    expect(document.querySelector<HTMLInputElement>("form input")?.value).toBe("E:\\Manual");
+    expect(document.body.textContent).toContain("指定済み 127件");
+    const store = group("Steam・DMM");
+    expect(store.textContent).toContain("125 / 126件");
+    expect(store.querySelector("input")).toBeNull();
+    store.querySelector<HTMLButtonElement>(".actions button:last-child")!.click();
+    store.querySelector<HTMLButtonElement>(".expand")!.click();
+    await tick();
+    const search = store.querySelector<HTMLInputElement>("input[type=search]")!;
+    search.value = "title12";
+    search.dispatchEvent(new Event("input"));
+    await tick();
+    expect(store.querySelectorAll("label")).toHaveLength(6);
+    store.querySelector<HTMLButtonElement>(".actions button")!.click();
+    await tick();
+    expect(document.body.textContent).toContain("指定済み 8件");
+    await openDesktop();
+    await vi.waitFor(() => expect(group("Steam・DMM").textContent).toContain("6 / 126件"));
+    group("Steam・DMM").querySelector<HTMLButtonElement>(".actions button:last-child")!.click();
+    await tick();
+    start().click();
+    await vi.waitFor(() => expect(commandCreateElementsInPc).toHaveBeenCalledWith(["E:\\Manual", "C:\\Programs"], true));
+  });
+
+  it("同じフォルダーを重複スキャンせず、手入力と遅れて届く候補が競合しない", async () => {
+    let finish!: (paths: string[]) => void;
+    vi.mocked(commandGetDefaultImportDirs).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(commandGetStoreImportDirs).mockResolvedValueOnce(["\\\\?\\D:\\Steam\\Game"]);
+    await openDesktop();
+    const input = document.querySelector<HTMLInputElement>("form input")!;
+    input.value = " D:/STEAM/game/ ";
+    input.dispatchEvent(new Event("input"));
+    finish(["C:\\Programs"]);
+    await tick();
+    await tick();
+    group("Steam・DMM").querySelector<HTMLButtonElement>(".actions button")!.click();
+    await tick();
+    expect(document.body.textContent).toContain("指定済み 1件");
+    start().click();
+    await vi.waitFor(() => expect(commandCreateElementsInPc).toHaveBeenCalledWith(["D:/STEAM/game/"], true));
+  });
+
+  it("旧版のUNCの指定をストアに引き継ぎ、表示中の拡張パスでも絞り込める", async () => {
+    const network = "\\\\?\\UNC\\server\\share\\game";
+    const local = "\\\\?\\D:\\Games\\Title";
+    localStorage.setItem("auto-import-dir-paths", JSON.stringify([{ id: 1, path: network }]));
+    localStorage.setItem("auto-import-presented-store-paths", JSON.stringify(["unc\\server\\share\\game"]));
+    vi.mocked(commandGetStoreImportDirs).mockResolvedValueOnce([
+      network, local, ...Array.from({ length: 5 }, (_, i) => "D:\\Games\\" + i),
+    ]);
+    await openDesktop();
+    const store = group("Steam・DMM");
+    await vi.waitFor(() => expect(store.textContent).toContain("1 / 7件"));
+    store.querySelector<HTMLButtonElement>(".expand")!.click();
+    await tick();
+    const search = store.querySelector<HTMLInputElement>("input[type=search]")!;
+    for (const path of [network, local, "\\\\server\\share\\game"]) {
+      search.value = path;
+      search.dispatchEvent(new Event("input"));
+      await tick();
+      expect(store.querySelectorAll("label")).toHaveLength(1);
+      expect(store.querySelector("label")?.textContent?.trim()).toBe(path === local ? local : network);
+    }
+    store.querySelector<HTMLButtonElement>(".actions button:last-child")!.click();
+    await tick();
+    expect(document.body.textContent).toContain("指定済み 0件");
+    expect(start().disabled).toBe(true);
   });
 
   it("フォルダー選択では送信せず、行の追加・再利用・削除後は入力を続けられる", async () => {
