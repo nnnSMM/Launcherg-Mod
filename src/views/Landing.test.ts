@@ -27,7 +27,8 @@ it("公開デモの画面例は手動で切り替え、選択した画面のロ�
       await tick();
       expect(group.querySelector('[aria-pressed="true"]')).toBe(button);
       const preview = document.querySelector("figure img")!;
-      expect(preview.getAttribute("alt")).toBe(button.textContent?.trim());
+      const mode = document.querySelector("figcaption [aria-pressed=true]")?.textContent?.trim();
+      expect(preview.getAttribute("alt")).toBe(button.textContent?.trim() + (mode ? "（" + mode + "）" : ""));
       expect(existsSync("public/" + preview.getAttribute("src"))).toBe(true);
     }
     expect(document.querySelector('a[href="#/demo"]')).toBeTruthy();
@@ -85,7 +86,7 @@ it("日付と作品で記録を切り替え、両テーマともアプリ全体�
       const verifyScreens = () => {
         for (const image of document.images) {
           const path = image.getAttribute("src")!;
-          expect(path).toMatch(/^\.\/demo-images\/screens\/(home|stats|work(-\d+)?|gallery|memo)(-light)?\.webp$/);
+          expect(path).toMatch(/^\.\/demo-images\/screens\/(home|stats|analysis|work(-\d+)?|gallery(-list)?|memo)(-light)?\.webp$/);
           expect(path.endsWith("-light.webp")).toBe(mode === "light");
           expect(existsSync("public/" + path)).toBe(true);
           seen.add(path);
@@ -95,6 +96,20 @@ it("日付と作品で記録を切り替え、両テーマともアプリ全体�
         screen.click();
         await tick();
         verifyScreens();
+        const category = screen.textContent?.trim();
+        const modes = buttons(category + "の表示形式");
+        const files = category === "プレイ記録" ? ["stats", "analysis"] : category === "画像一覧" ? ["gallery", "gallery-list"] : [];
+        expect(modes).toHaveLength(files.length);
+        for (const [i, option] of modes.entries()) {
+          option.click();
+          await tick();
+          expect(screen.getAttribute("aria-pressed")).toBe("true");
+          expect(option.getAttribute("aria-pressed")).toBe("true");
+          const preview = document.querySelector<HTMLImageElement>("figure img")!;
+          expect(preview.alt).toContain(option.textContent?.trim());
+          expect(preview.src).toContain("/screens/" + files[i] + (mode === "light" ? "-light.webp" : ".webp"));
+          verifyScreens();
+        }
       }
       const days = buttons("遊んだ日を選択");
       expect(days).toHaveLength(7);
@@ -110,7 +125,7 @@ it("日付と作品で記録を切り替え、両テーマともアプリ全体�
           verifyScreens();
         }
       }
-      expect(seen.size).toBe(8);
+      expect(seen.size).toBe(10);
     }
   } finally {
     page.$destroy();

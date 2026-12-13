@@ -419,6 +419,7 @@
       "host-shell",
       "library",
       "overlay",
+      "public-site",
       "screenshot-window",
       "shell",
       "shortcuts",

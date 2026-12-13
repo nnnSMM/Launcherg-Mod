@@ -53,7 +53,7 @@
   <dialog bind:this={dialog} use:show aria-label="画面の拡大表示" on:close={() => visible = false}>
     <div class="controls">
       <button type="button" disabled={total < 2} aria-label="前の画面" on:click={() => step(-1)}><span class="i-iconoir-nav-arrow-left" /></button>
-      <span aria-live="polite">{title}&emsp;{index + 1} / {total}</span>
+      <span class="position" aria-live="polite"><span>{title}</span><span>{index + 1} / {total}</span></span>
       <button type="button" disabled={total < 2} aria-label="次の画面" on:click={() => step(1)}><span class="i-iconoir-nav-arrow-right" /></button>
       <button type="button" aria-label={zoomed ? "全体を表示" : "さらに拡大"} on:click={() => zoomed = !zoomed}>
         <span class={zoomed ? "i-iconoir-zoom-out" : "i-iconoir-zoom-in"} />
@@ -84,7 +84,8 @@
   .controls, .controls button { display: flex; align-items: center; }
   .controls button { height: 44px; justify-content: center; font-size: 19px; flex: none; }
   .controls button:disabled { opacity: .35; }
-  .controls > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .position { display: flex; align-items: center; justify-content: center; gap: 12px; width: 19em; min-width: 0; text-align: center; line-height: 1.35; }
+  .position span:last-child { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
   dialog {
     padding: 0;
     border: none;
@@ -105,12 +106,17 @@
   :global(html[data-theme="light"]) .controls button { color: var(--copy); }
   :global(html[data-theme="light"]) .controls button:hover:not(:disabled) { background: var(--line); color: var(--accent); }
   .controls button:nth-of-type(3) { margin-left: auto; }
-  .pan { height: calc(100% - 56px); overflow: auto; overscroll-behavior: contain; }
+  dialog[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .pan { overflow: auto; overscroll-behavior: contain; }
   .pan img { width: 100%; height: 100%; object-fit: contain; }
   .pan.zoomed img { width: max(1360px, 160vw); height: auto; max-width: none; }
   @media (max-width: 800px) {
     .preview { border-radius: 12px; }
     .preview img { border-radius: 7px; }
     .controls { padding-inline: 4px; gap: 0; font-size: 12px; }
+    .position { gap: 5px; }
+  }
+  @media (max-width: 440px) {
+    .position { flex-direction: column; gap: 0; line-height: 1.2; }
   }
 </style>
