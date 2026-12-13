@@ -1,14 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
-import { WORK_PALETTE, pendingPalette, type WorkPalette } from "./workPalette";
-import { getCollectionElementSeed } from "@/mock/demoCatalog";
+import { WORK_COVER, WORK_PALETTE, createCoverPreload, paletteFromPixels, type WorkPalette } from "./workPalette";
+import { getCollectionElementSeed, getWorkById } from "@/mock/demoCatalog";
 import Hero from "./Hero.svelte";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
   convertFileSrc: (src: string) => src,
 }));
+
+vi.mock("@/store/seiya", () => ({ seiya: { getUrl: async () => "" } }));
 
 const cover = vi.hoisted(() => ({
   open: vi.fn(),
@@ -24,6 +26,7 @@ vi.mock("@/lib/command", async (original) => ({
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
@@ -114,9 +117,50 @@ function mockCoverSampling() {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage: vi.fn(), getImageData: pixels,
   } as unknown as CanvasRenderingContext2D);
-  const palette = writable<WorkPalette | null>(null);
+  const palette = writable<WorkPalette | null | undefined>(null);
   return { requests, pixels, palette };
 }
+
+it.each([false, true])("初回は先読みした表紙から色を得てから操作部を表示する（待機をスキップ: %s）", async (skip) => {
+  const { default: WorkLayout } = await import("./WorkLayout.svelte");
+  const { requests, pixels } = mockCoverSampling();
+  const work = getWorkById(20988)!;
+  const element = { ...getCollectionElementSeed(work.id)!, thumbnail: "first-" + skip + ".png" };
+  const preload = createCoverPreload();
+  preload.start(element);
+  expect(requests).toHaveLength(1);
+
+  vi.useFakeTimers();
+  const view = new WorkLayout({
+    target: document.body,
+    props: { work, element, sectioned: true },
+    context: new Map([[WORK_COVER, preload]]),
+  });
+  try {
+    await tick();
+    const detail = document.querySelector<HTMLElement>(".session-work.w-full")!;
+    const loading = document.querySelector('[aria-label="ゲーム画面を読み込み中"]')!;
+    expect(requests).toHaveLength(1);
+    expect(detail.style.display).toBe("none");
+    expect(loading.querySelector("button")).toBeNull();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(detail.style.display).toBe("none");
+    if (skip) {
+      loading.querySelector("button")!.click();
+      await tick();
+      expect(detail.style.display).toBe("");
+    }
+    requests[0].dispatchEvent(new Event("load"));
+    await tick();
+    await tick();
+    expect(loading.isConnected).toBe(false);
+    expect(detail.style.display).toBe("");
+    expect(pixels).toHaveBeenCalledOnce();
+    expect(detail.style.getPropertyValue("--work-action")).toBe(paletteFromPixels(pixels.mock.results[0].value.data)!.action);
+  } finally {
+    view.$destroy();
+  }
+});
 
 it("作品の配色を寸法測定から一度だけ取得し、遅れた結果と読めない表紙を無視する", async () => {
   const { requests, pixels, palette } = mockCoverSampling();
@@ -143,9 +187,10 @@ it("作品の配色を寸法測定から一度だけ取得し、遅れた結果�
     expect(pixels).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(2);
 
+    const previous = get(palette);
     hero.$set({ element: { ...element, updatedAt: "unreadable" } });
     await tick();
-    expect(get(palette)).toBe(pendingPalette);
+    expect(get(palette)).toBe(previous);
     requests[2].dispatchEvent(new Event("error"));
     expect(requests[2].hasAttribute("crossorigin")).toBe(false);
     pixels.mockImplementationOnce(() => { throw new DOMException("tainted", "SecurityError"); });
@@ -174,12 +219,13 @@ it("再訪時は最初から作品色を使い、同じパスの表紙も再確�
     props: { element, sessioned: true },
     context: new Map([[WORK_PALETTE, palette]]),
   });
-  const visit = async (initial: WorkPalette, event: "load" | "error") => {
+  const visit = async (initial: WorkPalette | undefined, event: "load" | "error") => {
     palette.set(null);
     const hero = mount();
     try {
       expect(get(palette)).toEqual(initial);
       requests.at(-1)!.dispatchEvent(new Event(event));
+      await tick();
       await tick();
       return get(palette);
     } finally {
@@ -187,11 +233,11 @@ it("再訪時は最初から作品色を使い、同じパスの表紙も再確�
     }
   };
 
-  const red = await visit(pendingPalette, "load");
+  const red = await visit(undefined, "load");
   expect(red!.dark.r).toBeGreaterThan(red!.dark.g);
   pixels.mockReturnValueOnce({ data: [30, 140, 70, 255] });
   const green = await visit(red!, "load");
   expect(green!.dark.g).toBeGreaterThan(green!.dark.r);
   expect(await visit(green!, "error")).toBeNull();
-  expect(await visit(pendingPalette, "error")).toBeNull();
+  expect(await visit(undefined, "error")).toBeNull();
 });

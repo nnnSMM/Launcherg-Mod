@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { hasContext, onMount, setContext } from "svelte";
+  import { get } from "svelte/store";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_COVER, createCoverPreload } from "@/components/Work/workPalette";
   import { works } from "@/store/works";
   import Work from "@/components/Work/Work.svelte";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -14,6 +17,10 @@
   export let sectioned = true;
   export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let params: { id: string };
+
+  const cover = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)
+    ? setContext(WORK_COVER, createCoverPreload())
+    : undefined;
 
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
@@ -356,6 +363,7 @@
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
+      cover?.start(get(sidebarCollectionElements).find(game => game.id === id));
       let refreshed: WorkType | undefined;
       const w = await works.get(id, (updated) => {
         if (isDestroyed || requestId !== loadRequestId || updated.id !== id) return;

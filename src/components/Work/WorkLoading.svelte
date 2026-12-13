@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { location } from "svelte-spa-router";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import Skeleton from "@/components/UI/Skeleton.svelte";
@@ -7,6 +8,13 @@
 
   // The router doesn't pass matched params until the view module has loaded.
   export let params: { id: string } | undefined = undefined;
+  export let onSkip: (() => void) | undefined = undefined;
+  let slow = false;
+  if (onSkip) {
+    const timer = setTimeout(() => { slow = true; }, 3000);
+    onDestroy(() => clearTimeout(timer));
+  }
+
   $: id = Number(params?.id ?? $location.split("/")[2]);
   $: game = $sidebarCollectionElements.find(item => item.id === id);
   $: missing = !!game && !game.thumbnail?.trim();
@@ -101,10 +109,16 @@
       </div>
     </div>
   </div>
+  {#if slow && onSkip}
+    <button type="button" on:click={onSkip}
+      class="pointer-events-auto absolute top-12 left-1/2 -translate-x-1/2 rounded-lg border border-border-primary bg-bg-primary px-4 py-2 text-body2 font-medium shadow-sm hover:bg-bg-secondary">
+      表紙を待たずに開く
+    </button>
+  {/if}
 </div>
 
 <style>
-  .pending-tabs { --highlight: rgb(var(--color-text-tertiary)); }
+  .pending-tabs { --highlight: transparent; }
   .session-work-hero { background: linear-gradient(rgb(var(--color-bg-secondary)), rgb(var(--color-bg-primary))); }
   .work-hero-cover-row {
     background: var(--skeleton-fill);

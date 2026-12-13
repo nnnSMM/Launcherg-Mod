@@ -5,6 +5,7 @@
   import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
   import { WORK_PALETTE, channels, type WorkPalette } from "./workPalette";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import WorkLoading from "./WorkLoading.svelte";
   import Hero from "@/components/Work/Hero.svelte";
   import GlassInfo from "@/components/Work/GlassInfo.svelte";
   import {
@@ -26,7 +27,8 @@
   const isDemoBuild = import.meta.env.BASE_URL === "./";
 
   // A palette belongs to this detail view only. Embedded designs own their colors.
-  const palette = writable<WorkPalette | null>(null);
+  // undefined is still measuring, null shows the default theme when the cover is unavailable or skipped.
+  const palette = writable<WorkPalette | null | undefined>(null);
   if (sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)) {
     setContext(WORK_PALETTE, palette);
   }
@@ -251,7 +253,11 @@
     <GlassInfo {work} {element} />
   </div>
 {:else if sectioned}
+  {#if $palette === undefined}
+    <WorkLoading params={{ id: String(element.id) }} onSkip={() => palette.set(null)} />
+  {/if}
   <div
+    style:display={$palette === undefined ? "none" : undefined}
     class="session-work w-full min-w-0"
     class:work-tinted={!!$palette}
     style:--work-tint={$palette?.tint}

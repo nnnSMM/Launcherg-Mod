@@ -1,8 +1,10 @@
 <script lang="ts">
-    import { convertFileSrc } from "@tauri-apps/api/core";
     import type { CollectionElement } from "@/lib/types";
-    import { createEventDispatcher, onDestroy } from "svelte";
-    import { getWorkPalette, initialCoverPalette, rememberCoverPalette, sampleCover } from "./workPalette";
+    import { createEventDispatcher, getContext, onDestroy } from "svelte";
+    import {
+        WORK_COVER, canSampleCover, coverUrl, getWorkPalette, initialCoverPalette,
+        loadCover, rememberCoverPalette, sampleCover, type createCoverPreload,
+    } from "./workPalette";
     import { workHero } from "./workHero";
     import { launchGame } from "@/store/startProcessMap";
 
@@ -46,9 +48,7 @@
 
     const dispatch = createEventDispatcher();
 
-    $: coverSource = element.thumbnail?.trim() ? convertFileSrc(element.thumbnail) : "";
-    $: bgImage = !coverSource ? "/images/dummy_thumbnail.svg"
-        : /^(blob:|data:)/.test(coverSource) ? coverSource : `${coverSource}?v=${element.updatedAt}`;
+    $: bgImage = coverUrl(element);
 
     const handleImageError = (e: Event) => {
         const img = e.target as HTMLImageElement;
@@ -127,7 +127,9 @@
     let measuredImageWidth = 0;
     let measuredImageHeight = 0;
     const palette = getWorkPalette();
+    const preload = getContext<ReturnType<typeof createCoverPreload> | undefined>(WORK_COVER);
     let imageMeasureToken = 0;
+    let paletteOwner: number | undefined;
     onDestroy(() => { imageMeasureToken++; });
     let failedImage = "";
 
@@ -146,27 +148,16 @@
         measuredImageWidth = 0;
         measuredImageHeight = 0;
         failedImage = "";
-        const sample = palette && !/(?:^|\/)images\/dummy_thumbnail\.svg(?:\?|$)/.test(src);
+        const sample = !!palette && canSampleCover(src);
         const id = element.id;
-        palette?.set(sample ? initialCoverPalette(id, src) : null);
-        const img = new Image();
-        if (sample && /^(?:asset:|https?:\/\/asset\.localhost\/)/i.test(src)) {
-            img.crossOrigin = "anonymous";
-        }
+        const initial = sample ? initialCoverPalette(id, src) : null;
+        // Refreshing the open game must not hide its controls or reset scrolling.
+        if (paletteOwner !== id || initial !== undefined) palette?.set(initial);
+        paletteOwner = id;
         try {
-            await new Promise<void>((resolve, reject) => {
-                img.onload = () => resolve();
-                img.onerror = () => {
-                    // If the asset host disallows canvas reads, still measure it normally.
-                    if (!img.crossOrigin || token !== imageMeasureToken) return reject();
-                    img.removeAttribute("crossorigin");
-                    img.src = src;
-                };
-                img.src = src;
-                // The library may already have decoded this exact version of the cover.
-                if (img.complete && img.naturalWidth) resolve();
-            });
+            const img = await (preload?.take(src) ?? loadCover(src, sample));
             if (token !== imageMeasureToken) return;
+            if (!img) throw new Error("Cover unavailable");
             measuredImageWidth = img.naturalWidth;
             measuredImageHeight = img.naturalHeight;
             if (sample) {
