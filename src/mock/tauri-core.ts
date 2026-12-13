@@ -232,7 +232,16 @@ export const invoke = async <T = unknown>(
   }
 
   if (cmd === "get_default_import_dirs") {
-    return [] as T;
+    return [
+      "C:\\Users\\Demo\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs",
+      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    ] as T;
+  }
+
+  if (cmd === "get_store_import_dirs") {
+    return demoData.collectionElements.map(({ gamename }) =>
+      "D:\\Demo\\Games\\" + gamename.replace(/[<>:"/\\|?*]/g, ""),
+    ) as T;
   }
 
   if (cmd === "get_game_candidates") {
@@ -690,7 +699,6 @@ export const invoke = async <T = unknown>(
   if (cmd === "get_pause_state") return pauseState as T;
   if (cmd === "is_main_window_fullscreen") return false as T;
   if (cmd === "set_main_window_fullscreen" || cmd === "restore_main_window_fullscreen") return undefined as T;
-  if (cmd === "get_store_import_dirs") return [] as T;
   if (cmd === "get_tracking_state") {
     return {
       revision: 0,

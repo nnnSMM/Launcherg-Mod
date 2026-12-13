@@ -89,6 +89,15 @@ describe("demo tauri core", () => {
     expect(after?.lastPlayAt).toBe(lastPlayAt);
   });
 
+  it("自動追加には検索を試せる数のサンプル候補を用意し、実際のインストール先を使わない", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const menu = await invoke<string[]>("get_default_import_dirs");
+    const stores = await invoke<string[]>("get_store_import_dirs");
+    expect(menu).toHaveLength(2);
+    expect(new Set(stores).size).toBeGreaterThan(6);
+    expect(stores.every(path => path.startsWith("D:\\Demo\\Games\\"))).toBe(true);
+  });
+
   it("adds a matched game from a folder path through the automatic import command", async () => {
     const { invoke } = await import("@/mock/tauri-core");
 

@@ -27,22 +27,15 @@
     startAutoImportProgress,
   } from "@/store/autoImportProgress";
 
-  const isDemoBuild = import.meta.env.BASE_URL === "./";
-  const demoRegistrationDisabledMessage =
-    "demo ではゲーム登録はできません。ホームの「フォルダ紐づけを試す」で判定だけ確認できます。";
-  const demoLabels = {
-    title: "フォルダから自動追加",
-  };
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
   export let isOpen: boolean;
 
   let pathForm: HTMLFormElement | null = null;
   let useCache = true;
 
-  const storageKey = "auto-import-dir-paths";
-  const saved = isDemoBuild
-    ? [{ id: 0, path: "C:\\Program Files (x86)\\demo-games" }]
-    : readLocalStorageJson<FolderPath[] | null>(storageKey, null);
+  const storageKey = isDemoBuild ? "launcherg-demo-import-folders-v1" : "auto-import-dir-paths";
+  const saved = readLocalStorageJson<FolderPath[] | null>(storageKey, null);
   const initial = splitFolders(
     saved ?? [{ id: 0, path: "" }],
     isDemoBuild ? [] : readLocalStorageJson<string[]>("auto-import-presented-store-paths", []),
@@ -110,7 +103,7 @@
 
   const confirm = async () => {
     if (isDemoBuild) {
-      showInfoToast(demoRegistrationDisabledMessage);
+      showInfoToast("デモで" + scanFolders.length + "件のフォルダーを選択しました。実際のゲーム登録は行いません。");
       isOpen = false;
       return;
     }
@@ -197,7 +190,6 @@
   };
 
   onMount(() => {
-    if (isDemoBuild) return;
     let mounted = true;
     void commandGetStoreImportDirs().then((found) => {
       if (!mounted) return;
@@ -228,11 +220,11 @@
   on:cancel={() => {
     isOpen = false;
   }}
-  title={isDemoBuild ? demoLabels.title : "ゲームを自動で追加"}
-  confirmText="自動追加を開始"
+  title="ゲームを自動で追加"
+  confirmText={isDemoBuild ? "選択を確認" : "自動追加を開始"}
   fullmodal
   footerButtonBorderless
-  confirmDisabled={!isDemoBuild && (!scanFolders.length || $autoImportProgress.isRunning)}
+  confirmDisabled={!scanFolders.length || $autoImportProgress.isRunning}
   on:confirm={confirm}
 >
   <div class="folder-import">
@@ -258,6 +250,9 @@
         <h4 class="text-h4">自動追加するフォルダー</h4>
         <span aria-live="polite">指定済み {scanFolders.length}件</span>
       </div>
+      {#if isDemoBuild}
+        <p class="demo-note">サンプルのフォルダーで検索や選択を試せます。PCのファイルは読み取りません。</p>
+      {/if}
       <form bind:this={pathForm} on:submit|preventDefault={addEmptyPath}>
         {#each paths as path, i (path.id)}
           <div class="flex items-end gap-2" role="group" aria-label={`フォルダーパス${i + 1}`}>
@@ -303,11 +298,11 @@
     {#if menuFolders.size || storeFolders.size}
       <div class="candidates">
         {#if menuFolders.size}
-          <ImportFolderGroup label="スタートメニュー" folders={menuFolders} selected={selectedMenu} {disabled}
+          <ImportFolderGroup label="スタートメニュー" folders={menuFolders} selected={selectedMenu} disabled={$autoImportProgress.isRunning}
             on:change={event => { selectedMenu = event.detail; savePaths(); }} />
         {/if}
         {#if storeFolders.size}
-          <ImportFolderGroup label="Steam・DMM" folders={storeFolders} selected={selectedStore} {disabled}
+          <ImportFolderGroup label="Steam・DMM" folders={storeFolders} selected={selectedStore} disabled={$autoImportProgress.isRunning}
             on:change={event => { selectedStore = event.detail; savePaths(); }} />
         {/if}
       </div>
@@ -334,6 +329,7 @@
     font-variant-numeric: tabular-nums;
   }
   .candidates { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .demo-note { color: rgb(var(--color-text-secondary)); margin-top: 6px; font-size: 13px; }
   .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .section-heading > span { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
   form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }

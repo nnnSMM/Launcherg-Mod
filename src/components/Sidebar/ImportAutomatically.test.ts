@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { autoImportProgress, finishAutoImportProgress } from "@/store/autoImportProgress";
 import { commandCreateElementsInPc, commandGetDefaultImportDirs, commandGetStoreImportDirs } from "@/lib/command";
+import { showInfoToast } from "@/lib/toast";
 import ImportAutomatically from "./ImportAutomatically.svelte";
 
 vi.mock("svelte", async () => ({
@@ -22,7 +23,7 @@ describe("ImportAutomatically", () => {
   let component: ImportAutomatically | undefined;
 
   async function openDesktop() {
-    vi.stubEnv("BASE_URL", "/");
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     component?.$destroy();
     component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
     await vi.waitFor(() => expect(group("Steam・DMM")).not.toBeNull());
@@ -36,7 +37,7 @@ describe("ImportAutomatically", () => {
     vi.mocked(commandGetDefaultImportDirs).mockReset().mockResolvedValue([]);
     vi.mocked(commandGetStoreImportDirs).mockReset().mockResolvedValue([]);
     localStorage.removeItem("auto-import-dir-paths");
-    vi.stubEnv("BASE_URL", "./");
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", true);
     class MockIntersectionObserver {
       observe() {}
       unobserve() {}
@@ -49,7 +50,6 @@ describe("ImportAutomatically", () => {
     component?.$destroy();
     component = undefined;
     finishAutoImportProgress();
-    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     localStorage.removeItem("auto-import-dir-paths");
   });
@@ -157,7 +157,7 @@ describe("ImportAutomatically", () => {
   });
 
   it("フォルダー選択では送信せず、行の追加・再利用・削除後は入力を続けられる", async () => {
-    vi.stubEnv("BASE_URL", "/");
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
     const form = document.querySelector("form")!;
     const add = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -184,7 +184,7 @@ describe("ImportAutomatically", () => {
   });
 
   it("確認済みのスキップを切り替えられ、実行中は変更を止めて進捗を表示する", async () => {
-    vi.stubEnv("BASE_URL", "/");
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
     const skip = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(skip.labels?.[0].textContent).toContain("確認済みのファイルをスキップ");
@@ -202,24 +202,39 @@ describe("ImportAutomatically", () => {
     expect(document.querySelector("progress")).toBeNull();
   });
 
-  it("デモビルドの時も通常ビルドと同じUIが表示され、各入力やボタンが非活性になっていること", async () => {
-    const target = document.body;
-    component = new ImportAutomatically({
-      target,
-      props: {
-        isOpen: true,
-      },
-    });
-
-    // 警告メッセージが表示されず、通常フォームが表示されることを確認
-    const heading = target.querySelector(".text-h4")?.textContent;
-    expect(heading).toContain("自動追加するフォルダ");
-
-    const inputPath = target.querySelector('input[placeholder*="Program Files"]') as HTMLInputElement;
-    expect(inputPath).not.toBeNull();
-
-    // 以下のテストは実装前（未実装）のため失敗するはず (Red)
-    expect(inputPath.disabled).toBe(true);
-    expect(inputPath.value).toBe("C:\\Program Files (x86)\\demo-games");
+  it("デモはサンプルの検索と選択を記憶し、実ファイルと通常版の設定には触れない", async () => {
+    const original = JSON.stringify([{ id: 0, path: "C:\\Private" }]);
+    localStorage.setItem("auto-import-dir-paths", original);
+    vi.mocked(commandGetDefaultImportDirs).mockResolvedValue(["C:\\Programs"]);
+    vi.mocked(commandGetStoreImportDirs).mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) => "D:\\Demo\\Title" + i),
+    );
+    const openDemo = async () => {
+      component?.$destroy();
+      component = new ImportAutomatically({ target: document.body, props: { isOpen: true } });
+      await vi.waitFor(() => expect(group("Steam・DMM")?.textContent).toContain("/ 8件"));
+    };
+    await openDemo();
+    expect(document.querySelector<HTMLInputElement>("form input")?.disabled).toBe(true);
+    expect(document.querySelector<HTMLInputElement>("form input")?.value).toBe("");
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="フォルダー1を選択"]')?.disabled).toBe(true);
+    group("スタートメニュー").querySelector<HTMLButtonElement>(".actions button:last-child")!.click();
+    const store = group("Steam・DMM");
+    store.querySelector<HTMLButtonElement>(".expand")!.click();
+    await tick();
+    expect(start().disabled).toBe(true);
+    const search = store.querySelector<HTMLInputElement>("input[type=search]")!;
+    search.value = "Title7";
+    search.dispatchEvent(new Event("input"));
+    await tick();
+    store.querySelector<HTMLButtonElement>(".actions button")!.click();
+    await tick();
+    start().click();
+    expect(showInfoToast).toHaveBeenCalledWith(expect.stringContaining("1件"));
+    expect(commandCreateElementsInPc).not.toHaveBeenCalled();
+    await openDemo();
+    expect(group("Steam・DMM").textContent).toContain("1 / 8件");
+    expect(group("スタートメニュー").textContent).toContain("0 / 1件");
+    expect(localStorage.getItem("auto-import-dir-paths")).toBe(original);
   });
 });
