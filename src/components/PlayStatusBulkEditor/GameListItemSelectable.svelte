@@ -5,7 +5,6 @@
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus as PSConst } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
   export let sectioned = false;
@@ -15,8 +14,6 @@
   export let isSelected: boolean = false;
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
   export let disabled = false;
-
-  const dispatch = createEventDispatcher<{ toggle: boolean }>();
 
   const playStatusInfo: Record<
     PlayStatusType,
@@ -148,13 +145,14 @@
 <button
   class="bulk-game-row w-full flex items-center text-left p-3 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
   aria-pressed={isSelected}
+  data-game-id={game.id}
   title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
   style="background-color: {sectioned ? `rgb(var(--color-bg-${isSelected || isHovered ? 'tertiary' : 'secondary'}))` : currentHoverBgColor};
          {visibleTileRingStyle}
          min-height: 4rem;
          z-index: {isHovered ? 10 : 1};"
   class:shadow-md={!sectioned && (isHovered || isSelected)}
-  on:click={(event) => dispatch("toggle", event.shiftKey)}
+  on:click
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}

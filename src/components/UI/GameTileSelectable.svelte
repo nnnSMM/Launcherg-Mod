@@ -5,7 +5,6 @@
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus as PSConst } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
   export let sectioned = false;
@@ -30,8 +29,6 @@
 
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
-
-  const dispatch = createEventDispatcher<{ toggle: boolean }>();
 
   $: actualTileWidth = targetImageWidth + tilePadding * 2;
 
@@ -154,8 +151,9 @@
     {visibleTileRingStyle}
   "
   aria-pressed={isSelected}
+  data-game-id={game.id}
   title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
-  on:click={(event) => dispatch("toggle", event.shiftKey)}
+  on:click
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}

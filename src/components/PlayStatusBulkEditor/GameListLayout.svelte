@@ -11,7 +11,7 @@
 
   export let elementsStore: Readable<CollectionElement[]>;
   export let selectedIdsStore: Writable<Set<number>>;
-  export let onToggleSelection: (id: number, range: boolean) => void;
+  export let onToggleSelection: (id: number) => void;
   export let previewTargetPlayStatus: PlayStatusType;
   export let disabled = false;
 
@@ -105,7 +105,7 @@
           isSelected={$selectedIdsStore.has(game.id)}
           {previewTargetPlayStatus}
           {disabled}
-          on:toggle={(event) => onToggleSelection(game.id, event.detail)}
+          on:click={() => onToggleSelection(game.id)}
         />
       </div>
     {/each}

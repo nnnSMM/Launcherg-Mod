@@ -21,6 +21,7 @@
   import MasonryLayoutForPlayStatus from "@/components/PlayStatusBulkEditor/MasonryLayoutForPlayStatus.svelte";
   import { usePlayStatusVirtualScrollerMasonry } from "@/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry";
   import GameListLayout from "@/components/PlayStatusBulkEditor/GameListLayout.svelte";
+  import { dragSelection } from "@/components/PlayStatusBulkEditor/dragSelection";
   import { localStorageWritable } from "@/lib/utils";
   import { backgroundState } from "@/store/background";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -62,8 +63,6 @@
     "playStatusEditorViewMode",
     "masonry",
   );
-
-  let lastClickedGameId: number | null = null;
 
   const tileOptions = { minItemWidth: 216, itemGap: 12, titleAreaHeight: 70, placeholderAspectRatio: 3 / 4, tileInternalPadding: 8 };
   const previewWidth = writable(0);
@@ -138,27 +137,18 @@
   );
 
   let footerWidth = 0;
-  // 並べ替えや検索の後は、以前の並びを基準に範囲選択しない。
-  $: if ($processedDisplayGames) lastClickedGameId = null;
-  const toggleGameSelection = (gameId: number, range: boolean) => {
+  const paintGames = (games: { id: number }[], select: boolean) => {
     if (isSaving) return;
-    if (range && lastClickedGameId !== null && gameId !== lastClickedGameId) {
-      const start = $processedDisplayGames.findIndex(game => game.id === lastClickedGameId);
-      const end = $processedDisplayGames.findIndex(game => game.id === gameId);
-      if (start !== -1 && end !== -1) {
-        const games = $processedDisplayGames.slice(Math.min(start, end), Math.max(start, end) + 1);
-        const apply = $selectedGameIdsStore.has(lastClickedGameId) ? selectAll : deselectAll;
-        selectedGameIdsStore.update(ids => apply(games, ids));
-        return;
-      }
-    }
-    lastClickedGameId = gameId;
+    const apply = select ? selectAll : deselectAll;
+    selectedGameIdsStore.update(ids => apply(games, ids));
+  };
+  const toggleGameSelection = (gameId: number) => {
+    if (isSaving) return;
     selectedGameIdsStore.update(ids => toggleAll([{ id: gameId }], ids));
   };
 
   const changeVisibleSelection = (apply: typeof selectAll) => () => {
     if (isSaving) return;
-    lastClickedGameId = null;
     selectedGameIdsStore.update(ids => apply($processedDisplayGames, ids));
   };
   const handleSelectAll = changeVisibleSelection(selectAll);
@@ -172,7 +162,6 @@
 
   const handleBulkUpdate = async () => {
     if (isSaving) return;
-    lastClickedGameId = null;
     const currentSelectedIds = new Set($selectedGameIdsStore);
     if (currentSelectedIds.size === 0) {
       showInfoToast("一括設定するゲームを選択してください。");
@@ -312,7 +301,7 @@
         <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button>
         <button disabled={isControlDisabled || hiddenCount === $selectedGameIdsStore.size} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">選択を解除</button>
         <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">選択を反転</button>
-        {#if footerWidth > 646}<span><kbd>Shift</kbd> + クリックで範囲選択</span>{/if}
+        {#if footerWidth > 500}<span>ドラッグで選択・解除</span>{/if}
       </div>
     </div>
   {/if}
@@ -389,7 +378,7 @@
         />
       </div>
     {/if}
-    <div class="flex-1 min-h-0 overflow-hidden">
+    <div class="flex-1 min-h-0 overflow-hidden select-none" use:dragSelection={paintGames}>
       {#if $viewModeStore === "masonry"}
         <VirtualScroller
           className={sectioned ? "p-4" : "p-1"}
@@ -435,7 +424,7 @@
       <span aria-live="polite">選択中 ({$selectedGameIdsStore.size})
         {#if hiddenCount > 0}
           <small>うち非表示 {hiddenCount}件</small>
-          <button disabled={isControlDisabled} on:click={() => { lastClickedGameId = null; selectedGameIdsStore.set(new Set()); }}>全選択を解除</button>
+          <button disabled={isControlDisabled} on:click={() => selectedGameIdsStore.set(new Set())}>全選択を解除</button>
         {/if}
       </span>
       {#if footerWidth >= 782}
@@ -485,7 +474,6 @@
   }
   .selection-actions button:disabled { opacity: .5; }
   .selection-actions > span { margin-left: auto; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
-  .selection-actions kbd { font: inherit; padding: 2px 5px; border-radius: 5px; border: 1px solid var(--color-border-primary); }
   .target-choices { display: flex; gap: 2px; background: rgb(var(--color-bg-secondary)); border-radius: 9px; padding: 3px; }
   .target-choices button { display: flex; gap: 6px; align-items: center; border: 0; min-height: 32px; border-radius: 6px; }
   .target-choices button span { width: 16px; height: 16px; }

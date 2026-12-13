@@ -113,7 +113,7 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     }
   });
 
-  it("Shiftクリックは表示順の範囲を選択・解除して保存は適用まで待つ", async () => {
+  it("クリックは修飾キーにかかわらず押した作品だけを切り替える", async () => {
     mocks.getAllElements.mockResolvedValue([3, 1, 2].map(id => ({
       id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
     })));
@@ -122,13 +122,65 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     try {
       await vi.waitFor(() => expect(document.querySelectorAll(".bulk-game-row")).toHaveLength(3));
       const buttons = document.querySelectorAll<HTMLButtonElement>(".bulk-game-row");
-      for (const count of [3, 0]) {
+      for (const count of [2, 0]) {
         buttons[0].click();
         buttons[2].dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
         await vi.waitFor(() => expect(document.querySelectorAll('.bulk-game-row[aria-pressed="true"]')).toHaveLength(count));
+        expect(buttons[1].getAttribute("aria-pressed")).toBe("false");
       }
+      expect(document.body.textContent).not.toContain("Shift");
       expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
     } finally {
+      component.$destroy();
+    }
+  });
+
+  it("ドラッグは通過した行を始点と同じ状態にし、往復や混在で反転しない", async () => {
+    mocks.getAllElements.mockResolvedValue([3, 1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelectorAll(".bulk-game-row")).toHaveLength(3));
+      const rows = document.querySelectorAll<HTMLButtonElement>(".bulk-game-row");
+      const container = document.querySelector<HTMLElement>(".bulk-results > .select-none")!;
+      container.setPointerCapture = vi.fn();
+      container.hasPointerCapture = () => true;
+      container.releasePointerCapture = vi.fn();
+      Object.defineProperty(document, "elementFromPoint", { configurable: true,
+        value: (_x: number, y: number) => rows[Math.floor(y / 72)]?.querySelector("p") ?? null });
+      const pointer = (type: string, index: number, pointerType = "mouse", button = 0) => {
+        const event = new MouseEvent(type, { bubbles: true, clientY: 72 * index + 32, button, buttons: 1 });
+        Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: pointerType } });
+        rows[index].dispatchEvent(event);
+      };
+      const selection = () => Array.from(rows, row => row.getAttribute("aria-pressed") === "true");
+      rows[1].click();
+      for (const [type, button] of [["touch", 0], ["mouse", 2]] as const) {
+        pointer("pointerdown", 0, type, button);
+        pointer("pointermove", 2, type, button);
+        pointer("pointerup", 2, type, button);
+      }
+      await vi.waitFor(() => expect(selection()).toEqual([false, true, false]));
+      pointer("pointerdown", 0);
+      pointer("pointermove", 2);
+      pointer("pointermove", 0);
+      pointer("pointerup", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, true, true]));
+      pointer("pointerdown", 2);
+      pointer("pointermove", 1);
+      pointer("pointercancel", 1);
+      pointer("pointermove", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, false, false]));
+      pointer("pointerdown", 2);
+      pointer("pointermove", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, true, true]));
+      window.dispatchEvent(new Event("blur"));
+      expect(container.releasePointerCapture).toHaveBeenCalledTimes(3);
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
       component.$destroy();
     }
   });
