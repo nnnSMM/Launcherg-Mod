@@ -142,6 +142,25 @@ pub(crate) fn dismiss_bound_overlay(app: &AppHandle, owner: TrackingOwner) {
     }
 }
 
+// The bundled CLI does not support `create: false` in app.windows.
+// Keep this WebView out of the startup list and build it only for gameplay.
+fn pause_overlay_config() -> tauri::utils::config::WindowConfig {
+    tauri::utils::config::WindowConfig {
+        label: "overlay".into(),
+        url: tauri::WebviewUrl::App("/#/overlay".into()),
+        title: "Overlay".into(),
+        fullscreen: true,
+        resizable: false,
+        transparent: true,
+        always_on_top: true,
+        decorations: false,
+        skip_taskbar: true,
+        visible: false,
+        focus: false,
+        ..Default::default()
+    }
+}
+
 // Called from game launch / asynchronous pause handlers, never from the UI thread.
 fn ensure_pause_overlay(app: &AppHandle) -> anyhow::Result<()> {
     static CREATING: Mutex<()> = Mutex::new(());
@@ -149,14 +168,7 @@ fn ensure_pause_overlay(app: &AppHandle) -> anyhow::Result<()> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if app.get_webview_window("overlay").is_none() {
-        let config = app
-            .config()
-            .app
-            .windows
-            .iter()
-            .find(|window| window.label == "overlay")
-            .ok_or_else(|| anyhow::anyhow!("Missing pause overlay configuration"))?;
-        tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+        tauri::WebviewWindowBuilder::from_config(app, &pause_overlay_config())?.build()?;
     }
     Ok(())
 }
@@ -345,5 +357,20 @@ pub(crate) fn return_from_notification(
         && query_process_key(target.pid) == Some(target)
     {
         let _ = unsafe { SetForegroundWindow(HWND(hwnd)) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_overlay_stays_hidden_and_unfocused_until_pause() {
+        let overlay = pause_overlay_config();
+        assert_eq!(overlay.label, "overlay");
+        assert_eq!(overlay.url, tauri::WebviewUrl::App("/#/overlay".into()));
+        assert!(!overlay.visible && !overlay.focus && overlay.focusable);
+        assert!(overlay.fullscreen && overlay.transparent && overlay.always_on_top);
+        assert!(overlay.skip_taskbar && !overlay.decorations && !overlay.resizable);
     }
 }

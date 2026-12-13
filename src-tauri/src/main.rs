@@ -710,16 +710,9 @@ mod tests {
     fn only_the_main_webview_is_created_at_startup() {
         let config: tauri::utils::config::Config =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let windows = config.app.windows;
-        let eager: Vec<_> = windows
-            .iter()
-            .filter(|w| w.create)
-            .map(|w| w.label.as_str())
-            .collect();
-        assert_eq!(eager, ["main"]);
-        assert!(windows
-            .iter()
-            .any(|w| w.label == "overlay" && !w.visible && !w.focus));
+        assert_eq!(config.app.windows.len(), 1);
+        assert_eq!(config.app.windows[0].label, "main");
+        assert!(config.app.windows[0].create);
     }
 
     #[test]
