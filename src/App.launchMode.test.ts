@@ -102,7 +102,7 @@ vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLay
 vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 vi.mock("@/views/MobileCompanion.svelte", async () => import("@/components/UI/RouteLoading.svelte"));
 vi.mock("@/router/route", async () => {
-  const { default: Route } = await import("@/components/UI/RouteLoading.svelte");
+  const { default: Route } = await import("./test/LaunchModeLayout.svelte");
   return { routes: { "/": Route, "/works/:id": Route, "/stats": Route } };
 });
 

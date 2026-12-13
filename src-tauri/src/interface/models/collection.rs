@@ -1,13 +1,7 @@
-use std::sync::Arc;
-
 use derive_new::new;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
 
-use crate::domain::{
-    self,
-    file::{get_icon_path, get_thumbnail_path},
-};
+use crate::domain::{self, file::CollectionImageDirs};
 
 #[allow(clippy::too_many_arguments)]
 #[derive(new, Serialize)]
@@ -36,10 +30,10 @@ pub struct CollectionElement {
 }
 
 impl CollectionElement {
-    pub fn from_domain(handle: &Arc<AppHandle>, st: domain::collection::CollectionElement) -> Self {
-        // 高画質化レベルを取得
-        let thumbnail = get_thumbnail_path(handle, &st.id);
-
+    pub fn from_domain(
+        dirs: &CollectionImageDirs,
+        st: domain::collection::CollectionElement,
+    ) -> Self {
         CollectionElement::new(
             st.id.value,
             st.gamename,
@@ -50,8 +44,8 @@ impl CollectionElement {
             st.is_nukige,
             st.exe_path,
             st.lnk_path,
-            thumbnail,
-            get_icon_path(handle, &st.id),
+            dirs.thumbnail(&st.id),
+            dirs.icon(&st.id),
             st.install_at.map(|v| v.to_rfc3339()),
             st.first_play_at.map(|v| v.to_rfc3339()),
             st.last_play_at.map(|v| v.to_rfc3339()),

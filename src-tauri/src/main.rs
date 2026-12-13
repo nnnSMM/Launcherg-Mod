@@ -69,7 +69,7 @@ impl TrayLeftClickMenuToken {
         }
     }
 
-    fn begin_left_click_schedule(&self) -> u64 {
+    fn begin_menu_schedule(&self) -> u64 {
         self.generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
@@ -209,11 +209,6 @@ fn main() {
                     eprintln!("Failed to unregister all shortcuts on startup: {}", e);
                 }
 
-                // Ensure overlay is hidden on startup
-                if let Some(window) = handle.get_webview_window("overlay") {
-                    let _ = window.hide();
-                }
-
                 // Hide main window decorations (official title bar) here instead of tauri.conf.json
                 // to fix window size saving issues on Windows.
                 if let Some(window) = handle.get_webview_window("main") {
@@ -225,8 +220,6 @@ fn main() {
                 app.manage(modules);
 
                 app.manage(TrayLeftClickMenuToken::new());
-
-                create_tray_menu_window(app.handle())?;
 
                 let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                     .tooltip("Launcherg")
@@ -272,41 +265,14 @@ fn main() {
                                 }
                                 match button {
                                     MouseButton::Right => {
-                                        app.state::<TrayLeftClickMenuToken>()
-                                            .run_immediate_menu_action(|| {
-                                                if let Err(e) =
-                                                    toggle_tray_menu_window(app, position)
-                                                {
-                                                    eprintln!(
-                                                        "Failed to toggle tray menu: {}",
-                                                        e
-                                                    );
-                                                }
-                                            });
+                                        schedule_tray_menu(app, position, Duration::ZERO);
                                     }
                                     MouseButton::Left => {
-                                        let token_state = app.state::<TrayLeftClickMenuToken>();
-                                        if token_state.take_suppress_next_left_menu_open() {
-                                            return;
+                                        if !app.state::<TrayLeftClickMenuToken>()
+                                            .take_suppress_next_left_menu_open()
+                                        {
+                                            schedule_tray_menu(app, position, LEFT_CLICK_TRAY_MENU_DELAY);
                                         }
-                                        let generation = token_state.begin_left_click_schedule();
-                                        let app_clone = app.clone();
-                                        tauri::async_runtime::spawn(async move {
-                                            tokio::time::sleep(LEFT_CLICK_TRAY_MENU_DELAY).await;
-                                            let token_state =
-                                                app_clone.state::<TrayLeftClickMenuToken>();
-                                            token_state.run_scheduled_menu_action(generation, || {
-                                                if let Err(e) = toggle_tray_menu_window(
-                                                    &app_clone,
-                                                    position,
-                                                ) {
-                                                    eprintln!(
-                                                        "Failed to toggle tray menu: {}",
-                                                        e
-                                                    );
-                                                }
-                                            });
-                                        });
                                     }
                                     _ => {}
                                 }
@@ -537,7 +503,52 @@ fn ensure_windows_autostart_entry<R: tauri::Runtime>(_app: &tauri::App<R>) -> an
     Ok(())
 }
 
+fn schedule_tray_menu(app: &AppHandle, position: PhysicalPosition<f64>, delay: Duration) {
+    let generation = app.state::<TrayLeftClickMenuToken>().begin_menu_schedule();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if !app
+            .state::<TrayLeftClickMenuToken>()
+            .generation_matches(generation)
+        {
+            return;
+        }
+        // WebView creation can wait on the UI thread. Keep it off that thread
+        // and outside the click lock so double-click can cancel even mid-build.
+        if app.get_webview_window("tray_menu").is_none() {
+            let handle = app.clone();
+            if let Err(error) =
+                tauri::async_runtime::spawn_blocking(move || create_tray_menu_window(&handle))
+                    .await
+                    .and_then(|result| result)
+            {
+                eprintln!("Failed to create tray menu: {error}");
+                return;
+            }
+        }
+        let handle = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || {
+            handle
+                .state::<TrayLeftClickMenuToken>()
+                .run_scheduled_menu_action(generation, || {
+                    if let Err(error) = toggle_tray_menu_window(&handle, position) {
+                        eprintln!("Failed to toggle tray menu: {error}");
+                    }
+                });
+        }) {
+            eprintln!("Failed to schedule tray menu: {error}");
+        }
+    });
+}
+
 fn create_tray_menu_window(app_handle: &AppHandle) -> tauri::Result<()> {
+    static CREATING: Mutex<()> = Mutex::new(());
+    let _guard = CREATING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if app_handle.get_webview_window("tray_menu").is_some() {
         return Ok(());
     }
@@ -554,6 +565,7 @@ fn create_tray_menu_window(app_handle: &AppHandle) -> tauri::Result<()> {
     .transparent(true)
     .always_on_top(true)
     .skip_taskbar(true)
+    .focused(false)
     .visible(false)
     .build()?;
 
@@ -695,9 +707,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_main_webview_is_created_at_startup() {
+        let config: tauri::utils::config::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = config.app.windows;
+        let eager: Vec<_> = windows
+            .iter()
+            .filter(|w| w.create)
+            .map(|w| w.label.as_str())
+            .collect();
+        assert_eq!(eager, ["main"]);
+        assert!(windows
+            .iter()
+            .any(|w| w.label == "overlay" && !w.visible && !w.focus));
+    }
+
+    #[test]
+    fn newer_clicks_cancel_a_menu_while_its_window_is_being_created() {
+        let token = TrayLeftClickMenuToken::new();
+        let first = token.begin_menu_schedule();
+        let second = token.begin_menu_schedule();
+        token.run_scheduled_menu_action(first, || panic!("stale click"));
+        token.run_immediate_menu_action(|| {});
+        token.run_scheduled_menu_action(second, || panic!("cancelled by double click"));
+    }
+
+    #[test]
     fn invalidating_a_pending_left_click_prevents_its_delayed_action() {
         let token = TrayLeftClickMenuToken::new();
-        let scheduled_generation = token.begin_left_click_schedule();
+        let scheduled_generation = token.begin_menu_schedule();
         let mut immediate_ran = false;
 
         token.run_immediate_menu_action(|| immediate_ran = true);
@@ -712,7 +750,7 @@ mod tests {
         use std::thread;
 
         let token = Arc::new(TrayLeftClickMenuToken::new());
-        let generation = token.begin_left_click_schedule();
+        let generation = token.begin_menu_schedule();
         let order = Arc::new(Mutex::new(Vec::new()));
         let scheduled_started = Arc::new(Barrier::new(2));
         let release_scheduled = Arc::new(Barrier::new(2));

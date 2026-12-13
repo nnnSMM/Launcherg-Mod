@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ComponentType } from "svelte";
-  import Router from "svelte-spa-router";
+  import Router, { type RouteLoadedEvent } from "svelte-spa-router";
+  import WorkLoading from "@/components/Work/WorkLoading.svelte";
   import { routes } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
   import { onMount } from "svelte";
@@ -13,7 +14,9 @@
   import { reportError, setupGlobalErrorLogging } from "@/lib/errors";
   import { loadComponentWithDeadline } from "@/lib/componentLoader";
   import { isStandalonePwa } from "@/lib/pwa";
-  import { shouldRunMainAppStartup } from "@/lib/appStartup";
+  import { get } from "svelte/store";
+  import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+  import { afterStartupFrame, shouldRunMainAppStartup } from "@/lib/appStartup";
   import { listen } from "@tauri-apps/api/event";
   import { commandGetLaunchRequest } from "@/lib/command";
   import { createLaunchModeRouting, type LaunchRequest } from "@/lib/launchModeRouting";
@@ -45,7 +48,8 @@
   let layoutComponentPromise: Promise<ComponentModule> | null = null;
   let importDropFilesComponentPromise: Promise<ComponentModule> | null = null;
   let screenshotNotificationComponentPromise: Promise<ComponentModule> | null = null;
-  let didStartDetailRegistration = false;
+  let startup: ReturnType<typeof afterStartupFrame> | undefined;
+  let releaseLibrary = () => {};
   const isCompanionDocument =
     typeof window !== "undefined" &&
     window.location.pathname.endsWith("/companion.html");
@@ -144,19 +148,6 @@
       "component.importDropFiles",
     );
   }
-  $: if (shouldRunMainStartup && !didStartDetailRegistration) {
-    didStartDetailRegistration = true;
-    void loadComponentWithDeadline(async () => {
-      const { registerCollectionElementDetailsForStartup } = await import(
-        "@/lib/registerCollectionElementDetails"
-      );
-      await registerCollectionElementDetailsForStartup();
-      const { sidebarCollectionElements } = await import("@/store/sidebarCollectionElements");
-      await sidebarCollectionElements.refetch();
-    }, "startup.collectionElementDetails").catch((error) => {
-      reportError("startup.collectionElementDetails", error);
-    });
-  }
   $: if ($location === "/settings/design" || $location === "/extensions/current") {
     replace(isPublicDemoBuild ? "/demo" : "/");
   } else if ($location === "/settings/display") {
@@ -179,6 +170,7 @@
     }
     didInitializeMainApp = true;
     if (isTauriRuntime) {
+      releaseLibrary = sidebarCollectionElements.preload();
       const routing = createLaunchModeRouting({
         subscribe: (receive) => listen<LaunchRequest>("launch-request", (event) => receive(event.payload)),
         read: commandGetLaunchRequest,
@@ -194,20 +186,37 @@
     } else {
       void initialize();
     }
+    startup = afterStartupFrame(() => {
+      releaseLibrary();
+      startMaintenance();
+    });
+  };
+
+  const handleRouteLoaded = (event: RouteLoadedEvent) => {
+    // The router also emits routeLoaded for its temporary skeleton.
+    const { component, location } = event.detail;
+    if (component !== RouteLoading && component !== WorkLoading) startup?.ready();
+    if (location !== "/big-picture") routeLoaded(event);
+  };
+
+  const startMaintenance = () => {
+    void loadComponentWithDeadline(async () => {
+      const { registerCollectionElementDetailsForStartup } = await import(
+        "@/lib/registerCollectionElementDetails"
+      );
+      const changed = await registerCollectionElementDetailsForStartup();
+      if (changed !== false || get(sidebarCollectionElements.error)) {
+        await sidebarCollectionElements.refetch();
+      }
+    }, "startup.collectionElementDetails").catch((error) => {
+      reportError("startup.collectionElementDetails", error);
+    });
     void import("@/lib/scrapeAllGame")
       .then(({ initializeAllGameCache }) => initializeAllGameCache())
       .catch((error) => reportError("startup.allGameCache", error));
     void import("@/store/works")
       .then(({ works }) => works.ensureRegisteredStories())
       .catch((error) => reportError("startup.works", error));
-  };
-
-  let didInitializeAppUpdate = false;
-  const initializeAppUpdate = () => {
-    if (didInitializeAppUpdate) {
-      return;
-    }
-    didInitializeAppUpdate = true;
     void import("@/store/update")
       .then(({ appUpdate }) => appUpdate.initialize())
       .catch((error) => reportError("startup.update", error));
@@ -236,12 +245,11 @@
     const stopTrackingSync = shouldRunMainStartup ? listenForTrackingState() : undefined;
     if (shouldRunMainStartup) {
       initializeMainApp();
-      initializeAppUpdate();
     }
 
     let cleanupTooltips = () => {};
     let didUnmount = false;
-    void import("@/lib/tooltip").then(({ setupGlobalTooltips }) => {
+    if (windowLabel !== "overlay" && !isScreenshotNotification) void import("@/lib/tooltip").then(({ setupGlobalTooltips }) => {
       if (didUnmount) {
         return;
       }
@@ -297,6 +305,8 @@
       }
       stopTrackingSync?.();
       cleanupGlobalErrorLogging();
+      startup?.cancel();
+      releaseLibrary();
       cleanupLaunchModeRouting();
       cleanupTooltips();
       cleanupHistory();
@@ -305,7 +315,6 @@
 
   $: if (isMounted && shouldRunMainStartup) {
     initializeMainApp();
-    initializeAppUpdate();
   }
   $: if (isMounted && shouldOpenCompanionFromStandaloneStart) {
     replace("/companion");
@@ -378,7 +387,7 @@
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
               <div class="route-viewport absolute inset-0">
-                <Router {routes} on:routeLoaded={(event) => { if (event.detail.location !== "/big-picture") routeLoaded(event); }} />
+                <Router {routes} on:routeLoaded={handleRouteLoaded} />
               </div>
             </svelte:component>
           {:catch error}

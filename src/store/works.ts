@@ -1,7 +1,7 @@
 import { BaseDirectory, readFile } from "@tauri-apps/plugin-fs";
 import { getWorkByScrape } from "@/lib/scrapeWork";
 import type { Work } from "@/lib/types";
-import { createLocalStorageWritable, type Cache } from "@/lib/utils";
+import { readLocalStorageJson, writeLocalStorageJson, type Cache } from "@/lib/utils";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 
 const WORKS_CACHE_VERSION = 8;
@@ -41,32 +41,38 @@ const wait = (milliseconds: number) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 const createWorks = () => {
-  const [cache, getCache] = createLocalStorageWritable<Cache<number, Work>>("works-cache", {});
-  const recovered = loadRecoveredStories().then(stories => {
-    const values = getCache();
-    const restored: Cache<number, Work> = {};
+  // A cache hit should not serialize the entire library back to WebView storage.
+  const stored = readLocalStorageJson<Cache<number, Work>>("works-cache", {});
+  const cache = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+  const save = () => writeLocalStorageJson("works-cache", cache);
+  let recovered: ReturnType<typeof loadRecoveredStories> | undefined;
+  const recover = () => recovered ??= loadRecoveredStories().then(stories => {
+    let restored = false;
     for (const key of Object.keys(stories)) {
       const id = Number(key);
-      const entry = values[id];
+      const entry = cache[id];
       if (entry?.version !== WORKS_CACHE_VERSION || entry.value?.id !== id) continue;
       const value = withStory(entry.value, stories[id]);
-      if (value !== entry.value) restored[id] = { ...entry, value };
+      if (value !== entry.value) {
+        entry.value = value;
+        restored = true;
+      }
     }
-    if (Object.keys(restored).length) cache.set({ ...values, ...restored });
+    if (restored) save();
     return stories;
   });
   const pending = new Map<number, Promise<Work>>();
   const retryAfter = new Map<number, number>();
 
   const cached = (id: number) => {
-    const entry = getCache()[id];
+    const entry = cache[id];
     return entry?.version === WORKS_CACHE_VERSION && entry.value?.id === id
       ? entry.value : undefined;
   };
 
   const load = async (id: number) => {
-    const stories = await recovered;
-    const entry = getCache()[id];
+    if (!hasStoryDescription(cached(id))) await recover();
+    const entry = cache[id];
     const available = cached(id);
     if (available && (Date.now() < (retryAfter.get(id) ?? 0)
         || (hasStoryDescription(available) && Date.now() < entry.createdAt + WORKS_CACHE_TTL_MS))) {
@@ -86,13 +92,12 @@ const createWorks = () => {
       retryAfter.set(id, Date.now() + RETRY_DELAY_MS);
       return available;
     }
-    const value = withStory(withStory(fetched, available), stories[id]);
+    const merged = withStory(fetched, available);
+    const value = hasStoryDescription(merged) ? merged : withStory(merged, (await recover())[id]);
     if (hasStoryDescription(value)) retryAfter.delete(id);
     else retryAfter.set(id, Date.now() + RETRY_DELAY_MS);
-    cache.update(values => ({
-      ...values,
-      [id]: { value, createdAt: Date.now(), version: WORKS_CACHE_VERSION },
-    }));
+    cache[id] = { value, createdAt: Date.now(), version: WORKS_CACHE_VERSION };
+    save();
     return value;
   };
 
@@ -106,7 +111,7 @@ const createWorks = () => {
 
   return {
     async get(id: number, onUpdate?: (work: Work) => void) {
-      await recovered;
+      if (!hasStoryDescription(cached(id))) await recover();
       const available = cached(id);
       const request = refresh(id);
       if (!onUpdate || !available) return request;
@@ -120,13 +125,14 @@ const createWorks = () => {
     ensureRegisteredStories: async () => {
       let elements;
       try {
-        elements = await sidebarCollectionElements.load();
+        elements = await sidebarCollectionElements.snapshot();
       } catch (error) {
         console.warn("[works] failed to load registered games", error);
         return;
       }
 
-      await recovered;
+      if (elements.every(element => hasStoryDescription(cached(element.id)))) return;
+      await recover();
       for (const element of elements) {
         if (hasStoryDescription(cached(element.id))) {
           continue;

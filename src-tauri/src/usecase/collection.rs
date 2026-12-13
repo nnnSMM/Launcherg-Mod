@@ -2258,6 +2258,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         drop(owner_guard);
         drop(game_guards);
+        crate::interface::logic::prepare_pause_overlay((*handle).clone());
         self.launch_reserved(handle, element, element_id, owner, false).await
     }
 

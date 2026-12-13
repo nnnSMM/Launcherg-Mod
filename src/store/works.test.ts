@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
 
 vi.mock("@/store/sidebarCollectionElements", () => ({
   sidebarCollectionElements: {
-    load: mocks.loadCollectionElements,
+    snapshot: mocks.loadCollectionElements,
   },
 }));
 
@@ -75,7 +75,45 @@ describe("works.ensureRegisteredStories", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.readFile.mockReset();
     localStorage.clear();
+  });
+
+  it("保存済みの説明文が揃っていれば起動時に再取得も全件書き戻しもしない", async () => {
+    localStorage.setItem("works-cache", JSON.stringify({
+      1: { value: work(1, "保存済み"), version: 8, createdAt: 1 },
+    }));
+    mocks.loadCollectionElements.mockResolvedValueOnce([collectionElement(1)]);
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      const works = await loadWorks();
+      await works.ensureRegisteredStories();
+      expect(getWorkByScrape).not.toHaveBeenCalled();
+      expect(mocks.readFile).not.toHaveBeenCalled();
+      expect(writes).not.toHaveBeenCalledWith("works-cache", expect.any(String));
+    } finally {
+      writes.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("再取得で作品名が変わったときは新しい作品名に一致する本文を復元する", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    try {
+      localStorage.setItem("works-cache", JSON.stringify({
+        1: { version: 8, createdAt: 0, value: { ...work(1, "古い本文"), name: "旧作品名" } },
+      }));
+      mocks.readFile.mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify({
+        1: work(1, "復元した本文"),
+      })));
+      vi.mocked(getWorkByScrape).mockResolvedValueOnce(work(1));
+      const works = await loadWorks();
+      expect((await works.get(1)).description).toBe("復元した本文");
+      expect(JSON.parse(localStorage.getItem("works-cache")!)[1].value.description).toBe("復元した本文");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("同じID・作品名・ブランドの説明文だけを復元し、既存の本文と更新時刻を保つ", async () => {

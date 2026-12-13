@@ -14,7 +14,7 @@ use crate::{
         file::{
             get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
             get_thumbnail_candidate_urls, get_thumbnail_path, is_internet_shortcut, normalize,
-            replace_game_image_atomically,
+            replace_game_image_atomically, CollectionImageDirs,
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
@@ -1920,7 +1920,7 @@ pub async fn get_collection_element(
         .collection_use_case()
         .get_element_by_element_id(&Id::new(collection_element_id))
         .await
-        .map(|v| CollectionElement::from_domain(&Arc::new(handle), v))
+        .map(|v| CollectionElement::from_domain(&CollectionImageDirs::new(&handle), v))
     {
         Ok(v) => Ok(v),
         Err(e) => {
@@ -1979,13 +1979,15 @@ pub async fn get_all_elements(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<Vec<CollectionElement>, CommandError> {
-    let handle = &Arc::new(handle);
-    Ok(modules
+    let handle = Arc::new(handle);
+    let elements = modules
         .collection_use_case()
-        .get_all_elements(handle)
-        .await?
+        .get_all_elements(&handle)
+        .await?;
+    let dirs = CollectionImageDirs::new(&handle);
+    Ok(elements
         .into_iter()
-        .map(|v| CollectionElement::from_domain(handle, v))
+        .map(|v| CollectionElement::from_domain(&dirs, v))
         .collect())
 }
 

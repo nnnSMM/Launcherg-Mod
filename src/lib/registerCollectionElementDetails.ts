@@ -6,7 +6,7 @@ import {
 import { scrapeSql } from "@/lib/scrapeSql";
 import { reportError } from "@/lib/errors";
 
-let registerDetailsInFlight: Promise<void> | null = null;
+let registerDetailsInFlight: Promise<boolean> | null = null;
 export const REPLACEMENT_DETAIL_HEARTBEAT_INTERVAL_MS = 30_000;
 
 type ReplacementDetailOwner = {
@@ -22,7 +22,7 @@ const registerCollectionElementDetailsOnce = async (
     ? missingIds.filter((id) => id === replacementOwner.targetId)
     : missingIds;
   if (!ids.length) {
-    return;
+    return false;
   }
 
   const query = `select gamelist.id, gamelist.furigana, gamelist.sellday, gamelist.okazu, brandlist.brandname, brandlist.brandfurigana from gamelist inner join brandlist on brandlist.id = gamelist.brandname where gamelist.id IN (${ids.join(
@@ -35,6 +35,7 @@ const registerCollectionElementDetailsOnce = async (
   } else {
     await commandCreateElementDetails(details);
   }
+  return details.length > 0;
 };
 
 export const registerCollectionElementDetails = async (
@@ -82,7 +83,7 @@ export const registerCollectionElementDetails = async (
 
 export const registerCollectionElementDetailsForStartup = async () => {
   try {
-    await registerCollectionElementDetails();
+    return await registerCollectionElementDetails();
   } catch (error) {
     reportError("startup.collectionElementDetails", error);
   }

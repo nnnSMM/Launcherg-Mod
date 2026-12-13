@@ -120,7 +120,7 @@ describe("registerCollectionElementDetails", () => {
   });
 
   it("does not scrape when there are no missing detail IDs", async () => {
-    await registerCollectionElementDetails();
+    await expect(registerCollectionElementDetailsForStartup()).resolves.toBe(false);
 
     expect(commandGetNotRegisterdDetailElementIds).toHaveBeenCalledTimes(1);
     expect(scrapeSql).not.toHaveBeenCalled();

@@ -418,7 +418,9 @@
         reportError("work.sidebar.refetch", error);
       });
 
-    void refetchSidebar();
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("work.sidebar.load", error);
+    });
 
     const disposeCollectionListener = manageAsyncCleanup(
       listen<number>("collection-element-updated", (event) => {

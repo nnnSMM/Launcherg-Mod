@@ -50,6 +50,33 @@ describe("sidebarCollectionElements.refetch", () => {
     stop();
   });
 
+  it("画面より先に届いた一覧を起動中だけ共有し、変更時と画面再訪時は再取得する", async () => {
+    const { sidebarCollectionElements: list } = await import("./sidebarCollectionElements");
+    const updated = [element(2, "new")];
+    mocks.commandGetAllElements.mockResolvedValueOnce([]).mockResolvedValue(updated);
+    const release = list.preload();
+    await list.load();
+    expect(await list.load()).toEqual([]);
+    expect(mocks.commandGetAllElements).toHaveBeenCalledOnce();
+    await list.refetch();
+    expect(await list.load()).toEqual(updated);
+    release();
+    expect(await list.snapshot()).toEqual(updated);
+    expect(mocks.commandGetAllElements).toHaveBeenCalledTimes(2);
+    await list.load();
+    expect(mocks.commandGetAllElements).toHaveBeenCalledTimes(3);
+  });
+
+  it("先読み失敗を保存せず次の要求で再試行する", async () => {
+    const { sidebarCollectionElements: list } = await import("./sidebarCollectionElements");
+    mocks.commandGetAllElements.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce([]);
+    const release = list.preload();
+    await expect(list.load()).rejects.toThrow("unavailable");
+    expect(await list.snapshot()).toEqual([]);
+    expect(get(list.error)).toBeNull();
+    release();
+  });
+
   it("起動時の複数loadを単一のIPC要求へまとめる", async () => {
     const first = deferred<any[]>();
     mocks.commandGetAllElements.mockReturnValueOnce(first.promise);

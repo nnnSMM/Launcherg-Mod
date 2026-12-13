@@ -105,9 +105,13 @@ impl AllGameCacheRepository for RepositoryImpl<AllGameCache> {
     async fn get_last_updated(&self) -> anyhow::Result<Option<(i32, DateTime<Local>)>> {
         let pool = self.pool.0.clone();
         let last_updated: (Option<i32>, Option<NaiveDateTime>) =
-            sqlx::query_as("SELECT MAX(id), MAX(created_at) from all_game_caches")
-                .fetch_one(&*pool)
-                .await?;
+            // Each MAX can seek to the end of its own index in the same snapshot.
+            sqlx::query_as(
+                "SELECT (SELECT MAX(id) FROM all_game_caches),
+                        (SELECT MAX(created_at) FROM all_game_caches)",
+            )
+            .fetch_one(&*pool)
+            .await?;
         match last_updated {
             (None, None) => Ok(None),
             (Some(id), Some(updated_at)) => {
@@ -202,6 +206,18 @@ mod tests {
         let (id, updated_at) = repository.get_last_updated().await.unwrap().unwrap();
         assert_eq!(id, 42);
         assert!(updated_at.timestamp() > 0);
+
+        // The newest row may be a replacement with a lower id.
+        sqlx::query(
+            "INSERT INTO all_game_caches (id, gamename, thumbnail_url, created_at)
+             VALUES (7, 'Updated', '', '2099-01-01 00:00:00')",
+        )
+        .execute(&*repository.pool.0)
+        .await
+        .unwrap();
+        let (id, newest) = repository.get_last_updated().await.unwrap().unwrap();
+        assert_eq!(id, 42);
+        assert_eq!(newest.timestamp(), 4070908800);
     }
 
     #[tokio::test]

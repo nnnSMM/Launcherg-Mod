@@ -54,6 +54,16 @@ describe("scrapeSql", () => {
             expect(result[0]).toEqual(["1", "2", "3"]);
         });
 
+        it("新着確認では正しい列の見出しだけがある場合と壊れた応答を区別する", () => {
+            const headers = ["id", "game", "url"];
+            const header = "<tr><th>id</th><th>game</th><th>url</th></tr>";
+            const table = (rows: string) => '<table id="query_result_main">' + rows + '</table>';
+            expect(parseQueryResultHtml(table(header), 3, headers)).toEqual([]);
+            for (const html of ["offline", table(""), table(header.replace("id", "error")), table(header + "<tr><td>123</td></tr>")]) {
+                expect(() => parseQueryResultHtml(html, 3, headers)).toThrow();
+            }
+        });
+
         it("should return empty array for empty table", () => {
             const html = `<table id="query_result_main"></table>`;
 

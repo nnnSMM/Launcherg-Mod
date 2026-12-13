@@ -89,7 +89,7 @@ mod tests {
         let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
 
         let first_report = migration_runner().run(&mut config).unwrap();
-        assert_eq!(first_report.applied_migrations().len(), 16);
+        assert_eq!(first_report.applied_migrations().len(), 17);
 
         let second_report = migration_runner().run(&mut config).unwrap();
         assert!(second_report.applied_migrations().is_empty());
@@ -131,7 +131,7 @@ mod tests {
             .map(Migration::version)
             .collect();
 
-        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16, 17]);
     }
 
     #[tokio::test]

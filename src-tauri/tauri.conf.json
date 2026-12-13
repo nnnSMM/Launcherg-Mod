@@ -57,6 +57,8 @@
       },
       {
         "label": "overlay",
+        "create": false,
+        "focus": false,
         "fullscreen": true,
         "resizable": false,
         "title": "Overlay",

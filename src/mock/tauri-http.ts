@@ -50,9 +50,10 @@ const extractSqlIds = (sql: string) => {
 
 const queryTable = (
   rows: Array<Array<string | number | boolean | null | undefined>>,
+  headers = [""],
 ) => `
   <table id="query_result_main">
-    <tr><th></th></tr>
+    <tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr>
     ${rows
       .map(
         (row) =>
@@ -111,6 +112,7 @@ const buildSqlResponse = (sql: string) => {
       .map((id) => getGameCacheById(id))
       .filter(Boolean)
       .map((cache) => [cache?.id, cache?.gamename, cache?.thumbnailUrl]),
+    ["id", "gamename", "thumbnail_url"],
   );
 };
 

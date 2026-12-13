@@ -45,6 +45,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
+vi.mock("@/router/route", async () => {
+  const { default: Route } = await import("./test/LaunchModeLayout.svelte");
+  return { routes: { "/": Route, "*": Route } };
+});
+vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
   routeLoaded: vi.fn(),

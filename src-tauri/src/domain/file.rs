@@ -1078,6 +1078,24 @@ pub fn get_game_candidates_by_exe_path(
 mod tests {
     use super::*;
 
+    #[test]
+    fn collection_image_dirs_keep_the_registered_paths_for_each_game() {
+        let root = TempDir::new("collection-images");
+        let dirs = CollectionImageDirs::prepare(&root.0);
+        for id in [1, 42000] {
+            let game = Id::new(id);
+            let name = format!("{id}.png");
+            for (path, folder) in [
+                (dirs.icon(&game), "game-icons"),
+                (dirs.thumbnail(&game), "thumbnails"),
+            ] {
+                let dir = root.0.join(folder);
+                assert!(dir.is_dir());
+                assert_eq!(Path::new(&path), dir.join(&name));
+            }
+        }
+    }
+
     // ========================================
     // not_game のテスト
     // ========================================
@@ -1674,18 +1692,54 @@ pub(crate) async fn acquire_file_discovery_slot() -> anyhow::Result<OwnedSemapho
         .await
         .map_err(|_| anyhow::anyhow!("File discovery concurrency limiter is closed"))
 }
+
+fn image_dir(root: &Path, name: &str) -> PathBuf {
+    let dir = root.join(name);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("Failed to create {}: {}", dir.display(), e);
+    }
+    dir
+}
+
+fn image_path(dir: &Path, id: &Id<CollectionElement>) -> String {
+    dir.join(format!("{}.png", id.value))
+        .to_string_lossy()
+        .into_owned()
+}
+
+// Resolve and prepare both directories once per list, not once per game.
+pub(crate) struct CollectionImageDirs {
+    icons: PathBuf,
+    thumbnails: PathBuf,
+}
+
+impl CollectionImageDirs {
+    pub fn new(handle: &AppHandle) -> Self {
+        Self::prepare(Path::new(&get_save_root_abs_dir(handle)))
+    }
+
+    fn prepare(root: &Path) -> Self {
+        Self {
+            icons: image_dir(root, ICONS_ROOT_DIR),
+            thumbnails: image_dir(root, THUMBNAILS_ROOT_DIR),
+        }
+    }
+
+    pub fn icon(&self, id: &Id<CollectionElement>) -> String {
+        image_path(&self.icons, id)
+    }
+
+    pub fn thumbnail(&self, id: &Id<CollectionElement>) -> String {
+        image_path(&self.thumbnails, id)
+    }
+}
+
 pub fn get_icon_path(
     handle: &Arc<AppHandle>,
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
-    let dir = Path::new(&get_save_root_abs_dir(handle)).join(ICONS_ROOT_DIR);
-    if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!("[get_icon_path] Failed to create {}: {}", dir.display(), e);
-    }
-    Path::new(&dir)
-        .join(format!("{}.png", collection_element_id.value))
-        .to_string_lossy()
-        .to_string()
+    let root = PathBuf::from(get_save_root_abs_dir(handle));
+    image_path(&image_dir(&root, ICONS_ROOT_DIR), collection_element_id)
 }
 
 pub fn find_icon_in_dir_recursive(file_path: &str) -> Option<String> {
@@ -2394,18 +2448,11 @@ pub fn get_thumbnail_path(
     handle: &Arc<AppHandle>,
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
-    let dir = Path::new(&get_save_root_abs_dir(handle)).join(THUMBNAILS_ROOT_DIR);
-    if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!(
-            "[get_thumbnail_path] Failed to create {}: {}",
-            dir.display(),
-            e
-        );
-    }
-    Path::new(&dir)
-        .join(format!("{}.png", collection_element_id.value))
-        .to_string_lossy()
-        .to_string()
+    let root = PathBuf::from(get_save_root_abs_dir(handle));
+    image_path(
+        &image_dir(&root, THUMBNAILS_ROOT_DIR),
+        collection_element_id,
+    )
 }
 
 const SCREENSHOTS_ROOT_DIR: &str = "game-memos";

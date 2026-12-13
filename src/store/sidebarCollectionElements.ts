@@ -52,8 +52,8 @@ function createSidebarCollectionElements() {
     CollectionElement[]
   >([]);
 
-  const [loadingStore] = createWritable<boolean>(true); // Initial loading state
-  const [errorStore] = createWritable<string | null>(null);
+  const [loadingStore, loading] = createWritable<boolean>(true); // Initial loading state
+  const [errorStore, error] = createWritable<string | null>(null);
   type DeferredRefresh = {
     promise: Promise<CollectionElement[]>;
     resolve: (elements: CollectionElement[]) => void;
@@ -128,11 +128,19 @@ function createSidebarCollectionElements() {
     return managedRequest;
   };
 
-  const load = () => {
-    if (trailingRefresh) {
-      return trailingRefresh.promise;
-    }
-    return activeRequest ?? startRequest();
+  let starting = false;
+  const load = (reuse = false) => {
+    if (trailingRefresh) return trailingRefresh.promise;
+    if (activeRequest) return activeRequest;
+    if ((starting || reuse) && !loading() && !error()) return Promise.resolve(value());
+    return startRequest();
+  };
+
+  // The native library can arrive before either the sidebar or its route has mounted.
+  const preload = () => {
+    starting = true;
+    void load();
+    return () => { starting = false; };
   };
 
   const refetch = () => {
@@ -170,7 +178,9 @@ function createSidebarCollectionElements() {
   return {
     subscribe,
     value,
-    load,
+    preload,
+    load: () => load(),
+    snapshot: () => load(true),
     refetch,
     updateLike,
     updatePlayStatus,

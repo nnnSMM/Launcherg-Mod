@@ -142,12 +142,44 @@ pub(crate) fn dismiss_bound_overlay(app: &AppHandle, owner: TrackingOwner) {
     }
 }
 
+// Called from game launch / asynchronous pause handlers, never from the UI thread.
+fn ensure_pause_overlay(app: &AppHandle) -> anyhow::Result<()> {
+    static CREATING: Mutex<()> = Mutex::new(());
+    let _guard = CREATING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if app.get_webview_window("overlay").is_none() {
+        let config = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == "overlay")
+            .ok_or_else(|| anyhow::anyhow!("Missing pause overlay configuration"))?;
+        tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_pause_overlay(app: AppHandle) {
+    if app.get_webview_window("overlay").is_some() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = ensure_pause_overlay(&app) {
+            eprintln!("Failed to prepare pause overlay: {error}");
+        }
+    });
+}
+
 pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
     refresh_control_target(app, modules.pause_manager());
     let target = modules
         .pause_manager()
         .tracking_session()
         .ok_or_else(|| anyhow::anyhow!("対象ゲームを特定できません"))?;
+    // A very early pause can race the background preparation.
+    ensure_pause_overlay(app)?;
     apply_pause_transition(app, modules.pause_manager(), target, false)
 }
 
