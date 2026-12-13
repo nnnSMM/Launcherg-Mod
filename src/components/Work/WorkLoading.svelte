@@ -76,18 +76,30 @@
               {/each}
             </div>
           </div>
-        {:else}
+        {:else if page === "screenshots"}
           <div class="mt-8 p-5 lg:p-7 rounded-xl border border-border-primary">
-            <Skeleton width={page === "screenshots" ? "11rem" : "4rem"} height="20px" />
+            <Skeleton width="11rem" height="20px" />
+            <Skeleton height="7rem" className="mt-5" />
+          </div>
+        {:else}
+          <div class="mt-6">
+            <div class="flex items-center justify-between min-h-[34px] gap-3">
+              <Skeleton width="6rem" height="18px" />
+              {#if page !== "record"}<Skeleton width="7rem" height="34px" />{/if}
+            </div>
             {#if page === "record"}
-              <div class="mt-6 flex flex-wrap gap-x-6 gap-y-4">
-                {#each Array(4) as _}<Skeleton width="10rem" height="58px" />{/each}
+              <div class="record-totals grid grid-cols-4 mt-4 py-5 gap-y-5 border border-border-primary rounded-[10px]">
+                {#each Array(4) as _}
+                  <div class="px-5">
+                    <Skeleton width="48%" height="12px" />
+                    <Skeleton width="72%" height="19px" className="mt-3" />
+                  </div>
+                {/each}
               </div>
-            {:else if page === "memo"}
-              <Skeleton width="7rem" height="32px" className="mt-4" />
-              <Skeleton height="8rem" className="mt-6" />
+              <Skeleton width="11rem" height="24px" className="mt-8" />
+              <Skeleton height="13rem" className="mt-5" />
             {:else}
-              <Skeleton height="7rem" className="mt-5" />
+              <Skeleton height="184px" className="mt-4" />
             {/if}
           </div>
         {/if}

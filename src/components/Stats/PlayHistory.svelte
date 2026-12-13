@@ -40,7 +40,7 @@
   <PlayHeatmap
     isTotalHeatmap
     totalPlayTimes={totals}
-    baseColor={{ r: 72, g: 122, b: 249 }}
+    baseColor={{ r: 113, g: 164, b: 255 }}
     bind:selectedYear={year}
     selectedDate={current?.key ?? ""}
     onPickDate={pickDate}
@@ -64,7 +64,7 @@
     </div>
     <div aria-live="polite" aria-atomic="true" class="sr-only">{current ? dateLabel(current.key) + "の記録" : "記録なし"}</div>
     {#each history.days.slice(index, index + 3) as day (day.key)}
-      <div class="session">
+      <div class="session" class:current={day.key === current.key}>
         <div class="day">
           <time datetime={day.key}>{dateLabel(day.key)}</time>
           <span>{formatPlayTime(day.games.reduce((sum, game) => sum + game.seconds, 0))}</span>
@@ -116,9 +116,15 @@
 </div>
 
 <style>
-  .history-columns { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 72px); }
+  .history-columns { display: grid; grid-template-columns: var(--history-columns, minmax(0, 1.12fr) minmax(0, 1fr)); gap: var(--report-gap); }
   .history-columns.unavailable { display: block; margin-top: 24px; }
-  section { min-width: 0; }
+  section {
+    min-width: 0;
+    border-radius: 10px;
+    background: var(--detail-surface);
+    border: 1px solid var(--detail-edge);
+    padding: 16px var(--report-gap);
+  }
   .heading, .day, .game, .switch, .pager, button { display: flex; align-items: center; }
   .heading, .day { justify-content: space-between; gap: 8px; }
   .heading { flex-wrap: wrap; min-height: 36px; margin-bottom: 14px; }
@@ -130,27 +136,28 @@
   .pager { gap: 4px; }
   .pager button { height: 32px; min-width: 32px; border: 1px solid var(--color-border-primary); }
   .pager button:first-child { padding-inline: 10px; font-weight: 550; }
-  .switch { background: rgb(var(--color-bg-secondary)); border-radius: 8px; padding: 3px; gap: 2px; }
+  .switch { background: rgb(var(--color-bg-tertiary)); border-radius: 8px; padding: 3px; gap: 2px; }
   .switch button { height: 28px; padding-inline: 10px; border-radius: 5px; }
-  .switch [aria-pressed=true] { font-weight: 600; color: rgb(var(--color-text-link)); background: rgba(var(--color-accent-primary), .16); }
+  .switch button[aria-pressed=true] { font-weight: 600; color: var(--highlight); background: rgb(var(--color-bg-secondary)); box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
   .session + .session { margin-top: 14px; }
   .day { color: rgb(var(--color-text-secondary)); font-size: 13px; font-weight: 550; padding: 0 0 8px; border-bottom: 1px solid var(--color-border-primary); }
+  .session.current time { color: var(--highlight); }
   .day span, .place, .vacant { color: rgb(var(--color-text-tertiary)); }
   .game { text-align: left; width: 100%; padding: 9px 0; gap: 12px; }
-  .game:enabled:hover { background: rgb(var(--color-bg-secondary)); box-shadow: 6px 0 rgb(var(--color-bg-secondary)), -6px 0 rgb(var(--color-bg-secondary)); }
+  .game:enabled:hover { box-shadow: 6px 0 rgb(var(--color-bg-tertiary)), -6px 0 rgb(var(--color-bg-tertiary)); }
+  .game:hover strong { color: var(--highlight); }
   .art { width: 76px; height: 50px; flex: none; border-radius: 7px; overflow: hidden; }
   .info { flex: 1; min-width: 0; }
   .info > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   strong { color: rgb(var(--color-text-primary)); font-size: 14px; font-weight: 600; }
   .info > span { margin-top: 5px; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
   .duration { font-weight: 550; flex: none; }
-  .place { width: 1.2em; text-align: center; font-weight: 600; }
+  .place { flex: none; width: 1.2em; text-align: center; font-weight: 600; }
   .ranking .art { width: 40px; height: 40px; }
   .info .track { margin-top: 9px; background: rgb(var(--color-bg-tertiary)); height: 4px; border-radius: 2px; }
   .track span { display: block; height: 100%; background: rgb(var(--color-accent-primary)); border-radius: inherit; min-width: 2px; }
   .vacant { padding: 28px 4px; font-size: 14px; }
   @media (max-width: 1050px) {
-    .history-columns { grid-template-columns: 1fr; }
     .game { gap: 9px; }
     .art { width: 60px; height: 44px; }
   }

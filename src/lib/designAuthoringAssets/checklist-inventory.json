@@ -415,6 +415,7 @@
     "areas": [
       "bulk",
       "companion",
+      "host-memo",
       "host-shell",
       "library",
       "overlay",
@@ -422,7 +423,8 @@
       "shell",
       "shortcuts",
       "stats",
-      "work-overview"
+      "work-overview",
+      "work-records"
     ]
   },
   {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import "easymde/dist/easymde.min.css";
   import EasyMDE from "easymde";
   import { readImage } from "@tauri-apps/plugin-clipboard-manager";
@@ -354,7 +355,7 @@
   bind:clientWidth={width} class:narrow={width < 650} class:small={width < 475}
   on:click={handleMarkdownClick}>
   <header class="memo-heading">
-    <h1>メモ</h1>
+    <h1><LibraryIcon name="note" size={21} />メモ</h1>
     <span class="memo-game" title={currentElement?.gamename}>{currentElement?.gamename ?? ""}</span>
     <div class="memo-modes" role="group" aria-label="メモの表示">
       {#each modes as item}
@@ -377,7 +378,8 @@
   .memo-editor { padding: clamp(16px, 2.3vw, 42px); gap: 18px; }
   .memo-heading, .memo-modes, .memo-modes button { display: flex; align-items: center; }
   .memo-heading { gap: 14px; }
-  .memo-heading h1 { flex: none; font-size: 20px; font-weight: 650; color: rgb(var(--color-text-primary)); }
+  .memo-heading h1 { display: flex; align-items: center; gap: 8px; flex: none; font-size: 20px; font-weight: 650; color: rgb(var(--color-text-primary)); }
+  .memo-heading h1 :global(svg) { color: var(--highlight, rgb(var(--color-text-link))); }
   .memo-game {
     padding-left: 14px;
     border-left: 1px solid var(--color-border-primary);
@@ -417,6 +419,10 @@
     border-radius: 10px;
     background: rgb(var(--color-bg-primary));
   }
+  .memo-modes button:focus-visible, .memo-page :global(.editor-toolbar button:focus-visible) {
+    outline: 2px solid var(--highlight, rgb(var(--color-text-link)));
+  }
+  .memo-page:focus-within { border-color: color-mix(in srgb, var(--highlight) 55%, var(--color-border-primary)); }
   .memo-editor .memo-page :global(.EasyMDEContainer) { min-height: 0; flex: 1; }
   .memo-editor .memo-page :global(.editor-toolbar) {
     display: flex;

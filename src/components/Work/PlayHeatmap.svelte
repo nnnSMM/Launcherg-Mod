@@ -16,7 +16,8 @@
         type RgbColor,
     } from "@/lib/playHeatmap";
     import { formatPlayTime } from "@/lib/utils";
-    import { onDestroy, tick } from "svelte";
+    import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
+    import { onDestroy } from "svelte";
     import { withRequestTimeout } from "@/lib/requestTimeout";
     import { loadImageWithTimeout } from "@/lib/imageLoading";
     import { theme } from "@/store/theme";
@@ -26,6 +27,7 @@
     export let isTotalHeatmap = false;
     export let journal = false;
     export let totalPlayTimes: CollectionElementDailyPlayTime[] = [];
+    export let pending = false;
     export let dailyDataUnavailable = false;
     export let baseColor: RgbColor = fallbackHeatmapColor;
 
@@ -34,6 +36,7 @@
     let hasLoadError = false;
     let loadedElementId: number | null = null;
     let loadedPlayTimeVersion = "";
+    let chooseInitialYear = true;
     let playTimeRequestId = 0;
     const palette = getWorkPalette();
     let loadedThumbnailSrc = "";
@@ -60,6 +63,7 @@
 
     $: if (!isTotalHeatmap && element?.id && element.id !== loadedElementId) {
         loadedElementId = element.id;
+        chooseInitialYear = true;
         dailyPlayTimes = [];
         colorRequestId += 1;
         selectedYear = new Date().getFullYear();
@@ -103,6 +107,18 @@
             const rows =
                 await commandGetCollectionElementDailyPlayTimes(collectionElementId);
             if (requestId !== playTimeRequestId) return;
+            // Keep a manually selected year on subsequent play-time refreshes.
+            if (chooseInitialYear && !journal && !isTotalHeatmap) {
+                const today = new Date();
+                let latestYear = 0;
+                for (const row of rows) {
+                    if (row.playTimeSeconds <= 0) continue;
+                    const date = parseLocalDateKey(row.playDate);
+                    if (date && date <= today) latestYear = Math.max(latestYear, date.getFullYear());
+                }
+                selectedYear = latestYear || today.getFullYear();
+                chooseInitialYear = false;
+            }
             dailyPlayTimes = rows;
         } catch (e) {
             if (requestId !== playTimeRequestId) return;
@@ -166,9 +182,6 @@
     };
 
     const getHeatmapDayLabel = (day: PlayHeatmapDay) => {
-        if (day.isOutsideRange) {
-            return `${formatHeatmapDate(day.date)}: 選択期間外`;
-        }
         if (day.isFuture) {
             return `${formatHeatmapDate(day.date)}: 未到来`;
         }
@@ -180,7 +193,9 @@
 
     // Cells are stored in date order, with one week per column.
     let focusedLabel = "";
-    $: entryDay = heatmap.days.find(day => day.date === selectedDate) ?? latestActiveDay ?? heatmap.days.find(day => day.isToday)
+    let hoveredLabel = "";
+    $: selectedDay = selectedDate ? heatmap.days.find(day => day.date === selectedDate && day.seconds > 0) : undefined;
+    $: entryDay = selectedDay ?? latestActiveDay ?? heatmap.days.find(day => day.isToday)
         ?? heatmap.days.find(day => !day.isOutsideRange);
 
     function focusDay(event: FocusEvent) {
@@ -188,29 +203,9 @@
         const day = heatmap.days[Number(event.target.dataset.dayIndex)];
         if (!day || day.isOutsideRange) return;
         entryDay = day;
+        hoveredLabel = "";
         focusedLabel = event.target.getAttribute("aria-label") ?? "";
     }
-
-    let scroller: HTMLDivElement;
-    let calendarWidth = 0;
-    let viewportWidth = 0;
-    let scrollLeft = 0;
-    const scrollWeeks = (direction: number) => {
-        scroller.scrollBy({ left: direction * Math.max(1, viewportWidth - 48) });
-    };
-
-    async function revealSelection(node: HTMLDivElement, width: number, key: string) {
-        if (!node || !width || !key) return;
-        await tick();
-        const active = node.querySelector<HTMLElement>('[aria-selected="true"]');
-        if (!active) return;
-        const rect = active.getBoundingClientRect();
-        const viewport = node.getBoundingClientRect();
-        if (rect.left < viewport.left + 4 || rect.right > viewport.right - 4) {
-            node.scrollLeft += rect.left - viewport.left - width / 2;
-        }
-    }
-    $: if (onPickDate) void revealSelection(scroller, viewportWidth, selectedDate);
 
     function pickDay(event: MouseEvent | KeyboardEvent) {
         if (!onPickDate || !(event.target instanceof HTMLElement)) return;
@@ -240,12 +235,35 @@
         const day = heatmap.days[target];
         if (!day || day.isOutsideRange) return;
         const grid = event.currentTarget as HTMLElement;
-        const next = grid.children[target] as HTMLElement;
+        const next = grid.querySelector<HTMLElement>(`[data-day-index="${target}"]`);
+        if (!next) return;
+        hoveredLabel = "";
         next.focus({ preventScroll: true });
         next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
 
+    const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
     const legendLevels = [0, 1, 2, 3, 4, 5];
+
+    function groupMonths(days: PlayHeatmapDay[]) {
+        const groups = Array.from({ length: 12 }, (_, i) => ({
+            label: `${i + 1}月`, days: [] as PlayHeatmapDay[], seconds: 0,
+        }));
+        for (const day of days) {
+            if (day.isOutsideRange) continue;
+            const group = groups[Number(day.date.slice(5, 7)) - 1];
+            group.days.push(day);
+            group.seconds += day.seconds;
+        }
+        return groups;
+    }
+    $: months = groupMonths(heatmap.days);
+    $: busy = pending || isLoading;
+    function hoverDay(event: PointerEvent) {
+        if (event.target instanceof HTMLElement) {
+            hoveredLabel = event.target.dataset.dayIndex ? event.target.getAttribute("aria-label") ?? "" : "";
+        }
+    }
 
     onDestroy(() => {
         playTimeRequestId += 1;
@@ -254,449 +272,214 @@
 </script>
 
 <section
+    class="play-heatmap"
     class:journal-heatmap={journal}
-    class:history-heatmap={!!onPickDate}
-    class="play-heatmap mt-8 border-t border-black/10 dark:border-white/10 pt-8"
+    class:history-heatmap={!!onPickDate || pending}
     aria-labelledby="work-play-heatmap-title"
-    style="--heatmap-rgb: {baseColorText};"
+    aria-busy={busy}
+    style:--heatmap-rgb={baseColorText}
 >
-    <!-- ヘッダー行 -->
-    <div class="flex flex-wrap items-end justify-between gap-4 mb-6">
-        <div class="flex items-center gap-2.5">
-            <div class="heatmap-title-icon">
-                {#if isTotalHeatmap}
-                    <div class="i-material-symbols-grid-view-rounded h-4 w-4" />
-                {:else}
-                    <div class="i-material-symbols-calendar-month-outline-rounded h-4 w-4" />
-                {/if}
-            </div>
-            <div>
-                <h3
-                    id="work-play-heatmap-title"
-                    class="text-h3 text-text-primary font-bold drop-shadow-sm"
-                >
-                    {onPickDate ? "プレイカレンダー" : isTotalHeatmap ? "全体のアクティビティ" : "プレイヒートマップ"}
-                </h3>
-                <div class="mt-1 flex flex-wrap items-center gap-2">
-                    {#if !onPickDate}
-                    <span class="text-caption text-text-tertiary">
-                        {isTotalHeatmap ? "すべてのゲーム" : "このゲーム"}の日別記録
-                    </span>
-                    {/if}
-                    <select
-                        aria-label="表示期間"
-                        class="rounded-md border border-black/10 bg-bg-secondary px-2 py-1 text-caption font-semibold text-text-secondary outline-none transition-colors hover:bg-bg-tertiary focus:border-accent-primary dark:border-white/10"
-                        bind:value={selectedYear}
-                    >
-                        {#each availableYears as year (year)}
-                            <option value={year}>{year}年</option>
-                        {/each}
-                    </select>
-                    {#if isTotalHeatmap && viewportWidth && calendarWidth > viewportWidth + 1}
-                        <div class="calendar-controls">
-                            <button type="button" aria-label="前の期間" disabled={scrollLeft < 1} on:click={() => scrollWeeks(-1)}>
-                                <span class="i-material-symbols-chevron-left-rounded" />
-                            </button>
-                            <button type="button" aria-label="次の期間" disabled={scrollLeft + viewportWidth >= calendarWidth - 1} on:click={() => scrollWeeks(1)}>
-                                <span class="i-material-symbols-chevron-right-rounded" />
-                            </button>
-                        </div>
-                    {/if}
-                </div>
-            </div>
+    <div class="heatmap-header">
+        <div class="heatmap-heading">
+            <h3 id="work-play-heatmap-title">
+                <LibraryIcon name="calendar" size={18} />
+                {isTotalHeatmap && !onPickDate && !pending ? "全体のアクティビティ" : "プレイヒートマップ"}
+            </h3>
+            {#if journal}<span class="journal-description">{isTotalHeatmap ? "すべてのゲーム" : "このゲーム"}の日別記録</span>{/if}
+            <select aria-label="表示期間" bind:value={selectedYear} disabled={busy}
+                on:change={() => { hoveredLabel = focusedLabel = ""; }}>
+                {#each availableYears as year (year)}
+                    <option value={year}>{year}年</option>
+                {/each}
+            </select>
         </div>
-
-        <!-- 統計カード -->
-        <div class="flex flex-wrap items-center gap-2">
-            <div class="stat-card">
-                <div class="stat-card-icon i-material-symbols-calendar-today-rounded" />
-                <div>
-                    <div class="stat-card-label">記録日</div>
-                    <div class="stat-card-value">{heatmap.activeDays}日</div>
-                </div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-card-icon i-material-symbols-history-rounded" />
-                <div>
-                    <div class="stat-card-label">最新記録</div>
-                    <div class="stat-card-value">{latestActiveDayText}</div>
-                </div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-card-icon i-material-symbols-whatshot-rounded" />
-                <div>
-                    <div class="stat-card-label">{onPickDate ? "年合計" : "最長連続"}</div>
-                    <div class="stat-card-value">{onPickDate ? formatPlayTime(heatmap.totalSeconds) : heatmap.longestStreakDays + "日"}</div>
-                </div>
-            </div>
-        </div>
+        <dl class="heatmap-summary">
+            <div><dt>記録日</dt><dd>{busy || isDailyDataUnavailable ? "—" : heatmap.activeDays + "日"}</dd></div>
+            <div><dt>最新記録</dt><dd>{busy || isDailyDataUnavailable ? "—" : latestActiveDayText}</dd></div>
+            {#if onPickDate || pending}
+                <div><dt>年合計</dt><dd>{busy || isDailyDataUnavailable ? "—" : formatPlayTime(heatmap.totalSeconds)}</dd></div>
+            {:else}
+                <div><dt>最長連続</dt><dd>{busy || isDailyDataUnavailable ? "—" : heatmap.longestStreakDays + "日"}</dd></div>
+            {/if}
+        </dl>
     </div>
-
-    <!-- ヒートマップ本体 -->
     <div class="heatmap-container">
-        <!-- グリッドエリア（min-height でローディング前後の高さ変化を抑止） -->
-        <div class="overflow-x-auto custom-scrollbar pb-2 heatmap-scroll-area"
-            bind:this={scroller} bind:clientWidth={viewportWidth} on:scroll={() => scrollLeft = scroller.scrollLeft}>
-            <div class="heatmap-shell" bind:clientWidth={calendarWidth} style="--heatmap-weeks: {heatmap.weekCount};">
-                <div
-                    class="heatmap-months"
-                    style="grid-template-columns: repeat({heatmap.weekCount}, var(--heatmap-cell));"
-                >
-                    {#each heatmap.months as month (month.weekIndex)}
-                        <div
-                            class="month-label"
-                            style="grid-column: {month.weekIndex + 1} / span 4;"
-                        >
-                            {month.label}
-                        </div>
-                    {/each}
-                </div>
-                <div class="heatmap-body">
-                    <div class="weekday-labels" aria-hidden="true">
-                        <span>日</span>
-                        <span>月</span>
-                        <span>火</span>
-                        <span>水</span>
-                        <span>木</span>
-                        <span>金</span>
-                        <span>土</span>
+        <div
+            class="heatmap-months"
+            class:pending-calendar={busy}
+            role="grid"
+            tabindex="-1"
+            aria-label="日別プレイ記録"
+            on:click={pickDay}
+            on:keydown={moveDay}
+            on:focusin={focusDay}
+            on:focusout={() => focusedLabel = ""}
+            on:pointerover={hoverDay}
+            on:pointerleave={() => hoveredLabel = ""}
+        >
+            {#each months as month, m (month.label)}
+                {#if m % 3 === 0}
+                    <div class="weekday-labels" class:second-half={m === 6} aria-hidden="true">
+                        {#each weekdays as day}<span>{day}</span>{/each}
                     </div>
-                    <div
-                        class="heatmap-grid"
-                        style="grid-template-columns: repeat({heatmap.weekCount}, var(--heatmap-cell));"
-                        role="grid"
-                        tabindex="-1"
-                        aria-label="日別プレイ記録"
-                        on:click={pickDay}
-                        on:keydown={moveDay}
-                        on:focusin={focusDay}
-                        on:focusout={() => focusedLabel = ""}
-                    >
-                        {#each heatmap.days as day, index (day.date)}
-                            {@const label = getHeatmapDayLabel(day)}
-                            <div
-                                class="heatmap-cell"
-                                class:today={day.isToday}
-                                class:future={day.isFuture}
-                                class:outside={day.isOutsideRange}
-                                class:active={day.seconds > 0 && !day.isFuture}
-                                data-heatmap-level={day.level}
-                                role="gridcell"
-                                tabindex={day.isOutsideRange ? undefined : entryDay === day ? 0 : -1}
-                                aria-selected={onPickDate && day.seconds > 0 ? selectedDate === day.date : undefined}
-                                data-day-index={index}
-                                title={label}
-                                aria-label={label}
-                                style="grid-column: {day.weekIndex + 1}; grid-row: {day.weekday + 1}; background-color: {heatmapColorForLevel(displayColor, day.level)};"
-                            />
-                        {/each}
+                {/if}
+                <div class="heatmap-month" role="row" aria-label={month.label}>
+                    <span aria-hidden="true" class="month-label">{month.label}</span>
+                    <div class="heatmap-grid" role="presentation">
+                        {#if !pending}
+                            {#each month.days as day (day.date)}
+                                {@const label = getHeatmapDayLabel(day)}
+                                <div
+                                    class="heatmap-cell"
+                                    class:today={day.isToday}
+                                    class:future={day.isFuture}
+                                    class:active={day.seconds > 0}
+                                    data-heatmap-level={day.level}
+                                    role="gridcell"
+                                    tabindex={entryDay === day ? 0 : -1}
+                                    aria-selected={onPickDate && day.seconds > 0 ? selectedDate === day.date : undefined}
+                                    data-day-index={day.weekIndex * 7 + day.weekday}
+                                    title={label}
+                                    aria-label={label}
+                                    style:grid-row={day.weekday + 1}
+                                    style:background-color={heatmapColorForLevel(displayColor, day.level)}
+                                />
+                            {/each}
+                        {/if}
                     </div>
+                    <span class="month-time">{month.seconds ? formatPlayTime(month.seconds) : ""}</span>
                 </div>
-            </div>
+            {/each}
         </div>
-
-        <!-- フッター行 -->
-        <div class="heatmap-footer mt-4 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-1.5 text-caption text-text-tertiary">
-                {#if isLoading}
-                    <div class="i-material-symbols-progress-activity w-3.5 h-3.5 animate-spin opacity-60" />
-                    <span>読み込み中…</span>
+        <div class="heatmap-footer">
+            <div class="day-info">
+                {#if busy}
+                    読み込み中…
                 {:else if isDailyDataUnavailable}
-                    <div class="i-material-symbols-error-outline-rounded w-3.5 h-3.5 opacity-60" />
-                    <span>読み込み失敗</span>
+                    読み込み失敗
+                {:else if hoveredLabel || focusedLabel}
+                    {hoveredLabel || focusedLabel}
+                {:else if !heatmap.activeDays}
+                    {selectedYear}年の記録はありません
                 {:else if !isTotalHeatmap}
-                    <div class="i-material-symbols-check-circle-outline-rounded w-3.5 h-3.5 opacity-60" />
-                    <span>{heatmap.activeDays > 0 ? `${heatmap.activeDays}日の記録` : "記録なし"}</span>
-                {:else if focusedLabel}
-                    <span>{focusedLabel}</span>
-                {:else if onPickDate && heatmap.activeDays > 0}
-                    <span>色の付いた日を選ぶと、下の履歴にその日の作品を表示します</span>
-                {:else if heatmap.activeDays > 0}
-                    <span>合計 {formatPlayTime(heatmap.totalSeconds)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>記録日平均 {formatPlayTime(heatmap.totalSeconds / heatmap.activeDays)}</span>
+                    {selectedYear}年 · {heatmap.activeDays}日の記録 · 合計 {formatPlayTime(heatmap.totalSeconds)}
+                {:else if onPickDate}
+                    {selectedDay ? getHeatmapDayLabel(selectedDay) : "色の付いた日を選ぶと履歴を表示します"}
                 {:else}
-                    <span>{selectedYear}年の記録はありません</span>
+                    合計 {formatPlayTime(heatmap.totalSeconds)} · 記録日平均 {formatPlayTime(heatmap.totalSeconds / heatmap.activeDays)}
                 {/if}
             </div>
-
-            <!-- 凡例 -->
             <div class="legend-row">
-                <span class="legend-text">少</span>
-                <div class="legend-cells" aria-hidden="true">
-                    {#each legendLevels as level}
-                        <span
-                            class="legend-cell"
-                            class:legend-zero={level === 0}
-                            data-heatmap-level={level}
-                            style="background-color: {heatmapColorForLevel(displayColor, level)};"
-                        />
-                    {/each}
-                </div>
-                <span class="legend-text">多</span>
+                <span>少</span>
+                {#each legendLevels as level}
+                    <span class="legend-cell" data-heatmap-level={level}
+                        style:background-color={heatmapColorForLevel(displayColor, level)}></span>
+                {/each}
+                <span>多</span>
             </div>
         </div>
     </div>
 </section>
 
 <style>
-    .calendar-controls { display: flex; gap: 4px; }
-    .calendar-controls button {
-        display: grid;
-        place-items: center;
-        width: 32px;
-        height: 32px;
-        border-radius: 6px;
-        border: 1px solid var(--color-border-primary);
-        background: rgb(var(--color-bg-secondary));
-        font-size: 19px;
-    }
-    .calendar-controls button:disabled { opacity: .4; }
-    .calendar-controls button:enabled:hover { background: rgb(var(--color-bg-tertiary)); }
-    .calendar-controls button:focus-visible { outline: 2px solid rgb(var(--color-text-link)); }
     .play-heatmap {
-        min-width: 0;
-    }
-
-    .journal-heatmap{margin-top:0;padding-top:24px;border-color:var(--color-border-primary)}
-    .journal-heatmap .heatmap-title-icon{display:none}
-    .journal-heatmap h3{font-size:16px;font-weight:500;filter:none}
-    .journal-heatmap select{padding:6px 10px;border-radius:2px;border:1px solid var(--color-border-primary);font-weight:400}
-    .journal-heatmap .stat-card,.journal-heatmap .stat-card:hover{border:0;border-left:1px solid var(--color-border-primary);border-radius:0;background:transparent;padding:4px 16px;backdrop-filter:none;box-shadow:none;transform:none}
-    .journal-heatmap .stat-card-icon{display:none}
-    .journal-heatmap .stat-card-label{font-size:11px;letter-spacing:0;line-height:1.5}
-    .journal-heatmap .stat-card-value{font-size:16px;font-weight:400;line-height:1.5;font-variant-numeric:tabular-nums}
-    .journal-heatmap .heatmap-container,.journal-heatmap .heatmap-container:hover{width:100%;padding:24px 20px 16px;border:1px solid var(--color-border-primary);border-radius:3px;background:rgb(var(--color-bg-secondary));box-shadow:none;backdrop-filter:none}
-    .journal-heatmap .heatmap-shell{--heatmap-cell:12px;--heatmap-gap:4px}
-    .journal-heatmap .heatmap-cell,.journal-heatmap .legend-cell{border-radius:1px}
-    .journal-heatmap .heatmap-cell.active:hover,.journal-heatmap .heatmap-cell:not(.active):not(.future):not(.outside):hover{transform:none;box-shadow:none;filter:brightness(1.15)}
-    .journal-heatmap .month-label,.journal-heatmap .weekday-labels,.journal-heatmap .legend-text{color:rgb(var(--color-text-tertiary));opacity:1}
-    /* タイトルアイコン */
-    .heatmap-title-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 2rem;
-        height: 2rem;
-        border-radius: 8px;
-        background: rgba(var(--heatmap-rgb), 0.15);
-        border: 1px solid rgba(var(--heatmap-rgb), 0.25);
-        color: rgba(var(--heatmap-rgb), 1);
-        flex-shrink: 0;
-        transition: background 0.3s ease;
-    }
-
-    /* 統計カード */
-    .stat-card {
-        display: flex;
-        align-items: center;
-        gap: 0.625rem;
-        padding: 0.5rem 0.875rem;
-        border-radius: 10px;
-        border: 1px solid rgba(var(--heatmap-rgb), 0.2);
-        background: linear-gradient(
-            135deg,
-            rgba(var(--heatmap-rgb), 0.08) 0%,
-            rgba(var(--heatmap-rgb), 0.04) 100%
-        );
-
-        transition: all 0.2s ease;
-    }
-
-    .stat-card:hover {
-        border-color: rgba(var(--heatmap-rgb), 0.35);
-        background: linear-gradient(
-            135deg,
-            rgba(var(--heatmap-rgb), 0.14) 0%,
-            rgba(var(--heatmap-rgb), 0.07) 100%
-        );
-        transform: translateY(-1px);
-        box-shadow: 0 4px 12px rgba(var(--heatmap-rgb), 0.12);
-    }
-
-    .stat-card-icon {
-        width: 1.25rem;
-        height: 1.25rem;
-        flex-shrink: 0;
-        color: rgb(var(--heatmap-rgb));
-        opacity: 0.8;
-    }
-
-    .stat-card-label {
-        font-size: 0.65rem;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: rgb(var(--color-text-tertiary));
-        font-weight: 500;
-        line-height: 1;
-    }
-
-    .stat-card-value {
-        margin-top: 0.2rem;
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: rgb(var(--color-text-primary));
-        line-height: 1.2;
-    }
-
-    /* ヒートマップコンテナ */
-    .heatmap-container {
-        width: fit-content;
-        max-width: 100%;
-        margin-inline: auto;
-        box-sizing: border-box;
-        border-radius: 10px;
-        border: 1px solid var(--color-border-primary);
-        background: rgb(var(--color-bg-secondary));
-        padding: 1rem;
-    }
-
-    :global(html[data-theme="light"]) [data-heatmap-level="0"] {
-        background-color: #e7ecf4 !important;
-    }
-
-    /* ヒートマップシェル */
-    .heatmap-shell {
+        /* Standalone native views can render before the workspace stylesheet is ready. */
         --heatmap-cell: 11px;
-        --heatmap-gap: 3px;
-        min-width: calc(
-            (var(--heatmap-cell) + var(--heatmap-gap)) * var(--heatmap-weeks) + 2rem
-        );
+        --heatmap-gap: 2px;
+        --heatmap-columns: 3;
+        min-width: 0;
+        color: rgb(var(--color-text-primary));
+        font-variant-numeric: tabular-nums;
     }
+    .heatmap-header, .heatmap-heading, h3, .heatmap-summary, .heatmap-summary div,
+    .heatmap-footer, .legend-row {
+        display: flex;
+        align-items: center;
+    }
+    .heatmap-header, .heatmap-footer {
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .heatmap-header { margin-bottom: 14px; }
+    .heatmap-heading { gap: clamp(6px, 2cqw, 12px); flex-wrap: wrap; }
+    h3 { gap: 8px; font-size: clamp(15px, 3cqw, 17px); font-weight: 650; }
+    h3 :global(svg) { color: var(--highlight, rgb(var(--heatmap-rgb))); }
+    select {
+        font-size: 13px;
+        font-weight: 550;
+        padding: 0 8px;
+        height: 32px;
+        background: var(--detail-surface, rgb(var(--color-bg-secondary)));
+        color: rgb(var(--color-text-secondary));
+        border: 1px solid var(--detail-edge, var(--color-border-primary));
+        border-radius: 7px;
+        cursor: pointer;
+    }
+    select:enabled:hover { background: rgb(var(--color-bg-tertiary)); }
+    select:focus-visible { outline: 2px solid rgb(var(--heatmap-rgb)); outline-offset: 2px; }
+    .heatmap-summary { flex-wrap: wrap; gap: 8px 0; }
+    .heatmap-summary div { gap: 0 8px; align-items: baseline; }
+    dt, .heatmap-footer { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+    dd { font-size: 14px; font-weight: 600; }
 
+    .heatmap-container {
+        background: var(--detail-surface, rgb(var(--color-bg-secondary)));
+        border: 1px solid var(--detail-edge, var(--color-border-primary));
+        border-radius: 10px;
+        padding: clamp(14px, 2cqw, 26px) clamp(12px, 1.8cqw, 24px) 14px;
+    }
     .heatmap-months {
         display: grid;
-        column-gap: var(--heatmap-gap);
-        margin-left: 2rem;
-        min-height: 1.2rem;
-        margin-bottom: 0.25rem;
-    }
-
-    .month-label {
-        min-width: 0;
-        overflow: hidden;
-        white-space: nowrap;
-        font-size: 0.67rem;
-        font-weight: 600;
-        line-height: 1rem;
-        letter-spacing: 0.03em;
-        color: rgb(var(--color-text-tertiary));
-    }
-
-    .heatmap-body {
-        display: grid;
-        grid-template-columns: 1.75rem 1fr;
-        gap: 0.4rem;
-        align-items: start;
-    }
-
-    .weekday-labels {
-        display: grid;
-        grid-template-rows: repeat(7, var(--heatmap-cell));
-        gap: var(--heatmap-gap);
-        color: rgb(var(--color-text-tertiary));
-        font-size: 0.63rem;
-        font-weight: 500;
-        line-height: var(--heatmap-cell);
-        text-align: right;
+        grid-template-columns: 20px repeat(var(--heatmap-columns), minmax(0, 1fr));
+        row-gap: 18px;
         user-select: none;
     }
-
-    .heatmap-grid {
-        display: grid;
+    .weekday-labels, .heatmap-grid {
         grid-template-rows: repeat(7, var(--heatmap-cell));
         gap: var(--heatmap-gap);
     }
-
-    /* セル共通 */
-    .heatmap-cell,
-    .legend-cell {
-        border-radius: 2px;
+    .weekday-labels {
+        display: var(--axis-display, grid);
+        margin-top: 26px;
+        font-size: clamp(10px, var(--heatmap-cell), 12px);
+        line-height: var(--heatmap-cell);
+        color: rgb(var(--color-text-tertiary));
     }
-
-    .heatmap-cell {
-        width: var(--heatmap-cell);
-        height: var(--heatmap-cell);
-        cursor: default;
-        transition:
-            transform 0.12s ease,
-            box-shadow 0.12s ease,
-            filter 0.12s ease;
-        position: relative;
+    .heatmap-month { display: grid; justify-items: center; gap: 8px; }
+    .month-label { font-size: clamp(12px, 1.4cqw, 14px); font-weight: 550; line-height: 18px; color: rgb(var(--color-text-secondary)); }
+    .heatmap-grid { display: grid; grid-auto-flow: column; grid-auto-columns: var(--heatmap-cell); }
+    .month-time { font-size: clamp(11px, 1.3cqw, 13px); line-height: 16px; min-height: 16px; white-space: nowrap; color: rgb(var(--color-text-secondary)); }
+    .pending-calendar .heatmap-grid {
+        width: calc(5 * var(--heatmap-cell) + 4 * var(--heatmap-gap));
+        background: rgb(var(--color-bg-tertiary));
+        border-radius: 4px;
     }
-
-    /* アクティブセル（プレイ記録あり）のホバー */
-    .heatmap-cell.active:hover {
-        transform: scale(1.35);
-        box-shadow:
-            0 0 8px rgba(var(--heatmap-rgb), 0.5),
-            0 2px 6px rgba(0, 0, 0, 0.3);
-        z-index: 10;
-        filter: brightness(1.15);
-    }
-
-    /* 非アクティブセルのホバー */
-    .heatmap-cell:not(.active):not(.future):not(.outside):hover {
-        transform: scale(1.2);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-        z-index: 10;
-    }
-
-    .heatmap-cell:focus-visible {
+    .heatmap-cell, .legend-cell { border-radius: min(3px, 22%); }
+    [data-heatmap-level="0"] { background-color: rgb(var(--color-bg-tertiary)) !important; }
+    .heatmap-cell { height: var(--heatmap-cell); }
+    .heatmap-cell.today { outline: 1px solid rgb(var(--heatmap-rgb)); outline-offset: 1px; }
+    .history-heatmap .active { cursor: pointer; }
+    .heatmap-cell[aria-selected="true"], .heatmap-cell:focus-visible, .heatmap-cell:hover {
         outline: 2px solid rgb(var(--color-text-primary));
         outline-offset: 1px;
-        scroll-margin: 8px;
-        z-index: 11;
+        z-index: 1;
     }
-
-    /* 今日のセル */
-    .heatmap-cell.today:not(:focus-visible) {
-        outline: 2px solid rgba(var(--heatmap-rgb), 0.9);
-        outline-offset: 1px;
-        border-radius: 2px;
-    }
-
-    /* 未来のセル */
-    .heatmap-cell.future {
-        cursor: default;
-    }
-
-    .heatmap-cell.outside {
-        cursor: default;
-    }
-
+    .heatmap-cell:hover:not(:focus-visible):not([aria-selected="true"]) { outline-width: 1px; }
     .heatmap-footer {
-        color: rgb(var(--color-text-tertiary));
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--detail-edge, var(--color-border-primary));
+        line-height: 18px;
     }
+    .legend-row { gap: 3px; margin-left: auto; font-size: 11px; }
+    .legend-cell { width: 10px; height: 10px; }
+    .legend-row span:first-child { margin-right: 4px; }
+    .legend-row span:last-child { margin-left: 4px; }
 
-    /* 凡例 */
-    .legend-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .legend-text {
-        font-size: 0.67rem;
-        color: rgb(var(--color-text-tertiary));
-        font-weight: 500;
-        user-select: none;
-    }
-
-    .legend-cells {
-        display: flex;
-        align-items: center;
-        gap: 3px;
-    }
-
-    .legend-cell {
-        display: inline-block;
-        width: 9px;
-        height: 9px;
-        transition: transform 0.15s ease;
-    }
-
-    .legend-cell:hover {
-        transform: scale(1.3);
-    }
+    .journal-heatmap { padding-top: 24px; border-top: 1px solid var(--color-border-primary); }
+    .journal-description { font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+    .journal-heatmap h3 { font-size: 16px; font-weight: 500; }
+    .journal-heatmap .heatmap-container, .journal-heatmap select { border-radius: 3px; }
+    .journal-heatmap .heatmap-cell, .journal-heatmap .legend-cell { border-radius: 1px; }
 </style>

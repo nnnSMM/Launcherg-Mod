@@ -194,6 +194,63 @@ describe("PlayHeatmap daily play time refresh", () => {
     } finally { component.$destroy(); }
   });
 
+  it("うるう年の月ごとに記録を集計し、月をまたいで日付を選べる", async () => {
+    const onPickDate = vi.fn();
+    const component = new PlayHeatmap({ target: document.body, props: {
+      isTotalHeatmap: true, selectedYear: 2000, onPickDate,
+      totalPlayTimes: [
+        { collectionElementId: 1, playDate: "2000-02-01", playTimeSeconds: 60 },
+        { collectionElementId: 1, playDate: "2000-02-29", playTimeSeconds: 120 },
+        { collectionElementId: 1, playDate: "2000-03-01", playTimeSeconds: 240 },
+        { collectionElementId: 1, playDate: "2001-01-01", playTimeSeconds: 600 },
+      ],
+    } });
+    try {
+      const months = document.querySelectorAll(".heatmap-month");
+      expect(months).toHaveLength(12);
+      expect(document.querySelectorAll(".heatmap-cell")).toHaveLength(366);
+      expect(months[1].querySelectorAll(".heatmap-cell")).toHaveLength(29);
+      expect(months[1].querySelector(".month-time")?.textContent).toBe("3分");
+      expect(months[2].querySelector(".month-time")?.textContent).toBe("4分");
+
+      const leapDay = months[1].querySelector<HTMLElement>(".heatmap-cell:last-child")!;
+      const march = months[2].querySelector<HTMLElement>(".heatmap-cell:first-child")!;
+      leapDay.dispatchEvent(new Event("pointerover", { bubbles: true }));
+      await tick();
+      expect(document.querySelector(".heatmap-footer")?.textContent).toContain("2月29日");
+      leapDay.focus();
+      leapDay.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      await tick();
+      expect(document.activeElement).toBe(march);
+      expect(document.querySelector(".heatmap-footer")?.textContent).toContain("3月1日");
+      march.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(onPickDate).toHaveBeenCalledWith("2000-03-01");
+    } finally { component.$destroy(); }
+  });
+
+  it("作品の初回表示は記録のある直近の年を開き、同じ作品の再取得では選択を保つ", async () => {
+    vi.setSystemTime(new Date(2002, 3, 1));
+    const rows = [1999, 2001, 2000].map(year => ({
+      collectionElementId: 1, playDate: year + "-01-01", playTimeSeconds: 600,
+    }));
+    rows.push({ collectionElementId: 1, playDate: "2002-12-31", playTimeSeconds: 600 });
+    mocks.getDailyPlayTimes.mockResolvedValue(rows);
+    const component = new PlayHeatmap({ target: document.body, props: { element: element(1800, "v1") } });
+    try {
+      const year = document.querySelector<HTMLSelectElement>('select[aria-label="表示期間"]')!;
+      await vi.waitFor(() => expect(year.value).toBe("2001"));
+      year.value = "1999";
+      year.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+      component.$set({ element: element(2100, "v2") });
+      await vi.waitFor(() => expect(mocks.getDailyPlayTimes).toHaveBeenCalledTimes(2));
+      expect(year.value).toBe("1999");
+    } finally {
+      component.$destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it("allows every recorded year to be selected", async () => {
     const today = formatLocalDateKey(new Date());
     mocks.getDailyPlayTimes.mockResolvedValue([

@@ -6,6 +6,7 @@
   import GameArtwork from "@/components/Home/GameArtwork.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import { commandGetAllCollectionElementDailyPlayTimes } from "@/lib/command";
   import {
@@ -374,7 +375,10 @@
     <summary hidden={!journal}>ライブラリ全体の傾向</summary>
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
-      <h1 class="text-2xl font-bold text-text-primary">プレイ記録</h1>
+      <h1 class="text-2xl font-bold text-text-primary">
+        {#if standard}<LibraryIcon name="history" size={22} />{/if}
+        プレイ記録
+      </h1>
       {#if standard && (totalGames || isInitialLoading)}
         <div class="report-switch" role="group" aria-label="表示する記録">
           <button type="button" disabled={isInitialLoading} aria-pressed={!$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(false)}>プレイ履歴</button>
@@ -488,36 +492,8 @@
       {#if !standard || !$showLibraryAnalysis || hasDailyStatsError}
       <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
       {#if standard && waitingForHistory}
-        <div role="status" aria-label="プレイ記録を読み込み中" class="play-heatmap history-heatmap">
-          <div class="flex flex-wrap justify-between gap-4">
-            <div class="flex items-center gap-3 min-h-8">
-              <h3>プレイカレンダー</h3>
-              <Skeleton width="76px" height="30px" />
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              {#each ["記録日", "最新記録", "年合計"] as label}
-                <div class="stat-card">
-                  <div>
-                    <div class="stat-card-label self-center leading-none">{label}</div>
-                    <div class="stat-card-value"><Skeleton width="min(14cqw, 56px)" height="18px" /></div>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          </div>
-          <div class="heatmap-container border border-border-primary">
-            <div class="heatmap-scroll-area overflow-x-auto custom-scrollbar" inert>
-              <div class="heatmap-shell" style:--heatmap-weeks={heatmapSummary.weekCount}>
-                <div class="pending-calendar">
-                  {#each weekdayLabels as day}<span>{day}</span>{/each}
-                </div>
-              </div>
-            </div>
-            <div class="heatmap-footer flex flex-wrap items-center justify-between gap-3">
-              <Skeleton width="min(314px, 100%)" height="19px" />
-              <Skeleton width="108px" height="16px" />
-            </div>
-          </div>
+        <div role="status" aria-label="プレイ記録を読み込み中">
+          <PlayHeatmap isTotalHeatmap pending />
         </div>
       {:else if isDailyStatsLoading}
         <section class="stats-panel rounded-xl p-5 md:p-6">
@@ -833,21 +809,9 @@
 </div>
 
 <style>
-  .pending-calendar {
-    --step: calc(var(--heatmap-cell) + var(--heatmap-gap));
-    display: grid;
-    grid-template-rows: repeat(7, var(--heatmap-cell));
-    row-gap: var(--heatmap-gap);
-    margin: calc(1.2rem + 8px) 0 0 2rem;
-    background-color: var(--skeleton-fill, rgb(var(--color-bg-tertiary)));
-    background-image: linear-gradient(90deg, transparent var(--heatmap-cell), rgb(var(--color-bg-secondary)) 0),
-      linear-gradient(transparent var(--heatmap-cell), rgb(var(--color-bg-secondary)) 0);
-    background-size: var(--step) var(--step);
-  }
-  .pending-calendar span { margin-left: -1.25rem; color: rgb(var(--color-text-tertiary)); font-size: 11px; line-height: var(--heatmap-cell); }
-  .pending-records { display: grid; grid-template-columns: 1.12fr 1fr; gap: clamp(28px, 4vw, 72px); }
+  .pending-records { display: grid; grid-template-columns: var(--history-columns, 1.12fr 1fr); gap: var(--report-gap); }
+  .pending-records:not(.analysis) > div { padding: 16px var(--report-gap); background: var(--detail-surface); border: 1px solid var(--detail-edge); border-radius: 10px; }
   .pending-records h2 { font-size: 17px; font-weight: 650; margin-bottom: 14px; }
-  @media (max-width: 1050px) { .pending-records:not(.analysis) { grid-template-columns: 1fr; } }
   .status-bar { display: flex; gap: 3px; height: 12px; border-radius: 4px; overflow: hidden; margin: 0 0 16px; }
   .added-cover { width: 100%; aspect-ratio: 1.6; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
   .stats-page { font-variant-numeric: tabular-nums; }
