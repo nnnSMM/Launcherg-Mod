@@ -58,7 +58,7 @@
     text-align: left;
     gap: 12px;
     padding: 10px 12px;
-    border-radius: 9px;
+    border-radius: 7px;
     font-size: 14px;
     font-weight: 500;
     line-height: 20px;
@@ -91,8 +91,7 @@
     font-weight: 600;
   }
   .catalog-pane :global(.library-item [aria-current="page"] .truncate) { color: var(--highlight); font-weight: 600; }
-  .catalog-pane :global(.current-marker), .catalog-pane :global(.nav-current)::before {
-    content: "";
+  .catalog-pane :global(.current-marker), .catalog-pane .nav-rail :global(.nav-current)::before {
     position: absolute;
     left: 0;
     width: 3px;
@@ -101,6 +100,7 @@
     background: var(--highlight);
     pointer-events: none;
   }
+  .catalog-pane .nav-rail :global(.nav-current)::before { content: ""; left: -11px; height: 20px; }
   .catalog-pane.collapsed :global(.library-sidebar) { display: none; }
   .nav-rail {
     display: flex;

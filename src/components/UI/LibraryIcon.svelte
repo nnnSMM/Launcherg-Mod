@@ -1,8 +1,8 @@
 <script context="module" lang="ts">
   // 20 px canvas. The triangle is offset toward the tip for optical centering.
   const paths = {
-    library: "M2.5 3.25h3v13.5h-3zM9 3.25v13.5M12.25 4l2.9-.75 3.1 12.75-2.9.75z",
-    history: "M2.5 16.5h15M4 13V8.5M10 13V3M16 13V6",
+    library: "M3 3.5h3v13H3zM9 3.5v13M12 4.5l3-.8 3 12-3 .8z",
+    history: "M3 16.5h14M4.5 13V9m5.5 4V3m5.5 10V6",
     keyboard: "M3.5 4.5h13q2 0 2 2v7q0 2-2 2h-13q-2 0-2-2v-7q0-2 2-2ZM5 8h.1M8.3 8h.1M11.6 8h.1M14.9 8h.1M5 11.8h.1M8 11.8h4M14.9 11.8h.1",
     help: "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM7.6 7.5c.55-2.7 5.05-2.45 4.95.45-.06 1.95-2.55 1.8-2.55 3.65M10 14.4h.01",
     external: "M5 15 15 5M6 5h9v9",

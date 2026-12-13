@@ -29,7 +29,7 @@
 {:else}
   <nav class="library-navigation" aria-label="メインナビゲーション">
     <a href={homePath} use:link aria-label="ゲームライブラリ" {...tooltip} title={iconsOnly ? "ゲームライブラリ" : undefined} class:nav-current={$location === homePath} aria-current={$location === homePath ? "page" : undefined}>
-      <LibraryIcon name="library" size={20} filled={$location === homePath} />
+      <LibraryIcon name="library" size={20} />
       {#if !iconsOnly}{compact ? "ホーム" : "ゲームライブラリ"}{/if}
     </a>
     <button type="button" aria-label="プレイ記録" {...tooltip} title={iconsOnly ? "プレイ記録" : undefined} class:nav-current={$location === "/stats"} aria-current={$location === "/stats" ? "page" : undefined} on:click={openStatsTab}>
