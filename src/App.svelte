@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { ComponentType } from "svelte";
-  import Router, { type RouteLoadedEvent } from "svelte-spa-router";
-  import WorkLoading from "@/components/Work/WorkLoading.svelte";
-  import { routes } from "@/router/route";
+  import Router, { type RouteLoadedEvent, type RouteLoadingEvent } from "svelte-spa-router";
+  import { routes, type RouteLoadingData } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
   import { onMount } from "svelte";
   import { listenForTrackingState } from "@/store/startProcessMap";
@@ -192,11 +191,15 @@
     });
   };
 
+  let pendingRoute: RouteLoadingData | undefined;
+  const handleRouteLoading = (event: RouteLoadingEvent) => {
+    pendingRoute = event.detail.userData as RouteLoadingData | undefined;
+  };
+
   const handleRouteLoaded = (event: RouteLoadedEvent) => {
-    // The router also emits routeLoaded for its temporary skeleton.
-    const { component, location } = event.detail;
-    if (component !== RouteLoading && component !== WorkLoading) startup?.ready();
-    if (location !== "/big-picture") routeLoaded(event);
+    pendingRoute = undefined;
+    startup?.ready();
+    if (event.detail.location !== "/big-picture") routeLoaded(event);
   };
 
   const startMaintenance = () => {
@@ -387,7 +390,8 @@
           {#await layoutComponentPromise then module}
             <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
               <div class="route-viewport absolute inset-0">
-                <Router {routes} on:routeLoaded={handleRouteLoaded} />
+                <Router {routes} on:routeLoading={handleRouteLoading} on:routeLoaded={handleRouteLoaded} />
+                <svelte:component this={pendingRoute?.loadingComponent} />
               </div>
             </svelte:component>
           {:catch error}

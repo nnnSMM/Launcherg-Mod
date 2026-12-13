@@ -8,6 +8,8 @@ import { loadComponentWithDeadline } from "@/lib/componentLoader";
 import { reportError } from "@/lib/errors";
 import NotFound from "@/views/NotFound.svelte";
 
+export type RouteLoadingData = { loadingComponent: typeof SvelteComponent };
+
 type FailureProps = {
   error?: unknown;
   scope?: string;
@@ -45,7 +47,10 @@ export const recoverableRoute = (
         return { default: LoadFailure };
       }
     },
-    loadingComponent,
+    // svelte-spa-router 3 marks its built-in placeholder as the loaded route.
+    // A second navigation to the same route then discards the pending import.
+    // Let the app display the placeholder independently until routeLoaded.
+    userData: { loadingComponent } satisfies RouteLoadingData,
     props: failureProps,
   });
   delete failureProps.retainForWrap;

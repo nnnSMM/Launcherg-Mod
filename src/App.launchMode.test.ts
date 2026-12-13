@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 globalThis.__PUBLIC_DEMO_BUILD__ = false;
 
 const mocks = vi.hoisted(() => ({
+  waitForView: vi.fn(),
   initializeAllGameCache: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
@@ -103,7 +104,17 @@ vi.mock("@/components/Home/ImportDropFiles.svelte", async () => import("./test/L
 vi.mock("@/views/MobileCompanion.svelte", async () => import("@/components/UI/RouteLoading.svelte"));
 vi.mock("@/router/route", async () => {
   const { default: Route } = await import("./test/LaunchModeLayout.svelte");
-  return { routes: { "/": Route, "/works/:id": Route, "/stats": Route } };
+  const { recoverableRoute } = await vi.importActual<typeof import("@/router/route")>("@/router/route");
+  const { default: WorkLoading } = await import("@/components/Work/WorkLoading.svelte");
+  const load = async () => {
+    await mocks.waitForView();
+    return { default: Route };
+  };
+  return { routes: {
+    "/": recoverableRoute("route.home", load),
+    "/works/:id": recoverableRoute("route.work", load, WorkLoading),
+    "/stats": Route,
+  } };
 });
 
 describe("native startup route restoration", () => {
@@ -142,6 +153,36 @@ describe("native startup route restoration", () => {
       expect(get(sidebarCollectionElements.error)).toBeNull();
       expect(get(sidebarCollectionElements.loading)).toBe(false);
     } finally { finishSync(); app.$destroy(); }
+  });
+
+  it.each([
+    ["/", "/", "画面を読み込み中"],
+    ["/works/1", "/works/2", "ゲーム画面を読み込み中"],
+  ])("読込中に同じ画面の遷移が重なっても最後の表示を完了する (%s → %s)", async (from, to, label) => {
+    const { replace } = await import("svelte-spa-router");
+    const { default: App } = await import("./App.svelte");
+    await replace(from);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    mocks.waitForView.mockReturnValue(pending);
+    const app = new App({ target: document.body });
+    try {
+      const indicator = `.route-viewport [aria-label="${label}"]`;
+      await vi.waitFor(() => expect(document.querySelector(indicator)).not.toBeNull());
+      await replace(to);
+      finish();
+      await vi.waitFor(() => {
+        const view = document.querySelector<HTMLElement>(".route-viewport [data-hide-chrome]");
+        expect(view).not.toBeNull();
+        expect(view?.dataset.workId).toBe(to.split("/")[2]);
+        expect(document.querySelector(indicator)).toBeNull();
+        expect(localStorage.getItem("last-path")).toBe(to);
+      });
+    } finally {
+      finish();
+      mocks.waitForView.mockReset();
+      app.$destroy();
+    }
   });
 
   it("preserves the previous normal page while native startup mode is pending", async () => {

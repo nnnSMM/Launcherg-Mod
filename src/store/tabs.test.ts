@@ -175,6 +175,15 @@ describe("tabs", () => {
     });
 
     describe("initialize", () => {
+        it.each(["/", "/#/"])("ホーム %s の復元では同じURLに遷移しない", async url => {
+            setDemoBuildForTest(false);
+            window.history.replaceState({}, "", url);
+            localStorage.setItem("last-path", "/");
+            await initialize();
+            expect(push).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
+        });
+
         it("PC起動では旧全画面設定を無視して通常のタブを復元する", async () => {
             setDemoBuildForTest(false);
             localStorage.setItem("big-picture-startup", "true");

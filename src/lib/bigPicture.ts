@@ -54,5 +54,7 @@ export const getPreferredStartupPath = ({
 }) => {
   if (isDemo || (currentPath !== "" && currentPath !== "/")) return null;
   if (startInBigPicture === true) return BIG_PICTURE_PATH;
-  return previousPath === BIG_PICTURE_PATH ? null : previousPath;
+  // An empty hash is already the library. Pushing "/" would send a second
+  // navigation while the initial route is still loading.
+  return previousPath === "/" || previousPath === BIG_PICTURE_PATH ? null : previousPath;
 };
