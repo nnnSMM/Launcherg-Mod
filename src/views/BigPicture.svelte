@@ -382,7 +382,7 @@
     --bp-action-hover: #194ca9;
     --ink: #24292f;
     --muted: #505864;
-    --accent: #2f6feb;
+    --accent: #255ac7;
   }
   .big-picture :global(button), .big-picture :global(input) { font: inherit; }
   .big-picture :global(button) { cursor: pointer; touch-action: manipulation; }
@@ -439,6 +439,8 @@
   .game-card .game-tile { display: flex; flex-direction: column; align-items: stretch; width: 100%; height: 100%; }
   .tile-play { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; justify-content: center; width: var(--touch-size); height: var(--touch-size); border: 1px solid #ffffff59; border-radius: 50%; background: #10141dd9; color: white; }
   .tile-play:hover:not(:disabled) { background: #3369dc; }
+  :global(html[data-theme="light"]) .tile-play { background: var(--bp-header); border-color: var(--bp-border); color: var(--accent); }
+  :global(html[data-theme="light"]) .tile-play:hover:not(:disabled) { background: var(--bp-launch-hover); border-color: var(--accent); }
   .tile-play span { width: 1.7em; height: 1.7em; }
   .resume-badge { position: absolute; top: 14px; left: 12px; z-index: 1; padding: 5px 10px; border-radius: 4px; background: var(--bp-launch-bg); font-size: .62em; color: var(--bp-badge-text); max-width: calc(100% - var(--touch-size) - 36px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .game-tile { padding: 0; text-align: left; border: 2px solid transparent; border-radius: 13px; background: var(--bp-tile); color: inherit; min-width: 0; overflow: hidden; }
@@ -446,6 +448,7 @@
   .tile-cover { aspect-ratio: 16 / 9; position: relative; background: var(--bp-cover); overflow: hidden; }
   .tile-cover img { width: 100%; height: 100%; object-fit: cover; }
   .liked-badge { position: absolute; right: 12px; bottom: 12px; width: 26px; height: 26px; color: #ffb6cc; filter: drop-shadow(0 2px 4px #000c); }
+  :global(html[data-theme="light"]) .liked-badge { color: rgb(var(--color-accent-error)); filter: drop-shadow(0 0 2px white); }
   .unavailable-badge { position: absolute; bottom: 10px; left: 10px; padding: 5px 10px; border-radius: 4px; background: var(--bp-unavailable); font-size: .65em; }
   .tile-info { padding: 12px 14px 14px; overflow-wrap: anywhere; }
   .tile-info h2 { font-size: .88em; line-height: 1.35; font-weight: 600; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; }

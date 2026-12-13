@@ -100,6 +100,10 @@
   .controls { background: #171d28; padding: 6px 12px; gap: 8px; font-size: 14px; }
   .controls button { width: 44px; border-radius: 10px; color: #e2eaff; }
   .controls button:hover:not(:disabled) { background: #32394a; }
+  :global(html[data-theme="light"]) dialog { background: var(--canvas); color: var(--ink); }
+  :global(html[data-theme="light"]) .controls { background: var(--surface); box-shadow: inset 0 -1px var(--line); }
+  :global(html[data-theme="light"]) .controls button { color: var(--copy); }
+  :global(html[data-theme="light"]) .controls button:hover:not(:disabled) { background: var(--line); color: var(--accent); }
   .controls button:nth-of-type(3) { margin-left: auto; }
   .pan { height: calc(100% - 56px); overflow: auto; overscroll-behavior: contain; }
   .pan img { width: 100%; height: 100%; object-fit: contain; }

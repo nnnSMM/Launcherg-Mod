@@ -1025,7 +1025,7 @@
 
         <!-- Image Content -->
         <div
-            class="flex-1 min-h-0 relative bg-black flex items-center justify-center"
+            class="viewer-stage flex-1 min-h-0 relative bg-black flex items-center justify-center"
             style="cursor: default !important;"
             class:fullscreen-viewer-stage={isFullscreenViewer}
             class:fullscreen-cursor-hidden={isFullscreenViewer && !showFullscreenCursor && !showFullscreenChrome && !showFullscreenFilmstrip}
@@ -1444,6 +1444,19 @@
     }
     .screenshot-viewer-footer button { width: 36px; }
     .screenshot-viewer-footer button:last-child:hover { color: rgb(var(--color-accent-error)); }
+    :global(html[data-theme="light"]) .viewer-stage { background: rgb(var(--color-bg-primary)); }
+    :global(html[data-theme="light"]) .viewer-step:is(:hover, :focus-visible) {
+        background: rgba(var(--color-bg-secondary), .82);
+        color: var(--highlight);
+    }
+    :global(html[data-theme="light"]) :is(.screenshot-fullscreen-exit, .screenshot-filmstrip) {
+        color: rgb(var(--color-text-primary));
+        background: rgba(var(--color-bg-secondary), .94);
+        box-shadow: 0 4px 20px #10234426, 0 0 0 1px var(--color-border-primary);
+    }
+    :global(html[data-theme="light"]) .screenshot-fullscreen-exit:hover { background: var(--selection); color: var(--highlight); }
+    :global(html[data-theme="light"]) .screenshot-filmstrip button { border-color: var(--color-border-primary); }
+    :global(html[data-theme="light"]) .screenshot-filmstrip button[aria-current] { border-color: var(--highlight); box-shadow: 0 0 0 1px var(--highlight); }
     .viewer-step:focus-visible { opacity: 1; }
     @media (max-width: 590px) {
         .gallery-toolbar { flex-wrap: wrap; padding-block: 12px; gap: 8px; }

@@ -47,4 +47,10 @@
     }
     .resume:hover { background: #2859c5; }
     button:focus-visible { outline: 3px solid #8ab4ff !important; outline-offset: -4px; }
+    :global(html[data-theme="light"]) .pause-overlay {
+        background: rgba(var(--color-bg-primary), .84);
+        color: rgb(var(--color-text-primary));
+    }
+    :global(html[data-theme="light"]) .pause-overlay > span:first-child { color: rgb(var(--color-accent-primary-hover)); }
+    :global(html[data-theme="light"]) .pause-overlay:focus-visible { outline-color: rgb(var(--color-accent-primary-hover)) !important; }
 </style>

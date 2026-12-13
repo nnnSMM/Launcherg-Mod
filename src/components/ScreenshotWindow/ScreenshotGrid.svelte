@@ -231,6 +231,10 @@
     .screenshot-card:hover .caption strong, .marked .caption strong { color: var(--highlight); }
     .screenshot-card:hover .preview::after { border-color: var(--highlight); }
     .marked .preview::after { border: 3px solid var(--highlight); }
+    :global(html[data-theme="light"]) .screenshot-card:not(.marked) .marker {
+        background: rgba(var(--color-bg-secondary), .92);
+        border-color: rgb(var(--color-text-tertiary));
+    }
     .marked .marker { background: rgb(var(--color-accent-primary)); }
     @media (max-width: 610px) {
         .list { gap: 10px; padding-inline: 4px; }

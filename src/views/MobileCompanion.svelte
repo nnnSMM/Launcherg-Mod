@@ -1672,6 +1672,7 @@
       --warning: #844306;
       --error: #b21e35;
     }
+    .mobile-shell .connect-copy { color: var(--muted); }
   }
   :global(body), :global(html) {
     overscroll-behavior-y: none;

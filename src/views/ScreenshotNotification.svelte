@@ -110,6 +110,13 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 
+  :global(html[data-theme="light"]) .preview-frame {
+    background: var(--selection);
+    box-shadow: inset 0 0 0 1px var(--color-border-primary);
+  }
+
+  :global(html[data-theme="light"]) .preview-placeholder { color: var(--highlight); }
+
   .preview-image {
     width: 100%;
     height: 100%;

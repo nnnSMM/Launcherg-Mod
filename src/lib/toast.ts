@@ -50,8 +50,8 @@ export const showErrorToast = (text: string) => {
     duration: 5000,
     role: "alert",
     style: {
-      background: "#EA4E60",
-      border: "1px solid #EA4E60",
+      background: "rgb(var(--color-accent-error))",
+      border: "1px solid rgb(var(--color-accent-error))",
       color: "#FFFFFF",
       "border-radius": "0.5rem",
     },

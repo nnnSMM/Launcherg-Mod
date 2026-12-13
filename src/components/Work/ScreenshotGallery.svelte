@@ -413,10 +413,10 @@
                             loading="lazy"
                         />
                         <div
-                            class="absolute inset-0 bg-gradient-to-t from-black/65 via-black/0 to-black/0 opacity-75 transition-opacity group-hover:opacity-100"
+                            class="shot-shade absolute inset-0 bg-gradient-to-t from-black/65 via-black/0 to-black/0 opacity-75 transition-opacity group-hover:opacity-100"
                         />
                         <div
-                            class="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2"
+                            class="shot-caption absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2"
                         >
                             <div
                                 class="min-w-0 truncate text-left text-[11px] font-medium leading-tight text-white/90"
@@ -443,3 +443,13 @@
         {/if}
     {/if}
 </div>
+
+<style>
+    :global(html[data-theme="light"]) .shot-shade {
+        background: linear-gradient(transparent, rgba(var(--color-bg-secondary), .95) 60%, rgb(var(--color-bg-secondary)));
+        top: auto;
+        height: 54px;
+        opacity: 1;
+    }
+    :global(html[data-theme="light"]) .shot-caption > div { color: rgb(var(--color-text-primary)); }
+</style>

@@ -425,10 +425,14 @@
         {/key}
     {:else if didImageFail}
         <div
-            class="absolute inset-0 flex items-center justify-center text-sm text-white/70"
+            class="image-error absolute inset-0 flex items-center justify-center text-sm text-white/70"
             role="status"
         >
             画像を表示できません
         </div>
     {/if}
 </div>
+
+<style>
+    :global(html[data-theme="light"]) .image-error { color: rgb(var(--color-text-secondary)); }
+</style>
