@@ -168,6 +168,16 @@
   .liked,.running { position: absolute; top: 9px; background: #0b1221c9; color: white; border-radius: 6px; display: grid; place-items: center; }
   .liked { right: 9px; width: 26px; height: 26px; color: #ff7a99; }
   .running { left: 9px; padding: 4px 8px; font-size: 12px; }
+  :global(html[data-theme="light"]) .preview {
+    color: rgb(var(--color-text-primary));
+    background: linear-gradient(transparent, rgba(var(--color-bg-secondary), .92) 56%, rgb(var(--color-bg-secondary)));
+  }
+  :global(html[data-theme="light"]) :is(.liked, .running) {
+    background: rgba(var(--color-bg-secondary), .94);
+    box-shadow: 0 0 0 1px var(--color-border-primary);
+    color: rgb(var(--color-text-primary));
+  }
+  :global(html[data-theme="light"]) .liked { color: rgb(var(--color-accent-error)); }
   small { text-align: right; font-variant-numeric: tabular-nums; color: rgb(var(--color-text-secondary)); }
   .placeholder .cover { background: var(--skeleton-fill); }
   .list .placeholder { border-bottom: 1px solid var(--color-border-primary); }
