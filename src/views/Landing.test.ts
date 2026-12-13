@@ -19,7 +19,9 @@ it("公開デモの画面例は手動で切り替え、選択した画面のロ�
   try {
     const group = document.querySelector('[aria-label="画面を選択"]')!;
     const buttons = group.querySelectorAll("button");
-    expect(buttons).toHaveLength(5);
+    expect([...buttons].map(button => button.textContent?.trim())).toEqual([
+      "ライブラリ", "作品詳細", "プレイ記録", "画像一覧", "メモ",
+    ]);
     for (const button of buttons) {
       button.click();
       await tick();
@@ -83,7 +85,7 @@ it("日付と作品で記録を切り替え、両テーマともアプリ全体�
       const verifyScreens = () => {
         for (const image of document.images) {
           const path = image.getAttribute("src")!;
-          expect(path).toMatch(/^\.\/demo-images\/screens\/(home|stats|work(-\d+)?|gallery|bulk)(-light)?\.webp$/);
+          expect(path).toMatch(/^\.\/demo-images\/screens\/(home|stats|work(-\d+)?|gallery|memo)(-light)?\.webp$/);
           expect(path.endsWith("-light.webp")).toBe(mode === "light");
           expect(existsSync("public/" + path)).toBe(true);
           seen.add(path);

@@ -6,7 +6,7 @@
     { title: "作品詳細", file: "work", icon: "i-iconoir-app-window", caption: "表紙に合わせて画面の色が変わります。作品情報、履歴、メモ、撮った画像もここに。" },
     { title: "プレイ記録", file: "stats", icon: "i-iconoir-reports", caption: "カレンダーで遊んだ日をたどったり、年ごとによく遊んだ作品を比べたりできます。" },
     { title: "画像一覧", file: "gallery", icon: "i-iconoir-media-image-list", caption: "撮ったスクリーンショットを作品ごとに絞り込んで、一覧で見返せます。" },
-    { title: "一括編集", file: "bulk", icon: "i-iconoir-view-grid", caption: "複数の作品をまとめて選んで、プレイ状況を整理できます。" },
+    { title: "メモ", file: "memo", icon: "i-iconoir-page-edit", caption: "セーブ位置や感想を作品ごとに記録。プレビューを見ながら書けます。" },
   ];
 
   let index = 0;
