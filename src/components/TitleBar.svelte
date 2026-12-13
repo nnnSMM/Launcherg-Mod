@@ -317,7 +317,7 @@
   </div>
 
   <!-- window controls -->
-  <div class="window-controls absolute top-0 right-0 flex h-full items-start border-l {isWorkDetail ? 'border-border-primary/30' : 'border-border-primary'}">
+  <div class="window-controls absolute top-0 right-0 flex">
     <button aria-label="最小化" on:click={minimize} class="w-11 h-full flex items-center justify-center bg-transparent {$theme === 'light' ? 'hover:bg-black/10' : 'hover:bg-bg-tertiary/40'} transition-colors text-text-secondary hover:text-text-primary outline-none border-none focus:outline-none focus-visible:outline-none">
       <div class="i-material-symbols:remove text-lg"></div>
     </button>
@@ -384,6 +384,9 @@
   .import-panel { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
+  .window-controls { height: 24px; }
+  .main-bar .window-controls { height: 28px; }
+  .window-controls button:focus-visible { outline: 2px solid var(--highlight); outline-offset: -3px; }
   .wordmark { display: flex; align-items: center; gap: 8px; padding-inline: 14px 24px; color: rgb(var(--color-text-primary)); font: 700 18px Arial, sans-serif; letter-spacing: -.045em; }
   .wordmark :global(svg) { font-size: 24px; color: var(--highlight); }
   .global-search { width: min(80%, 440px); }
@@ -407,7 +410,7 @@
   }
   @media(max-width:800px) {
     .main-bar { height: 92px; align-items: flex-start; }
-    .main-bar .bar-content,.main-bar .window-controls { height: 46px; }
+    .main-bar .bar-content { height: 46px; }
     .main-bar .bar-center { position: absolute; top: 46px; left: 0; width: 100%; height: 36px; }
     .global-search { width: calc(100% - 24px); }
     .main-bar .titlebar-right { margin-left: auto; }
