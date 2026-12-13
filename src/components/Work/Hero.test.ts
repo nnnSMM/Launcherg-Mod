@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
-import { WORK_PALETTE, type WorkPalette } from "./workPalette";
+import { WORK_PALETTE, pendingPalette, type WorkPalette } from "./workPalette";
 import { getCollectionElementSeed } from "@/mock/demoCatalog";
 import Hero from "./Hero.svelte";
 
@@ -100,7 +100,7 @@ it.each(["", "saved.png"])("画像の保存後は登録先を読み直し、同�
   }
 });
 
-it("作品の配色を寸法測定から一度だけ取得し、遅れた結果と読めない表紙を無視する", async () => {
+function mockCoverSampling() {
   const requests: HTMLImageElement[] = [];
   vi.stubGlobal("Image", class {
     constructor() {
@@ -115,6 +115,11 @@ it("作品の配色を寸法測定から一度だけ取得し、遅れた結果�
     drawImage: vi.fn(), getImageData: pixels,
   } as unknown as CanvasRenderingContext2D);
   const palette = writable<WorkPalette | null>(null);
+  return { requests, pixels, palette };
+}
+
+it("作品の配色を寸法測定から一度だけ取得し、遅れた結果と読めない表紙を無視する", async () => {
+  const { requests, pixels, palette } = mockCoverSampling();
   const element = { ...getCollectionElementSeed(39837)!, thumbnail: "http://asset.localhost/test.png" };
   const hero = new Hero({
     target: document.body,
@@ -140,7 +145,7 @@ it("作品の配色を寸法測定から一度だけ取得し、遅れた結果�
 
     hero.$set({ element: { ...element, updatedAt: "unreadable" } });
     await tick();
-    expect(get(palette)).toBeNull();
+    expect(get(palette)).toBe(pendingPalette);
     requests[2].dispatchEvent(new Event("error"));
     expect(requests[2].hasAttribute("crossorigin")).toBe(false);
     pixels.mockImplementationOnce(() => { throw new DOMException("tainted", "SecurityError"); });
@@ -159,4 +164,34 @@ it("作品の配色を寸法測定から一度だけ取得し、遅れた結果�
   }
   await finish(requests[4]);
   expect(pixels).toHaveBeenCalledTimes(2);
+});
+
+it("再訪時は最初から作品色を使い、同じパスの表紙も再確認して失敗時に色を残さない", async () => {
+  const { requests, pixels, palette } = mockCoverSampling();
+  const element = { ...getCollectionElementSeed(20988)!, thumbnail: "same.png" };
+  const mount = () => new Hero({
+    target: document.body,
+    props: { element, sessioned: true },
+    context: new Map([[WORK_PALETTE, palette]]),
+  });
+  const visit = async (initial: WorkPalette, event: "load" | "error") => {
+    palette.set(null);
+    const hero = mount();
+    try {
+      expect(get(palette)).toEqual(initial);
+      requests.at(-1)!.dispatchEvent(new Event(event));
+      await tick();
+      return get(palette);
+    } finally {
+      hero.$destroy();
+    }
+  };
+
+  const red = await visit(pendingPalette, "load");
+  expect(red!.dark.r).toBeGreaterThan(red!.dark.g);
+  pixels.mockReturnValueOnce({ data: [30, 140, 70, 255] });
+  const green = await visit(red!, "load");
+  expect(green!.dark.g).toBeGreaterThan(green!.dark.r);
+  expect(await visit(green!, "error")).toBeNull();
+  expect(await visit(pendingPalette, "error")).toBeNull();
 });

@@ -2,7 +2,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core";
     import type { CollectionElement } from "@/lib/types";
     import { createEventDispatcher, onDestroy } from "svelte";
-    import { getWorkPalette, sampleCover } from "./workPalette";
+    import { getWorkPalette, initialCoverPalette, rememberCoverPalette, sampleCover } from "./workPalette";
     import { workHero } from "./workHero";
     import { launchGame } from "@/store/startProcessMap";
 
@@ -146,8 +146,9 @@
         measuredImageWidth = 0;
         measuredImageHeight = 0;
         failedImage = "";
-        palette?.set(null);
         const sample = palette && !/(?:^|\/)images\/dummy_thumbnail\.svg(?:\?|$)/.test(src);
+        const id = element.id;
+        palette?.set(sample ? initialCoverPalette(id, src) : null);
         const img = new Image();
         if (sample && /^(?:asset:|https?:\/\/asset\.localhost\/)/i.test(src)) {
             img.crossOrigin = "anonymous";
@@ -162,13 +163,21 @@
                     img.src = src;
                 };
                 img.src = src;
+                // The library may already have decoded this exact version of the cover.
+                if (img.complete && img.naturalWidth) resolve();
             });
             if (token !== imageMeasureToken) return;
             measuredImageWidth = img.naturalWidth;
             measuredImageHeight = img.naturalHeight;
-            if (sample && img.naturalWidth && img.naturalHeight) palette.set(sampleCover(img));
+            if (sample) {
+                const colors = img.naturalWidth && img.naturalHeight ? sampleCover(img) : null;
+                rememberCoverPalette(id, src, colors);
+                palette.set(colors);
+            }
         } catch {
             if (token !== imageMeasureToken) return;
+            if (sample) rememberCoverPalette(id, src, null);
+            palette?.set(null);
             failedImage = src;
         }
     }

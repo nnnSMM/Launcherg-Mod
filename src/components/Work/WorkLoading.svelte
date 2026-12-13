@@ -104,6 +104,7 @@
 </div>
 
 <style>
+  .pending-tabs { --highlight: rgb(var(--color-text-tertiary)); }
   .session-work-hero { background: linear-gradient(rgb(var(--color-bg-secondary)), rgb(var(--color-bg-primary))); }
   .work-hero-cover-row {
     background: var(--skeleton-fill);

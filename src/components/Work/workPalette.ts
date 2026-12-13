@@ -4,6 +4,31 @@ import { contrastRatio } from "@/lib/designPackCore";
 import { calculateDominantColorFromImageData, type RgbColor } from "@/lib/playHeatmap";
 
 export type WorkPalette = { tint: string; action: string; light: RgbColor; dark: RgbColor };
+
+// Keep controls and the heatmap neutral until the cover supplies their hue.
+export const pendingPalette: WorkPalette = {
+  tint: "128, 128, 128",
+  action: "94, 94, 94",
+  light: { r: 76, g: 76, b: 76 },
+  dark: { r: 198, g: 198, b: 198 },
+};
+
+// Native can replace a file in place without a new URL. Only use a previous
+// result for the first paint, then verify it against the newly loaded pixels.
+const recent = new Map<number, { src: string; palette: WorkPalette }>();
+
+export function initialCoverPalette(id: number, src: string) {
+  const entry = recent.get(id);
+  return entry?.src === src ? entry.palette : pendingPalette;
+}
+
+export function rememberCoverPalette(id: number, src: string, palette: WorkPalette | null) {
+  recent.delete(id);
+  if (!palette || src.startsWith("data:")) return;
+  if (recent.size >= 64) recent.delete(recent.keys().next().value!);
+  recent.set(id, { src, palette });
+}
+
 export const WORK_PALETTE = Symbol("work-palette");
 export const getWorkPalette = () => getContext<Writable<WorkPalette | null> | undefined>(WORK_PALETTE);
 export const channels = ({ r, g, b }: RgbColor) => `${r}, ${g}, ${b}`;
