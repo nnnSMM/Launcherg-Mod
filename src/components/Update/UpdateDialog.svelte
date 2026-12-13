@@ -32,6 +32,9 @@
   $: isInstalling =
     $appUpdate.status === "installing" || $appUpdate.status === "installed";
 
+  $: title = $appUpdate.status === "installed" ? "更新完了" : isInstalling ? "アップデート中" : "更新があります";
+  $: percent = typeof $appUpdate.installProgress === "number" ? Math.round($appUpdate.installProgress * 100) : null;
+
   const handlePointerDown = (event: PointerEvent) => {
     if (!$appUpdate.isDialogOpen) {
       return;
@@ -48,6 +51,12 @@
     }
     appUpdate.closeDialog();
   };
+
+  function install() {
+    // The action buttons are disabled while installing. Keep Escape and Tab in the dialog.
+    panelElement?.querySelector<HTMLButtonElement>(".close")?.focus({ preventScroll: true });
+    void appUpdate.installUpdate();
+  }
 
   function dismiss() {
     appUpdate.closeDialog();
@@ -98,100 +107,124 @@
     use:presentation
     use:watchDialog
     role="dialog"
-    aria-label="更新があります"
+    aria-labelledby="update-title"
     class:designed
     class:invisible={!positioned}
     style:top={`${top}px`}
     style:left={`${left}px`}
-    class="update-dialog fixed z-[70] w-72 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border border-solid border-border-primary bg-bg-primary p-3 shadow-lg"
+    class="update-dialog fixed z-[70] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto"
   >
-    <div class="flex items-center gap-3">
-      <div class="update-icon h-8 w-8 flex shrink-0 items-center justify-center rounded-full bg-[#0284c7] text-white">
-        <div class="i-material-symbols-system-update-alt-rounded text-lg" />
+    <header>
+      <div class="update-icon">
+        <LibraryIcon name={$appUpdate.status === "installed" ? "check" : "update"} size={24} />
       </div>
       <div class="min-w-0">
-        <div class="update-title">更新があります</div>
+        <h2 id="update-title">{title}</h2>
         {#if updateInfo.displayVersion || updateInfo.version}
           <div class="version">
             {#if updateInfo.currentDisplayVersion || updateInfo.currentVersion}
-              {updateInfo.currentDisplayVersion || updateInfo.currentVersion} <LibraryIcon name="next" size={14} />
+              <span>{updateInfo.currentDisplayVersion || updateInfo.currentVersion}</span>
+              <LibraryIcon name="back" size={14} />
             {/if}
-            {updateInfo.displayVersion || updateInfo.version}
+            <strong>{updateInfo.displayVersion || updateInfo.version}</strong>
           </div>
         {/if}
       </div>
-      <button class="close" type="button" aria-label="閉じる" on:click={dismiss}><LibraryIcon name="close" /></button>
-    </div>
-    {#if updateInfo.highlights?.length}
-      <ul>{#each updateInfo.highlights as note}<li>{note}</li>{/each}</ul>
-    {/if}
+      <button class="close" type="button" aria-label="閉じる" on:click={dismiss}><LibraryIcon name="close" size={20} /></button>
+    </header>
 
     {#if $appUpdate.installMessage}
-      <div class="mt-3 rounded border border-solid border-border-primary bg-bg-secondary p-2">
-        <div class="text-caption text-text-primary">
-          {$appUpdate.installMessage}
+      <div class="install">
+        <div class="message">
+          <span role="status">{$appUpdate.installMessage}</span>
+          {#if percent !== null}<strong>{percent}%</strong>{/if}
         </div>
-        {#if $appUpdate.installProgress !== null}
-          <div class="mt-2 h-1.5 overflow-hidden rounded bg-bg-tertiary">
-            <div
-              class="update-progress h-full bg-[#0284c7] transition-all"
-              style="width: {Math.round($appUpdate.installProgress * 100)}%;"
-            />
+        {#if percent !== null}
+          <div class="track" role="progressbar" aria-label="更新の進捗" aria-valuenow={percent}>
+            <div class="update-progress" style:width={percent + "%"}></div>
           </div>
         {/if}
       </div>
     {/if}
-
     {#if $appUpdate.error}
-      <div class="mt-3 rounded border border-solid border-accent-error bg-bg-secondary p-2 text-caption text-accent-error">
-        {$appUpdate.error}
-      </div>
+      <div class="error" role="alert">{$appUpdate.error}</div>
     {/if}
-
     {#if !updateInfo.canInstall && !isInstalling}
       <p class="hint">デモではアップデートを実行できません。</p>
     {/if}
-    <div class="update-buttons mt-3 grid grid-cols-2 gap-2">
+    <div class="update-buttons">
       <Button
         appendClass="update-demo"
         text="デモで試す"
-        leftIcon="i-material-symbols-open-in-new-rounded"
+        rightIcon="i-material-symbols-open-in-new-rounded"
         disabled={isInstalling}
         on:click={() => appUpdate.openDemoPage()}
       />
       <Button
         appendClass="update-install"
-        text="アップデート"
+        text={isInstalling ? title : "アップデート"}
         variant="primary"
-        leftIcon="i-material-symbols-download-rounded"
+        leftIcon={isInstalling ? "" : "i-material-symbols-download-rounded"}
         disabled={isInstalling || !updateInfo.canInstall}
-        tooltip={!updateInfo.canInstall
-          ? { content: "demo または mock では実行できません。" }
-          : undefined}
-        on:click={() => appUpdate.installUpdate()}
+        on:click={install}
       />
     </div>
   </div>
 {/if}
 
 <style>
-  .update-dialog { overscroll-behavior: contain; overflow-wrap: anywhere; color: rgb(var(--color-text-primary)); }
-  .update-title { font-size: 15px; font-weight: 650; }
-  .version, .hint { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
-  .version { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; }
-  .hint { margin-top: 12px; line-height: 1.6; }
-  .close { margin-left: auto; display: grid; place-items: center; flex: none; color: rgb(var(--color-text-secondary)); width: 32px; height: 32px; background: transparent; border-radius: 7px; }
-  .close:hover { background: rgb(var(--color-bg-tertiary)); }
-  ul { margin-top: 14px; padding: 12px 0 0 18px; border-top: 1px solid var(--color-border-primary); font-size: 13px; line-height: 1.6; list-style: disc; }
-  li + li { margin-top: 4px; }
-  .update-buttons :global(button) { min-height: 36px; justify-content: center; border-radius: 7px; }
-  .update-buttons :global(button:disabled) { opacity: .62; }
-  @media (max-width: 334px) { .update-buttons { grid-template-columns: 1fr; } }
-  .update-dialog.designed { width: 350px; border-radius: 12px; padding: 16px; background: rgb(var(--color-bg-secondary)); }
-  .designed .update-icon { background: var(--selection, rgb(var(--color-accent-primary))); color: var(--highlight, white); border-radius: 8px; }
-  .designed .update-progress { background: rgb(var(--color-accent-accent)); }
-  .designed :global(.update-demo), .designed :global(.update-install:disabled) { background: rgb(var(--color-bg-tertiary)); border-color: var(--color-border-primary); color: rgb(var(--color-text-primary)); }
-  .designed :global(.update-install:not(:disabled)) { background: rgb(var(--color-accent-primary)); border-color: rgb(var(--color-accent-primary)); color: white; }
-  .designed :global(.update-demo:hover), .designed :global(.update-install:not(:disabled):hover) { border-color: rgb(var(--color-accent-accent)); }
-  .designed :global(.update-demo > div:first-child), .designed :global(.update-install > div:first-child) { color: inherit; }
+  .update-dialog {
+    width: 368px;
+    padding: 18px;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    border-radius: 12px;
+    border: 1px solid var(--color-border-primary);
+    color: rgb(var(--color-text-primary));
+    background: rgb(var(--color-bg-secondary));
+    font-variant-numeric: tabular-nums;
+  }
+  header, .version, .message { display: flex; align-items: center; gap: 12px; }
+  .update-icon, .close { display: grid; place-items: center; flex: none; }
+  .update-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+    color: var(--highlight, rgb(var(--color-text-link)));
+    background: var(--selection, rgba(var(--color-accent-primary), .16));
+  }
+  h2 { font-size: 16px; font-weight: 650; line-height: 1.4; }
+  .version { margin-top: 3px; gap: 7px; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .version :global(svg) { transform: rotate(180deg); }
+  strong { font-weight: 600; color: var(--highlight, rgb(var(--color-text-link))); }
+  .close {
+    width: 32px;
+    height: 32px;
+    margin: -4px -4px 0 auto;
+    align-self: flex-start;
+    border-radius: 8px;
+    background: transparent;
+    color: rgb(var(--color-text-tertiary));
+  }
+  .close:hover { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-tertiary)); }
+  .hint, .error, .install { margin-top: 14px; line-height: 1.6; font-size: 12px; }
+  .hint { color: rgb(var(--color-text-tertiary)); }
+  .error { background: rgba(var(--color-accent-error), .1); padding: 10px 12px; border-radius: 8px; }
+  .message { justify-content: space-between; }
+  .track { margin-top: 7px; height: 6px; border-radius: 3px; background: rgb(var(--color-bg-tertiary)); }
+  .update-progress { height: 100%; border-radius: inherit; background: var(--highlight, rgb(var(--color-accent-primary))); }
+  .update-buttons { display: grid; grid-template-columns: 1fr 1.15fr; gap: 10px; margin-top: 18px; }
+  .update-buttons :global(button) { min-height: 38px; justify-content: center; border-radius: 8px; }
+  .update-buttons :global(button > div) { color: inherit; }
+  .update-buttons :global(.update-demo), .update-buttons :global(button:disabled) {
+    background: rgb(var(--color-bg-tertiary));
+    border-color: transparent;
+    color: rgb(var(--color-text-primary));
+  }
+  .update-buttons :global(button:disabled) { color: rgb(var(--color-text-tertiary)); cursor: default; }
+  .update-buttons :global(.update-demo:enabled:hover) { background: rgb(var(--color-bg-button-hover)); }
+  @media (max-width: 360px) {
+    .update-dialog { padding: 14px; }
+    .update-buttons { grid-template-columns: 1fr; }
+  }
 </style>

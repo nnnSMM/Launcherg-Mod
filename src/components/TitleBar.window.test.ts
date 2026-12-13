@@ -142,42 +142,76 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     toggle.click();
     await tick();
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([
-      'ゲーム追加', 'ダークモード', 'コントローラー', 'ビッグピクチャーモード',
+      'ゲーム追加', 'ライトモードに切り替え', 'コントローラー', 'ビッグピクチャーモード',
     ]);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')]).toEqual([...buttons]);
     expect(root.querySelectorAll('[aria-label="デザインを変更"]')).toHaveLength(0);
     showSidebar.set(true);
   });
-  it("標準タイトルバーでも外部からの追加要求を表示できる",async()=>{
-    const root=await mount();
-    const button=root.querySelector<HTMLElement>('[data-standard-add]')!;
-    vi.spyOn(button,"getBoundingClientRect").mockReturnValue({left:120,right:152,top:8,bottom:40,width:32,height:32,x:120,y:8,toJSON(){}});
-    window.dispatchEvent(new Event("launcherg-open-import"));
-    await vi.waitFor(()=>expect(document.querySelector(".import-panel:not(.invisible)")).toBeTruthy());
-    expect(document.querySelector<HTMLElement>(".import-panel")!.style.left).toBe("120px");
-    button.click(); await tick();
-    expect(document.querySelector(".import-panel")).toBeNull();
+  it("ホームからの追加要求もタイトルバーのメニューを開き、Escとボタンで閉じられる", async () => {
+    const root = await mount();
+    const button = root.querySelector<HTMLButtonElement>("[data-standard-add]")!;
+    for (const method of ["Escape", "click"]) {
+      window.dispatchEvent(new Event("launcherg-open-import"));
+      await vi.waitFor(() => expect(document.querySelector(".import-panel:not(.invisible)")).toBeTruthy());
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(document.querySelector(".import-panel button"));
+      if (method === "Escape") {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      } else {
+        button.click();
+      }
+      await tick();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      expect(document.querySelector(".import-panel")).toBeNull();
+    }
   });
-  it("ゲーム追加メニューはボタンに追従する",async()=>{
-    const root=await mount();
-    const button=root.querySelector<HTMLElement>('[data-standard-add]')!;
-    let x=120;
-    vi.spyOn(button,"getBoundingClientRect").mockImplementation(()=>({left:x,right:x+32,top:8,bottom:40,width:32,height:32,x,y:8,toJSON(){}}));
+  it("ゲーム追加メニューの右端はリサイズ時もボタンに追従する", async () => {
+    const root = await mount();
+    const button = root.querySelector<HTMLButtonElement>("[data-standard-add]")!;
+    let x = 420;
+    vi.spyOn(button.parentElement!, "getBoundingClientRect").mockImplementation(() => ({
+      left: x, right: x + 32, top: 8, bottom: 40, width: 32, height: 32, x, y: 8, toJSON() {},
+    }));
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(274);
     window.dispatchEvent(new Event("launcherg-open-import"));
-    await vi.waitFor(()=>expect(document.querySelector(".import-panel:not(.invisible)")).toBeTruthy());
-    const menu=document.querySelector<HTMLElement>(".import-panel")!;
-    expect(menu.style.left).toBe("120px"); expect(menu.style.top).toBe("48px");
-    x=350; window.dispatchEvent(new Event("resize"));
-    await vi.waitFor(()=>expect(menu.style.left).toBe("350px"));
+    await vi.waitFor(() => expect(document.querySelector(".import-panel:not(.invisible)")).toBeTruthy());
+    const menu = document.querySelector<HTMLElement>(".import-panel")!;
+    expect(menu.style.left).toBe("178px");
+    expect(menu.style.top).toBe("48px");
+    x = 650;
+    window.dispatchEvent(new Event("resize"));
+    await vi.waitFor(() => expect(menu.style.left).toBe("408px"));
   });
-  it("更新通知から更新画面を開く",async()=>{
-    (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update:{canInstall:false},isDialogOpen:false});
+  it("更新通知は新旧のバージョンを表示し、更新内容の一覧は出さない",async()=>{
+    const update = { canInstall: false, currentDisplayVersion: "20260523", displayVersion: "20260524", highlights: ["変更点のテスト"] };
+    (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update,isDialogOpen:false});
     const root=await mount();
     expect(root.querySelector('[data-update-badge]')).toBeTruthy();
     activate(root,"更新があります");
     expect(mocks.toggleUpdate).toHaveBeenCalledOnce();
     await vi.waitFor(()=>expect(document.querySelector(".update-dialog:not(.invisible)")).toBeTruthy());
+    const dialog = document.querySelector(".update-dialog")!;
+    expect(dialog.textContent).toContain("20260523");
+    expect(dialog.textContent).toContain("20260524");
+    expect(dialog.textContent).not.toContain(update.highlights[0]);
+    expect(dialog.querySelector(".update-install:disabled")).toBeTruthy();
+  });
+  it("更新中も通知から進捗を開き直せて、インストールを重複実行できない", async () => {
+    const state = { status: "installing", update: { canInstall: true }, installProgress: 0.425, installMessage: "ダウンロード中", isDialogOpen: false };
+    (appUpdate as unknown as {set:(value:unknown)=>void}).set(state);
+    const root = await mount();
+    const badge = root.querySelector<HTMLButtonElement>("[data-update-badge]")!;
+    expect(badge.textContent).toContain("43%");
+    for (const open of [true, false, true]) {
+      badge.click();
+      await tick();
+      expect(badge.getAttribute("aria-expanded")).toBe(String(open));
+      expect(Boolean(document.querySelector(".update-dialog"))).toBe(open);
+    }
+    expect(document.querySelector('.update-dialog [role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("43");
+    expect(document.querySelector(".update-install:disabled")).toBeTruthy();
   });
   it("最大化→復元の絵が変わり、最小化・閉じる前に保存を完了する",async()=>{
     const root=await mount();

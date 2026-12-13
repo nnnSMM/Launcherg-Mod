@@ -42,18 +42,65 @@
   .app-frame.single { grid-template-columns:minmax(0,1fr); }
   .scrim { display:none; }
   .catalog-pane :global(.library-sidebar) { max-width: min(42vw, 800px); background: rgb(var(--color-bg-secondary)); }
-  .catalog-pane :global(nav) { display: grid; gap: 3px; margin: 0 12px; padding: 16px 0; }
+  .catalog-pane :global(nav) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 0 12px;
+    padding: 14px 0;
+  }
   .catalog-pane :global(.library-navigation) { border-bottom: 1px solid var(--color-border-primary); }
   .catalog-pane :global(.library-tools) { border-top: 1px solid var(--color-border-primary); padding-block: 10px; }
-  .catalog-pane :global(nav > *) { display:flex; align-items:center; text-align:left; gap:12px; background:transparent; padding:10px 12px; border-radius:7px; font-size:14px; font-weight:500; line-height:20px; color:rgb(var(--color-text-secondary)); }
-  .catalog-pane :global(nav span) { width:20px; height:20px; }
-  .catalog-pane :global(nav > :not(.nav-current) svg), .catalog-pane :global(nav > :not(.nav-current) span) { color: rgb(var(--color-text-tertiary)); }
-  .catalog-pane :global(.library-item) { padding:8px 10px; margin-inline:12px; border-radius:6px; }
-  .catalog-pane :global(.library-item img), .catalog-pane :global(.library-item .initial) { width:24px; height:24px; border-radius:5px; }
-  .catalog-pane :global(.library-item .truncate) { font-size:13px; font-weight:400; }
-  .catalog-pane :global(.library-item:has([aria-current="page"])) { background:var(--selection); }
-  .catalog-pane :global(.library-item:hover),.catalog-pane :global(nav > *:hover) { background:rgb(var(--color-bg-tertiary)); }
-  .catalog-pane :global(nav .nav-current) { background: var(--selection); color: var(--highlight); font-weight:600; }
+  .catalog-pane :global(nav > *) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    color: rgb(var(--color-text-secondary));
+    background: transparent;
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+  .catalog-pane :global(nav > :not(.nav-current, :hover, :focus-visible) svg) { color: rgb(var(--color-text-tertiary)); }
+  .catalog-pane :global(.external) { margin-left: auto; color: rgb(var(--color-text-tertiary)); }
+  .catalog-pane :global(.library-item) { padding: 0; margin-inline: 12px; border-radius: 8px; }
+  .catalog-pane :global(.library-item[aria-hidden]) { padding-inline: 10px; }
+  .catalog-pane :global(.library-item a) { height: 40px; padding-inline: 10px; border-radius: inherit; }
+  .catalog-pane :global(.library-item a:focus-visible) { outline-offset: -2px; }
+  .catalog-pane :global(.library-item img), .catalog-pane :global(.library-item .initial) {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    outline: 1px solid var(--color-border-primary);
+    outline-offset: -1px;
+  }
+  .catalog-pane :global(.library-item .truncate) { font-size: 13px; font-weight: 400; }
+  .catalog-pane :global(.library-item:hover), .catalog-pane :global(nav > *:hover) {
+    background: rgb(var(--color-bg-tertiary));
+    color: rgb(var(--color-text-primary));
+  }
+  .catalog-pane :global(.library-item:active), .catalog-pane :global(nav > *:active) { background: rgb(var(--color-bg-button-hover)); }
+  .catalog-pane :global(.library-item:has([aria-current="page"])), .catalog-pane :global(nav .nav-current) {
+    background: var(--selection);
+    color: var(--highlight);
+    font-weight: 600;
+  }
+  .catalog-pane :global(.library-item [aria-current="page"] .truncate) { color: var(--highlight); font-weight: 600; }
+  .catalog-pane :global(.current-marker), .catalog-pane :global(.nav-current)::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    width: 3px;
+    height: 18px;
+    border-radius: 0 3px 3px 0;
+    background: var(--highlight);
+    pointer-events: none;
+  }
   .catalog-pane.collapsed :global(.library-sidebar) { display: none; }
   .nav-rail {
     display: flex;
@@ -74,18 +121,8 @@
     padding: 0;
     border-radius: 10px;
   }
-  .catalog-pane .nav-rail :global(nav > :hover svg),
-  .catalog-pane .nav-rail :global(nav > :hover span) { color: rgb(var(--color-text-primary)); }
-  .catalog-pane .nav-rail :global(.nav-current) { position: relative; }
-  .catalog-pane .nav-rail :global(.nav-current)::before {
-    content: "";
-    position: absolute;
-    left: -11px;
-    width: 3px;
-    height: 20px;
-    border-radius: 0 3px 3px 0;
-    background: var(--highlight);
-  }
+  .catalog-pane :global(.library-sidebar.narrow nav) { margin-inline: 9px; }
+  .catalog-pane :global(.library-sidebar.narrow nav > *) { padding-inline: 9px; gap: 8px; font-size: 13px; }
   @media(max-height:560px) {
     .catalog-pane :global(nav) { padding: 4px 0; }
     .catalog-pane :global(nav > *) { padding-block:5px; }

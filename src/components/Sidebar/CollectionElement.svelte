@@ -85,7 +85,7 @@
 >
   {#if isActive}
     <div
-      class="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-5 bg-accent-accent rounded-r-full"
+      class="current-marker absolute left-0 top-1/2 -translate-y-1/2 w-1 h-5 bg-accent-accent rounded-r-full"
     />
   {/if}
   <a

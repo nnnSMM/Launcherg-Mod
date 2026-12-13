@@ -106,6 +106,7 @@
 <div
   bind:this={sidebarElement}
   class="library-sidebar h-full min-h-0 relative border-solid border-border-primary flex-shrink-0 overflow-hidden transition-colors duration-300 {isWorkDetail ? 'bg-transparent border-border-primary backdrop-blur-none' : 'bg-bg-secondary'}"
+  class:narrow={desktop && $sidebarWidth <= 224}
   class:border-r-1px={$showSidebar}
   style="width: {$showSidebar ? `${$sidebarWidth}px` : '0px'};"
 >
@@ -118,7 +119,7 @@
         {#if desktop}
           <div class="index-heading">
             <span>{shownCount < totalCount ? "絞り込み結果" : "ゲーム一覧"}</span>
-            <span>{$loading && !totalCount ? "—" : shownCount}</span>
+            <span class="count">{$loading && !totalCount ? "—" : shownCount}</span>
           </div>
           <div></div>
         {:else}
@@ -164,5 +165,22 @@
 </div>
 
 <style>
-  .index-heading { display: flex; justify-content: space-between; padding: 19px 22px 2px; color: rgb(var(--color-text-tertiary)); font-size: 12px; font-weight: 600; }
+  .index-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 22px 0;
+    color: rgb(var(--color-text-tertiary));
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .count {
+    padding: 1px 7px;
+    min-width: 24px;
+    border-radius: 6px;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    background: rgb(var(--color-bg-tertiary));
+  }
 </style>

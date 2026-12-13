@@ -1,6 +1,7 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import BrandMark from "@/components/UI/BrandMark.svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import tippy, { type Props as TippyOption } from "tippy.js";
   import { link, push, location } from "svelte-spa-router";
@@ -32,7 +33,6 @@
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
   import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
-  import { dismissTitlebarImport } from "@/lib/titlebarImportDismiss";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
 
   export let variant: "main" | "screenshot" = "main";
@@ -40,10 +40,7 @@
   const sides = ["left", "right"] as const;
   let isOpenImportPanel = false;
   let titlebarElement: HTMLElement;
-  let importTop = 48;
-  let importLeft = 16;
-  let importPanel: HTMLElement | null = null;
-  let importPositioned = false;
+  let addButton: HTMLButtonElement | undefined;
   $: { $location; isOpenImportPanel = false; }
   const regions = {
     left: ["home", "sidebar", "back", "forward"],
@@ -79,19 +76,19 @@
     ? ($theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40") + " hover:text-accent-error"
     : "";
 
-  $: themeButtonLabel = $theme === "dark" ? navLabels.dark : navLabels.light;
+  $: themeTooltip = ($theme === "dark" ? navLabels.light : navLabels.dark) + "に切り替え";
+  $: sidebarTooltip = $showSidebar ? "サイドバーを閉じる" : "サイドバーを開く";
 
-  $: titlebarIconButtonClass =
-    `h-8 w-8 flex items-center justify-center rounded-md cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-accent bg-transparent border border-transparent text-text-secondary ${
-      $theme === "light" ? "hover:bg-black/10" : "hover:bg-bg-tertiary/40"
-    } hover:text-text-primary`;
   const titlebarTooltipAction = (node: HTMLElement, label: string) => {
     const tp = tippy(node, {
       content: label,
       placement: "bottom",
       theme: "titlebar",
       arrow: false,
-      delay: [0, 0],
+      delay: [320, 50],
+      onShow() {
+        if (node.matches('[data-standard-add][aria-expanded="true"]')) return false;
+      },
       offset: [0, 6],
     } satisfies Partial<TippyOption>);
 
@@ -137,10 +134,8 @@
   };
 
   onMount(() => {
-    const openImport = () => { if (variant === "main") runAction("add"); };
+    const openImport = () => addButton?.click();
     window.addEventListener("launcherg-open-import", openImport);
-    window.addEventListener("resize", positionImportPanel);
-    window.addEventListener("scroll", positionImportPanel, true);
     const setup = async () => {
       isMaximized = await appWindow.isMaximized();
       return appWindow.onResized(() => {
@@ -157,7 +152,7 @@
       setup(),
       (error) => reportError("window.resize.listen", error),
     );
-    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); window.removeEventListener("resize", positionImportPanel); window.removeEventListener("scroll", positionImportPanel, true); };
+    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
   });
 
   async function saveMainWindowStateIfNeeded() {
@@ -232,26 +227,12 @@
   function updateAnchor() {
     return titlebarElement?.querySelector<HTMLElement>('[data-update-badge]');
   }
-  function importAnchor() {
-    return titlebarElement?.querySelector<HTMLElement>('[data-standard-add]');
+  function actionLabel(action: TitlebarAction, themeTooltip: string) {
+    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeTooltip })[action];
   }
-  async function positionImportPanel() {
-    await tick();
-    const anchor = importAnchor();
-    if (!isOpenImportPanel || !importPanel || !anchor || anchor.hidden || !anchor.isConnected) return;
-    const rect = anchor.getBoundingClientRect();
-    importLeft = Math.max(8, Math.min(rect.left, window.innerWidth - importPanel.offsetWidth - 8));
-    importTop = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - importPanel.offsetHeight - 8));
-    importPositioned = true;
-  }
-  $: if (isOpenImportPanel && importPanel) void positionImportPanel();
-  $: if (!isOpenImportPanel) importPositioned = false;
-  function actionLabel(action: TitlebarAction, themeButtonLabel: string) {
-    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeButtonLabel })[action];
-  }
-  function actionIcon(action: TitlebarAction, sidebarVisible: boolean, mode: AppTheme) {
-    return ({ sidebar: sidebarVisible ? "i-material-symbols:left-panel-close-outline" : "i-material-symbols:left-panel-open-outline", back: "i-material-symbols:arrow-back-rounded", forward: "i-material-symbols:arrow-forward-rounded", home: "i-material-symbols:home-outline-rounded", add: "i-material-symbols:library-add-outline-rounded", companion: "i-material-symbols:sports-esports-outline-rounded", "big-picture": "i-material-symbols:fullscreen-rounded", theme: mode === "dark" ? "i-material-symbols:dark-mode-outline-rounded" : "i-material-symbols:light-mode-outline-rounded" })[action];
-  }
+  const actionIcons = {
+    back: "back", forward: "back", companion: "controller", "big-picture": "expand",
+  } as const;
   function focusResults({ detail }: CustomEvent<KeyboardEvent>) {
     const result = document.querySelector<HTMLAnchorElement>(".library-page .shelf a");
     if (!result?.getClientRects().length) return;
@@ -261,10 +242,7 @@
   }
 
   function runAction(action: TitlebarAction) {
-    if (action === "add") {
-      isOpenImportPanel = !isOpenImportPanel;
-    }
-    else if (action === "home") void push(isDemoBuild ? "/demo" : "/");
+    if (action === "home") void push(isDemoBuild ? "/demo" : "/");
     else if (action === "sidebar") showSidebar.update(v => !v);
     else if (action === "back") goBack();
     else if (action === "forward") goForward();
@@ -294,18 +272,29 @@
         {#if variant === "main"}
           {#each regions[side] as action (action)}
             {#if action === "add"}
-              <APopover focusOptions panelClass="right-0" let:close>
-                <button data-titlebar-action data-standard-add slot="button" type="button" aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class={titlebarIconButtonClass}><div class="i-material-symbols:add-rounded text-[18px]" /><span class="add-label">ゲームを追加</span></button>
+              <APopover bind:open={isOpenImportPanel} focusOptions panelClass="right-0 import-panel" let:close>
+                <button bind:this={addButton} data-titlebar-action data-standard-add slot="button" type="button"
+                  aria-expanded={isOpenImportPanel} aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class="bar-button">
+                  <LibraryIcon name="add" size={17} />
+                  <span class="add-label">ゲームを追加</span>
+                  <span class="add-chevron"><LibraryIcon name="down" size={15} /></span>
+                </button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else}
-              <button data-titlebar-action type="button" aria-label={actionLabel(action, themeButtonLabel)}
+              <button data-titlebar-action type="button" aria-label={actionLabel(action, themeTooltip)}
                 aria-expanded={action === "sidebar" ? $showSidebar : undefined}
-                use:titlebarTooltipAction={action === "sidebar" ? ($showSidebar ? "サイドバーを閉じる" : "サイドバーを開く") : actionLabel(action, themeButtonLabel)}
-                class={`${titlebarIconButtonClass} disabled:opacity-30`} class:titlebar-play={action === "companion"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
-                <div class="{actionIcon(action, $showSidebar, $theme)} text-[18px]" />
+                use:titlebarTooltipAction={action === "sidebar" ? sidebarTooltip : actionLabel(action, themeTooltip)}
+                class="bar-button" class:reverse={action === "forward"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
+                {#if action === "sidebar"}
+                  <LibraryIcon name={$showSidebar ? "sidebarClose" : "sidebarOpen"} />
+                {:else if action === "theme"}
+                  <LibraryIcon name={$theme === "dark" ? "moon" : "sun"} />
+                {:else}
+                  <LibraryIcon name={actionIcons[action]} />
+                {/if}
               </button>
             {/if}
           {/each}
@@ -334,10 +323,6 @@
     </button>
   </div>
 </div>
-
-{#if isOpenImportPanel}
-  <div bind:this={importPanel} use:dismissTitlebarImport={() => isOpenImportPanel = false} class="import-panel" class:invisible={!importPositioned} style:top={`${importTop}px`} style:left={`${importLeft}px`}><ImportPopover on:close={() => isOpenImportPanel = false} on:startAuto={() => { isOpenImportPanel = false; isOpenImportAutomatically = true; }} on:startManual={() => { isOpenImportPanel = false; isOpenImportManually = true; }} /></div>
-{/if}
 
 {#if $autoImportProgress.isRunning}
   <div class="fixed top-10 right-3 z-[60] rounded-md border border-border-primary bg-bg-secondary/95 px-3 py-2 shadow-lg backdrop-blur-sm">
@@ -379,34 +364,57 @@
     -webkit-user-drag: none;
     user-select: none;
   }
-  .titlebar-actions { gap: 4px; }
-  .titlebar-play { margin-left: 8px; }
-  .import-panel { position: fixed; z-index: 100; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 1px solid var(--color-border-primary); border-radius: 8px; background: rgb(var(--color-bg-secondary)); }
+  .titlebar-actions { gap: 3px; }
+  .bar-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: transparent;
+    color: rgb(var(--color-text-secondary));
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+  .bar-button:disabled { opacity: .32; }
+  .bar-button:enabled:hover { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-tertiary)); }
+  .bar-button:enabled:active { background: rgb(var(--color-bg-button-hover)); }
+  .reverse :global(svg) { transform: scaleX(-1); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
   .window-controls { height: 24px; }
   .main-bar .window-controls { height: 28px; }
   .window-controls button:focus-visible { outline: 2px solid var(--highlight); outline-offset: -3px; }
-  .wordmark { display: flex; align-items: center; gap: 8px; padding-inline: 14px 24px; color: rgb(var(--color-text-primary)); font: 700 18px Arial, sans-serif; letter-spacing: -.045em; }
+  .wordmark { display: flex; align-items: center; gap: 8px; padding-inline: 12px 16px; min-height: 34px; border-radius: 8px; color: rgb(var(--color-text-primary)); font: 700 18px Arial, sans-serif; letter-spacing: -.045em; }
   .wordmark :global(svg) { font-size: 24px; color: var(--highlight); }
-  .global-search { width: min(80%, 440px); }
+  .global-search { width: min(90%, 440px); }
   .global-search :global(.group) { height: 36px; background: rgb(var(--color-bg-tertiary),.7); border-radius: 8px; padding-inline: 12px; }
   .global-search :global(input) { font-size: 13px; }
   .global-search :global(input:focus-visible) { outline: none; }
   .global-search :global(input::-webkit-search-cancel-button) { display: none; }
   .global-search :global(input::placeholder), .global-search :global(.group > svg) { color: rgb(var(--color-text-tertiary)); }
   .global-search :global(kbd) { font: 12px/18px monospace; width: 20px; text-align: center; border: 1px solid rgb(var(--color-text-tertiary), .35); color: rgb(var(--color-text-tertiary)); border-radius: 4px; }
-  .global-search :global(.group:focus-within) { border-color: var(--highlight); }
-  [data-standard-add] { width: auto; padding-inline: 11px; gap: 5px; border-radius: 7px; margin-right: 8px; background: rgb(var(--color-bg-tertiary)); color: rgb(var(--color-text-primary)); }
-  [data-standard-add]:hover { background: rgb(var(--color-bg-button-hover)); }
-  .add-label { font-size: 12px; font-weight: 600; }
+  .global-search :global(.group:focus-within) { background: rgb(var(--color-bg-secondary)); border-color: var(--highlight); }
+  .bar-button[data-standard-add] {
+    width: auto;
+    gap: 6px;
+    padding-inline: 10px 8px;
+    margin-right: 8px;
+    color: rgb(var(--color-text-primary));
+    background: rgb(var(--color-bg-tertiary));
+  }
+  .bar-button[data-standard-add]:hover { background: rgb(var(--color-bg-button-hover)); }
+  .bar-button[data-standard-add][aria-expanded="true"] { background: var(--selection); color: var(--highlight); }
+  .add-label { font-size: 13px; font-weight: 600; }
+  .add-chevron { color: rgb(var(--color-text-tertiary)); }
+  [aria-expanded="true"] .add-chevron { transform: rotate(180deg); color: inherit; }
   .titlebar-right { padding-right: 14px; }
   @media(max-width:1050px) {
-    .wordmark span, .add-label { display: none; }
+    .wordmark span, .add-label, .add-chevron { display: none; }
     .wordmark { padding-inline: 7px; }
-    [data-standard-add] { width: 32px; padding: 0; margin: 0; }
+    .bar-button { width: 32px; height: 32px; }
+    .bar-button[data-standard-add] { width: 32px; padding: 0; margin: 0; }
     .main-bar .titlebar-actions { gap: 1px; }
-    .titlebar-play { margin: 0; }
   }
   @media(max-width:800px) {
     .main-bar { height: 92px; align-items: flex-start; }
@@ -420,6 +428,10 @@
   @media(max-width:570px) {
     .main-bar .bar-center { width: calc(100% - 108px); }
     .main-bar .titlebar-right { position: absolute; top: 41px; right: 0; height: 46px; padding: 0 9px 0 0; }
-    .main-bar .titlebar-right :global(.relative:has([data-standard-add])) { position: fixed; right: 116px; top: 7px; }
+    .main-bar .titlebar-right :global(.relative:has([data-standard-add])) { position: fixed; right: 110px; top: 7px; }
+  }
+  @media(max-width:355px) {
+    .wordmark { padding-inline: 2px; }
+    .main-bar .titlebar-actions { gap: 0; }
   }
 </style>
