@@ -91,7 +91,7 @@
     font-weight: 600;
   }
   .catalog-pane :global(.library-item [aria-current="page"] .truncate) { color: var(--highlight); font-weight: 600; }
-  .catalog-pane :global(.current-marker), .catalog-pane .nav-rail :global(.nav-current)::before {
+  .catalog-pane :global(.current-marker) {
     position: absolute;
     left: 0;
     width: 3px;
@@ -100,7 +100,6 @@
     background: var(--highlight);
     pointer-events: none;
   }
-  .catalog-pane .nav-rail :global(.nav-current)::before { content: ""; left: -11px; height: 20px; }
   .catalog-pane.collapsed :global(.library-sidebar) { display: none; }
   .nav-rail {
     display: flex;
