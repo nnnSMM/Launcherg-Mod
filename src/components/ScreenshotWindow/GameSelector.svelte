@@ -94,62 +94,42 @@
         aria-label={"表示するゲームを選択、現在は" + selectedGameName}
         on:click|stopPropagation={toggle}
     >
+        <span class="selector-icon"><LibraryIcon name="image" size={21} /></span>
         <span class="truncate" title={selectedGameName}>{selectedGameName}</span>
-        <LibraryIcon name="down" size={20} />
+        <LibraryIcon name="down" size={17} />
     </button>
 
     {#if open}
-        <div
-            class="screenshot-game-menu absolute top-full left-0 mt-1 rounded-lg overflow-hidden flex flex-col"
-            style="background-color: rgb(var(--color-bg-secondary)); border-color: var(--color-border-primary);"
-        >
-            <div
-                class="p-2 border-b sticky top-0 z-10"
-                style="background-color: rgb(var(--color-bg-secondary)); border-color: var(--color-border-primary);"
-            >
+        <div class="screenshot-game-menu">
+            <label class="game-search">
+                <LibraryIcon name="search" size={16} />
                 <input
                     bind:this={search}
                     type="text"
                     placeholder="ゲームを検索…"
                     aria-label="ゲームを検索"
                     bind:value={searchQuery}
-                    class="w-full rounded px-3 py-1.5 text-sm focus:outline-none transition-colors border"
-                    style="background-color: rgb(var(--color-bg-primary)); border-color: var(--color-border-primary); color: rgb(var(--color-text-primary));"
                 />
-            </div>
-
-            <div bind:this={options} class="overflow-y-auto flex-1 p-1">
-                <button
-                    class="game-option w-full text-left px-3 py-2 rounded text-sm transition-colors flex items-center mb-1 {selectedGameId === null
-                        ? 'game-option-selected'
-                        : ''}"
-                    on:click={() => select(null)}
-                    aria-pressed={selectedGameId === null}
-                >
-                    <span class="i-material-symbols-apps mr-2" />
-                    すべてのゲーム
+            </label>
+            <div bind:this={options} class="game-options">
+                <button class="game-option" on:click={() => select(null)} aria-pressed={selectedGameId === null}>
+                    <LibraryIcon name="library" size={16} />
+                    <span>すべてのゲーム</span>
+                    {#if selectedGameId === null}<LibraryIcon name="check" size={16} />{/if}
                 </button>
-
-                {#if filteredGames.length === 0}
-                    <div
-                        class="p-4 text-center text-sm"
-                        style="color: rgb(var(--color-text-tertiary));"
-                    >
-                        ゲームが見つかりません
-                    </div>
-                {/if}
-
+                <div class="option-divider"></div>
                 {#each filteredGames as game}
                     <button
-                        class="game-option w-full text-left px-3 py-2 rounded text-sm transition-colors truncate {selectedGameId === game.id
-                            ? 'game-option-selected'
-                            : ''}"
+                        class="game-option"
                         on:click={() => select(game.id)}
                         aria-pressed={selectedGameId === game.id}
                         title={game.gamename}
                     >
-                        {game.gamename}
+                        <span class="truncate">{game.gamename}</span>
+                        {#if selectedGameId === game.id}<LibraryIcon name="check" size={16} />{/if}
                     </button>
+                {:else}
+                    <div class="no-matches" role="status">ゲームが見つかりません</div>
                 {/each}
             </div>
         </div>
@@ -158,47 +138,74 @@
 
 <style>
     .screenshot-game-selector { min-width: 0; width: max-content; }
-    .selector-trigger {
+    .selector-trigger, .game-option, .game-search {
         display: flex;
         align-items: center;
-        gap: 6px;
-        max-width: 100%;
-        width: max-content;
-        padding: 4px 6px;
-        background: transparent;
+        gap: 9px;
         color: rgb(var(--color-text-primary));
-        border-radius: 7px;
-        border: 0;
+    }
+    .selector-trigger {
+        max-width: 100%;
+        padding: 4px 7px;
+        background: transparent;
+        border-radius: 8px;
         font-size: 20px;
         line-height: 28px;
         font-weight: 650;
     }
-    .selector-trigger:hover, .selector-trigger[aria-expanded="true"] {
+    .selector-icon { color: var(--highlight); }
+    .selector-trigger > :global(svg) { color: rgb(var(--color-text-tertiary)); }
+    .selector-trigger[aria-expanded="true"] > :global(svg) { transform: rotate(180deg); }
+    .selector-trigger:hover, .selector-trigger[aria-expanded="true"], .game-option:hover {
         background: rgb(var(--color-bg-tertiary));
     }
-    .selector-trigger :global(svg) { color: rgb(var(--color-text-secondary)); }
     .screenshot-game-menu {
-        width: min(340px, calc(100vw - 40px));
-        max-height: min(480px, 100vh - 116px);
+        display: flex;
+        flex-direction: column;
+        position: absolute;
+        top: calc(100% + 6px);
+        left: 0;
+        width: min(350px, calc(100vw - 24px));
+        max-height: min(480px, 100vh - 122px);
+        padding: 8px;
+        background: rgb(var(--color-bg-secondary));
+        border-radius: 12px;
         border: 1px solid var(--color-border-primary);
-        box-shadow: 0 8px 28px #08152924, 0 1px 4px #08152912;
+        box-shadow: 0 10px 32px -6px #0815293d, 0 2px 5px #08152912;
     }
-    .screenshot-game-menu input { border-radius: 7px; }
-    .screenshot-game-menu input:focus { outline: 2px solid var(--highlight); outline-offset: -2px; }
-    @media (max-width: 540px) { .selector-trigger { font-size: 16px; } }
-    .game-option {
-        border-radius: 6px;
-        background-color: transparent;
+    .game-search {
+        flex: none;
+        padding: 0 10px;
+        height: 36px;
+        color: rgb(var(--color-text-tertiary));
+        background: rgb(var(--color-bg-primary));
+        border-radius: 7px;
+        border: 1px solid var(--color-border-primary);
+    }
+    .game-search:focus-within { border-color: var(--highlight); box-shadow: 0 0 0 2px var(--selection); }
+    .game-search input {
+        width: 100%;
+        min-width: 0;
+        font-size: 13px;
         color: rgb(var(--color-text-primary));
+        background: transparent;
+        outline: none;
     }
-
-    .game-option:hover {
-        background-color: rgb(var(--color-bg-tertiary));
+    .game-options { margin-top: 8px; overflow-y: auto; overscroll-behavior: contain; }
+    .game-option {
+        background: transparent;
+        width: 100%;
+        text-align: left;
+        font-size: 13px;
+        min-height: 36px;
+        padding: 6px 10px;
+        border-radius: 6px;
     }
-
-    .game-option-selected {
-        background-color: var(--selection);
-        color: var(--highlight);
-        font-weight: bold;
-    }
+    .game-option span { flex: 1; }
+    .game-option[aria-pressed="true"] { background: var(--selection); color: var(--highlight); font-weight: 600; }
+    .game-option:focus-visible { outline: 2px solid var(--highlight); outline-offset: -2px; }
+    .option-divider { height: 1px; margin: 5px 6px; background: var(--color-border-primary); }
+    .no-matches { padding: 20px 8px; color: rgb(var(--color-text-tertiary)); font-size: 13px; text-align: center; }
+    @media (max-width: 460px) { .screenshot-game-menu { width: calc(100vw - 18px); } }
+    @media (max-width: 590px) { .selector-trigger { font-size: 17px; } }
 </style>

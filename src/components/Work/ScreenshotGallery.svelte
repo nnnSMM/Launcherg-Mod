@@ -3,6 +3,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core";
     import { open } from "@tauri-apps/plugin-dialog";
     import { listen } from "@tauri-apps/api/event";
+    import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
     import type { Screenshot } from "@/lib/types";
     import {
         commandGetGameScreenshots,
@@ -264,10 +265,6 @@
     $: pageEnd = Math.min(pageStart + pageSize, screenshots.length);
     $: previewScreenshots = sortedScreenshots.slice(pageStart, pageEnd);
     $: hasMultiplePages = pageCount > 1;
-    $: visibleRangeText =
-        screenshots.length === 0
-            ? "0"
-            : `${pageStart + 1}-${pageEnd} / ${screenshots.length}`;
 
     const goToPrevPage = () => {
         currentPage = Math.max(1, currentPage - 1);
@@ -280,119 +277,62 @@
 
 <svelte:window bind:innerHeight={viewportHeight} />
 
-<div class="w-full rounded-lg border border-border-primary bg-bg-primary/56 shadow-sm backdrop-blur-md">
-    <div
-        class="flex flex-col gap-3 border-b border-border-primary/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-5"
-    >
-        <div class="flex min-w-0 items-center gap-2">
-            <div class="i-material-symbols-image-outline h-5 w-5 shrink-0 color-ui-tertiary" />
-            <h2 class="truncate text-h3 font-bold text-text-primary">
-                最近のスクリーンショット
-            </h2>
-            <span
-                class="rounded border border-border-primary bg-bg-secondary/30 px-2 py-0.5 text-caption font-semibold text-text-secondary"
-            >
-                {visibleRangeText}
-            </span>
-        </div>
-        <div class="flex items-center gap-2">
-            {#if hasMultiplePages}
-                <div class="mr-1 flex items-center gap-1">
-                    <button
-                        type="button"
-                        on:click={goToPrevPage}
-                        disabled={currentPage === 1}
-                        aria-label="前のページ"
-                        class="inline-flex h-8 w-8 items-center justify-center rounded border border-border-primary bg-bg-button/20 text-text-primary transition-colors hover:bg-bg-button-hover disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                        <div class="i-material-symbols-chevron-left-rounded h-5 w-5" />
-                    </button>
-                    <div class="min-w-12 text-center text-caption font-semibold text-text-secondary">
-                        {currentPage} / {pageCount}
-                    </div>
-                    <button
-                        type="button"
-                        on:click={goToNextPage}
-                        disabled={currentPage === pageCount}
-                        aria-label="次のページ"
-                        class="inline-flex h-8 w-8 items-center justify-center rounded border border-border-primary bg-bg-button/20 text-text-primary transition-colors hover:bg-bg-button-hover disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                        <div class="i-material-symbols-chevron-right-rounded h-5 w-5" />
-                    </button>
-                </div>
-            {/if}
-            <button
-                type="button"
-                on:click={handleImport}
-                aria-label="スクリーンショットをインポート"
-                class="inline-flex h-8 items-center gap-1.5 rounded border border-border-primary bg-bg-button/25 px-2.5 text-body3 font-medium text-text-primary transition-colors hover:bg-bg-button-hover focus-visible:ring-2 focus-visible:ring-accent-accent"
-                title="インポート"
-            >
-                <div class="i-material-symbols-upload h-4 w-4" />
-                インポート
-            </button>
-            <button
-                type="button"
-                on:click={() => openViewer()}
-                aria-label="スクリーンショット一覧を開く"
-                class="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded bg-accent-accent px-2.5 text-body3 font-medium text-white transition-colors hover:bg-accent-accent/80 focus-visible:ring-2 focus-visible:ring-accent-accent"
-            >
-                <div class="i-material-symbols-open-in-new h-4 w-4" />
-                一覧
-            </button>
-        </div>
-    </div>
-
-    {#if loadError && screenshots.length === 0}
-        <div
-            class="m-4 flex flex-col items-center rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-10 text-center lg:m-5"
-            role="alert"
-        >
-            <div class="i-material-symbols-error-outline-rounded mb-3 h-8 w-8 text-accent-error" />
-            <p class="text-body3 text-accent-error">{loadError}</p>
-            <button
-                type="button"
-                class="mt-4 rounded border border-accent-error/50 px-3 py-1.5 text-body3 text-accent-error hover:bg-accent-error/10 disabled:cursor-not-allowed disabled:opacity-50"
-                on:click={() => void loadScreenshots()}
-                disabled={isLoading}
-            >
-                {isLoading ? "読み込み中…" : "再読み込み"}
-            </button>
-        </div>
-    {:else if isLoading && screenshots.length === 0}
-        <div
-            class="m-4 flex items-center justify-center rounded-lg border border-dashed border-border-primary bg-bg-secondary/20 px-4 py-12 text-body3 text-text-secondary lg:m-5"
-            role="status"
-        >
-            スクリーンショットを読み込み中…
-        </div>
-    {:else}
-        {#if loadError}
-            <div
-                class="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body3 text-accent-error lg:mx-5"
-                role="alert"
-            >
-                <span>{loadError}</span>
-                <button
-                    type="button"
-                    class="shrink-0 rounded border border-accent-error/50 px-3 py-1 hover:bg-accent-error/10 disabled:opacity-50"
-                    on:click={() => void loadScreenshots()}
-                    disabled={isLoading}
-                >
-                    再読み込み
+<header class="detail-heading">
+    <h2>
+        <LibraryIcon name="image" size={20} />スクリーンショット
+        {#if screenshots.length}
+            <span class="gallery-count">{screenshots.length}枚</span>
+        {/if}
+    </h2>
+    <div class="gallery-controls" class:paged={hasMultiplePages}>
+        {#if hasMultiplePages}
+            <div class="page-controls" role="group" aria-label="ページ移動">
+                <button type="button" on:click={goToPrevPage} disabled={currentPage === 1} aria-label="前のページ">
+                    <LibraryIcon name="previous" />
+                </button>
+                <span>{currentPage} / {pageCount}</span>
+                <button type="button" on:click={goToNextPage} disabled={currentPage === pageCount} aria-label="次のページ">
+                    <LibraryIcon name="next" />
                 </button>
             </div>
         {/if}
-        {#if screenshots.length === 0}
-        <div
-            class="m-4 rounded-lg border border-dashed border-border-primary bg-bg-secondary/20 px-4 py-12 text-center text-body3 text-text-secondary lg:m-5"
-        >
-            まだスクリーンショットはありません。
+        <button type="button" class="import-shots" on:click={handleImport} aria-label="スクリーンショットをインポート" title="インポート">
+            <LibraryIcon name="upload" size={16} />インポート
+        </button>
+        <button type="button" class="detail-action" on:click={() => openViewer()} aria-label="スクリーンショット一覧を開く">
+            <LibraryIcon name="external" size={16} /><span>一覧<span class="action-suffix">を開く</span></span>
+        </button>
+    </div>
+</header>
+
+{#if loadError}
+    <div class="gallery-error" class:only-error={!screenshots.length} role="alert">
+        <span>{loadError}</span>
+        <button type="button" on:click={() => void loadScreenshots()} disabled={isLoading}>
+            {isLoading ? "読み込み中…" : "再読み込み"}
+        </button>
+    </div>
+{/if}
+{#if !screenshots.length}
+    {#if !loadError}
+        <div class="detail-empty" role="status">
+            <LibraryIcon name="image" size={28} />
+            {#if isLoading}
+                <p>スクリーンショットを読み込み中…</p>
+            {:else}
+                <p>まだスクリーンショットはありません</p>
+                {#if !isDemoBuild}
+                    <span>保存済みの画像は「インポート」から追加できます。</span>
+                {/if}
+            {/if}
         </div>
-        {:else}
+    {/if}
+{:else}
+    <div class="gallery-panel">
+        <!-- 旧パネルの左右の余白と枠線の幅を保ち、列数とページ当たりの枚数を維持する。 -->
         <div
             bind:clientWidth={gridWidth}
-            class="grid gap-1.5 p-3 lg:p-4"
+            class="grid gap-1.5 mx-[21px] p-3 lg:mx-[29px] lg:p-4"
             style="grid-template-columns: repeat({previewColumns}, minmax(0, 1fr));"
         >
             {#each previewScreenshots as screenshot (screenshot.id)}
@@ -432,19 +372,79 @@
             {/each}
         </div>
         {#if hasMultiplePages}
-            <div
-                class="flex flex-col gap-2 border-t border-border-primary/70 px-4 py-3 text-body3 text-text-secondary sm:flex-row sm:items-center sm:justify-between lg:px-5"
-            >
-                <span>
-                    {pageStart + 1}-{pageEnd} 件目を表示中です。
-                </span>
+            <div class="gallery-range" aria-live="polite">
+                {pageStart + 1}〜{pageEnd}枚目を表示中（全{screenshots.length}枚）
             </div>
         {/if}
-        {/if}
-    {/if}
-</div>
+    </div>
+{/if}
 
 <style>
+    .gallery-controls, .page-controls, .gallery-error {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .gallery-count, .page-controls span, .gallery-range {
+        color: rgb(var(--color-text-tertiary));
+        font-size: 13px;
+        font-weight: 500;
+    }
+    .gallery-controls { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+    .gallery-controls button:not(.detail-action), .gallery-error button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--detail-edge);
+        background: var(--detail-surface);
+        color: rgb(var(--color-text-secondary));
+        font-size: 13px;
+        font-weight: 550;
+    }
+    .gallery-controls .page-controls button { padding: 0; width: 34px; }
+    .page-controls { gap: 4px; margin-right: 4px; }
+    .page-controls span { min-width: 46px; text-align: center; }
+    .gallery-controls button:not(.detail-action):enabled:hover, .gallery-error button:enabled:hover {
+        color: var(--highlight);
+        background: rgb(var(--color-bg-tertiary));
+    }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .gallery-controls button:focus-visible, .gallery-error button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+    .gallery-panel {
+        border: 1px solid var(--detail-edge);
+        border-radius: 10px;
+        background: var(--detail-surface);
+    }
+    .gallery-range {
+        border-top: 1px solid var(--detail-edge);
+        text-align: center;
+        padding: 12px;
+    }
+    .gallery-error {
+        justify-content: space-between;
+        padding: 12px 16px;
+        margin-bottom: 12px;
+        font-size: 13px;
+        color: rgb(var(--color-accent-error));
+        background: rgba(var(--color-accent-error), .08);
+        border: 1px solid rgba(var(--color-accent-error), .3);
+        border-radius: 10px;
+        overflow-wrap: anywhere;
+    }
+    .gallery-error button { flex: none; }
+    .only-error { min-height: 184px; flex-direction: column; justify-content: center; gap: 14px; text-align: center; }
+    @media (max-width: 560px) {
+        .gallery-controls.paged { width: 100%; }
+        .page-controls { margin-right: auto; }
+    }
+    @media (max-width: 400px) {
+        .paged .import-shots :global(svg), .paged .action-suffix { display: none; }
+        .gallery-controls.paged .import-shots { padding-inline: 8px; }
+    }
     :global(html[data-theme="light"]) .shot-shade {
         background: linear-gradient(transparent, rgba(var(--color-bg-secondary), .95) 60%, rgb(var(--color-bg-secondary)));
         top: auto;

@@ -866,7 +866,7 @@ html[data-theme="light"] {
   }
   [role="tab"] { scroll-margin-top: 56px; }
   [role="tabpanel"] { scroll-margin-top: 64px; }
-  [data-detail-page]:not([data-detail-page="screenshots"]) { margin-top: 24px; }
+  [data-detail-page] { margin-top: 24px; }
   @container work (max-width: 680px) {
     #work-record .record-totals, .record-totals.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     #work-record .record-totals > div:nth-child(3) { border-left: 0; }
@@ -903,11 +903,6 @@ html[data-theme="light"] {
   }
   .work-information { background: rgb(var(--color-bg-primary)); box-shadow: none; }
   .work-information > div > .work-actions { --color-accent-success: 51, 105, 220; --color-bg-success-hover: 37, 88, 193; }
-
-  [data-detail-page="screenshots"] button.bg-accent-accent {
-    background-color: rgb(var(--work-action, 51, 105, 220));
-    &:enabled:hover { background-color: var(--work-action-hover, var(--action-hover)); }
-  }
 
   &.work-tinted {
     --work-action-hover: color-mix(in srgb, rgb(var(--work-action)) 88%, black);

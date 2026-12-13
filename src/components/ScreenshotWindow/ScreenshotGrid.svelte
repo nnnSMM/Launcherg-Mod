@@ -111,6 +111,7 @@
         class="flex items-center justify-center h-full text-text-secondary select-none"
     >
         <div class="text-center empty" role="status">
+            <LibraryIcon name="image" size={28} />
             <h2>スクリーンショットがありません</h2>
             {#if filtered}
                 <button on:click={() => dispatch("clearFilter")}>すべてのゲームを表示</button>
@@ -135,7 +136,7 @@
                     <img src={item.src} alt={screenshot.filename} loading="lazy" decoding="async" />
                     {#if selectionMode}
                         <span class="marker">
-                            {#if item.isSelected}<span class="i-material-symbols-check-rounded" />{/if}
+                            {#if item.isSelected}<LibraryIcon name="check" size={16} />{/if}
                         </span>
                     {/if}
                 </span>
@@ -150,12 +151,15 @@
 {/if}
 
 <style>
-    .empty h2 { font-size: 17px; font-weight: 600; color: rgb(var(--color-text-primary)); }
+    .empty { padding: 24px; }
+    .empty :global(svg) { margin: 0 auto 12px; color: var(--highlight); }
+    .empty h2 { font-size: 15px; font-weight: 600; color: rgb(var(--color-text-primary)); }
     .empty button {
         margin-top: 16px;
         padding: 8px 14px;
-        font-size: 14px;
-        border-radius: 7px;
+        font-size: 13px;
+        font-weight: 550;
+        border-radius: 8px;
         background: rgb(var(--color-bg-tertiary));
         border: 1px solid var(--color-border-primary);
     }

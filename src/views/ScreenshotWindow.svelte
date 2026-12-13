@@ -719,6 +719,11 @@
             viewerScreenshots.length;
     };
 
+    const viewerSteps = [
+        { icon: "previous", label: "前の画像", go: prev },
+        { icon: "next", label: "次の画像", go: next },
+    ] as const;
+
     const keepFullscreenFilmstripIndexVisible = (index: number) => {
         if (!fullscreenFilmstripApi) return;
         const root = fullscreenFilmstripApi.rootNode();
@@ -996,10 +1001,10 @@
             <TitleBar variant="screenshot" heightClass="h-12">
                 <div slot="left" class="flex items-center pl-1 pr-4 shrink-0">
                     <button
-                        class="screenshot-back flex items-center gap-0 px-1 py-1.5 cursor-pointer outline-none bg-transparent border-none text-text-secondary hover:text-text-primary transition-colors text-[16px] font-medium h-fit"
+                        class="screenshot-back"
                         on:click={backToGrid}
                     >
-                        <span class="i-material-symbols-chevron-left text-2xl" />
+                        <LibraryIcon name="back" size={16} />
                         <span>戻る</span>
                     </button>
                 </div>
@@ -1011,9 +1016,7 @@
                             class="w-5 h-5 rounded object-cover"
                         />
                     {:else}
-                        <span
-                            class="i-material-symbols-image text-accent-primary"
-                        />
+                        <LibraryIcon name="image" />
                     {/if}
                     <span class="screenshot-game-name text-sm text-text-primary truncate"
                         >{currentGameName || "すべてのメディア"}</span
@@ -1054,35 +1057,24 @@
                         aria-label="全画面を解除"
                         on:click|stopPropagation={() => void setFullscreenViewer(false)}
                     >
-                        <div class="i-material-symbols-close-rounded h-6 w-6" />
+                        <LibraryIcon name="close" size={21} />
                     </button>
                 </div>
             {/if}
 
             <!-- Navigation arrows -->
-            <button
-                aria-label="前の画像"
-                class="viewer-step absolute left-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
-                style="cursor: default !important;"
-                class:!hidden={isZoomed || viewerScreenshots.length <= 1}
-                on:click|stopPropagation={prev}
-            >
-                <div
-                    class="i-material-symbols-chevron-left text-6xl drop-shadow-lg"
-                />
-            </button>
-
-            <button
-                aria-label="次の画像"
-                class="viewer-step absolute right-0 top-0 h-full px-6 flex items-center justify-center text-white bg-black/0 hover:bg-black/30 transition-all z-40 opacity-0 hover:opacity-100"
-                style="cursor: default !important;"
-                class:!hidden={isZoomed || viewerScreenshots.length <= 1}
-                on:click|stopPropagation={next}
-            >
-                <div
-                    class="i-material-symbols-chevron-right text-6xl drop-shadow-lg"
-                />
-            </button>
+            {#each viewerSteps as step}
+                <button
+                    type="button"
+                    class="viewer-step"
+                    class:step-next={step.icon === "next"}
+                    class:!hidden={isZoomed || viewerScreenshots.length <= 1}
+                    aria-label={step.label}
+                    on:click|stopPropagation={step.go}
+                >
+                    <span><LibraryIcon name={step.icon} size={24} /></span>
+                </button>
+            {/each}
 
             <ZoomableImage
                 bind:isZoomed
@@ -1139,30 +1131,23 @@
                 class:opacity-0={isZoomed}
                 class:pointer-events-none={isZoomed}
             >
-                <div class="shot-metadata text-sm text-text-secondary">
+                <div class="shot-metadata">
                     <span class="shot-position" aria-live="polite">{currentIndex + 1} / {viewerScreenshots.length}</span>
-                    撮影 {currentScreenshotCreatedAtText}
+                    <span class="shot-date">
+                        <LibraryIcon name="calendar" size={16} />
+                        <span class="sr-only">撮影</span>{currentScreenshotCreatedAtText}
+                    </span>
                     {#if currentFileSize !== null && currentFileSize > 0}
-                        <span class="file-size ml-3">{formatFileSize(currentFileSize)}</span>
+                        <span class="file-size">{formatFileSize(currentFileSize)}</span>
                     {/if}
                 </div>
 
-                <div class="flex items-center space-x-2">
-                    <button
-                        class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
-                        on:click={toggleFullscreenViewer}
-                        aria-label="全画面"
-                        title="全画面 (F)"
-                    >
-                        <span class="i-material-symbols-fullscreen-rounded text-lg" />
+                <div class="viewer-actions">
+                    <button type="button" on:click={toggleFullscreenViewer} aria-label="全画面" title="全画面 (F)">
+                        <LibraryIcon name="expand" />
                     </button>
-                    <button
-                        class="flex items-center space-x-1 px-3 py-1.5 rounded-md bg-bg-button text-text-primary hover:bg-bg-button-hover transition-colors"
-                        on:click={confirmDelete}
-                        aria-label="削除"
-                        title="削除"
-                    >
-                        <span class="i-material-symbols-delete text-lg" />
+                    <button type="button" on:click={confirmDelete} aria-label="削除" title="削除">
+                        <LibraryIcon name="trash" />
                     </button>
                 </div>
             </div>
@@ -1188,10 +1173,10 @@
                 {#if selectionMode}
                     <button on:click={toggleSelectionMode}>キャンセル</button>
                     <button class="delete-selection" on:click={confirmDelete} disabled={selectedIds.size === 0}>
-                        削除 ({selectedIds.size}件)
+                        <LibraryIcon name="trash" size={16} />削除 ({selectedIds.size}件)
                     </button>
                 {:else}
-                    <button on:click={toggleSelectionMode} title="一括編集" disabled={!filteredScreenshots.length}>
+                    <button class="select-shots" on:click={toggleSelectionMode} title="一括編集" disabled={!filteredScreenshots.length}>
                         <LibraryIcon name="edit" />選択
                     </button>
                 {/if}
@@ -1290,6 +1275,7 @@
         >
             <div class="delete-panel">
                 <h3 id="delete-title">
+                    <LibraryIcon name="trash" size={19} />
                     {#if deleteTarget?.mode === "grid"}
                         選択した{deleteTarget.ids.length}件を削除しますか？
                     {:else}
@@ -1342,14 +1328,15 @@
     .delete-panel {
         width: min(410px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain;
         padding: clamp(16px, 3vw, 24px);
-        border-radius: 16px; background: rgb(var(--color-bg-secondary)); border: 1px solid var(--color-border-primary);
+        border-radius: 12px; background: rgb(var(--color-bg-secondary)); border: 1px solid var(--color-border-primary);
         box-shadow: 0 16px 56px #02050c3d, 0 2px 8px #02050c24;
     }
     @media (prefers-reduced-motion: no-preference) {
         .delete-panel { animation: reveal-delete 140ms ease-out; }
     }
     @keyframes reveal-delete { from { opacity: 0; transform: translateY(5px); } }
-    .delete-panel h3 { font-size: 17px; font-weight: 650; line-height: 1.5; }
+    .delete-panel h3 :global(svg) { color: rgb(var(--color-accent-error)); }
+    .delete-panel h3 { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 650; line-height: 1.5; }
     .delete-preview { display: flex; align-items: center; gap: 12px; padding: 16px 0 4px; }
     .delete-preview img { width: 84px; height: 56px; object-fit: cover; border-radius: 7px; }
     .delete-preview div { min-width: 0; font-size: 13px; }
@@ -1386,10 +1373,10 @@
         gap: 12px;
         padding: clamp(16px, 2vw, 28px) var(--gallery-inset) 18px;
     }
-    .gallery-filter { flex: 1 1 0; min-width: 0; gap: 8px; margin-left: -6px; }
+    .gallery-filter { flex: 1 1 0; min-width: 0; gap: 4px; margin-left: -7px; }
     .shot-count {
         color: rgb(var(--color-text-tertiary));
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 500;
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
@@ -1416,11 +1403,16 @@
         color: rgb(var(--color-text-primary));
     }
     .gallery-actions button:disabled { opacity: .55; cursor: not-allowed; }
-    .gallery-actions .delete-selection { background: var(--gallery-button); }
+    .gallery-actions .select-shots, .gallery-actions .delete-selection:disabled {
+        border: 1px solid var(--color-border-primary);
+        border-radius: 8px;
+        background: rgb(var(--color-bg-secondary));
+        padding-inline: 12px;
+    }
     .gallery-actions .delete-selection:enabled { background: #b72d40; color: white; }
     .gallery-actions .delete-selection:hover:not(:disabled) { background: #a32433; color: white; }
-    .gallery-modes { padding: 3px; background: var(--gallery-button); border-radius: 8px; margin-left: 6px; }
-    .gallery-modes button { width: 36px; height: 30px; border-radius: 5px; padding: 0; }
+    .gallery-modes { padding: 3px; gap: 2px; background: var(--gallery-button); border-radius: 9px; margin-left: 6px; }
+    .gallery-modes button { width: 36px; height: 30px; border-radius: 6px; padding: 0; }
     .gallery-modes button[aria-pressed="true"], .gallery-modes button[aria-pressed="true"]:hover:not(:disabled) {
         background: rgb(var(--color-bg-secondary));
         color: var(--highlight);
@@ -1432,23 +1424,74 @@
         scrollbar-gutter: stable;
     }
     .screenshot-window :global(.screenshot-card:focus-visible) { outline-offset: -2px; }
-    .screenshot-back { gap: 4px; font-size: 14px; padding: 6px 10px; border-radius: 7px; }
-    .screenshot-game-name { max-width: min(780px, 100vw - 308px); font-weight: 600; }
+    .screenshot-back, .viewer-actions, .shot-metadata, .shot-date {
+        display: flex;
+        align-items: center;
+    }
+    .screenshot-back {
+        background: transparent;
+        gap: 6px;
+        padding: 0 10px;
+        height: 32px;
+        font-size: 13px;
+        font-weight: 550;
+        border-radius: 7px;
+        color: rgb(var(--color-text-secondary));
+    }
+    .screenshot-game-name { max-width: min(780px, max(0px, 100vw - 308px)); font-weight: 600; }
     .screenshot-viewer-footer { font-variant-numeric: tabular-nums; }
+    .shot-metadata {
+        gap: 14px;
+        font-size: 13px;
+        color: rgb(var(--color-text-secondary));
+    }
     .shot-position {
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: var(--gallery-button);
         color: rgb(var(--color-text-primary));
-        margin-right: 16px;
-        padding-right: 16px;
         font-weight: 600;
-        border-right: 1px solid var(--color-border-primary);
     }
-    .screenshot-viewer-footer button { width: 36px; }
-    .screenshot-viewer-footer button:last-child:hover { color: rgb(var(--color-accent-error)); }
+    .shot-date { gap: 7px; }
+    .shot-date :global(svg), .file-size { color: rgb(var(--color-text-tertiary)); }
+    .file-size { padding-left: 14px; border-left: 1px solid var(--color-border-primary); }
+    .viewer-actions { gap: 6px; }
+    .screenshot-viewer-footer button { width: 34px; padding: 0; }
+    .screenshot-viewer-footer button:last-child:hover {
+        color: rgb(var(--color-accent-error));
+        background: rgba(var(--color-accent-error), .1);
+    }
+    .viewer-step {
+        position: absolute;
+        z-index: 40;
+        inset: 0 auto 0 0;
+        display: grid;
+        place-items: center;
+        width: min(108px, 20vw);
+        cursor: pointer;
+        background: transparent;
+    }
+    .step-next { left: auto; right: 0; }
+    .viewer-step span {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: rgba(var(--color-bg-secondary), .94);
+        color: rgb(var(--color-text-primary));
+        border: 1px solid var(--color-border-primary);
+        box-shadow: 0 2px 10px #0002;
+        opacity: 0;
+    }
+    .viewer-step:is(:hover, :focus-visible) span { opacity: 1; }
+    .viewer-step:active span { color: var(--highlight); }
+    .viewer-step:focus-visible { outline: none; }
+    .viewer-step:focus-visible span { outline: 2px solid var(--highlight); outline-offset: 2px; }
+    @media (prefers-reduced-motion: no-preference) {
+        .viewer-step span { transition: opacity 120ms ease; }
+    }
     :global(html[data-theme="light"]) .viewer-stage { background: rgb(var(--color-bg-primary)); }
-    :global(html[data-theme="light"]) .viewer-step:is(:hover, :focus-visible) {
-        background: rgba(var(--color-bg-secondary), .82);
-        color: var(--highlight);
-    }
     :global(html[data-theme="light"]) :is(.screenshot-fullscreen-exit, .screenshot-filmstrip) {
         color: rgb(var(--color-text-primary));
         background: rgba(var(--color-bg-secondary), .94);
@@ -1457,21 +1500,33 @@
     :global(html[data-theme="light"]) .screenshot-fullscreen-exit:hover { background: var(--selection); color: var(--highlight); }
     :global(html[data-theme="light"]) .screenshot-filmstrip button { border-color: var(--color-border-primary); }
     :global(html[data-theme="light"]) .screenshot-filmstrip button[aria-current] { border-color: var(--highlight); box-shadow: 0 0 0 1px var(--highlight); }
-    .viewer-step:focus-visible { opacity: 1; }
     @media (max-width: 590px) {
         .gallery-toolbar { flex-wrap: wrap; padding-block: 12px; gap: 8px; }
         .gallery-filter { flex: 0 1 auto; max-width: 100%; }
-        .gallery-actions { margin-left: auto; gap: 2px; }
-        .gallery-actions button { padding-inline: 7px; }
+        .gallery-actions { margin-left: auto; gap: 4px; }
+        .gallery-actions > button { padding-inline: 8px; }
         .screenshot-viewer-footer { padding-inline: 10px; }
-        .shot-position { padding-right: 8px; margin-right: 8px; }
+        .shot-metadata { gap: 8px; }
         .file-size { display: none; }
     }
-    @media (max-width: 420px) {
-        .gallery-actions { justify-content: flex-end; width: 100%; }
+    @media (max-width: 460px) {
+        .gallery-filter, .gallery-actions { width: 100%; }
+        .gallery-actions { justify-content: flex-end; }
         .gallery-modes { order: -1; margin-left: 0; margin-right: auto; }
-        .shot-metadata { display: flex; flex-direction: column; font-size: 12px; }
-        .shot-position { border: 0; }
+        .shot-metadata { align-items: flex-start; flex-direction: column; gap: 0; font-size: 12px; }
+        .shot-position { padding: 0; background: none; }
+        .shot-date :global(svg) { display: none; }
+    }
+    @media (max-width: 380px) {
+        .screenshot-game-name {
+            position: absolute;
+            width: 1px;
+            max-width: none;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+        }
+        .gallery-actions .delete-selection :global(svg) { display: none; }
     }
     .fullscreen-viewer-stage.fullscreen-cursor-hidden,
     .fullscreen-viewer-stage.fullscreen-cursor-hidden :global(*) {

@@ -92,7 +92,7 @@
 </script>
 
 {#if work && work.id && element}
-<div class:detail-page={page === "record" || page === "memo"} data-detail-page={page} id={`work-panel-${work.id}`} role="tabpanel" aria-labelledby={`work-tab-${work.id}-${page}`} tabindex="0">
+<div class:detail-page={page !== "overview"} data-detail-page={page} id={`work-panel-${work.id}`} role="tabpanel" aria-labelledby={`work-tab-${work.id}-${page}`} tabindex="0">
     {#if page === "overview"}
         <div class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md overflow-hidden relative">
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.48fr)] lg:divide-x divide-black/10 dark:divide-white/10">
@@ -280,11 +280,7 @@
             {/if}
         </section>
     {:else if page === "screenshots"}
-        <section
-            id="work-screenshots"
-            class="rounded-xl border border-black/10 dark:border-white/10 bg-bg-primary/30 backdrop-blur-md shadow-md p-5 lg:p-7"
-            aria-label="スクリーンショット"
-        >
+        <section id="work-screenshots" aria-label="スクリーンショット">
             <ScreenshotGallery gameId={work.id} />
         </section>
     {/if}
@@ -299,7 +295,7 @@
         color: rgb(var(--color-text-primary));
         font-variant-numeric: tabular-nums;
     }
-    .detail-heading {
+    .detail-page :global(.detail-heading) {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -308,7 +304,7 @@
         min-height: 34px;
         margin-bottom: 16px;
     }
-    .detail-heading h2 {
+    .detail-page :global(.detail-heading h2) {
         display: flex;
         align-items: center;
         gap: 8px;
@@ -316,10 +312,10 @@
         line-height: 1.45;
         font-weight: 650;
     }
-    .detail-heading h2 :global(svg), .detail-empty :global(svg) {
+    .detail-page :global(.detail-heading h2 svg), .detail-page :global(.detail-empty svg) {
         color: var(--highlight, rgb(var(--color-text-link)));
     }
-    .detail-action {
+    .detail-page :global(.detail-action) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -333,8 +329,8 @@
         color: white;
         background: rgb(var(--work-action, 51, 105, 220));
     }
-    .detail-action:hover { background: var(--work-action-hover, #255ac7); }
-    .record-totals, .memo-content, .detail-empty {
+    .detail-page :global(.detail-action:hover) { background: var(--work-action-hover, #255ac7); }
+    .record-totals, .memo-content, .detail-page :global(.detail-empty) {
         background: var(--detail-surface);
         border: 1px solid var(--detail-edge);
         border-radius: 10px;
@@ -381,7 +377,7 @@
     .memo-content > :global(:first-child) { margin-top: 0; }
     .memo-content > :global(:last-child) { margin-bottom: 0; }
     .memo-content :global(img) { max-width: 100%; height: auto; border-radius: 7px; }
-    .detail-empty {
+    .detail-page :global(.detail-empty) {
         display: grid;
         place-items: center;
         align-content: center;
@@ -392,7 +388,7 @@
         font-size: 13px;
         color: rgb(var(--color-text-tertiary));
     }
-    .detail-empty p {
+    .detail-page :global(.detail-empty p) {
         margin-top: 9px;
         color: rgb(var(--color-text-primary));
         font-size: 15px;

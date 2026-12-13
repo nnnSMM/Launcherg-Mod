@@ -76,16 +76,11 @@
               {/each}
             </div>
           </div>
-        {:else if page === "screenshots"}
-          <div class="mt-8 p-5 lg:p-7 rounded-xl border border-border-primary">
-            <Skeleton width="11rem" height="20px" />
-            <Skeleton height="7rem" className="mt-5" />
-          </div>
         {:else}
           <div class="mt-6">
-            <div class="flex items-center justify-between min-h-[34px] gap-3">
-              <Skeleton width="6rem" height="18px" />
-              {#if page !== "record"}<Skeleton width="7rem" height="34px" />{/if}
+            <div class="flex flex-wrap items-center justify-between min-h-[34px] gap-3">
+              <Skeleton width={page === "screenshots" ? "11rem" : "6rem"} height="18px" />
+              {#if page !== "record"}<Skeleton width={page === "screenshots" ? "14rem" : "7rem"} height="34px" className="ml-auto" />{/if}
             </div>
             {#if page === "record"}
               <div class="record-totals grid grid-cols-4 mt-4 py-5 gap-y-5 border border-border-primary rounded-[10px]">
