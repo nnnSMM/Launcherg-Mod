@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: USAGE Update Ledger
 type: maintenance
 status: active
-updated: 2026-12-13
+updated: 2026-12-15
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -21,6 +21,11 @@ links:
 - スクリーンショットが必要な項目は、本文を仮決めせず、ユーザーに画像提供を依頼する。
 - `USAGE.md` へ反映した項目は `status: reflected` に変えるか、履歴として完了日を追記する。
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
+
+## 2026-12-15 反映履歴
+
+- 0.7.0 の `USAGE.md` にライブラリ操作、登録完了通知、プレイ記録、一括編集、表紙の色、メモ、明暗切り替え、ビッグピクチャー、LAN連携を反映。画面例は公開デモの素材を共用する。
+- 下記の古い項目より現行実装を優先する。一般の `.url` は計測対象外だが、Steam・DMM はゲーム本体を確認できる場合に計測する。Windows 標準撮影フォルダーの自動取り込み停止と撮影キーを明記した。旧デザインや「探す」など現行画面にない機能は掲載しない。[[decision-log]]
 
 ## Pending Items
 

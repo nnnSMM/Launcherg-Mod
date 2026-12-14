@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-14
+updated: 2026-12-15
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,15 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-15 Windows で同梱素材の改行をそろえる
+
+新規取得時の CRLF 変換で Folio のタイトルバー CSS が 8 KiB を超え、検査用 HTML も再生成の前後で内容が変わった。`?raw` で読むサンプル CSS と生成資料を `.gitattributes` で LF に固定する。利用者の入力に対する容量制限やテストは変えない。[[quality-gates]]
+
+## 2026-12-15 0.7.0 の案内とリリースノート
+
+- README に画面例と最初の登録手順を載せる。アプリと公開ページの「使い方」は引き続き `USAGE.md` を開く。変更点は [[usage-update-ledger]] に記録する。
+- リリース本文は `release-display-version.txt` に対応する `docs/releases/<表示版>.md` がある場合に読み込む。公開日が変わっても同じ本文を使え、次の版で前の説明を誤掲載しない。日付タグ、署名、更新先の決め方は維持する。
 
 ## 2026-12-14 表紙の差し色を自動配色に反映
 
