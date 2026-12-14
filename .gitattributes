@@ -6,3 +6,7 @@ public/demo-data/** linguist-vendored
 
 # Exclude public-demo/mock runtime from GitHub language statistics
 src/mock/** linguist-vendored
+
+# Keep raw CSS byte limits and generated authoring files identical on Windows.
+src/lib/designSamples/*.css text eol=lf
+src/lib/designAuthoringAssets/* text eol=lf
