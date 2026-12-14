@@ -3,11 +3,10 @@
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import ScreenTour from "@/components/Landing/ScreenTour.svelte";
   import PlayWeek from "@/components/Landing/PlayWeek.svelte";
+  import { repositoryUrl as repo, usageUrl } from "@/lib/projectLinks";
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { theme } from "@/store/theme";
 
-  const repo = "https://github.com/nnnSMM/Launcherg-Mod";
-  const usage = `${repo}/blob/main/USAGE.md`;
   const latest = `${repo}/releases/latest`;
   const faqItems = [
     ["どのゲームを登録できますか？", "「エロゲー批評空間」に登録されているノベルゲームが対象です。一般向けの作品も含まれます。未登録の作品は正しく追加できない場合があります。"],
@@ -76,7 +75,7 @@
       <button type="button" on:click={() => jump(faq)}>よくある質問</button>
     </nav>
     <div class="utilities">
-      <a class="manual" href={usage} target="_blank" rel="noreferrer">使い方<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      <a class="manual" href={usageUrl} target="_blank" rel="noreferrer">使い方<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
       <a href={repo} aria-label="GitHub" target="_blank" rel="noreferrer"><span class="i-iconoir-github" aria-hidden="true" /></a>
       <button type="button" aria-label={$theme === "light" ? "ダークモードに切り替え" : "ライトモードに切り替え"}
         on:click={toggleTheme}>
@@ -124,7 +123,7 @@
     <section bind:this={guide} aria-labelledby="guide-title" tabindex="-1" class="columns">
       <div>
         <h2 id="guide-title">はじめ方</h2>
-        <a class="more" href={usage} target="_blank" rel="noreferrer">使い方を詳しく見る<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+        <a class="more" href={usageUrl} target="_blank" rel="noreferrer">使い方を詳しく見る<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
       </div>
       <ol>
         <li>

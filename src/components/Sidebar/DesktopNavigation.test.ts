@@ -5,6 +5,7 @@ vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
 vi.mock("@/store/tabs", () => ({ openStatsTab: vi.fn(), openSettingsTab: vi.fn(), openShortcutSettingsTab: vi.fn() }));
 
 import DesktopNavigation from "./DesktopNavigation.svelte";
+import { usageUrl } from "@/lib/projectLinks";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -22,7 +23,7 @@ it.each([false, true])("使い方を外部ブラウザーで開く（Shadow DOM:
   try {
     const link = target.querySelector<HTMLAnchorElement>('a')!;
     link.querySelector('span')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
+    expect(mocks.open).toHaveBeenCalledWith(usageUrl);
   } finally { component.$destroy(); }
 });
 
@@ -39,7 +40,7 @@ it("折りたたみ時も各アイコンの行き先が分かり、使い方は�
     expect(actions.every(item => item.title && !item.textContent?.trim())).toBe(true);
     expect(actions[0].getAttribute("aria-current")).toBe("page");
     actions[4].click();
-    expect(mocks.open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md');
+    expect(mocks.open).toHaveBeenCalledWith(usageUrl);
   } finally {
     tools.$destroy();
     main.$destroy();

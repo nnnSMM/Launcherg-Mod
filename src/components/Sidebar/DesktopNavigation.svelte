@@ -2,6 +2,7 @@
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import { link, location } from "svelte-spa-router";
   import { openStatsTab, openSettingsTab, openShortcutSettingsTab } from "@/store/tabs";
+  import { usageUrl } from "@/lib/projectLinks";
   import { handleMarkdownClick } from "@/lib/utils";
 
   export let tools = false;
@@ -21,7 +22,7 @@
       {#if !iconsOnly}{compact ? "キー設定" : "ショートカット設定"}{/if}
     </button>
     {/if}
-    <a aria-label="使い方" {...tooltip} title={iconsOnly ? "使い方" : undefined} href="https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md" on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer">
+    <a aria-label="使い方" {...tooltip} title={iconsOnly ? "使い方" : undefined} href={usageUrl} on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer">
       <span><LibraryIcon name="help" size={20} /></span>
       {#if !iconsOnly}使い方{#if !compact}<span class="external"><LibraryIcon name="external" size={16} /></span>{/if}{/if}
     </a>

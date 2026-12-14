@@ -1,6 +1,6 @@
 ---
 id: usage-update-ledger
-title: USAGE Update Ledger
+title: README 利用ガイド更新台帳
 type: maintenance
 status: active
 updated: 2026-12-15
@@ -10,21 +10,21 @@ links:
   - ai-design-customization
 ---
 
-# USAGE Update Ledger
+# README 利用ガイド更新台帳
 
-`USAGE.md` に反映すべきユーザー向け変更を一時管理するノートです。機能追加ごとに `USAGE.md` を直接直すのではなく、まずこのノートに差分を積みます。
+利用ガイドの更新先は `README.md` です。機能や操作が変わったら、このノートに変更点を記録します。`USAGE.md` は旧版のアプリ向けに移転案内だけを残します。
 
 ## 使い方
 
 - 新機能やUI変更を入れたら、ユーザー向け説明が必要なものだけここに追加する。
-- `USAGE.mdを変更して` と依頼されたら、まずこのノートを読み、対象項目を `USAGE.md` に反映する。
+- 利用ガイドの更新時はこのノートを読み、対象項目を `README.md` に反映する。「基本的な使い方」の見出しはアプリやリリースノートから直接参照されるため維持する。
 - スクリーンショットが必要な項目は、本文を仮決めせず、ユーザーに画像提供を依頼する。
-- `USAGE.md` へ反映した項目は `status: reflected` に変えるか、履歴として完了日を追記する。
+- `README.md` へ反映した項目は `status: reflected` に変えるか、履歴として完了日を追記する。
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
 
 ## 2026-12-15 反映履歴
 
-- 0.7.0 の `USAGE.md` にライブラリ操作、登録完了通知、プレイ記録、一括編集、表紙の色、メモ、明暗切り替え、ビッグピクチャー、LAN連携を反映。画面例は公開デモの素材を共用する。
+- 0.7.0 の `README.md` にライブラリ操作、登録完了通知、プレイ記録、一括編集、表紙の色、メモ、明暗切り替え、ビッグピクチャー、LAN連携を反映。画面例は公開デモの素材を共用する。
 - 下記の古い項目より現行実装を優先する。一般の `.url` は計測対象外だが、Steam・DMM はゲーム本体を確認できる場合に計測する。Windows 標準撮影フォルダーの自動取り込み停止と撮影キーを明記した。旧デザインや「探す」など現行画面にない機能は掲載しない。[[decision-log]]
 
 ## Pending Items
@@ -321,11 +321,11 @@ links:
   - `images/big_picture_library.png`
   - `images/big_picture_game.png`
 
-## USAGE更新時の作業メモ
+## README の利用ガイド更新時の作業メモ
 
 1. このノートの `Pending Items` を確認する。
-2. 文章だけで反映できる項目を先に `USAGE.md` へ反映する。
+2. 文章だけで反映できる項目を先に `README.md` へ反映する。
 3. `screenshot needed` がある項目は、必要な画像名と撮影状態をユーザーに伝えて画像提供を依頼する。
-4. 画像が届いたら `USAGE.md` の該当箇所へ `<img src="./images/...">` 形式で追加する。
+4. 画像が届いたら `README.md` の該当箇所へリポジトリ内の相対パスで追加する。
 5. 反映済み項目の `status` を更新する。
 6. `npm run graph:check` を実行する。

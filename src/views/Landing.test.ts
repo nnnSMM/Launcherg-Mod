@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import Landing from "./Landing.svelte";
 
 vi.mock("svelte", async () => ({
@@ -32,6 +32,19 @@ it("公開デモの画面例は手動で切り替え、選択した画面のロ�
       expect(existsSync("public/" + preview.getAttribute("src"))).toBe(true);
     }
     expect(document.querySelector('a[href="#/demo"]')).toBeTruthy();
+  } finally {
+    page.$destroy();
+  }
+});
+
+it("紹介ページの2つの使い方リンクがREADMEの基本操作を直接開く", () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  const page = new Landing({ target: document.body });
+  try {
+    const guide = new URL("https://github.com/nnnSMM/Launcherg-Mod/blob/main/README.md#基本的な使い方");
+    const links = document.querySelectorAll<HTMLAnchorElement>("a.manual, a.more");
+    expect([...links].map(link => link.href)).toEqual([guide.href, guide.href]);
+    expect(readFileSync("README.md", "utf8").split(/\r?\n/)).toContain("## " + decodeURIComponent(guide.hash.slice(1)));
   } finally {
     page.$destroy();
   }

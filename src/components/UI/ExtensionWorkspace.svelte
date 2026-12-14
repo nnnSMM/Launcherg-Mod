@@ -15,6 +15,7 @@
   import sessionHomeLayout from "@/lib/sessionHomeLayout.css?raw";
   import { extensionBroker, extensionCss, extensionMarkup } from "@/lib/extensionRuntime";
   import { callExtensionApi, extensionData, loadExtensionState, withExtensionApiDeadline } from "@/lib/extensionApi";
+  import { usageUrl } from "@/lib/projectLinks";
   import { handleExternalLink } from "@/lib/utils";
   import { setupGlobalTooltips } from "@/lib/tooltip";
   import type { DesignExtension } from "@/lib/designPack";
@@ -147,7 +148,7 @@
     openWork: (id: number) => { const work = get(sidebarCollectionElements).find(work => work.id === id)!; void push(workPath(id, work.gamename)); },
     openRoute: (route: string) => { void push(__PUBLIC_DEMO_BUILD__ && route === "/" ? "/demo" : route); },
     launch: (id: number) => launchGame(id, false),
-    openHelp: () => { void handleExternalLink("https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md"); },
+    openHelp: () => { void handleExternalLink(usageUrl); },
     async update(ids: number[], status?: PlayStatus, liked?: boolean) {
       let updated = 0;
       try { for (const id of ids) { if (stopped) throw new Error("拡張を終了しました。"); if (status !== undefined) await commandUpdateElementPlayStatus(id, status); if (liked !== undefined) { if (stopped) throw new Error("拡張を終了しました。"); await commandUpdateElementLike(id, liked); } updated++; } }

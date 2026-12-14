@@ -22,6 +22,7 @@ import { location } from "svelte-spa-router";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import * as extensionApi from "@/lib/extensionApi";
 import * as utils from "@/lib/utils";
+import { usageUrl } from "@/lib/projectLinks";
 const collection = sidebarCollectionElements as unknown as {set: (works: CollectionElement[]) => void; loading: ReturnType<typeof writable<boolean>>; error: ReturnType<typeof writable<string | null>>; load: ReturnType<typeof vi.fn>};
 const registeredWork = {id:7,gamename:"作品",brandname:"ブランド",playStatus:0,totalPlayTimeSeconds:0,likeAt:null} as CollectionElement;
 let component:ExtensionWorkspace|undefined, cleanup:(()=>void)|undefined;
@@ -45,7 +46,7 @@ describe("デザイン適用後のデータ読み込み", () => {
     try {
       const {send} = await mountWorkspace('/demo');
       send({type:'call',id:1,method:'help.open',args:{},token:'click'});
-      await vi.waitFor(() => expect(open).toHaveBeenCalledWith('https://github.com/nnnSMM/Launcherg-Mod/blob/main/USAGE.md'));
+      await vi.waitFor(() => expect(open).toHaveBeenCalledWith(usageUrl));
     } finally { call.mockRestore(); open.mockRestore(); }
   });
   it("一覧が未確定の作品画面を停止せず、Workerの再描画なしで最新の表示を再開する", async () => {
