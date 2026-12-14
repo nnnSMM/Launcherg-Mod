@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { CollectionElement } from "@/lib/types";
 import { getContext } from "svelte";
-import type { Writable } from "svelte/store";
+import { derived, writable, type Writable } from "svelte/store";
 import { contrastRatio } from "@/lib/designPackCore";
 import { calculateDominantColorFromImageData, type RgbColor } from "@/lib/playHeatmap";
 
@@ -72,15 +72,60 @@ export const WORK_PALETTE = Symbol("work-palette");
 export const getWorkPalette = () => getContext<Writable<WorkPalette | null | undefined> | undefined>(WORK_PALETTE);
 export const channels = ({ r, g, b }: RgbColor) => `${r}, ${g}, ${b}`;
 
+export const WORK_COLOR = Symbol("work-color");
+const validColor = /^#[0-9a-f]{6}$/i;
+
+export function createWorkColors() {
+  const automatic = writable<WorkPalette | null | undefined>(null);
+  const custom = writable<string | null>(null);
+  const chosen = derived(custom, hex => hex && paletteFromRgb(
+    [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), true,
+  ));
+  const effective = derived([chosen, automatic], ([manual, auto]) => manual || auto);
+  let key = "";
+  return {
+    palette: { ...automatic, subscribe: effective.subscribe },
+    custom: { subscribe: custom.subscribe },
+    select(id: number) {
+      const next = "launcherg:work-color:" + id;
+      if (key === next) return;
+      key = next;
+      let saved = null;
+      try {
+        saved = localStorage.getItem(key);
+      } catch {
+        // Automatic colors also work when local storage is unavailable.
+      }
+      custom.set(saved && validColor.test(saved) ? saved : null);
+    },
+    save(hex: string | null) {
+      if (!key || (hex !== null && !validColor.test(hex))) return false;
+      try {
+        if (hex === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, hex);
+      } catch {
+        return false;
+      }
+      custom.set(hex);
+      return true;
+    },
+  };
+}
+
 export function paletteFromPixels(pixels: ArrayLike<number>): WorkPalette | null {
   const color = calculateDominantColorFromImageData(pixels, "cover");
   if (!color) return null;
-  const rgb = [color.r, color.g, color.b];
+  return paletteFromRgb([color.r, color.g, color.b]);
+}
+
+function paletteFromRgb(rgb: number[], manual = false): WorkPalette | null {
   const min = Math.min(...rgb);
   const range = Math.max(...rgb) - min;
-  if (!range) return null;
-  const hue = rgb.map(value => (value - min) / range);
-  const saturation = Math.min(.75, .38 + range / 240);
+  if (!range && !manual) return null;
+  const hue = rgb.map(value => (value - min) / (range || 1));
+  const saturation = manual
+    ? range / Math.max(1, 255 - Math.abs(2 * min + range - 255))
+    : Math.min(.75, .38 + range / 240);
 
   // Preserve the hue while adjusting lightness for white button text or a tinted page.
   const shade = (lightness: number) => {
@@ -101,7 +146,7 @@ export function paletteFromPixels(pixels: ArrayLike<number>): WorkPalette | null
   }
 
   return {
-    tint: channels(shade(.55)),
+    tint: manual ? rgb.join(", ") : channels(shade(.55)),
     action: channels(readable("#ffffff", 4.8)),
     light: readable("#ffffff", 6.8),
     dark: readable("#000000", 10.6),

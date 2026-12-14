@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-13
+updated: 2026-12-14
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,10 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-14 作品別のテーマカラー
+
+標準の作品詳細の歯車から色を変更できる。端末内に作品 ID ごとの指定色だけを保存し、初回描画から表紙の自動配色より優先する。自動に戻すと指定を削除する。
 
 ## 2026-12-13 起動時のホーム復元と読み込み表示を分離する
 

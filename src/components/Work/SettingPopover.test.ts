@@ -1,3 +1,5 @@
+import { get } from "svelte/store";
+import { createWorkColors, WORK_COLOR } from "./workPalette";
 import { tick } from "svelte";
 import { expect, it } from "vitest";
 import PlayPopover from "./PlayPopover.svelte";
@@ -42,6 +44,38 @@ it("登録内容の変更先を一つにまとめ、起動先があるときだ�
     last.click();
     expect(events).toEqual(["change", "open", "delete"]);
   } finally {
+    menu.$destroy();
+  }
+});
+
+it("作品ごとに色を保存し、表紙の解析後も指定色を維持して自動に戻せる", async () => {
+  const colors = createWorkColors();
+  colors.select(801);
+  const menu = new SettingPopover({ target: document.body, context: new Map([[WORK_COLOR, colors]]) });
+  try {
+    options().find(b => b.textContent?.includes("テーマカラー"))!.click();
+    await tick();
+    options().find(b => b.getAttribute("aria-label") === "ローズ")!.click();
+    await tick();
+    expect(get(colors.palette)?.tint).toBe("228, 73, 112");
+    const picker = document.querySelector<HTMLInputElement>('input[type="color"]')!;
+    picker.value = "#808080";
+    picker.dispatchEvent(new Event("input"));
+    await tick();
+    const reopened = createWorkColors();
+    reopened.select(801);
+    reopened.palette.set(undefined);
+    expect(get(reopened.palette)?.tint).toBe("128, 128, 128");
+    reopened.select(802);
+    expect(get(reopened.custom)).toBeNull();
+    colors.palette.set(null);
+    expect(get(colors.palette)?.tint).toBe("128, 128, 128");
+    options().find(b => b.textContent?.includes("自動に戻す"))!.click();
+    expect(get(colors.palette)).toBeNull();
+    reopened.select(801);
+    expect(get(reopened.custom)).toBeNull();
+  } finally {
+    colors.save(null);
     menu.$destroy();
   }
 });

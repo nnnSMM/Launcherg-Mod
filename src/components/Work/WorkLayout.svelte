@@ -1,9 +1,8 @@
 <script lang="ts">
   import { hasContext, onDestroy, onMount, setContext } from "svelte";
-  import { writable } from "svelte/store";
   import { theme } from "@/store/theme";
   import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
-  import { WORK_PALETTE, channels, type WorkPalette } from "./workPalette";
+  import { WORK_PALETTE, channels, WORK_COLOR, createWorkColors } from "./workPalette";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import WorkLoading from "./WorkLoading.svelte";
   import Hero from "@/components/Work/Hero.svelte";
@@ -28,10 +27,14 @@
 
   // A palette belongs to this detail view only. Embedded designs own their colors.
   // undefined is still measuring, null shows the default theme when the cover is unavailable or skipped.
-  const palette = writable<WorkPalette | null | undefined>(null);
-  if (sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)) {
+  const colors = createWorkColors();
+  const palette = colors.palette;
+  const themeable = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT);
+  if (themeable) {
     setContext(WORK_PALETTE, palette);
+    setContext(WORK_COLOR, colors);
   }
+  $: if (themeable) colors.select(element.id);
 
   let actualRenderedH = 0;
   let heroHeight = 0;
