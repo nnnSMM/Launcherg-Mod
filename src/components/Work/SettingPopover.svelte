@@ -25,8 +25,55 @@
   let picked: string | null = null;
   let unreadable = false;
 
+  let art: HTMLButtonElement;
+  let zoom = 1;
+  // 表示枠を1とする移動量。ウィンドウのサイズ変更でも同じ範囲を保つ。
+  let left = 0;
+  let top = 0;
+  let drag: { id: number; x: number; y: number; left: number; top: number } | null = null;
+  let dragged = false;
+
+  function pan(x: number, y: number) {
+    left = Math.min(zoom - 1, Math.max(0, x));
+    top = Math.min(zoom - 1, Math.max(0, y));
+  }
+
+  function zoomTo(image: HTMLImageElement, next: number, wheel?: WheelEvent) {
+    const rect = art.getBoundingClientRect();
+    const x = wheel ? (wheel.clientX - rect.left) / rect.width : (point.x + .5) / image.naturalWidth * zoom - left;
+    const y = wheel ? (wheel.clientY - rect.top) / rect.height : (point.y + .5) / image.naturalHeight * zoom - top;
+    const previous = zoom;
+    zoom = Math.min(8, Math.max(1, next));
+    pan((x + left) * zoom / previous - x, (y + top) * zoom / previous - y);
+    if (wheel) sample(image, (x + left) / zoom * image.naturalWidth, (y + top) / zoom * image.naturalHeight);
+    else art.focus({ preventScroll: true });
+  }
+
+  function startPan(event: PointerEvent) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    dragged = false;
+    art.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top };
+  }
+
+  function move(event: PointerEvent, image: HTMLImageElement) {
+    if (!drag) return locate(event, image);
+    if (event.pointerId !== drag.id) return;
+    const dx = drag.x - event.clientX;
+    const dy = drag.y - event.clientY;
+    if (!dragged && Math.hypot(dx, dy) < 3) return;
+    dragged = true;
+    const rect = art.getBoundingClientRect();
+    pan(drag.left + dx / rect.width, drag.top + dy / rect.height);
+    locate(event, image);
+  }
+
   async function openPicker(image: HTMLImageElement) {
     unreadable = false;
+    zoom = 1;
+    pan(0, 0);
+    drag = null;
+    dragged = false;
     picking = image;
     await tick();
     if (!picker || image !== $cover) return;
@@ -55,19 +102,28 @@
   }
 
   function locate(event: MouseEvent, image: HTMLImageElement) {
-    const rect = image.getBoundingClientRect();
+    const rect = art.getBoundingClientRect();
+    const inside = (v: number) => Math.min(1, Math.max(0, v));
     if (rect.width && rect.height) sample(image,
-      (event.clientX - rect.left) * image.naturalWidth / rect.width,
-      (event.clientY - rect.top) * image.naturalHeight / rect.height,
+      (inside((event.clientX - rect.left) / rect.width) + left) / zoom * image.naturalWidth,
+      (inside((event.clientY - rect.top) / rect.height) + top) / zoom * image.naturalHeight,
     );
   }
 
   function nudge(event: KeyboardEvent, image: HTMLImageElement) {
+    if (["+", "=", "-", "0"].includes(event.key)) {
+      event.preventDefault();
+      zoomTo(image, event.key === "0" ? 1 : zoom * (event.key === "-" ? .8 : 1.25));
+      return;
+    }
     const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
     const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
     if (!dx && !dy) return;
     event.preventDefault();
     sample(image, point.x + dx, point.y + dy);
+    const x = (point.x + .5) / image.naturalWidth * zoom;
+    const y = (point.y + .5) / image.naturalHeight * zoom;
+    pan(Math.max(x - .98, Math.min(left, x - .02)), Math.max(y - .98, Math.min(top, y - .02)));
   }
 
   function attachCover(node: HTMLButtonElement, image: HTMLImageElement) {
@@ -131,26 +187,35 @@
         <dialog class="picker" aria-label="表紙から色を選ぶ" bind:this={picker}
           style:--art-width={64 * image.naturalWidth / image.naturalHeight + "vh"}
           on:close={() => (picking = null)} on:keydown|stopPropagation>
-          <div class="picker-title">表紙から色を選ぶ</div>
-          <button type="button" class="art" use:attachCover={image}
+          <div class="picker-title">表紙から色を選ぶ<span class="hint">ホイールで拡大・縮小 · {zoom > 1 ? "ドラッグで移動" : "矢印キーで微調整"} · クリックで決定</span></div>
+          <button type="button" class="art" bind:this={art} use:attachCover={image}
+            class:panning={zoom > 1 && drag && dragged} class:magnified={zoom > 1}
+            style:--transform={`translate(${-left * 100}%, ${-top * 100}%) scale(${zoom})`}
             aria-label="矢印キーで位置を調整し、Enterで色を選択"
-            on:pointermove={e => locate(e, image)}
+            on:wheel|preventDefault={e => e.deltaY && !drag && zoomTo(image, zoom * (e.deltaY < 0 ? 1.25 : .8), e)}
+            on:pointerdown={startPan} on:pointermove={e => move(e, image)}
+            on:lostpointercapture={() => (drag = null)}
             on:keydown={e => nudge(e, image)}
             on:click={e => {
+              if (e.detail && dragged) return;
               if (e.detail) locate(e, image);
               if (picked && !unreadable) {
                 choose(picked);
                 picker.close();
               }
             }}>
-            <span class="target" style:left={(point.x + .5) / image.naturalWidth * 100 + "%"}
-              style:top={(point.y + .5) / image.naturalHeight * 100 + "%"}></span>
+            <span class="target" style:left={((point.x + .5) / image.naturalWidth * zoom - left) * 100 + "%"}
+              style:top={((point.y + .5) / image.naturalHeight * zoom - top) * 100 + "%"}></span>
           </button>
           <div class="readout">
             <span class="lens"><canvas bind:this={lens} width="11" height="11"></canvas></span>
             <span class="dot" style:background={picked || "transparent"}></span>
             <output>{picked || "透明"}</output>
-            <span class="hint">クリックで決定 · 矢印キーで微調整</span>
+            <div class="zoom">
+              <button type="button" aria-label="縮小" title="縮小（−）" disabled={zoom <= 1} on:click={() => zoomTo(image, zoom * .8)}>−</button>
+              <button type="button" aria-label="全体を表示" title="全体を表示（0）" on:click={() => zoomTo(image, 1)}>{Math.round(zoom * 100)}%</button>
+              <button type="button" aria-label="拡大" title="拡大（＋）" disabled={zoom >= 8} on:click={() => zoomTo(image, zoom * 1.25)}>＋</button>
+            </div>
             <button type="button" on:click={() => picker.close()}>キャンセル</button>
           </div>
         </dialog>
@@ -251,9 +316,11 @@
   .dropper span { font-size: 16px; }
   .picker { margin: auto; padding: 0; border: 1px solid var(--color-border-primary); border-radius: 14px; color: inherit; background: rgb(var(--color-bg-primary)); width: clamp(min(520px, 90vw), var(--art-width), min(840px, 90vw)); }
   .picker::backdrop { background: rgb(0 0 0 / .55); }
-  .picker-title { padding: 14px 18px; font-size: 15px; font-weight: 600; }
-  .art { position: relative; margin: auto; width: min(100%, var(--art-width)); min-height: 0; cursor: crosshair; border-radius: 0; overflow: hidden; }
-  .art :global(img) { display: block; width: 100%; height: auto; user-select: none; }
+  .picker-title { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; font-size: 15px; font-weight: 600; }
+  .art { position: relative; margin: auto; width: min(100%, var(--art-width)); min-height: 0; cursor: crosshair; border-radius: 0; overflow: hidden; touch-action: none; }
+  .art.panning { cursor: grabbing; }
+  .art.magnified :global(img) { image-rendering: pixelated; }
+  .art :global(img) { transform-origin: 0 0; transform: var(--transform); display: block; width: 100%; height: auto; user-select: none; }
   .target, .lens::after { position: absolute; pointer-events: none; width: 11px; height: 11px; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid white; box-shadow: 0 0 0 1px #222, inset 0 0 0 1px #222; }
   .readout { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
   .lens { position: relative; }
@@ -261,7 +328,12 @@
   canvas { display: block; width: 55px; height: 55px; image-rendering: pixelated; border-radius: 7px; }
   output { font: 600 14px monospace; width: 68px; }
   .hint { font-size: 12px; color: rgb(var(--color-text-tertiary)); }
-  .readout button { margin-left: auto; padding: 0 10px; border: 1px solid var(--color-border-primary); }
+  .zoom { display: flex; margin: auto; padding: 2px; border-radius: 9px; background: rgb(var(--color-bg-secondary)); }
+  .zoom button { min-width: 32px; font-size: 16px; }
+  .zoom button:disabled { opacity: .4; cursor: default; }
+  .zoom button:nth-child(2) { width: 56px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .readout > button { margin-left: auto; padding: 0 10px; border: 1px solid var(--color-border-primary); }
+  @media (max-width: 510px) { .readout { flex-wrap: wrap; gap: 5px; padding: 8px; } }
   @media (max-width: 700px) { .hint { display: none; } }
   .done { width: 72px; background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .done:enabled:hover { background: rgb(var(--color-text-primary)); opacity: .85; }
