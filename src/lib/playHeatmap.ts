@@ -221,6 +221,7 @@ const HISTOGRAM_BLOCKS = 8;
 export const calculateDominantColorFromImageData = (
   data: ArrayLike<number>,
   mode: "heatmap" | "cover" = "heatmap",
+  width = 0,
 ): RgbColor | null => {
   interface PixelInfo {
     r: number;
@@ -233,6 +234,14 @@ export const calculateDominantColorFromImageData = (
   // 表紙は色相環上で近い色をまとめる。中心から20度以内を主に拾い、40度で重みをゼロにする。
   function affinity(distance: number) {
     return Math.max(0, 1 - (distance / 40) ** 2);
+  }
+
+  // 上下左右より鮮やかな画素を加点する。画像の端や透明な余白は対比に使わない。
+  const stride = width * 4;
+  function neighborChroma(i: number, fallback: number) {
+    if (!data[i + 3]) return fallback;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    return (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
   }
 
   // 色相の粗い分布を把握するための36ビン（10度刻み）の細粒度ヒストグラム
@@ -267,9 +276,21 @@ export const calculateDominantColorFromImageData = (
     }
 
     // 表紙は低彩度のノイズを抑え、一定以上は面積と彩度に比例させる。
-    const w = mode === "cover"
+    let w = mode === "cover"
       ? alpha * chroma * Math.min(1, chroma / 0.22)
       : (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
+
+    // ノイズ除外は加点前の面積と彩度で判定する。
+    totalWeight += w;
+    if (mode === "cover" && width > 0) {
+      const x = i % stride;
+      const surrounding = (
+        (x ? neighborChroma(i - 4, chroma) : chroma) +
+        (x + 4 < stride ? neighborChroma(i + 4, chroma) : chroma) +
+        neighborChroma(i - stride, chroma) + neighborChroma(i + stride, chroma)
+      ) / 4;
+      w *= 1 + 10 * Math.max(0, chroma - surrounding);
+    }
 
     pixels.push({ r: data[i], g: data[i + 1], b: data[i + 2], hue, w });
 
@@ -281,7 +302,6 @@ export const calculateDominantColorFromImageData = (
     } else {
       fineHistogram[fineBin] += w;
     }
-    totalWeight += w;
   }
 
   if (totalWeight <= 0 || pixels.length === 0) return null;

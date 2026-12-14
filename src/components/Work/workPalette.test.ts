@@ -37,3 +37,22 @@ it("赤の両側にまたがる色をまとめ、青と混ぜずに選ぶ", () =
 it("画像のごく一部だけの原色はテーマにしない", () => {
   expect(paletteFromPixels([...solid(995, 225, 225, 225), ...solid(5, 0, 0, 255)])).toBeNull();
 });
+
+it("空のような広い淡色より白地に浮かぶ細い文字の色を拾い、色相に依存しない", () => {
+  const sky = solid(32 * 7, 160, 185, 230);
+  for (const [accent, channel] of [[[255, 52, 122], 0], [[30, 218, 132], 1]] as const) {
+    const pixels = [...sky, ...solid(32 * 25, 255, 255, 255)];
+    for (let x = 3; x < 29; x++) pixels.splice((26 * 32 + x) * 4, 3, ...accent);
+    const tint = paletteFromPixels(pixels, 32)!.tint.split(",").map(Number);
+    expect(tint.indexOf(Math.max(...tint))).toBe(channel);
+    if (channel === 0) expect(tint[2]).toBeGreaterThan(tint[1]);
+  }
+});
+
+it("同じ面積でもまとまった小さな印や孤立したノイズは過大評価しない", () => {
+  const pixels = [...solid(32 * 7, 160, 185, 230), ...solid(32 * 25, 255, 255, 255)];
+  for (let i = 0; i < 25; i++) pixels.splice(((24 + Math.floor(i / 5)) * 32 + i % 5) * 4, 3, 255, 52, 122);
+  const [r, , b] = paletteFromPixels(pixels, 32)!.tint.split(",").map(Number);
+  expect(b).toBeGreaterThan(r);
+  expect(paletteFromPixels([...solid(995, 255, 255, 255), ...solid(5, 255, 0, 0)], 40)).toBeNull();
+});

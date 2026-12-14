@@ -113,8 +113,8 @@ export function createWorkColors() {
   };
 }
 
-export function paletteFromPixels(pixels: ArrayLike<number>): WorkPalette | null {
-  const color = calculateDominantColorFromImageData(pixels, "cover");
+export function paletteFromPixels(pixels: ArrayLike<number>, width = 0): WorkPalette | null {
+  const color = calculateDominantColorFromImageData(pixels, "cover", width);
   if (!color) return null;
   return paletteFromRgb([color.r, color.g, color.b]);
 }
@@ -157,12 +157,14 @@ function paletteFromRgb(rgb: number[], manual = false): WorkPalette | null {
 export function sampleCover(image: HTMLImageElement) {
   try {
     const canvas = document.createElement("canvas");
-    const size = 40;
+    const size = 96;
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
+    // Keep thin title strokes distinct from their background in the sample.
+    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(image, 0, 0, size, size);
-    return paletteFromPixels(ctx.getImageData(0, 0, size, size).data);
+    return paletteFromPixels(ctx.getImageData(0, 0, size, size).data, size);
   } catch {
     // An unreadable canvas must never turn a valid cover into a missing one.
     return null;
