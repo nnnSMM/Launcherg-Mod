@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { createWorkColors, WORK_COLOR } from "./workPalette";
 import { tick } from "svelte";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import PlayPopover from "./PlayPopover.svelte";
 import SettingPopover from "./SettingPopover.svelte";
 
@@ -75,6 +75,54 @@ it("作品ごとに色を保存し、表紙の解析後も指定色を維持し�
     reopened.select(801);
     expect(get(reopened.custom)).toBeNull();
   } finally {
+    colors.save(null);
+    menu.$destroy();
+  }
+});
+
+it("スポイトは表示位置を元画像の座標に変換し、透明部分と移動だけでは保存しない", async () => {
+  const colors = createWorkColors();
+  colors.select(803);
+  const menu = new SettingPopover({ target: document.body, context: new Map([[WORK_COLOR, colors]]) });
+  const proto = HTMLDialogElement.prototype;
+  const original = Object.getOwnPropertyDescriptor(proto, "showModal");
+  Object.defineProperty(proto, "showModal", { configurable: true, value: vi.fn() });
+  const drawImage = vi.fn();
+  const getImageData = vi.fn().mockReturnValue({ data: [12, 171, 255, 255] });
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    clearRect: vi.fn(), drawImage, getImageData,
+  } as unknown as CanvasRenderingContext2D);
+  try {
+    options().find(b => b.textContent?.includes("テーマカラー"))!.click();
+    await tick();
+    expect(document.querySelector(".dropper")).toBeNull();
+    const image = new Image();
+    Object.defineProperties(image, { naturalWidth: { value: 600 }, naturalHeight: { value: 900 } });
+    image.getBoundingClientRect = () => new DOMRect(10, 20, 200, 300);
+    colors.cover.set(image);
+    await tick();
+    expect(document.querySelector("dialog")).toBeNull();
+    document.querySelector<HTMLButtonElement>(".dropper")!.click();
+    await tick();
+    const dialog = document.querySelector("dialog")!;
+    dialog.close = vi.fn();
+    const art = dialog.querySelector("button")!;
+    art.dispatchEvent(new MouseEvent("pointermove", { clientX: 110, clientY: 95 }));
+    expect(drawImage).toHaveBeenLastCalledWith(image, 5 - 300, 5 - 225);
+    expect(get(colors.custom)).toBeNull();
+    getImageData.mockReturnValueOnce({ data: [0, 0, 0, 0] });
+    art.dispatchEvent(new MouseEvent("click", { detail: 1, clientX: 210, clientY: 320 }));
+    expect(drawImage).toHaveBeenLastCalledWith(image, 5 - 599, 5 - 899);
+    expect(get(colors.custom)).toBeNull();
+    art.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    expect(drawImage).toHaveBeenLastCalledWith(image, 5 - 598, 5 - 899);
+    art.click();
+    expect(get(colors.custom)).toBe("#0CABFF");
+    expect(dialog.close).toHaveBeenCalledOnce();
+  } finally {
+    if (original) Object.defineProperty(proto, "showModal", original);
+    else Reflect.deleteProperty(proto, "showModal");
+    canvas.mockRestore();
     colors.save(null);
     menu.$destroy();
   }

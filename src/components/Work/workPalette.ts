@@ -86,6 +86,7 @@ export function createWorkColors() {
   return {
     palette: { ...automatic, subscribe: effective.subscribe },
     custom: { subscribe: custom.subscribe },
+    cover: writable<HTMLImageElement | null>(null),
     select(id: number) {
       const next = "launcherg:work-color:" + id;
       if (key === next) return;
@@ -125,7 +126,7 @@ function paletteFromRgb(rgb: number[], manual = false): WorkPalette | null {
   const hue = rgb.map(value => (value - min) / (range || 1));
   const saturation = manual
     ? range / Math.max(1, 255 - Math.abs(2 * min + range - 255))
-    : Math.min(.75, .38 + range / 240);
+    : Math.min(.75, .30 + range / 300);
 
   // Preserve the hue while adjusting lightness for white button text or a tinted page.
   const shade = (lightness: number) => {

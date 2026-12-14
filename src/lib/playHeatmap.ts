@@ -230,6 +230,10 @@ export const calculateDominantColorFromImageData = (
     w: number;
   }
   const pixels: PixelInfo[] = [];
+  // 表紙は色相環上で近い色をまとめる。中心から20度以内を主に拾い、40度で重みをゼロにする。
+  function affinity(distance: number) {
+    return Math.max(0, 1 - (distance / 40) ** 2);
+  }
 
   // 色相の粗い分布を把握するための36ビン（10度刻み）の細粒度ヒストグラム
   const fineHistogram = new Float64Array(36);
@@ -262,21 +266,27 @@ export const calculateDominantColorFromImageData = (
       if (hue < 0) hue += 360;
     }
 
-    // 表紙の差し色は白地・黒帯を除き、小さくても鮮やかなモチーフを優先する。
+    // 表紙は低彩度のノイズを抑え、一定以上は面積と彩度に比例させる。
     const w = mode === "cover"
-      ? alpha * chroma * chroma
+      ? alpha * chroma * Math.min(1, chroma / 0.22)
       : (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
 
     pixels.push({ r: data[i], g: data[i + 1], b: data[i + 2], hue, w });
 
     const fineBin = Math.min(35, Math.floor(hue / 10));
-    fineHistogram[fineBin] += w;
+    if (mode === "cover") {
+      for (let bin = fineBin - 3; bin <= fineBin + 4; bin++) {
+        fineHistogram[(bin + 36) % 36] += w * affinity(hue - bin * 10);
+      }
+    } else {
+      fineHistogram[fineBin] += w;
+    }
     totalWeight += w;
   }
 
   if (totalWeight <= 0 || pixels.length === 0) return null;
   // ほぼ無彩色の表紙で圧縮ノイズだけを拾わない。
-  if (mode === "cover" && totalWeight < data.length / 4 * 0.003) return null;
+  if (mode === "cover" && totalWeight < data.length / 4 * 0.008) return null;
 
   // 最もピクセルが多く集まっている（重みの大きい）支配的な色相ピーク P を探す
   let maxWeight = -1;
@@ -286,6 +296,17 @@ export const calculateDominantColorFromImageData = (
       maxWeight = fineHistogram[bin];
       maxBin = bin;
     }
+  }
+  if (mode === "cover") {
+    let r = 0, g = 0, b = 0;
+    for (const pixel of pixels) {
+      const delta = Math.abs(pixel.hue - maxBin * 10);
+      const weight = pixel.w * affinity(Math.min(delta, 360 - delta));
+      r += pixel.r * weight;
+      g += pixel.g * weight;
+      b += pixel.b * weight;
+    }
+    return { r: Math.round(r / maxWeight), g: Math.round(g / maxWeight), b: Math.round(b / maxWeight) };
   }
   const P = maxBin * 10 + 5; // ピーク色相ビンの中心角
 
@@ -309,18 +330,13 @@ export const calculateDominantColorFromImageData = (
     blockWeight[bin] += p.w;
   }
 
-  let selected: number;
-  if (mode === "cover") {
-    selected = blockWeight.indexOf(Math.max(...blockWeight));
-  } else {
-    let cumulative = 0;
-    selected = HISTOGRAM_BLOCKS - 1;
-    for (let bin = 0; bin < HISTOGRAM_BLOCKS; bin++) {
-      cumulative += blockWeight[bin];
-      if (cumulative >= totalWeight / 2) {
-        selected = bin;
-        break;
-      }
+  let cumulative = 0;
+  let selected = HISTOGRAM_BLOCKS - 1;
+  for (let bin = 0; bin < HISTOGRAM_BLOCKS; bin++) {
+    cumulative += blockWeight[bin];
+    if (cumulative >= totalWeight / 2) {
+      selected = bin;
+      break;
     }
   }
   const weight = blockWeight[selected];

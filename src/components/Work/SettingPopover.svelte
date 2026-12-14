@@ -17,6 +17,65 @@
   const colors = getContext<ReturnType<typeof createWorkColors> | undefined>(WORK_COLOR);
   const custom = colors?.custom;
   const palette = colors?.palette;
+  const cover = colors?.cover;
+  let picking: HTMLImageElement | null = null;
+  let picker: HTMLDialogElement;
+  let lens: HTMLCanvasElement;
+  let point = { x: 0, y: 0 };
+  let picked: string | null = null;
+  let unreadable = false;
+
+  async function openPicker(image: HTMLImageElement) {
+    unreadable = false;
+    picking = image;
+    await tick();
+    if (!picker || image !== $cover) return;
+    picker.showModal();
+    sample(image, image.naturalWidth / 2, image.naturalHeight / 2);
+  }
+
+  function sample(image: HTMLImageElement, x: number, y: number) {
+    const { naturalWidth: width, naturalHeight: height } = image;
+    point = {
+      x: Math.min(width - 1, Math.max(0, Math.floor(x))),
+      y: Math.min(height - 1, Math.max(0, Math.floor(y))),
+    };
+    // 拡大鏡だけを更新し、縮小表示の補間色ではなく原寸の中央画素を読む。
+    try {
+      const ctx = lens.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new Error("Canvas unavailable");
+      ctx.clearRect(0, 0, 11, 11);
+      ctx.drawImage(image, 5 - point.x, 5 - point.y);
+      const [r, g, b, alpha] = ctx.getImageData(5, 5, 1, 1).data;
+      picked = alpha ? "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase() : null;
+    } catch {
+      unreadable = true;
+      picker.close();
+    }
+  }
+
+  function locate(event: MouseEvent, image: HTMLImageElement) {
+    const rect = image.getBoundingClientRect();
+    if (rect.width && rect.height) sample(image,
+      (event.clientX - rect.left) * image.naturalWidth / rect.width,
+      (event.clientY - rect.top) * image.naturalHeight / rect.height,
+    );
+  }
+
+  function nudge(event: KeyboardEvent, image: HTMLImageElement) {
+    const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+    const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+    if (!dx && !dy) return;
+    event.preventDefault();
+    sample(image, point.x + dx, point.y + dy);
+  }
+
+  function attachCover(node: HTMLButtonElement, image: HTMLImageElement) {
+    image.draggable = false;
+    image.alt = "";
+    node.prepend(image);
+    return { destroy: () => image.remove() };
+  }
   const presets = [
     ["ローズ", "#E44970"], ["コーラル", "#F07158"], ["アンバー", "#ECA328"],
     ["リーフ", "#7AA83F"], ["ミント", "#26AD82"], ["ターコイズ", "#139BAD"],
@@ -62,6 +121,41 @@
         </button>
       {/each}
     </div>
+    {#if $cover}
+      {@const image = $cover}
+      <button type="button" class="dropper" on:click={() => openPicker(image)}>
+        <span class="i-material-symbols-colorize-outline-rounded"></span>表紙から色を選ぶ
+      </button>
+      {#if unreadable}<p role="alert">この表紙から色を読み取れませんでした。</p>{/if}
+      {#if picking === image}
+        <dialog class="picker" aria-label="表紙から色を選ぶ" bind:this={picker}
+          style:--art-width={64 * image.naturalWidth / image.naturalHeight + "vh"}
+          on:close={() => (picking = null)} on:keydown|stopPropagation>
+          <div class="picker-title">表紙から色を選ぶ</div>
+          <button type="button" class="art" use:attachCover={image}
+            aria-label="矢印キーで位置を調整し、Enterで色を選択"
+            on:pointermove={e => locate(e, image)}
+            on:keydown={e => nudge(e, image)}
+            on:click={e => {
+              if (e.detail) locate(e, image);
+              if (picked && !unreadable) {
+                choose(picked);
+                picker.close();
+              }
+            }}>
+            <span class="target" style:left={(point.x + .5) / image.naturalWidth * 100 + "%"}
+              style:top={(point.y + .5) / image.naturalHeight * 100 + "%"}></span>
+          </button>
+          <div class="readout">
+            <span class="lens"><canvas bind:this={lens} width="11" height="11"></canvas></span>
+            <span class="dot" style:background={picked || "transparent"}></span>
+            <output>{picked || "透明"}</output>
+            <span class="hint">クリックで決定 · 矢印キーで微調整</span>
+            <button type="button" on:click={() => picker.close()}>キャンセル</button>
+          </div>
+        </dialog>
+      {/if}
+    {/if}
     <footer>
       <label>
         <span class="dot" style:background={swatch}></span>
@@ -153,6 +247,22 @@
   footer { gap: 10px; padding: 12px 5px 0; border-top: 1px solid var(--color-border-primary); }
   label { position: relative; flex: 1; gap: 9px; border: 1px solid var(--color-border-primary); font-variant-numeric: tabular-nums; }
   input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .dropper { width: calc(100% - 10px); margin: 0 5px 10px; gap: 7px; background: rgb(var(--color-bg-secondary)); }
+  .dropper span { font-size: 16px; }
+  .picker { margin: auto; padding: 0; border: 1px solid var(--color-border-primary); border-radius: 14px; color: inherit; background: rgb(var(--color-bg-primary)); width: clamp(min(520px, 90vw), var(--art-width), min(840px, 90vw)); }
+  .picker::backdrop { background: rgb(0 0 0 / .55); }
+  .picker-title { padding: 14px 18px; font-size: 15px; font-weight: 600; }
+  .art { position: relative; margin: auto; width: min(100%, var(--art-width)); min-height: 0; cursor: crosshair; border-radius: 0; overflow: hidden; }
+  .art :global(img) { display: block; width: 100%; height: auto; user-select: none; }
+  .target, .lens::after { position: absolute; pointer-events: none; width: 11px; height: 11px; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid white; box-shadow: 0 0 0 1px #222, inset 0 0 0 1px #222; }
+  .readout { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+  .lens { position: relative; }
+  .lens::after { content: ""; top: 50%; left: 50%; width: 7px; height: 7px; border-radius: 0; border-width: 1px; }
+  canvas { display: block; width: 55px; height: 55px; image-rendering: pixelated; border-radius: 7px; }
+  output { font: 600 14px monospace; width: 68px; }
+  .hint { font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .readout button { margin-left: auto; padding: 0 10px; border: 1px solid var(--color-border-primary); }
+  @media (max-width: 700px) { .hint { display: none; } }
   .done { width: 72px; background: rgb(var(--color-text-primary)); color: rgb(var(--color-bg-primary)); }
   .done:enabled:hover { background: rgb(var(--color-text-primary)); opacity: .85; }
 </style>

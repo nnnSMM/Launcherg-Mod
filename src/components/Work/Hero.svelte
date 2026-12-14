@@ -2,7 +2,7 @@
     import type { CollectionElement } from "@/lib/types";
     import { createEventDispatcher, getContext, onDestroy } from "svelte";
     import {
-        WORK_COVER, canSampleCover, coverUrl, getWorkPalette, initialCoverPalette,
+        WORK_COLOR, type createWorkColors, WORK_COVER, canSampleCover, coverUrl, getWorkPalette, initialCoverPalette,
         loadCover, rememberCoverPalette, sampleCover, type createCoverPreload,
     } from "./workPalette";
     import { workHero } from "./workHero";
@@ -127,6 +127,7 @@
     let measuredImageWidth = 0;
     let measuredImageHeight = 0;
     const palette = getWorkPalette();
+    const cover = getContext<ReturnType<typeof createWorkColors> | undefined>(WORK_COLOR)?.cover;
     const preload = getContext<ReturnType<typeof createCoverPreload> | undefined>(WORK_COVER);
     let imageMeasureToken = 0;
     let paletteOwner: number | undefined;
@@ -145,6 +146,7 @@
 
     async function measureImageSize(src: string) {
         const token = ++imageMeasureToken;
+        cover?.set(null);
         measuredImageWidth = 0;
         measuredImageHeight = 0;
         failedImage = "";
@@ -162,6 +164,7 @@
             measuredImageHeight = img.naturalHeight;
             if (sample) {
                 const colors = img.naturalWidth && img.naturalHeight ? sampleCover(img) : null;
+                if (img.naturalWidth && img.naturalHeight) cover?.set(img);
                 rememberCoverPalette(id, src, colors);
                 palette.set(colors);
             }
