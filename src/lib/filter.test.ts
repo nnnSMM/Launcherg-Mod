@@ -79,9 +79,11 @@ describe('collectionElementsToOptions', () => {
         })];
         const result = collectionElementsToOptions(elements);
 
+        expect(result[0].otherLabels).toContain('gameruby');
         expect(result[0].otherLabels).toContain('hiragana(gameruby)');
         expect(result[0].otherLabels).toContain('romaji(gameruby)');
         expect(result[0].otherLabels).toContain('BrandName');
+        expect(result[0].otherLabels).toContain('brandruby');
         expect(result[0].otherLabels).toContain('hiragana(brandruby)');
         expect(result[0].otherLabels).toContain('romaji(brandruby)');
     });
