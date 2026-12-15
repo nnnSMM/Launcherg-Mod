@@ -138,7 +138,7 @@ fn remove_word(filename: &str) -> String {
 const IGNORE_GAME_ID: [i32; 4] = [2644, 63, 2797, 10419];
 
 // (string, i32)でstringがファイル名といっちした場合はこのゲームにする
-const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 1] = [("pieces", 27123)];
+const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 2] = [("pieces", 27123), ("サクラノ詩", 4529)];
 const PATH_SPECIFIC_GAME_ID_RULES: [(&str, &str, i32); 2] =
     [("枕", "サクラノ詩", 4529), ("nekoneko", "すみれ", 20178)];
 
@@ -1009,9 +1009,19 @@ pub fn get_game_candidates_by_exe_path(
     let filename = remove_word(&filename);
     let folder_id =
         get_path_specific_game_id(grandparent.as_deref(), &parent).filter(|_| match_folders);
+    // ファイル名が略称でも、同じ題名で始まる正式名のフォルダがあれば通常の照合を優先する。
+    let names_edition = |dir: &str| {
+        dir.len() > filename.len()
+            && dir.starts_with(&filename)
+            && cache.iter().any(|game| game.gamename == dir)
+    };
     let file_ids = EQUALLY_FILENAME_GAME_ID_PAIR
         .into_iter()
-        .filter_map(|(name, id)| (name == filename).then_some(id));
+        .filter_map(|(name, id)| (name == filename).then_some(id))
+        .filter(|_| {
+            !(match_folders
+                && (names_edition(&parent) || grandparent.as_deref().is_some_and(names_edition)))
+        });
     for id in folder_id.into_iter().chain(file_ids) {
         if let Some(game) = cache.iter().find(|game| game.id == id) {
             return Ok(vec![game.clone()]);
@@ -1557,6 +1567,32 @@ mod tests {
         ),
     ];
     const BGI_PATH: &str = r"E:\VisualNovel\枕\サクラノ詩\BGI.exe";
+
+    #[test]
+    fn sakuranouta_shortcut_prefers_main_game_even_if_spring_is_listed_first() {
+        let path = "C:/Novel/サクラノ詩.lnk";
+        let games = [BGI_GAMES[1], BGI_GAMES[2], BGI_GAMES[0]];
+        assert_eq!(candidate_ids(&games, path, 0.8, 1), [4529]);
+        assert_eq!(candidate_ids(&games, path, 0.2, 5)[0], 4529);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_keeps_explicit_spring_title() {
+        let path = "C:/Novel/サクラノ詩 春ノ雪.lnk";
+        assert_eq!(candidate_ids(BGI_GAMES, path, 0.8, 1), [11396]);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_respects_explicit_edition_folders_except_for_urls() {
+        let spring = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.lnk";
+        let anniversary = format!("C:/{}/bin/サクラノ詩.exe", BGI_GAMES[2].1);
+        let title = normalize(BGI_GAMES[2].1);
+        let games = [BGI_GAMES[0], BGI_GAMES[1], (39075, title.as_str())];
+        assert_eq!(candidate_ids(&games, spring, 0.8, 1), [11396]);
+        assert_eq!(candidate_ids(&games, &anniversary, 0.8, 1), [39075]);
+        let url = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.url";
+        assert_eq!(candidate_ids(&games, url, 0.8, 1), [4529]);
+    }
 
     #[test]
     fn test_get_game_candidates_bgi_from_parent_folder() {

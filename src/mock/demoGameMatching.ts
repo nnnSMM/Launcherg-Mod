@@ -72,7 +72,10 @@ const SHOULD_UPDATE_WORD_WHEN_CONFLICT = [
 
 const ENGINE_NAMES = new Set(["bgi", "siglusengine", "nscripter"]);
 const IGNORE_GAME_ID = new Set([2644, 63, 2797, 10419]);
-const EQUAL_FILENAME_GAME_ID = new Map<string, number>([["pieces", 27123]]);
+const EQUAL_FILENAME_GAME_ID = new Map<string, number>([
+  ["pieces", 27123],
+  ["サクラノ詩", 4529],
+]);
 const PATH_SPECIFIC_GAME_IDS = [
   { grandparent: "枕", parent: "サクラノ詩", id: 4529 },
   { grandparent: "nekoneko", parent: "すみれ", id: 20178 },
@@ -242,13 +245,27 @@ export const getGameCandidatesByFilePath = (
     pushForcedGame(scored, pathSpecificId, 1000);
   }
 
-  const forcedId = EQUAL_FILENAME_GAME_ID.get(stem);
-  if (forcedId) {
+  const namesEdition = (dir: string) =>
+    dir.length > stem.length &&
+    dir.startsWith(stem) &&
+    normalizedGames.some((game) => game.normalizedName === dir);
+  const aliasId = EQUAL_FILENAME_GAME_ID.get(stem);
+  const forcedId =
+    aliasId &&
+    extension(filepath) !== "url" &&
+    [parent, grandparent].some(namesEdition)
+      ? undefined
+      : aliasId;
+  if (forcedId && forcedId !== pathSpecificId) {
     pushForcedGame(scored, forcedId, 100);
   }
 
   for (const game of normalizedGames) {
-    if (IGNORE_GAME_ID.has(game.id)) {
+    if (
+      IGNORE_GAME_ID.has(game.id) ||
+      game.id === pathSpecificId ||
+      game.id === forcedId
+    ) {
       continue;
     }
 
