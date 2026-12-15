@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-02
+updated: 2026-12-15
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,10 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-15 ゲーム一覧の読み検索
+
+作品名とブランド名の検索には、整列用に取得済みの批評空間の読みを再利用する。表示名と読み、入力の幅・英字の大小・かなを検索時だけそろえる。旧ドメインへの POST は転送時に SQL が失われたため、現行のフォームへ直接送る。詳細が未登録の作品は従来の起動時処理で補う。[[architecture-map]]
 
 ## 2026-12-02 DMM公式ショートカットの自動取得
 

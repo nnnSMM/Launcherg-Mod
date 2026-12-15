@@ -1,19 +1,20 @@
 export type Option<T> = { label: string; value: T; otherLabels?: string[] };
 
 import type { CollectionElement } from "@/lib/types";
+import { normalizeSearch } from "@/lib/normalizeSearch";
 import { readable, writable, type Readable, type Writable } from "svelte/store";
 import { toHiragana, toRomaji } from "wanakana";
+
+const aliases = (ruby: string) => ruby ? [ruby, toHiragana(ruby), toRomaji(ruby)] : [];
 
 export const collectionElementsToOptions = (elements: CollectionElement[]) =>
   elements.map((v) => ({
     label: v.gamename,
     value: v.id,
     otherLabels: [
-      toHiragana(v.gamenameRuby),
-      toRomaji(v.gamenameRuby),
+      ...aliases(v.gamenameRuby),
       v.brandname,
-      toHiragana(v.brandnameRuby),
-      toRomaji(v.brandnameRuby),
+      ...aliases(v.brandnameRuby),
     ],
   }));
 
@@ -24,11 +25,12 @@ export const useFilter = <T>(
 ) => {
   const filtered = readable<Option<T>[]>([...getOptions()], (set) => {
     const cache = new Map<string, Option<T>[]>();
+    let terms = new WeakMap<Option<T>, string[]>();
     let latestQuery = "";
     let lazyQueryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const applyFilter = (rawQuery: string) => {
-      const normalizedQuery = rawQuery.trim().toLowerCase();
+      const normalizedQuery = normalizeSearch(rawQuery.trim());
       if (!normalizedQuery) {
         set([...getOptions()]);
         return;
@@ -38,11 +40,14 @@ export const useFilter = <T>(
         normalizedQuery.includes(input),
       );
       const targetOptions = cached ? cached[1] : getOptions();
-      const nextFiltered = targetOptions.filter((option) =>
-        [option.label, ...(option.otherLabels ?? [])].some((key) =>
-          key.toLowerCase().includes(normalizedQuery),
-        ),
-      );
+      const nextFiltered = targetOptions.filter((option) => {
+        let keys = terms.get(option);
+        if (!keys) {
+          keys = [option.label, ...(option.otherLabels ?? [])].map(normalizeSearch);
+          terms.set(option, keys);
+        }
+        return keys.some((key) => key.includes(normalizedQuery));
+      });
       cache.set(normalizedQuery, nextFiltered);
       set(nextFiltered);
     };
@@ -60,6 +65,7 @@ export const useFilter = <T>(
 
     const unsubscribeOptions = options.subscribe(() => {
       cache.clear();
+      terms = new WeakMap();
       applyFilter(latestQuery);
     });
 

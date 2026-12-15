@@ -1,6 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher } from "svelte";
     import type { CollectionElement } from "@/lib/types";
+    import { normalizeSearch } from "@/lib/normalizeSearch";
 
     export let games: CollectionElement[] = [];
     export let selectedGameId: number | null;
@@ -9,10 +10,11 @@
     let open = false;
     let searchQuery = "";
 
-    $: normalizedSearchQuery = searchQuery.trim().toLowerCase();
+    $: normalizedSearchQuery = normalizeSearch(searchQuery.trim());
     $: filteredGames = normalizedSearchQuery
         ? games.filter((g) =>
-            g.gamename.toLowerCase().includes(normalizedSearchQuery),
+            normalizeSearch(g.gamename).includes(normalizedSearchQuery) ||
+            normalizeSearch(g.gamenameRuby).includes(normalizedSearchQuery),
         )
         : games;
 
