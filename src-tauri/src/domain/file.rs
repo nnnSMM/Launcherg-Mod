@@ -138,7 +138,7 @@ fn remove_word(filename: &str) -> String {
 const IGNORE_GAME_ID: [i32; 4] = [2644, 63, 2797, 10419];
 
 // (string, i32)でstringがファイル名といっちした場合はこのゲームにする
-const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 1] = [("pieces", 27123)];
+const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 2] = [("pieces", 27123), ("サクラノ詩", 4529)];
 const PATH_SPECIFIC_GAME_ID_RULES: [(&str, &str, i32); 2] =
     [("枕", "サクラノ詩", 4529), ("nekoneko", "すみれ", 20178)];
 
@@ -1038,8 +1038,17 @@ pub fn get_game_candidates_by_exe_path(
         }
     }
 
+    // ファイル名が略称でも、同じ題名で始まる正式名のフォルダがあれば通常の照合を優先する。
+    let names_edition = |dir: &str| {
+        dir.len() > filename.len()
+            && dir.starts_with(&filename)
+            && id_name_pairs.iter().any(|game| game.gamename == dir)
+    };
     for (equally_filename, id) in EQUALLY_FILENAME_GAME_ID_PAIR {
-        if filename == *equally_filename {
+        if filename == *equally_filename
+            && !(match_folder_names
+                && (names_edition(&parent) || grandparent.as_deref().is_some_and(names_edition)))
+        {
             if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
                 return Ok(vec![candidate.clone()]);
             }
@@ -1584,6 +1593,53 @@ mod tests {
     // ========================================
     // 汎用エンジン名ファイルでの親フォルダ名推定のテスト（新規）
     // ========================================
+
+    fn candidate_ids(games: &[(i32, &str)], path: &str, threshold: f32, limit: usize) -> Vec<i32> {
+        let games = games
+            .iter()
+            .map(|&(id, name)| AllGameCacheOne::new(id, name.to_owned()))
+            .collect();
+        get_game_candidates_by_exe_path(&games, path, threshold, limit)
+            .unwrap()
+            .into_iter()
+            .map(|g| g.id)
+            .collect()
+    }
+
+    const BGI_GAMES: &[(i32, &str)] = &[
+        (4529, "サクラノ詩 -櫻の森の上を舞う-"),
+        (11396, "サクラノ詩 春ノ雪"),
+        (
+            39075,
+            "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition",
+        ),
+    ];
+
+    #[test]
+    fn sakuranouta_shortcut_prefers_main_game_even_if_spring_is_listed_first() {
+        let path = "C:/Novel/サクラノ詩.lnk";
+        let games = [BGI_GAMES[1], BGI_GAMES[2], BGI_GAMES[0]];
+        assert_eq!(candidate_ids(&games, path, 0.8, 1), [4529]);
+        assert_eq!(candidate_ids(&games, path, 0.2, 5)[0], 4529);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_keeps_explicit_spring_title() {
+        let path = "C:/Novel/サクラノ詩 春ノ雪.lnk";
+        assert_eq!(candidate_ids(BGI_GAMES, path, 0.8, 1), [11396]);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_respects_explicit_edition_folders_except_for_urls() {
+        let spring = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.lnk";
+        let anniversary = format!("C:/{}/bin/サクラノ詩.exe", BGI_GAMES[2].1);
+        let title = normalize(BGI_GAMES[2].1);
+        let games = [BGI_GAMES[0], BGI_GAMES[1], (39075, title.as_str())];
+        assert_eq!(candidate_ids(&games, spring, 0.8, 1), [11396]);
+        assert_eq!(candidate_ids(&games, &anniversary, 0.8, 1), [39075]);
+        let url = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.url";
+        assert_eq!(candidate_ids(&games, url, 0.8, 1), [4529]);
+    }
 
     // RED: BGI.exeはnot_game対象だが、親フォルダ名「サクラノ詩」から正しく推定できるべき
     #[test]
