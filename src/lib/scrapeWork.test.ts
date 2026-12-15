@@ -942,7 +942,7 @@ describe("scrapeWork", () => {
         )?.[1];
 
       expect(requestedUrls).toContain(
-        "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
+        "https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
       );
       expect(requestedUrls).toContain(
         "https://dlsoft.dmm.co.jp/detail/nightingale_0001/",

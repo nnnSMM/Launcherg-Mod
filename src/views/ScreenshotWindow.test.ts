@@ -31,7 +31,9 @@ vi.mock("@/lib/command", () => ({
   commandGetAllScreenshots: async () => [1, 2].map((id) => ({
     id, gameId: id, filename: id + ".png", createdAt: "2026-01-01",
   })),
-  commandGetAllElements: async () => [1, 2].map((id) => ({ id, gamename: "作品" + id })),
+  commandGetAllElements: async () => [1, 2].map((id) => ({
+    id, gamename: "作品" + id, gamenameRuby: id === 2 ? "サクヒンニ" : undefined,
+  })),
   commandDeleteScreenshots: mocks.deleteScreenshots,
   commandDeleteScreenshot: vi.fn(),
 }));
@@ -124,13 +126,13 @@ describe("スクリーンショット一覧", () => {
     expect(button(".screenshot-card").textContent).toContain("作品2");
   });
 
-  it("作品名の検索でIME変換中のEnterを無視し、確定時に一致する作品へ切り替える", async () => {
+  it.each(["作品2", "さくひんに"])("作品検索「%s」でIME変換中のEnterを無視し、確定時に一致する作品へ切り替える", async (query) => {
     const trigger = button(".screenshot-game-selector button");
     trigger.click();
     await tick();
     await tick();
     const input = document.querySelector("input")!;
-    input.value = "作品2";
+    input.value = query;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
     key("Enter", { isComposing: true });

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher, tick } from "svelte";
     import type { CollectionElement } from "@/lib/types";
+    import { normalizeSearch } from "@/lib/normalizeSearch";
     import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
 
     export let games: CollectionElement[] = [];
@@ -14,10 +15,11 @@
     let trigger: HTMLButtonElement;
     let search: HTMLInputElement;
 
-    $: normalizedSearchQuery = searchQuery.trim().toLowerCase();
+    $: normalizedSearchQuery = normalizeSearch(searchQuery.trim());
     $: filteredGames = normalizedSearchQuery
         ? games.filter((g) =>
-            g.gamename.toLowerCase().includes(normalizedSearchQuery),
+            normalizeSearch(g.gamename).includes(normalizedSearchQuery) ||
+            normalizeSearch(g.gamenameRuby).includes(normalizedSearchQuery),
         )
         : games;
 

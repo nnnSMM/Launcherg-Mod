@@ -49,7 +49,7 @@ export const scrapeSql = async (query: string, colNums: number, emptyHeaders?: r
     formData.append("sql", query);
     const html = await withRequestTimeout(async (signal) => {
       const response = await fetch(
-        "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
+        "https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php",
         {
           method: "POST",
           body: formData,

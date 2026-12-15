@@ -1,4 +1,5 @@
 import type { CollectionElement } from "@/lib/types";
+import { normalizeSearch } from "@/lib/normalizeSearch";
 
 export const BIG_PICTURE_PATH = "/big-picture";
 export const BIG_PICTURE_SIZE_KEY = "big-picture-size";
@@ -10,7 +11,6 @@ export type BigPictureFilter = "installed" | "recent" | "liked" | "all";
 export const canPlayInBigPicture = (game: CollectionElement) =>
   Boolean(game.exePath?.trim() || game.lnkPath?.trim());
 
-const normalizeSearch = (value: string) => value.normalize("NFKC").toLowerCase();
 const lastPlayedTime = (game: CollectionElement) => {
   const time = game.lastPlayAt ? Date.parse(game.lastPlayAt) : 0;
   return Number.isFinite(time) ? time : 0;

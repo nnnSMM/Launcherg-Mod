@@ -58,7 +58,7 @@ describe('collectionElementsToOptions', () => {
         first.pop();
         for (const option of options) void option.otherLabels;
         vi.mocked(toRomaji).mockClear();
-        expect(options[0].otherLabels).toHaveLength(5);
+        expect(options[0].otherLabels).toHaveLength(7);
         expect(toRomaji).not.toHaveBeenCalled();
     });
 
