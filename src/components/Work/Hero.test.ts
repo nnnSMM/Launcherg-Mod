@@ -78,6 +78,24 @@ it("表紙の差し替え後は実寸を使い、前の作品の遅い読み込�
   }
 });
 
+it("表紙を右クリックしたときは親のクリック無効化を解除して画像選択を開く", async () => {
+  const element = getCollectionElementSeed(39837)!;
+  cover.open.mockClear().mockResolvedValueOnce(null);
+  const hero = new Hero({ target: document.body, props: { element } });
+  try {
+    document.querySelector(".work-hero-cover")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await tick();
+    const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    expect(item.textContent).toContain("サムネイルを変更");
+    const pointerOwner = item.closest(".pointer-events-auto, .pointer-events-none");
+    expect(pointerOwner?.classList.contains("pointer-events-auto")).toBe(true);
+    item.click();
+    expect(cover.open).toHaveBeenCalledTimes(1);
+  } finally {
+    hero.$destroy();
+  }
+});
+
 it.each(["", "saved.png"])("画像の保存後は登録先を読み直し、同じパスでも再読み込みする (%s)", async (thumbnail) => {
   const measurement = document.createElement("img");
   vi.stubGlobal("Image", class {

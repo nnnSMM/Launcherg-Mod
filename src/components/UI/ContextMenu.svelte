@@ -81,7 +81,7 @@
   use:watchMenu
   role="menu"
   tabindex="-1"
-  class="glass-menu-surface fixed z-50 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-auto rounded-md p-1.5"
+  class="glass-menu-surface pointer-events-auto fixed z-50 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-auto rounded-md p-1.5"
   class:invisible={!positioned}
   style:left={`${left}px`}
   style:top={`${top}px`}
