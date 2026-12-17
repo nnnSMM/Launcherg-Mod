@@ -9,8 +9,8 @@ use crate::domain::{process::Process, windows::process::ProcessWindows};
 
 #[async_trait]
 impl ProcessWindows for WindowsImpl<Process> {
-    fn save_screenshot_by_process_id(&self, process_id: u32, filepath: &str) -> anyhow::Result<()> {
-        take::take_screenshot_by_process_id(process_id, filepath)
+    fn save_window_screenshot(&self, hwnd: isize, filepath: &str) -> anyhow::Result<()> {
+        take::take_screenshot_by_window(windows::Win32::Foundation::HWND(hwnd), filepath)
     }
     fn save_fullscreen_screenshot(&self, filepath: &str) -> anyhow::Result<()> {
         take::take_fullscreen_screenshot(filepath)

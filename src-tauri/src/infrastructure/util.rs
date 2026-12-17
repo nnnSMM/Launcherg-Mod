@@ -89,6 +89,25 @@ fn atomic_move_with_flags(
         ));
     }
 
+    // A UUID staging name can cross MAX_PATH even when the final filename fits.
+    // Resolve only the common directory so the destination need not exist.
+    let extended;
+    let (source, destination) = if source.as_os_str().encode_wide().count() >= 260
+        || destination.as_os_str().encode_wide().count() >= 260
+    {
+        let parent = fs::canonicalize(source.parent().context("Missing image directory")?)?;
+        extended = (
+            parent.join(source.file_name().context("Missing staging filename")?),
+            parent.join(
+                destination
+                    .file_name()
+                    .context("Missing destination filename")?,
+            ),
+        );
+        (extended.0.as_path(), extended.1.as_path())
+    } else {
+        (source, destination)
+    };
     let source_wide: Vec<u16> = source
         .as_os_str()
         .encode_wide()

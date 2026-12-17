@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { ComponentType } from "svelte";
-  import Router from "svelte-spa-router";
-  import { routes } from "@/router/route";
+  import Router, { type RouteLoadedEvent, type RouteLoadingEvent } from "svelte-spa-router";
+  import { routes, type RouteLoadingData } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
   import { onMount } from "svelte";
+  import { listenForTrackingState } from "@/store/startProcessMap";
   import { setupHistoryTracker } from "@/lib/historyTrack";
   import { backgroundState } from "@/store/background";
   import { location, replace } from "svelte-spa-router";
@@ -12,17 +13,21 @@
   import { reportError, setupGlobalErrorLogging } from "@/lib/errors";
   import { loadComponentWithDeadline } from "@/lib/componentLoader";
   import { isStandalonePwa } from "@/lib/pwa";
-  import { shouldRunMainAppStartup } from "@/lib/appStartup";
+  import { get } from "svelte/store";
+  import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+  import { afterStartupFrame, shouldRunMainAppStartup } from "@/lib/appStartup";
+  import { listen } from "@tauri-apps/api/event";
+  import { commandGetLaunchRequest } from "@/lib/command";
+  import { createLaunchModeRouting, type LaunchRequest } from "@/lib/launchModeRouting";
 
   $: isWorkDetail = isWorkDetailRoute($location);
-
+  $: isBigPictureRoute = windowLabel === "main" && $location === "/big-picture";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
   import InitializationOverlay from "@/components/UI/InitializationOverlay.svelte";
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
+  import RouteLoading from "@/components/UI/RouteLoading.svelte";
   import { theme } from "@/store/theme";
-
-
   const isPublicDemoBuild = __PUBLIC_DEMO_BUILD__;
   const isStandalonePublicPwa = isPublicDemoBuild && isStandalonePwa();
   const isTauriRuntime =
@@ -30,7 +35,9 @@
   const windowLabel = isTauriRuntime ? getCurrentWindow().label : "main";
   type ComponentModule = { default: ComponentType };
   let didInitializeMainApp = false;
+  let cleanupLaunchModeRouting = () => {};
   let isMounted = false;
+  let isLaunchModeReady = !isTauriRuntime;
   let overlayComponentPromise: Promise<ComponentModule> | null = null;
   let screenshotWindowComponentPromise: Promise<ComponentModule> | null = null;
   let trayMenuComponentPromise: Promise<ComponentModule> | null = null;
@@ -40,8 +47,8 @@
   let layoutComponentPromise: Promise<ComponentModule> | null = null;
   let importDropFilesComponentPromise: Promise<ComponentModule> | null = null;
   let screenshotNotificationComponentPromise: Promise<ComponentModule> | null = null;
-  let didStartDetailRegistration = false;
-  let setDetailPromise: Promise<void> = Promise.resolve();
+  let startup: ReturnType<typeof afterStartupFrame> | undefined;
+  let releaseLibrary = () => {};
   const isCompanionDocument =
     typeof window !== "undefined" &&
     window.location.pathname.endsWith("/companion.html");
@@ -140,20 +147,9 @@
       "component.importDropFiles",
     );
   }
-  $: if (!shouldRunMainStartup) {
-    setDetailPromise = Promise.resolve();
-  } else if (!didStartDetailRegistration) {
-    didStartDetailRegistration = true;
-    setDetailPromise = loadComponentWithDeadline(async () => {
-      const { registerCollectionElementDetailsForStartup } = await import(
-        "@/lib/registerCollectionElementDetails"
-      );
-      await registerCollectionElementDetailsForStartup();
-    }, "startup.collectionElementDetails").catch((error) => {
-      reportError("startup.collectionElementDetails", error);
-    });
-  }
-  $: if ($location === "/settings/display") {
+  $: if ($location === "/settings/design" || $location === "/extensions/current") {
+    replace(isPublicDemoBuild ? "/demo" : "/");
+  } else if ($location === "/settings/display") {
     replace("/settings/shortcut");
   }
   $: if (shouldRunMainStartup) {
@@ -172,28 +168,72 @@
       return;
     }
     didInitializeMainApp = true;
-    initialize();
+    if (isTauriRuntime) {
+      releaseLibrary = sidebarCollectionElements.preload();
+      const routing = createLaunchModeRouting({
+        subscribe: (receive) => listen<LaunchRequest>("launch-request", (event) => receive(event.payload)),
+        read: commandGetLaunchRequest,
+        initialize: (mode) => initialize(mode === "big-picture"),
+        navigate: replace,
+        currentPath: () => window.location.hash.replace(/^#/, ""),
+        onError: (error) => reportError("startup.launchMode", error),
+      });
+      cleanupLaunchModeRouting = routing.dispose;
+      void routing.ready.then(() => {
+        if (isMounted) isLaunchModeReady = true;
+      });
+    } else {
+      void initialize();
+    }
+    startup = afterStartupFrame(() => {
+      releaseLibrary();
+      startMaintenance();
+    });
+  };
+
+  let pendingRoute: RouteLoadingData | undefined;
+  const handleRouteLoading = (event: RouteLoadingEvent) => {
+    pendingRoute = event.detail.userData as RouteLoadingData | undefined;
+  };
+
+  const handleRouteLoaded = (event: RouteLoadedEvent) => {
+    pendingRoute = undefined;
+    startup?.ready();
+    if (event.detail.location !== "/big-picture") routeLoaded(event);
+  };
+
+  const startMaintenance = () => {
+    if (isTauriRuntime && !isPublicDemoBuild) {
+      void import("@/lib/repairGameImages")
+        .then(({ repairGameImagesForStartup }) => repairGameImagesForStartup())
+        .catch((error) => reportError("startup.gameImages", error));
+    }
+    void loadComponentWithDeadline(async () => {
+      const { registerCollectionElementDetailsForStartup } = await import(
+        "@/lib/registerCollectionElementDetails"
+      );
+      const changed = await registerCollectionElementDetailsForStartup();
+      if (changed !== false || get(sidebarCollectionElements.error)) {
+        await sidebarCollectionElements.refetch();
+      }
+    }, "startup.collectionElementDetails").catch((error) => {
+      reportError("startup.collectionElementDetails", error);
+    });
     void import("@/lib/scrapeAllGame")
       .then(({ initializeAllGameCache }) => initializeAllGameCache())
       .catch((error) => reportError("startup.allGameCache", error));
     void import("@/store/works")
       .then(({ works }) => works.ensureRegisteredStories())
       .catch((error) => reportError("startup.works", error));
-  };
-
-  let didInitializeAppUpdate = false;
-  const initializeAppUpdate = () => {
-    if (didInitializeAppUpdate) {
-      return;
-    }
-    didInitializeAppUpdate = true;
     void import("@/store/update")
       .then(({ appUpdate }) => appUpdate.initialize())
       .catch((error) => reportError("startup.update", error));
   };
 
   onMount(() => {
+    const syncTheme = (event: StorageEvent) => theme.onStorage(event);
     if (!isCompanionRoute) {
+      window.addEventListener("storage", syncTheme);
       void theme.initialize().catch((error) => {
         reportError("startup.theme", error);
       });
@@ -210,14 +250,14 @@
       }
     });
 
+    const stopTrackingSync = shouldRunMainStartup ? listenForTrackingState() : undefined;
     if (shouldRunMainStartup) {
       initializeMainApp();
-      initializeAppUpdate();
     }
 
     let cleanupTooltips = () => {};
     let didUnmount = false;
-    void import("@/lib/tooltip").then(({ setupGlobalTooltips }) => {
+    if (windowLabel !== "overlay" && !isScreenshotNotification) void import("@/lib/tooltip").then(({ setupGlobalTooltips }) => {
       if (didUnmount) {
         return;
       }
@@ -264,12 +304,18 @@
 
     return () => {
       didUnmount = true;
+      isMounted = false;
       window.removeEventListener("keydown", handleKeydown);
       if (!isCompanionRoute) {
+        window.removeEventListener("storage", syncTheme);
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
       }
+      stopTrackingSync?.();
       cleanupGlobalErrorLogging();
+      startup?.cancel();
+      releaseLibrary();
+      cleanupLaunchModeRouting();
       cleanupTooltips();
       cleanupHistory();
     };
@@ -277,7 +323,6 @@
 
   $: if (isMounted && shouldRunMainStartup) {
     initializeMainApp();
-    initializeAppUpdate();
   }
   $: if (isMounted && shouldOpenCompanionFromStandaloneStart) {
     replace("/companion");
@@ -322,51 +367,42 @@
   {/await}
 {:else}
   <main
-    class="relative h-full w-full font-sans overflow-hidden flex flex-col transition-colors duration-300"
-    class:bg-bg-primary={!isWorkDetail}
-    class:bg-transparent={isWorkDetail}
+    class="relative h-full w-full font-sans overflow-hidden flex flex-col bg-bg-primary"
+    class:desktop-shell={!isBigPictureRoute}
+    class:big-picture-shell={isBigPictureRoute}
     on:scroll={handleMainScroll}
   >
-    {#if titleBarComponentPromise}
+    {#if isLaunchModeReady && titleBarComponentPromise && !isBigPictureRoute}
       {#await titleBarComponentPromise then module}
         <svelte:component this={module.default} heightClass="h-10" />
       {:catch error}
         <LoadFailure {error} scope="component.titleBar" />
       {/await}
     {/if}
-    {#if $backgroundState.imageUrl}
+    {#if $backgroundState.imageUrl && !isWorkDetail && !isBigPictureRoute}
       {#key $backgroundState.imageUrl}
         <div
           transition:fade={{ duration: 300 }}
-          class="absolute inset-0 bg-cover bg-center z-0 transition-all duration-500 ease-out transform"
-          class:opacity-85={isWorkDetail}
-          class:scale-100={isWorkDetail}
-          class:blur-2xl={!isWorkDetail}
-          class:opacity-50={!isWorkDetail}
-          style="background-image: url('{$backgroundState.imageUrl}'); {isWorkDetail ? 'filter: blur(64px) brightness(1.0);' : ''}"
+          class="absolute inset-0 bg-cover bg-center z-0 blur-2xl opacity-50"
+          style="background-image: url('{$backgroundState.imageUrl}')"
         />
       {/key}
     {/if}
     <div class="relative flex-1 w-full z-10 min-h-0">
-      {#await setDetailPromise then _}
-        {#if layoutComponentPromise}
+        {#if !isLaunchModeReady}
+          <RouteLoading />
+        {:else if layoutComponentPromise}
           {#await layoutComponentPromise then module}
-            <svelte:component this={module.default}>
-              {#key $location}
-                <div
-                  class="absolute inset-0"
-                  in:fade={{ duration: 200, delay: 200 }}
-                  out:fade={{ duration: 200 }}
-                >
-                  <Router {routes} on:routeLoaded={routeLoaded} />
-                </div>
-              {/key}
+            <svelte:component this={module.default} hideChrome={isBigPictureRoute}>
+              <div class="route-viewport absolute inset-0">
+                <Router {routes} on:routeLoading={handleRouteLoading} on:routeLoaded={handleRouteLoaded} />
+                <svelte:component this={pendingRoute?.loadingComponent} />
+              </div>
             </svelte:component>
           {:catch error}
             <LoadFailure {error} scope="component.layout" />
           {/await}
         {/if}
-      {/await}
       {#if importDropFilesComponentPromise}
         {#await importDropFilesComponentPromise then module}
           <svelte:component this={module.default} />

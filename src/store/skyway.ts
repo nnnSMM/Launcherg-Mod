@@ -5,14 +5,13 @@ import {
   uuidV4,
   type RoomPublication,
   type LocalStream,
-  type LocalDataStream,
   type RemoteRoomMember,
 } from "@skyway-sdk/room";
-import { memo } from "../store/memo";
+import { memo } from "../store/memoState";
 import { fetch } from "@tauri-apps/plugin-http";
 import {
   commandSaveFullscreenScreenshot,
-  commandSendRightClick,
+  commandSendRightClickForTrackingGame,
   commandTogglePauseTracking,
   commandGetTrackingState,
 } from "@/lib/command";
@@ -37,15 +36,16 @@ import {
 import { getOrCreateMobileCompanionRoomId } from "@/lib/mobileCompanionRoom";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 import type { CollectionElement } from "@/lib/types";
-import { withRequestTimeout } from "@/lib/requestTimeout";
 import { createCleanupRegistry } from "@/lib/asyncCleanup";
+import { readManagedMemoImage } from "@/lib/memoImageSecurity";
 
 const createSkyWay = () => {
   const roomId = getOrCreateMobileCompanionRoomId(uuidV4);
   type Connection = {
     cleanupRegistry: ReturnType<typeof createCleanupRegistry>;
+    abortController: AbortController;
     authToken?: string;
-    dataStream?: LocalDataStream;
+    dataStream?: { write: (data: string | ArrayBuffer) => void };
     imageSendQueue: Promise<void>;
     sentImagePathSet: Set<string>;
     libraryThumbnailPathSet: Set<string>;
@@ -59,7 +59,7 @@ const createSkyWay = () => {
   const sendImagesAsChunks = async (
     imagePaths: string[],
     owner: Connection,
-    options: { skipSent?: boolean; rememberSent?: boolean } = {},
+    options: { skipSent?: boolean; rememberSent?: boolean; memoGameId?: number } = {},
   ) => {
     const { skipSent = true, rememberSent = true } = options;
     const uniqueImagePaths = Array.from(
@@ -73,7 +73,9 @@ const createSkyWay = () => {
       if (!isActiveConnection(owner)) return;
       try {
         const [{ chunkId, mimeType, totalChunkLength }, chunks] =
-          await createChunks(path);
+          await (options.memoGameId === undefined
+            ? createChunks(path)
+            : createChunks(path, () => readManagedMemoImage(options.memoGameId!, path)));
         if (!isActiveConnection(owner)) return;
         const message: ImageMetadataMessage = {
           type: "image_metadata",
@@ -97,7 +99,7 @@ const createSkyWay = () => {
   const queueImagesAsChunks = (
     imagePaths: string[],
     owner: Connection,
-    options?: { skipSent?: boolean; rememberSent?: boolean },
+    options?: { skipSent?: boolean; rememberSent?: boolean; memoGameId?: number },
   ) => {
     owner.imageSendQueue = owner.imageSendQueue
       .catch((error) => {
@@ -145,7 +147,7 @@ const createSkyWay = () => {
     owner: Connection,
   ) => {
     const { value, imagePaths } = getMemo(workId);
-    await queueImagesAsChunks(imagePaths, owner);
+    await queueImagesAsChunks(imagePaths, owner, { memoGameId: workId });
 
     const message: InitResponseMessage = {
       type: "init_response",
@@ -233,6 +235,7 @@ const createSkyWay = () => {
       activeConnection = null;
     }
     connection.dataStream = undefined;
+    connection.abortController.abort();
     connection.authToken = undefined;
     connection.sentImagePathSet.clear();
     connection.libraryThumbnailPathSet.clear();
@@ -259,44 +262,7 @@ const createSkyWay = () => {
     }
   };
 
-  const initializeConnection = async (connection: Connection) => {
-    try {
-      const { authToken } = await withRequestTimeout(async (signal) => {
-        const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          signal,
-        });
-        return (await response.json()) as { authToken: string };
-      });
-      ensureConnectionIsActive(connection);
-      connection.authToken = authToken;
-
-      const context = await SkyWayContext.Create(authToken);
-      connection.cleanupRegistry.add(() => context.dispose());
-      ensureConnectionIsActive(connection);
-
-      const room = await SkyWayRoom.FindOrCreate(context, {
-        type: "p2p",
-        name: roomId,
-      });
-      ensureConnectionIsActive(connection);
-      const me = await room.join();
-      ensureConnectionIsActive(connection);
-
-      const { removeListener: removeFatalErrorListener } =
-        me.onFatalError.add(() => {
-          if (!isActiveConnection(connection)) return;
-          disposeConnection(connection);
-          showErrorToast("接続が切断されました。");
-        });
-      connection.cleanupRegistry.add(removeFatalErrorListener);
-
-      let myPublication: Awaited<ReturnType<typeof me.publish>>;
-
-      const handleRemoteData = async (data: string) => {
+  const handleRemoteData = async (connection: Connection, data: string) => {
         if (!isActiveConnection(connection)) return;
         const message = parseRemoteMessage(data);
         if (!message) return;
@@ -307,9 +273,27 @@ const createSkyWay = () => {
         switch (message.type) {
           case "ping":
             return;
-          case "memo":
-            setRemoteMemo(message.gameId, message.text);
+          case "memo": {
+            try {
+              setRemoteMemo(message.gameId, message.text);
+              if (message.requestId !== undefined) {
+                sendMessage({
+                  type: "memo_ack", gameId: message.gameId,
+                  requestId: message.requestId, ok: true,
+                }, connection);
+              }
+            } catch (error) {
+              reportError("skyway.memo.save", error);
+              if (message.requestId !== undefined) {
+                sendMessage({
+                  type: "memo_ack", gameId: message.gameId,
+                  requestId: message.requestId, ok: false,
+                  error: getFriendlyErrorMessage(error, "メモの保存に失敗しました"),
+                }, connection);
+              }
+            }
             return;
+          }
           case "init": {
             const response = await createInitResponseMessage(
               message.gameId,
@@ -351,22 +335,31 @@ const createSkyWay = () => {
             } catch (e) {
               reportError("skyway.pause.toggle", e);
               const response = await createControlStatusMessage(
-                getFriendlyErrorMessage(e, "Pauseの切り替えに失敗しました"),
+                getFriendlyErrorMessage(e, "一時停止の切り替えに失敗しました"),
               );
               sendMessage(response, connection);
             }
             break;
           case "take_screenshot": {
-            let didHideText = false;
+            let hiddenTextProcessId: number | undefined;
+            let sessionId: string | undefined;
             try {
+              const state = await commandGetTrackingState();
+              const session = state.sessions.find((entry) => entry.gameId === message.gameId && entry.phase === "tracking");
+              if (!session || session.processId === null) throw new Error("対象ゲームを確認できません");
+              sessionId = session.sessionId;
               if (message.hideText) {
-                await commandSendRightClick();
-                didHideText = true;
+                ensureConnectionIsActive(connection);
+                hiddenTextProcessId = await commandSendRightClickForTrackingGame(message.gameId, session.processId, sessionId);
+                ensureConnectionIsActive(connection);
                 await wait(400);
               }
+              ensureConnectionIsActive(connection);
               const imagePath = await commandSaveFullscreenScreenshot(
                 message.gameId,
+                sessionId,
               );
+              ensureConnectionIsActive(connection);
               sendMessage(
                 {
                   type: "screenshot_result",
@@ -393,10 +386,11 @@ const createSkyWay = () => {
                 connection,
               );
             } finally {
-              if (didHideText) {
+              if (hiddenTextProcessId !== undefined && isActiveConnection(connection)) {
                 await wait(120);
                 try {
-                  await commandSendRightClick();
+                  ensureConnectionIsActive(connection);
+                  await commandSendRightClickForTrackingGame(message.gameId, hiddenTextProcessId, sessionId);
                 } catch (e) {
                   reportError("skyway.screenshot.restore_text", e);
                 }
@@ -406,6 +400,48 @@ const createSkyWay = () => {
           }
         }
       };
+
+
+  const initializeConnection = async (connection: Connection) => {
+    try {
+      const { authToken } = await (async () => {
+        const response = await fetch(SKYWAY_CONNECT_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+          },
+          signal: connection.abortController.signal,
+        });
+        if (response.ok === false) throw new Error("連携サーバーへの接続に失敗しました。");
+        const data: unknown = await response.json();
+        if (!data || typeof data !== "object" || !("authToken" in data) || typeof data.authToken !== "string" || !data.authToken) throw new Error("連携サーバーから認証情報を取得できませんでした。");
+        return { authToken: data.authToken };
+      })();
+      ensureConnectionIsActive(connection);
+      connection.authToken = authToken;
+
+      const context = await SkyWayContext.Create(authToken);
+      connection.cleanupRegistry.add(() => context.dispose());
+      ensureConnectionIsActive(connection);
+
+      const room = await SkyWayRoom.FindOrCreate(context, {
+        type: "p2p",
+        name: roomId,
+      });
+      ensureConnectionIsActive(connection);
+      const me = await room.join();
+      ensureConnectionIsActive(connection);
+
+      const { removeListener: removeFatalErrorListener } =
+        me.onFatalError.add(() => {
+          if (!isActiveConnection(connection)) return;
+          disposeConnection(connection);
+          showErrorToast("接続が切断されました。");
+        });
+      connection.cleanupRegistry.add(removeFatalErrorListener);
+
+      let myPublication: Awaited<ReturnType<typeof me.publish>>;
+
 
       const onPublicate = async (
         publication: RoomPublication<LocalStream>,
@@ -421,7 +457,7 @@ const createSkyWay = () => {
         connection.sentImagePathSet.clear();
         const { removeListener } = stream.onData.add((data) => {
           if (typeof data !== "string") return;
-          void handleRemoteData(data).catch((error) => {
+          void handleRemoteData(connection, data).catch((error) => {
             reportError("skyway.message.handle", error);
           });
         });
@@ -481,13 +517,22 @@ const createSkyWay = () => {
       cleanupRegistry: createCleanupRegistry((error) => {
         reportError("skyway.connection.cleanup", error);
       }),
+      abortController: new AbortController(),
       imageSendQueue: Promise.resolve(),
       sentImagePathSet: new Set(),
       libraryThumbnailPathSet: new Set(),
     };
     activeConnection = connection;
     pendingConnection = connection;
-    const nextPromise = initializeConnection(connection).finally(() => {
+    let timeout: ReturnType<typeof setTimeout>;
+    const timedOut = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        disposeConnection(connection);
+        reject(new Error("補助コントローラーへの接続がタイムアウトしました。"));
+      }, 30_000);
+    });
+    const nextPromise = Promise.race([initializeConnection(connection), timedOut]).finally(() => {
+      clearTimeout(timeout);
       if (pendingConnection === connection) {
         pendingConnection = null;
       }
@@ -543,7 +588,7 @@ const createSkyWay = () => {
     const notSharedImages = imagePaths.filter(
       (path) => !connection.sentImagePathSet.has(path)
     );
-    await queueImagesAsChunks(notSharedImages, connection);
+    await queueImagesAsChunks(notSharedImages, connection, { memoGameId: workId });
 
     const message: MemoMessage = {
       type: "memo",
@@ -553,7 +598,48 @@ const createSkyWay = () => {
     sendMessage(message, connection);
   };
 
-  return { connect, syncMemo, cleanup, roomId };
+  let lanStartQueue = Promise.resolve();
+  const connectLan = async (workId?: number, seiyaUrl = "", address?: string) => {
+    cleanup();
+    const { invoke } = await import("@tauri-apps/api/core");
+    const { listen } = await import("@tauri-apps/api/event");
+    const connection: Connection = {cleanupRegistry:createCleanupRegistry(), abortController:new AbortController(), imageSendQueue:Promise.resolve(), sentImagePathSet:new Set(), libraryThumbnailPathSet:new Set()};
+    activeConnection = connection;
+    let token = "";
+    try {
+      const unlisten = await listen<{token:string,data:string}>("lan-companion-message", event => {
+        if (!isActiveConnection(connection) || event.payload.token !== token) return;
+        const message = parseRemoteMessage(event.payload.data);
+        if (!message) return;
+        if ("gameId" in message && !sidebarCollectionElements.value().some(game => game.id === message.gameId)) return;
+        if (message.type === "library_request") connection.sentImagePathSet.clear();
+        void handleRemoteData(connection, event.payload.data).catch(error => reportError("lan.message", error));
+      });
+      connection.cleanupRegistry.add(unlisten);
+      const start = lanStartQueue.then(() => { ensureConnectionIsActive(connection); return invoke<{url:string}>("start_lan_companion", {address}); });
+      lanStartQueue = start.then(() => {}, () => {});
+      const { url } = await start;
+      const parsed = new URL(url);
+      const params = new URLSearchParams(parsed.hash.split("?")[1]);
+      token = params.get("lanToken") ?? "";
+      connection.cleanupRegistry.add(() => { void invoke("stop_lan_companion",{token}).catch(error => reportError("lan.stop", error)); });
+      ensureConnectionIsActive(connection);
+      let sendQueue = Promise.resolve();
+      connection.dataStream = {write(data) {
+        const packet = typeof data === "string" ? {text:data} : {binary:Array.from(new Uint8Array(data))};
+        sendQueue = sendQueue.then(async () => { if(isActiveConnection(connection)) await invoke("send_lan_companion", {packet, token}); }).catch(error => reportError("lan.send", error));
+      }};
+      if(workId !== undefined) params.set("gameId", String(workId));
+      if(seiyaUrl) params.set("seiyaUrl", seiyaUrl);
+      parsed.hash = '/companion?' + params;
+      return parsed.toString();
+    } catch(error) { disposeConnection(connection); throw error; }
+  };
+  const lanAddresses = async () => {
+    const {invoke} = await import("@tauri-apps/api/core");
+    return invoke<{name:string,address:string}[]>("lan_companion_addresses");
+  };
+  return { connect, connectLan, lanAddresses, syncMemo, cleanup, roomId };
 };
 
 export const skyWay = createSkyWay();

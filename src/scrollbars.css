@@ -1,0 +1,46 @@
+/* The same quiet scrollbars in the document and generated Shadow DOM views. */
+* {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+}
+*::-webkit-scrollbar { width: 6px !important; height: 6px !important; }
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner { background: transparent !important; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(var(--color-scrollbar-thumb, 120, 130, 145), .45) !important;
+  border: 1px solid transparent !important;
+  background-clip: padding-box !important;
+  border-radius: 999px !important;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(var(--color-scrollbar-thumb-hover, 150, 160, 175), .75) !important;
+}
+*::-webkit-scrollbar-button { display: none !important; }
+.simplebar-track { background: transparent !important; }
+.simplebar-track.simplebar-vertical { width: 8px !important; }
+.simplebar-horizontal { height: 6px !important; }
+.simplebar-scrollbar::before {
+  background: rgb(var(--color-scrollbar-thumb, 120, 130, 145)) !important;
+  opacity: 0 !important;
+  border-radius: 999px !important;
+}
+.simplebar-vertical .simplebar-scrollbar::before { left: 2px !important; right: 2px !important; }
+.simplebar-horizontal .simplebar-scrollbar::before { top: 1px !important; bottom: 1px !important; }
+.simplebar-scrollbar.simplebar-visible::before { opacity: .45 !important; }
+.simplebar-scrollbar:hover::before,
+.simplebar-dragging .simplebar-scrollbar::before {
+  background-color: rgb(var(--color-scrollbar-thumb-hover, 150, 160, 175)) !important;
+  opacity: .75 !important;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin !important; scrollbar-color: rgba(var(--color-scrollbar-thumb, 120, 130, 145), .45) transparent !important; }
+}
+/* SimpleBar owns its thumb; its underlying native scrollbar stays hidden. */
+.simplebar-content-wrapper,
+.simplebar-hide-scrollbar,
+.library-viewport { scrollbar-width: none !important; }
+:is(.simplebar-content-wrapper, .simplebar-hide-scrollbar, .library-viewport)::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}

@@ -1,8 +1,10 @@
+pub(crate) mod artwork;
+
 pub struct File {}
 pub struct LnkMetadata {
     pub path: String,
     pub icon: String,
-    #[allow(dead_code)]
+    pub has_arguments: bool,
     pub icon_index: i32,
 }
 
@@ -10,8 +12,8 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     future::Future,
-    io::Cursor,
-    path::{Path, PathBuf},
+    io::{Cursor, Read},
+    path::{Component, Path, PathBuf, Prefix},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -29,14 +31,24 @@ use windows::{
     core::{ComInterface, PCWSTR},
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        Storage::FileSystem::WIN32_FIND_DATAW,
-        System::Com::{CoCreateInstance, CoInitialize, CoUninitialize, CLSCTX_INPROC_SERVER},
+        Storage::FileSystem::{GetDriveTypeW, WIN32_FIND_DATAW},
+        System::Com::{
+            CoCreateInstance, CoInitialize, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        },
         System::Com::{IPersistFile, STGM_READ},
         System::Threading::{
             OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
             PROCESS_TERMINATE,
         },
-        UI::Shell::{IShellLinkW, ShellLink},
+        System::WindowsProgramming::DRIVE_REMOTE,
+        UI::{
+            Shell::{
+                IShellLinkW, ShellExecuteExW, ShellLink, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+                SHELLEXECUTEINFOW,
+            },
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
     },
 };
 
@@ -47,7 +59,7 @@ use crate::infrastructure::util::{
 use super::{
     all_game_cache::{AllGameCache, AllGameCacheOne},
     collection::CollectionElement,
-    distance::get_comparable_distance,
+    distance::scorer,
     Id,
 };
 
@@ -127,7 +139,7 @@ fn remove_word(filename: &str) -> String {
 const IGNORE_GAME_ID: [i32; 4] = [2644, 63, 2797, 10419];
 
 // (string, i32)でstringがファイル名といっちした場合はこのゲームにする
-const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 1] = [("pieces", 27123)];
+const EQUALLY_FILENAME_GAME_ID_PAIR: [(&str, i32); 2] = [("pieces", 27123), ("サクラノ詩", 4529)];
 const PATH_SPECIFIC_GAME_ID_RULES: [(&str, &str, i32); 2] =
     [("枕", "サクラノ詩", 4529), ("nekoneko", "すみれ", 20178)];
 
@@ -141,35 +153,29 @@ fn get_path_specific_game_id(grandparent: Option<&str>, parent: &str) -> Option<
 }
 
 pub fn get_file_name_without_extension(file_path: &str) -> Option<String> {
-    let path = Path::new(file_path);
-    if let Some(file_name) = path.file_name() {
-        if let Some(file_name_str) = file_name.to_str() {
-            let file_name_without_extension = Path::new(file_name_str)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned());
-            return file_name_without_extension;
-        }
-    }
-    None
+    let name = Path::new(file_path).file_name()?.to_str()?;
+    Path::new(name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
 }
 
 pub fn normalize(s: &str) -> String {
-    let mut result = String::new();
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    let mut result = String::with_capacity(s.len());
     for ch in s.chars() {
-        if ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch) {
-            result.push((ch as u32 - 'Ａ' as u32 + 'A' as u32) as u8 as char);
-        } else if ('０'..='９').contains(&ch) {
-            result.push((ch as u32 - '０' as u32 + '0' as u32) as u8 as char);
-        } else {
-            result.push(ch);
-        }
+        result.push(match ch {
+            'Ａ'..='Ｚ' | 'ａ'..='ｚ' | '０'..='９' => char::from((ch as u32 - 0xfee0) as u8),
+            _ => ch,
+        });
     }
     result.to_lowercase()
 }
 
 pub fn get_file_paths_by_exts(
     explorer_dir_path: String,
-    filter_exts: Vec<String>,
+    filter_exts: &[&str],
 ) -> anyhow::Result<Vec<String>> {
     let mut link_file_paths = Vec::new();
 
@@ -180,12 +186,11 @@ pub fn get_file_paths_by_exts(
             let path = entry.path();
 
             if let Some(extension) = path.extension() {
-                let cmp_ext = extension.to_string_lossy().to_lowercase();
-                for filter_ext in filter_exts.iter() {
-                    if cmp_ext == *filter_ext {
-                        let path_str = path.to_string_lossy().to_string();
-                        link_file_paths.push(path_str);
-                    }
+                if filter_exts
+                    .iter()
+                    .any(|ext| extension.eq_ignore_ascii_case(*ext))
+                {
+                    link_file_paths.push(path.to_string_lossy().into_owned());
                 }
             }
         }
@@ -194,19 +199,142 @@ pub fn get_file_paths_by_exts(
     Ok(link_file_paths)
 }
 
-pub fn get_url_file_icon_path(url_file_path: &str) -> anyhow::Result<Option<String>> {
-    let ini_contents = std::fs::read_to_string(url_file_path)?;
-    Ok(get_ini_value(&ini_contents, "IconFile"))
+pub fn is_internet_shortcut(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
 }
 
-fn get_ini_value(contents: &str, key: &str) -> Option<String> {
-    let key_line = contents.lines().find(|&line| line.starts_with(key))?;
-    let parts: Vec<&str> = key_line.splitn(2, '=').collect();
-    if parts.len() == 2 {
-        Some(parts[1].trim().to_string())
-    } else {
-        None
+pub fn open_shell_shortcut(path: &str) -> anyhow::Result<()> {
+    let path = std::path::absolute(path)?;
+    anyhow::ensure!(
+        path.is_file(),
+        "ショートカットが見つかりません: {}",
+        path.display()
+    );
+    let file = path.to_string_lossy().as_ref().to_wide_null_terminated();
+    let verb = "open".to_wide_null_terminated();
+    let mut execute = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR::from_raw(verb.as_ptr()),
+        lpFile: PCWSTR::from_raw(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)?;
+        let _com_guard = CoUninitializeGuard;
+        ShellExecuteExW(&mut execute).context("ショートカットを開けませんでした")?;
     }
+    Ok(())
+}
+
+pub(crate) fn read_internet_shortcut(path: &str) -> anyhow::Result<String> {
+    read_internet_shortcut_with_limit(path, 1024 * 1024)
+}
+
+pub(crate) fn read_internet_shortcut_with_limit(path: &str, max_bytes: usize) -> anyhow::Result<String> {
+    use windows::Win32::Globalization::{
+        MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+    };
+
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() <= max_bytes,
+        "インターネットショートカットを読み取れません: {path}"
+    );
+    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let chars = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>();
+        return Ok(String::from_utf16_lossy(&chars));
+    }
+    let bytes = match String::from_utf8(bytes) {
+        Ok(contents) => return Ok(contents),
+        Err(error) => error.into_bytes(),
+    };
+    let mut chars = vec![0; bytes.len()];
+    let written = unsafe {
+        MultiByteToWideChar(
+            CP_ACP,
+            MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+            &bytes,
+            Some(&mut chars),
+        )
+    };
+    if written == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(String::from_utf16_lossy(&chars[..written as usize]))
+}
+
+pub fn get_internet_shortcut_metadata(path: &str) -> anyhow::Result<LnkMetadata> {
+    let contents = read_internet_shortcut(path)?;
+    get_internet_shortcut_value(&contents, "URL")
+        .and_then(|target| url::Url::parse(target).ok())
+        .with_context(|| format!("インターネットショートカットのURLを読み取れません: {path}"))?;
+    let icon = get_internet_shortcut_value(&contents, "IconFile")
+        .and_then(|value| internet_shortcut_icon(Path::new(path), value))
+        .unwrap_or_default();
+    Ok(LnkMetadata {
+        path: path.to_owned(),
+        icon,
+        icon_index: get_internet_shortcut_value(&contents, "IconIndex")
+            .and_then(|index| index.parse().ok())
+            .unwrap_or(0),
+        has_arguments: false,
+    })
+}
+
+fn internet_shortcut_icon(shortcut: &Path, value: &str) -> Option<String> {
+    let expanded = expand_env_vars(value.trim_matches('"'));
+    let path = Path::new(&expanded);
+    if !path.extension().is_some_and(|ext| {
+        ["ico", "exe", "dll"]
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    }) {
+        return None;
+    }
+    let path = if path.has_root()
+        || matches!(path.components().next(), Some(Component::Prefix(_)))
+    {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(shortcut).ok()?.parent()?.join(path)
+    };
+    // Ignore UNC, device paths and mapped network drives during import.
+    match path.components().next() {
+        Some(Component::Prefix(prefix))
+            if path.is_absolute()
+                && matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) =>
+        {
+            let root = format!("{}\\", prefix.as_os_str().to_string_lossy());
+            let root = root.as_str().to_wide_null_terminated();
+            let drive_type = unsafe { GetDriveTypeW(PCWSTR::from_raw(root.as_ptr())) };
+            (drive_type != DRIVE_REMOTE).then(|| path.to_string_lossy().into_owned())
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn get_internet_shortcut_value<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
+    contents
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| !line.eq_ignore_ascii_case("[InternetShortcut]"))
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,21 +367,41 @@ fn parse_steam_appmanifest(contents: &str) -> Option<SteamAppPathMetadata> {
 }
 
 fn get_steam_url_app_id(contents: &str) -> Option<u32> {
-    contents.lines().find_map(|line| {
-        let value = line.trim().strip_prefix("URL=")?.trim();
-        let normalized = value.replace('\\', "/").to_lowercase();
-        for marker in ["steam://rungameid/", "steam://run/"] {
-            if let Some(index) = normalized.find(marker) {
-                let rest = &normalized[index + marker.len()..];
-                let app_id = rest
-                    .chars()
-                    .take_while(|ch| ch.is_ascii_digit())
-                    .collect::<String>();
-                return app_id.parse::<u32>().ok();
+    let target = get_internet_shortcut_value(contents, "URL")?
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let id_and_args = target
+        .strip_prefix("steam://rungameid/")
+        .or_else(|| target.strip_prefix("steam://run/"))?;
+    let end = id_and_args
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(id_and_args.len());
+    id_and_args[..end].parse().ok()
+}
+
+pub(crate) fn steam_shortcut_tracking_id(contents: &str) -> Option<u32> {
+    let mut sections = 0;
+    let mut urls = 0;
+    let mut in_shortcut = false;
+    for line in contents.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_shortcut = line.eq_ignore_ascii_case("[InternetShortcut]");
+            sections += usize::from(in_shortcut);
+        } else if in_shortcut {
+            if let Some((name, url)) = line.split_once('=') {
+                if name.trim().eq_ignore_ascii_case("URL") {
+                    if url.trim().chars().any(char::is_control) {
+                        return None;
+                    }
+                    urls += 1;
+                }
             }
         }
-        None
-    })
+    }
+    if sections != 1 || urls != 1 {
+        return None;
+    }
+    get_steam_url_app_id(contents).filter(|id| *id > 0)
 }
 
 fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
@@ -281,9 +429,327 @@ fn get_steamapps_dir_and_install_dir(path: &str) -> Option<(PathBuf, String)> {
     None
 }
 
+pub fn parse_steam_library_paths(contents: &str) -> Vec<PathBuf> {
+    contents
+        .lines()
+        .filter_map(|line| {
+            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+            if quoted.len() >= 2 && quoted[0].eq_ignore_ascii_case("path") {
+                let path_str = quoted[1].replace("\\\\", "\\");
+                if !path_str.trim().is_empty() {
+                    Some(PathBuf::from(path_str))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SteamInstall {
+    Matched(PathBuf),
+    Ambiguous,
+    Unmatched,
+    Unavailable,
+}
+
+pub(super) fn safe_steam_install_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    !name.is_empty()
+        && !name.ends_with([' ', '.'])
+        && !name.chars().any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
+        && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")
+            })
+        })
+}
+
+fn steam_install_dir(steamapps: &Path, app_id: u32) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let manifest = steamapps.join(format!("appmanifest_{app_id}.acf"));
+    let contents = fs::read_to_string(manifest)?;
+    let name = parse_steam_appmanifest(&contents)
+        .filter(|metadata| metadata.app_id == app_id && app_id > 0)
+        .and_then(|metadata| metadata.install_dir)
+        .filter(|name| safe_steam_install_name(name))
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Invalid Steam appmanifest"))?;
+    let steamapps = steamapps.canonicalize()?;
+    let common = steamapps.join("common").canonicalize()?;
+    let install = common.join(name).canonicalize()?;
+    if !common.starts_with(&steamapps) || common == steamapps
+        || !install.starts_with(&common) || common == install || !install.is_dir()
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "Steam install directory outside library"));
+    }
+    Ok(install)
+}
+
+pub fn find_steam_game_install_dir_in_libraries(app_id: u32, libraries: &[PathBuf]) -> SteamInstall {
+    let mut found = None;
+    let mut incomplete = false;
+    for library in libraries {
+        let steamapps = library.join("steamapps");
+        if !steamapps.is_dir() {
+            incomplete = true;
+            continue;
+        }
+        match steam_install_dir(&steamapps, app_id) {
+            Ok(path) => {
+                if found.as_ref().is_some_and(|previous| *previous != path) {
+                    return SteamInstall::Ambiguous;
+                }
+                found = Some(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A missing appmanifest is normal. A present manifest with a missing
+                // install path cannot establish a unique, healthy installation.
+                let manifest = steamapps.join(format!("appmanifest_{app_id}.acf"));
+                incomplete |= !matches!(manifest.try_exists(), Ok(false));
+            }
+            Err(_) => incomplete = true,
+        }
+    }
+    if incomplete {
+        SteamInstall::Unavailable
+    } else {
+        found.map_or(SteamInstall::Unmatched, SteamInstall::Matched)
+    }
+}
+
+fn steam_roots() -> Vec<PathBuf> {
+    let mut root_candidates = Vec::new();
+
+    #[cfg(windows)]
+    {
+        use winreg::enums::*;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(steam_key) = hkcu.open_subkey(r"Software\Valve\Steam") {
+            if let Ok(steam_path) = steam_key.get_value::<String, _>("SteamPath") {
+                root_candidates.push(PathBuf::from(steam_path));
+            }
+        }
+        if let Ok(prog_files_x86) = std::env::var("ProgramFiles(x86)") {
+            root_candidates.push(PathBuf::from(prog_files_x86).join("Steam"));
+        }
+        if let Ok(prog_files) = std::env::var("ProgramFiles") {
+            root_candidates.push(PathBuf::from(prog_files).join("Steam"));
+        }
+    }
+    root_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
+    root_candidates.push(PathBuf::from(r"C:\Program Files\Steam"));
+
+    let mut roots: Vec<_> = root_candidates.into_iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .filter(|root| root.is_dir())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+pub fn steam_libraries() -> Vec<PathBuf> {
+    let mut all_libraries = Vec::new();
+    for root in steam_roots() {
+        if !root.is_dir() {
+            continue;
+        }
+        if !all_libraries.contains(&root) {
+            all_libraries.push(root.clone());
+        }
+        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(contents) = fs::read_to_string(&vdf_path) {
+            for lib in parse_steam_library_paths(&contents) {
+                if !all_libraries.contains(&lib) {
+                    all_libraries.push(lib);
+                }
+            }
+        }
+    }
+
+    all_libraries
+}
+
+pub fn find_steam_game_install_dir(app_id: u32) -> SteamInstall {
+    find_steam_game_install_dir_in_libraries(app_id, &steam_libraries())
+}
+
+
+pub(crate) struct SteamLaunch {
+    pub app_id: u32,
+    pub executable: PathBuf,
+    pub client: PathBuf,
+}
+
+fn installed_app_ids(steamapps: &Path) -> impl Iterator<Item = u32> {
+    fs::read_dir(steamapps).into_iter().flatten().flatten().filter_map(|entry| {
+        let name = entry.file_name();
+        name.to_str()?.strip_prefix("appmanifest_")?.strip_suffix(".acf")?.parse().ok()
+    })
+}
+
+fn steam_client_root() -> Option<PathBuf> {
+    let mut clients = steam_roots().into_iter().filter(|root| root.join("steam.exe").is_file());
+    let root = clients.next()?;
+    clients.next().is_none().then_some(root)
+}
+
+pub(crate) fn steam_standard_executable(app_id: u32, install: &Path) -> Option<PathBuf> {
+    let client = steam_client_root()?;
+    if !super::steam_appinfo::without_user_override(&client, app_id).ok()? {
+        return None;
+    }
+    let value = super::steam_appinfo::cached_executable(&client, app_id).ok()??;
+    super::steam_appinfo::executable_in(install, &value)
+}
+
+pub(super) fn steamapps_ancestor(executable: &Path) -> Option<&Path> {
+    executable.ancestors().find(|ancestor| {
+        ancestor.file_name().is_some_and(|part| part.eq_ignore_ascii_case("common"))
+            && ancestor.parent().and_then(Path::file_name).is_some_and(|part| part.eq_ignore_ascii_case("steamapps"))
+    })?.parent()
+}
+
+pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
+    let executable = executable.canonicalize().ok()?;
+    let steamapps = steamapps_ancestor(&executable)?;
+    let client = steam_client_root()?;
+    let locations = fs::read_to_string(client.join("steamapps").join("libraryfolders.vdf")).ok()?;
+    let mut libraries = parse_steam_library_paths(&locations);
+    if libraries.is_empty() || libraries.iter().any(|root| !root.is_absolute()) {
+        return None;
+    }
+    libraries.push(client.clone());
+    if !libraries.iter().any(|root| root.join("steamapps").canonicalize().ok().as_deref() == Some(steamapps)) {
+        return None;
+    }
+    let mut matching = installed_app_ids(steamapps).filter(|id| {
+        steam_install_dir(steamapps, *id).is_ok_and(|directory| executable.starts_with(directory))
+    });
+    let app_id = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let SteamInstall::Matched(install) = find_steam_game_install_dir_in_libraries(app_id, &libraries) else {
+        return None;
+    };
+    let standard = super::steam_appinfo::cached_executable(&client, app_id).ok()??;
+    if super::steam_appinfo::executable_in(&install, &standard)? != executable ||
+        !super::steam_appinfo::without_user_override(&client, app_id).ok()?
+    {
+        return None;
+    }
+    Some(SteamLaunch { app_id, executable, client })
+}
+
+fn prepare_generated_steam_shortcut(config: &Path, app_id: u32) -> anyhow::Result<PathBuf> {
+    use crate::infrastructure::util::atomic_move_replace;
+    use std::io::Write;
+    anyhow::ensure!(app_id > 0, "Invalid Steam AppID");
+    fs::create_dir_all(config)?;
+    let root = config.canonicalize()?;
+    let mut directory = root.clone();
+    for segment in ["shortcuts", "steam"] {
+        let child = directory.join(segment);
+        match fs::create_dir(&child) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        let actual = child.canonicalize()?;
+        anyhow::ensure!(actual == child && actual.is_dir(), "Invalid Steam shortcut directory");
+        directory = actual;
+    }
+    let destination = directory.join(format!("{app_id}.url"));
+    let contents = format!("[InternetShortcut]\r\nURL=steam://rungameid/{app_id}\r\n");
+    let valid = || {
+        fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_file() && meta.len() == contents.len() as u64)
+            && destination.canonicalize().ok().as_ref() == Some(&destination)
+            && fs::read(&destination).is_ok_and(|current| current == contents.as_bytes())
+    };
+    if !valid() {
+        if let Ok(metadata) = fs::symlink_metadata(&destination) {
+            anyhow::ensure!(metadata.is_file() && destination.canonicalize()? == destination, "Invalid generated shortcut");
+        }
+        let temporary = directory.join(format!(".{}-{}.tmp", app_id, uuid::Uuid::new_v4()));
+        let written = (|| -> anyhow::Result<()> {
+            let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)?;
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            atomic_move_replace(&temporary, &destination)
+        })();
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    }
+    anyhow::ensure!(valid(), "Generated Steam shortcut changed before launch");
+    Ok(destination)
+}
+
+#[cfg(windows)]
+pub(crate) fn steam_handler_matches(client: &Path) -> bool {
+    use windows::{core::{PCWSTR, PWSTR}, Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE}};
+    let scheme = "steam".to_wide_null_terminated();
+    let mut buffer = vec![0u16; 32_768];
+    let mut length = buffer.len() as u32;
+    let result = unsafe {
+        AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, PCWSTR::from_raw(scheme.as_ptr()),
+            PCWSTR::null(), PWSTR::from_raw(buffer.as_mut_ptr()), &mut length)
+    };
+    if result.0 != 0 {
+        return false;
+    }
+    let Some(end) = buffer.iter().position(|character| *character == 0) else { return false };
+    let Ok(executable) = String::from_utf16(&buffer[..end]) else { return false };
+    std::fs::canonicalize(executable).ok().zip(client.join("steam.exe").canonicalize().ok())
+        .is_some_and(|(handler, expected)| handler == expected)
+}
+
+pub(crate) fn open_generated_steam_shortcut(config: &Path, client: &Path, app_id: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(steam_handler_matches(client), "STORE_LAUNCHER_UNAVAILABLE");
+    let destination = prepare_generated_steam_shortcut(config, app_id)?;
+    let path = destination.to_str().context("Invalid shortcut path encoding")?;
+    let path = path.strip_prefix(r"\\?\").filter(|path| path.as_bytes().get(1) == Some(&b':')).unwrap_or(path);
+    open_shell_shortcut(path)
+}
+
+pub(crate) fn store_import_directories() -> Vec<PathBuf> {
+    store_import_directories_with_dmm().0
+}
+
+pub(crate) fn store_import_directories_with_dmm() -> (Vec<PathBuf>, super::dmm_shortcut::DmmInstallations) {
+    let mut directories = std::collections::BTreeSet::new();
+    for library in steam_libraries() {
+        let steamapps = library.join("steamapps");
+        let Ok(entries) = fs::read_dir(&steamapps) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(app_id) = name.to_str()
+                .and_then(|name| name.strip_prefix("appmanifest_"))
+                .and_then(|name| name.strip_suffix(".acf"))
+                .and_then(|id| id.parse::<u32>().ok()) else { continue };
+            if let Ok(directory) = steam_install_dir(&steamapps, app_id) {
+                directories.insert(directory);
+            }
+        }
+    }
+    let dmm = super::dmm_shortcut::DmmInstallations::read_current();
+    directories.extend(dmm.directories());
+    (directories.into_iter().collect(), dmm)
+}
+
+pub(crate) use super::dmm_shortcut::read_dmm_install_dirs;
+
 pub fn get_steam_app_metadata_by_path(path: &str) -> Option<SteamAppPathMetadata> {
-    if path.to_lowercase().ends_with(".url") {
-        return fs::read_to_string(path)
+    if is_internet_shortcut(path) {
+        return read_internet_shortcut(path)
             .ok()
             .and_then(|contents| get_steam_url_app_id(&contents))
             .map(|app_id| SteamAppPathMetadata {
@@ -403,40 +869,6 @@ fn get_steam_app_id_from_thumbnail_candidates(candidates: &[String]) -> Option<u
     })
 }
 
-fn get_thumbnail_source_path(element: &super::collection::NewCollectionElement) -> Option<String> {
-    if let Some(exe_path) = &element.exe_path {
-        return Some(exe_path.clone());
-    }
-
-    let lnk_path = element.lnk_path.as_ref()?;
-    if lnk_path.to_lowercase().ends_with(".lnk") {
-        if let Ok(metadatas) = get_lnk_metadatas(vec![lnk_path]) {
-            if let Some(metadata) = metadatas.get(lnk_path.as_str()) {
-                return Some(metadata.path.clone());
-            }
-        }
-    }
-
-    Some(lnk_path.clone())
-}
-
-pub fn get_thumbnail_candidate_urls(
-    element: &super::collection::NewCollectionElement,
-    fallback_thumbnail_url: String,
-) -> Vec<String> {
-    let mut urls = get_thumbnail_source_path(element)
-        .as_deref()
-        .and_then(get_steam_app_metadata_by_path)
-        .map(|metadata| get_steam_thumbnail_candidate_urls(metadata.app_id))
-        .unwrap_or_default();
-
-    if !fallback_thumbnail_url.trim().is_empty() {
-        urls.push(fallback_thumbnail_url);
-    }
-
-    urls
-}
-
 fn expand_env_vars(path: &str) -> String {
     use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
     let input = path.to_wide_null_terminated();
@@ -454,18 +886,26 @@ fn expand_env_vars(path: &str) -> String {
 }
 
 pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&str, LnkMetadata>> {
+    let (url_paths, lnk_paths): (Vec<_>, Vec<_>) = lnk_file_paths
+        .into_iter()
+        .partition(|path| is_internet_shortcut(path));
     let mut metadatas = HashMap::new();
+    for path in url_paths {
+        metadatas.insert(path, get_internet_shortcut_metadata(path)?);
+    }
+    if lnk_paths.is_empty() {
+        return Ok(metadatas);
+    }
 
     unsafe {
         CoInitialize(None)?;
         let _com_guard = CoUninitializeGuard;
 
-        let mut target_path_vec: Vec<u16> = vec![0; 261];
-        let target_path_slice =
-            std::slice::from_raw_parts_mut(target_path_vec.as_mut_ptr(), target_path_vec.len());
+        let mut target_path = vec![0; 32768];
+        let mut icon_path = vec![0; 32768];
 
-        for file_path in lnk_file_paths {
-            if file_path.to_lowercase().ends_with("lnk") {
+        for file_path in lnk_paths {
+            if file_path.to_ascii_lowercase().ends_with(".lnk") {
                 let shell_link: IShellLinkW =
                     CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
 
@@ -475,14 +915,22 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                     STGM_READ,
                 )?;
 
-                shell_link.GetPath(target_path_slice, &mut WIN32_FIND_DATAW::default(), 0)?;
-                let path =
-                    expand_env_vars(&PCWSTR::from_raw(target_path_vec.as_mut_ptr()).to_string()?);
+                shell_link.GetPath(&mut target_path, &mut WIN32_FIND_DATAW::default(), 0)?;
+                let path = expand_env_vars(&PCWSTR::from_raw(target_path.as_ptr()).to_string()?);
 
+                let mut arguments = [0; 2];
+                let has_arguments = shell_link.GetArguments(&mut arguments).is_err() || arguments[0] != 0;
                 let mut icon_index = 0i32;
-                shell_link.GetIconLocation(target_path_slice, &mut icon_index)?;
-                let icon =
-                    expand_env_vars(&PCWSTR::from_raw(target_path_vec.as_mut_ptr()).to_string()?);
+                // IconLocation is optional. An unreadable icon does not invalidate the launch target.
+                icon_path[0] = 0;
+                let icon = match shell_link.GetIconLocation(&mut icon_path, &mut icon_index) {
+                    Ok(()) => expand_env_vars(
+                        &PCWSTR::from_raw(icon_path.as_ptr())
+                            .to_string()
+                            .unwrap_or_default(),
+                    ),
+                    Err(_) => String::new(),
+                };
 
                 metadatas.insert(
                     file_path,
@@ -490,21 +938,11 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
                         path,
                         icon,
                         icon_index,
-                    },
-                );
-            } else if file_path.to_lowercase().ends_with("url") {
-                let icon_file = get_url_file_icon_path(file_path)?;
-
-                metadatas.insert(
-                    file_path,
-                    LnkMetadata {
-                        path: file_path.to_string(),
-                        icon: expand_env_vars(&icon_file.unwrap_or_default()),
-                        icon_index: 0,
+                        has_arguments,
                     },
                 );
             } else {
-                return Err(anyhow::anyhow!("{} is not end lnk|url", file_path));
+                return Err(anyhow::anyhow!("{} is not a shortcut", file_path));
             }
         }
     }
@@ -512,121 +950,136 @@ pub fn get_lnk_metadatas(lnk_file_paths: Vec<&str>) -> anyhow::Result<HashMap<&s
 }
 
 pub fn get_most_probable_game_candidate(
-    id_name_pairs: &AllGameCache,
+    cache: &AllGameCache,
     filepath: String,
 ) -> anyhow::Result<Option<(AllGameCacheOne, String)>> {
-    let candidates: AllGameCache =
-        get_game_candidates_by_exe_path(id_name_pairs, &filepath, 0.8, 1)?;
-    Ok(candidates
-        .first()
-        .map(|candidate| (candidate.clone(), filepath)))
+    Ok(get_game_candidates_by_exe_path(cache, &filepath, 0.8, 1)?
+        .into_iter()
+        .next()
+        .map(|candidate| (candidate, filepath)))
 }
 
 pub fn get_game_candidates_by_exe_path(
-    id_name_pairs: &AllGameCache,
+    cache: &AllGameCache,
     filepath: &str,
-    threshould: f32,
+    threshold: f32,
     candidate_limit: usize,
 ) -> anyhow::Result<AllGameCache> {
-    // 親フォルダ名（直接の親）
-    let parent = Path::new(&filepath)
-        .parent()
-        .and_then(|v| {
-            v.file_name().map(|name| normalize(name.to_string_lossy().as_ref()))
-        })
-        .ok_or(anyhow::anyhow!("can not get parent"))?;
-
-    // 祖父母フォルダ名／ブランド名相当のフォルダ（親の親）
-    let grandparent = Path::new(&filepath)
-        .parent()
-        .and_then(|p| p.parent())
-        .and_then(|v| {
-            v.file_name().map(|name| normalize(name.to_string_lossy().as_ref()))
-        });
-
-    let filename: String =
-        get_file_name_without_extension(filepath).ok_or(anyhow::anyhow!("can not get filename"))?;
-    let filename = normalize(&filename);
-
-    // インストーラー・マニュアル等は親フォルダ名に関わらず完全除外
+    let folder_name = |p: &Path| p.file_name().map(|name| normalize(&name.to_string_lossy()));
+    let dir = Path::new(filepath).parent();
+    let parent = dir
+        .and_then(folder_name)
+        .ok_or_else(|| anyhow::anyhow!("can not get parent"))?;
+    let grandparent = dir.and_then(Path::parent).and_then(folder_name);
+    let filename = normalize(
+        &get_file_name_without_extension(filepath)
+            .ok_or_else(|| anyhow::anyhow!("can not get filename"))?,
+    );
     if not_game_strictly(&filename) {
         return Ok(vec![]);
     }
 
-    // BGI・SiglusEngine等の汎用エンジン名はファイル名判定のみスキップ、親フォルダ名判定は継続
-    let is_skip_filename_check =
-        is_engine_name(&filename) || filename == "game" || filename == "start";
-
+    let match_folders = !is_internet_shortcut(filepath);
+    let skip_file = is_engine_name(&filename) || matches!(filename.as_str(), "game" | "start");
     let filename = remove_word(&filename);
-
-    let mut distance_pairs = vec![];
-
-    if let Some(id) = get_path_specific_game_id(grandparent.as_deref(), &parent) {
-        if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
-            return Ok(vec![candidate.clone()]);
+    let folder_id =
+        get_path_specific_game_id(grandparent.as_deref(), &parent).filter(|_| match_folders);
+    // ファイル名が略称でも、同じ題名で始まる正式名のフォルダがあれば通常の照合を優先する。
+    let names_edition = |dir: &str| {
+        dir.len() > filename.len()
+            && dir.starts_with(&filename)
+            && cache.iter().any(|game| game.gamename == dir)
+    };
+    let file_ids = EQUALLY_FILENAME_GAME_ID_PAIR
+        .into_iter()
+        .filter_map(|(name, id)| (name == filename).then_some(id))
+        .filter(|_| {
+            !(match_folders
+                && (names_edition(&parent) || grandparent.as_deref().is_some_and(names_edition)))
+        });
+    for id in folder_id.into_iter().chain(file_ids) {
+        if let Some(game) = cache.iter().find(|game| game.id == id) {
+            return Ok(vec![game.clone()]);
         }
     }
 
-    for (equally_filename, id) in EQUALLY_FILENAME_GAME_ID_PAIR {
-        if filename == *equally_filename {
-            if let Some(candidate) = id_name_pairs.iter().find(|v| v.id == id) {
-                return Ok(vec![candidate.clone()]);
+    if candidate_limit == 0 {
+        return Ok(vec![]);
+    }
+
+    let terms = [
+        (!skip_file).then_some(filename.as_str()),
+        match_folders.then_some(parent.as_str()),
+        grandparent.as_deref().filter(|_| match_folders),
+    ];
+    let exact = terms.map(Option::unwrap_or_default);
+    let games = cache.iter().filter(|g| !IGNORE_GAME_ID.contains(&g.id));
+
+    // 自動登録では最初の満点が勝つ。巨大な入力は f32 の丸めで非一致でも満点になり得る。
+    const EXACT_LIMIT: usize = 1 << f32::MANTISSA_DIGITS;
+    if candidate_limit == 1 && threshold < 1.0 && exact.iter().all(|s| s.len() < EXACT_LIMIT) {
+        for game in games.clone().take_while(|g| g.gamename.len() < EXACT_LIMIT) {
+            if !game.gamename.is_empty() && exact.contains(&game.gamename.as_str()) {
+                return Ok(vec![game.clone()]);
             }
         }
     }
 
-    for pair in id_name_pairs.iter() {
-        let mut is_ignore = false;
-        for ignore_id in IGNORE_GAME_ID {
-            if pair.id == ignore_id {
-                is_ignore = true;
-            }
+    let scorers: Vec<_> = terms.into_iter().flatten().map(scorer).collect();
+    let mut cutoff = threshold;
+    let mut matches = Vec::new();
+    for game in games {
+        let mut score = 0.0f32;
+        for compare in &scorers {
+            score = score.max(compare(&game.gamename, cutoff.max(score)));
         }
-        if is_ignore {
-            continue;
-        }
-
-        let mut val: f32 = 0.0;
-        if !is_skip_filename_check {
-            val = val.max(get_comparable_distance(&filename, &pair.gamename));
-        }
-
-        // 親フォルダ名でゲーム名と比較
-        val = val.max(get_comparable_distance(&parent, &pair.gamename));
-        // 祖父母フォルダ名でゲーム名と比較（ブランド名フォルダの下にゲームフォルダがある場合のケア）
-        if let Some(ref gp) = grandparent {
-            val = val.max(get_comparable_distance(gp, &pair.gamename));
-        }
-        if val > threshould {
-            distance_pairs.push((pair.clone(), val));
-        }
-    }
-
-    if distance_pairs.is_empty() {
-        for pair in id_name_pairs.iter() {
-            if filename.len() > 5 && pair.gamename.contains(&filename) {
-                distance_pairs.push((pair.clone(), filename.len() as f32));
-            }
-            if parent.len() > 5 && pair.gamename.contains(&parent) {
-                distance_pairs.push((pair.clone(), parent.len() as f32));
+        if score > cutoff {
+            matches.push((game, score));
+            // 上位候補が揃ったら同点の先着順を維持し、後続の比較の下限を上げる。
+            if matches.len() == candidate_limit.saturating_mul(2) {
+                matches.sort_by(|a, b| b.1.total_cmp(&a.1));
+                matches.truncate(candidate_limit);
+                cutoff = matches[candidate_limit - 1].1;
             }
         }
     }
-
-    distance_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    let mut res = vec![];
-    for (pair, _) in distance_pairs {
-        if res.len() < candidate_limit {
-            res.push(pair)
+    if matches.is_empty() {
+        // 部分一致は従来どおり除外IDも対象。ファイルと親の両方に一致したら両方を残す。
+        for game in cache {
+            if filename.len() > 5 && game.gamename.contains(&filename) {
+                matches.push((game, filename.len() as f32));
+            }
+            if match_folders && parent.len() > 5 && game.gamename.contains(&parent) {
+                matches.push((game, parent.len() as f32));
+            }
         }
     }
-    Ok(res)
+    matches.sort_by(|a, b| b.1.total_cmp(&a.1));
+    matches.truncate(candidate_limit);
+    Ok(matches.into_iter().map(|(game, _)| game.clone()).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_image_dirs_keep_the_registered_paths_for_each_game() {
+        let root = TempDir::new("collection-images");
+        let dirs = CollectionImageDirs::prepare(&root.0);
+        for id in [1, 42000] {
+            let game = Id::new(id);
+            let name = format!("{id}.png");
+            for (path, folder) in [
+                (dirs.icon(&game), "game-icons"),
+                (dirs.thumbnail(&game), "thumbnails"),
+            ] {
+                let dir = root.0.join(folder);
+                assert!(dir.is_dir());
+                assert_eq!(Path::new(&path), dir.join(&name));
+            }
+        }
+    }
 
     // ========================================
     // not_game のテスト
@@ -741,27 +1194,219 @@ mod tests {
     }
 
     // ========================================
-    // get_ini_value のテスト
+    // インターネットショートカットのテスト
     // ========================================
     #[test]
-    fn test_get_ini_value_found() {
-        let contents = "[InternetShortcut]\nURL=https://example.com\nIconFile=icon.ico";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, Some("icon.ico".to_string()));
+    fn internet_shortcut_reads_windows_unicode_and_steam_metadata() {
+        let directory = TempDir::new("internet-shortcut");
+        let shortcut = directory.0.join("作品名.URL");
+        let contents = "[InternetShortcut]\r\nurl = steam://rungameid/3101040\r\nIconFile = C:\\ゲーム\\作品名.ico\r\n";
+        let utf16: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain(contents.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        fs::write(&shortcut, utf16).unwrap();
+        let path = shortcut.to_str().unwrap();
+
+        let metadata = get_lnk_metadatas(vec![path]).unwrap();
+        assert_eq!(metadata[path].path, path);
+        assert_eq!(metadata[path].icon, "C:\\ゲーム\\作品名.ico");
+        assert_eq!(
+            get_steam_app_metadata_by_path(path).unwrap().app_id,
+            3101040
+        );
     }
 
     #[test]
-    fn test_get_ini_value_not_found() {
-        let contents = "[InternetShortcut]\nURL=https://example.com";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, None);
+    fn internet_shortcut_requires_a_target_in_its_own_section() {
+        let directory = TempDir::new("internet-shortcut-target");
+        let shortcut = directory.0.join("game.url");
+        let path = shortcut.to_str().unwrap();
+        fs::write(&shortcut, "\u{feff}[InternetShortcut]\nURL=https://example.com").unwrap();
+        assert_eq!(get_internet_shortcut_metadata(path).unwrap().icon, "");
+
+        fs::write(&shortcut, "[InternetShortcut]\n[Other]\nURL=https://example.com").unwrap();
+        assert!(get_internet_shortcut_metadata(path).is_err());
     }
 
     #[test]
-    fn test_get_ini_value_with_spaces() {
-        let contents = "IconFile = icon.ico";
-        let result = get_ini_value(contents, "IconFile");
-        assert_eq!(result, Some("icon.ico".to_string()));
+    fn internet_shortcut_resolves_relative_icons_without_using_unc_paths() {
+        let shortcut = Path::new(r"C:\Games\game.url");
+        assert_eq!(
+            internet_shortcut_icon(shortcut, r"icons\game.ico").as_deref(),
+            Some(r"C:\Games\icons\game.ico")
+        );
+        assert_eq!(
+            internet_shortcut_icon(shortcut, r"\\server\share\game.ico"),
+            None
+        );
+    }
+
+    #[test]
+    fn internet_shortcut_matching_uses_its_filename() {
+        let games = vec![AllGameCacheOne::new(1, "starlight".into())];
+        assert!(get_most_probable_game_candidate(
+            &games,
+            "C:/Games/Starlight/Support.url".to_string(),
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            get_most_probable_game_candidate(&games, "C:/Desktop/Starlight.URL".to_string())
+                .unwrap()
+                .map(|(game, _)| game.id),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn test_parse_steam_library_paths() {
+        let contents = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+	}
+	"1"
+	{
+		"path"		"E:\\SteamLibrary"
+		"label"		""
+	}
+}
+"#;
+        let paths = parse_steam_library_paths(contents);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(paths[1], PathBuf::from(r"E:\SteamLibrary"));
+    }
+
+    #[test]
+    fn generated_steam_shortcut_is_reused_and_repairs_corruption() {
+        let temp = TempDir::new("steam-generated-shortcut");
+        let path = prepare_generated_steam_shortcut(&temp.0, 42).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[InternetShortcut]\r\nURL=steam://rungameid/42\r\n");
+        assert_eq!(prepare_generated_steam_shortcut(&temp.0, 42).unwrap(), path);
+        fs::write(&path, "broken").unwrap();
+        assert_eq!(prepare_generated_steam_shortcut(&temp.0, 42).unwrap(), path);
+        assert_eq!(steam_shortcut_tracking_id(&read_internet_shortcut(path.to_str().unwrap()).unwrap()), Some(42));
+        assert!(prepare_generated_steam_shortcut(&temp.0, 0).is_err());
+    }
+
+    #[test]
+    #[ignore = "reads the current Windows Steam installation without launching or editing games"]
+    fn inspect_local_steam_launch_equivalence() {
+        let client = steam_client_root().expect("one Steam client");
+        let libraries = steam_libraries();
+        let ids: std::collections::BTreeSet<_> = libraries.iter()
+            .flat_map(|root| installed_app_ids(&root.join("steamapps"))).collect();
+        assert!(!ids.is_empty());
+        println!("Steam protocol handler matches cache client: {}", steam_handler_matches(&client));
+        let mut ready = 0;
+        for id in &ids {
+            let result = match super::super::steam_appinfo::cached_executable(&client, *id) {
+                Ok(Some(exe)) => match find_steam_game_install_dir_in_libraries(*id, &libraries) {
+                    SteamInstall::Matched(install) => match super::super::steam_appinfo::executable_in(&install, &exe) {
+                        Some(exe) if resolve_steam_launch(&exe).is_some_and(|launch| launch.app_id == *id) => {
+                            ready += 1;
+                            "verified equivalent"
+                        }
+                        Some(_) => "user settings or install identity unverified",
+                        None => "standard executable unavailable",
+                    },
+                    _ => "install identity unavailable",
+                },
+                Ok(None) => "nonstandard launch",
+                Err(_) => "cache record unavailable or invalid",
+            };
+            println!("Steam AppID {id}: {result}");
+        }
+        println!("Steam local equivalence: {ready}/{} apps", ids.len());
+    }
+
+    #[test]
+    #[ignore = "opens one user-selected installed game through the official Steam client"]
+    fn windows_generated_steam_shortcut_starts_verified_process() {
+        use sysinfo::{ProcessExt, System, SystemExt};
+        let id: u32 = std::env::var("LAUNCHERG_SMOKE_STEAM_APPID").expect("selected test AppID")
+            .parse().expect("numeric test AppID");
+        let SteamInstall::Matched(install) = find_steam_game_install_dir(id) else {
+            panic!("test title needs a verified installation");
+        };
+        let path = steam_standard_executable(id, &install).expect("test title needs a standard EXE");
+        let matched = resolve_steam_launch(&path).expect("test title needs equivalent launch");
+        assert_eq!(matched.app_id, id);
+        let mut system = System::new();
+        let is_running = |system: &mut System| {
+            system.refresh_processes();
+            system.processes().values().any(|process| process.exe().canonicalize().ok().as_ref() == Some(&path))
+        };
+        assert!(!is_running(&mut system), "test title is already running");
+        let config = TempDir::new("steam-runtime-smoke");
+        open_generated_steam_shortcut(&config.0, &matched.client, id).expect("official shortcut was not accepted");
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(40) {
+            if is_running(&mut system) {
+                println!("AppID {id}: verified game process observed in {:.1}s", start.elapsed().as_secs_f64());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        panic!("Windows accepted the shortcut, but the Steam game process was not observed");
+    }
+
+    #[test]
+    fn test_find_steam_game_install_dir() {
+        let temp_dir = TempDir::new("steam-game-install-dir");
+        let steam_dir = temp_dir.0.join("Steam");
+        let steamapps = steam_dir.join("steamapps");
+        let common = steamapps.join("common").join("MyGame");
+        fs::create_dir_all(&common).unwrap();
+
+        let manifest = steamapps.join("appmanifest_12345.acf");
+        fs::write(
+            &manifest,
+            r#"
+"AppState"
+{
+    "appid"     "12345"
+    "installdir"        "MyGame"
+}
+"#,
+        )
+        .unwrap();
+
+        let library_paths = vec![steam_dir.clone()];
+        let install_dir = find_steam_game_install_dir_in_libraries(12345, &library_paths);
+        assert_eq!(install_dir, SteamInstall::Matched(common.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn steam_install_rejects_invalid_and_ambiguous_manifests() {
+        let temp = TempDir::new("steam-strict-install-dirs");
+        let libraries = [temp.0.join("A"), temp.0.join("B")];
+        let manifest = |library: &Path, id, name| {
+            let steamapps = library.join("steamapps");
+            fs::create_dir_all(steamapps.join("common/Game")).unwrap();
+            fs::write(steamapps.join("appmanifest_42.acf"),
+                format!("\"appid\" \"{id}\"\n\"installdir\" \"{name}\"")).unwrap();
+        };
+        manifest(&libraries[0], 99, "Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries[..1]), SteamInstall::Unavailable);
+        manifest(&libraries[0], 42, "../Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries[..1]), SteamInstall::Unavailable);
+        manifest(&libraries[0], 42, "Game");
+        assert!(matches!(find_steam_game_install_dir_in_libraries(42, &[libraries[0].clone(), libraries[0].clone()]), SteamInstall::Matched(_)));
+        manifest(&libraries[1], 42, "Game");
+        assert_eq!(find_steam_game_install_dir_in_libraries(42, &libraries), SteamInstall::Ambiguous);
+    }
+
+    #[test]
+    fn store_tracking_rejects_multiple_url_keys_and_accepts_explicit_arguments() {
+        let contents = "[InternetShortcut]\r\nURL=steam://run/42//-novel\r\n";
+        assert_eq!(steam_shortcut_tracking_id(contents), Some(42));
+        assert_eq!(steam_shortcut_tracking_id(&format!("{contents}URL=steam://run/43")), None);
     }
 
     #[test]
@@ -844,185 +1489,149 @@ mod tests {
         assert!(parse_steam_app_details_thumbnail_urls(body, 4_800_570).is_err());
     }
 
-    // ========================================
-    // 既存テスト
-    // ========================================
+    fn candidate_ids(games: &[(i32, &str)], path: &str, threshold: f32, limit: usize) -> Vec<i32> {
+        let games = games
+            .iter()
+            .map(|&(id, name)| AllGameCacheOne::new(id, name.to_owned()))
+            .collect();
+        get_game_candidates_by_exe_path(&games, path, threshold, limit)
+            .unwrap()
+            .into_iter()
+            .map(|g| g.id)
+            .collect()
+    }
+
     #[test]
     fn test_get_game_candidates_by_exe_path() {
-        let res = get_game_candidates_by_exe_path(
-            &vec![AllGameCacheOne::new(
-                27123,
-                "pieces/渡り鳥のソムニウム".to_string(),
-            )]
-            .into_iter()
-            .map(|pair| AllGameCacheOne {
-                id: pair.id,
-                gamename: normalize(&pair.gamename),
-            })
-            .collect(),
-            "W:/others/software/Whirlpool/pieces/pieces.exe",
-            0.5,
-            3,
-        )
-        .unwrap();
-        let pieces = res.first().unwrap();
-        assert_eq!(pieces.id, 27123);
+        let cache = [(27123, "pieces/渡り鳥のソムニウム")];
+        let path = "W:/others/software/Whirlpool/pieces/pieces.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.5, 3), [27123]);
     }
 
     #[test]
     fn test_get_game_candidates_empty_cache() {
-        let res =
-            get_game_candidates_by_exe_path(&vec![], "C:/Games/SomeGame/game.exe", 0.5, 3).unwrap();
-        assert!(res.is_empty());
+        assert!(candidate_ids(&[], "C:/Games/SomeGame/game.exe", 0.5, 3).is_empty());
     }
 
     #[test]
     fn test_get_game_candidates_below_threshold() {
-        // 全く関係ないゲーム名 -> 閾値未満でヒットしない
-        let res = get_game_candidates_by_exe_path(
-            &vec![AllGameCacheOne::new(1, "まったく別のゲーム".to_string())],
-            "C:/Games/TotallyDifferent/game.exe",
-            0.9, // 高い閾値
-            3,
-        )
-        .unwrap();
-        // 閾値0.9を超えるマッチがない可能性
-        // (実際の結果はdistance計算次第だが、関係ないゲームなら空になるはず)
-        assert!(res.is_empty());
+        let cache = [(1, "まったく別のゲーム")];
+        let path = "C:/Games/TotallyDifferent/game.exe";
+        assert!(candidate_ids(&cache, path, 0.9, 3).is_empty());
     }
 
     #[test]
     fn test_get_game_candidates_multiple_candidates() {
-        let cache = vec![
-            AllGameCacheOne::new(1, "ゲームA".to_string()),
-            AllGameCacheOne::new(2, "ゲームB".to_string()),
-            AllGameCacheOne::new(3, "ゲームC".to_string()),
-        ];
-        // 親フォルダ名が "ゲームA" に近い場合
-        let res =
-            get_game_candidates_by_exe_path(&cache, "C:/Games/ゲームA/start.exe", 0.5, 5).unwrap();
-        // 少なくとも1件ヒットするはず
-        assert!(!res.is_empty());
-        // 最初の候補が "ゲームA" であること
-        assert_eq!(res.first().unwrap().id, 1);
+        let cache = [(1, "ゲームA"), (2, "ゲームB"), (3, "ゲームC")];
+        let path = "C:/Games/ゲームA/start.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.5, 5), [1, 2, 3]);
     }
 
     #[test]
     fn test_get_game_candidates_not_game_filter() {
-        // インストーラーやマニュアルは除外される
-        let cache = vec![AllGameCacheOne::new(1, "ゲームA".to_string())];
-        let res = get_game_candidates_by_exe_path(&cache, "C:/Games/ゲームA/install.exe", 0.5, 3)
-            .unwrap();
-        // "install" は not_game でtrue -> 空配列
-        assert!(res.is_empty());
+        let cache = [(1, "ゲームA")];
+        assert!(candidate_ids(&cache, "C:/Games/ゲームA/install.exe", 0.5, 3).is_empty());
     }
 
-    // ========================================
-    // 汎用エンジン名ファイルでの親フォルダ名推定のテスト（新規）
-    // ========================================
+    const BGI_GAMES: &[(i32, &str)] = &[
+        (4529, "サクラノ詩 -櫻の森の上を舞う-"),
+        (11396, "サクラノ詩 春ノ雪"),
+        (
+            39075,
+            "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition",
+        ),
+    ];
+    const BGI_PATH: &str = r"E:\VisualNovel\枕\サクラノ詩\BGI.exe";
 
-    // RED: BGI.exeはnot_game対象だが、親フォルダ名「サクラノ詩」から正しく推定できるべき
+    #[test]
+    fn sakuranouta_shortcut_prefers_main_game_even_if_spring_is_listed_first() {
+        let path = "C:/Novel/サクラノ詩.lnk";
+        let games = [BGI_GAMES[1], BGI_GAMES[2], BGI_GAMES[0]];
+        assert_eq!(candidate_ids(&games, path, 0.8, 1), [4529]);
+        assert_eq!(candidate_ids(&games, path, 0.2, 5)[0], 4529);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_keeps_explicit_spring_title() {
+        let path = "C:/Novel/サクラノ詩 春ノ雪.lnk";
+        assert_eq!(candidate_ids(BGI_GAMES, path, 0.8, 1), [11396]);
+    }
+
+    #[test]
+    fn sakuranouta_shortcut_respects_explicit_edition_folders_except_for_urls() {
+        let spring = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.lnk";
+        let anniversary = format!("C:/{}/bin/サクラノ詩.exe", BGI_GAMES[2].1);
+        let title = normalize(BGI_GAMES[2].1);
+        let games = [BGI_GAMES[0], BGI_GAMES[1], (39075, title.as_str())];
+        assert_eq!(candidate_ids(&games, spring, 0.8, 1), [11396]);
+        assert_eq!(candidate_ids(&games, &anniversary, 0.8, 1), [39075]);
+        let url = "C:/Novel/サクラノ詩 春ノ雪/サクラノ詩.url";
+        assert_eq!(candidate_ids(&games, url, 0.8, 1), [4529]);
+    }
+
     #[test]
     fn test_get_game_candidates_bgi_from_parent_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-            AllGameCacheOne::new(
-                39075,
-                "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition".to_string(),
-            ),
-        ];
-        // パス：e:\VisualNovel\枕\サクラノ詩\BGI.exe
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩\\BGI.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-        assert!(
-            !res.is_empty(),
-            "BGI.exeの親フォルダからサクラノ詩が推定できるべき"
-        );
-        assert_eq!(res.first().unwrap().id, 4529);
+        assert_eq!(candidate_ids(BGI_GAMES, BGI_PATH, 0.8, 1), [4529]);
     }
 
     #[test]
     fn test_get_game_candidates_path_specific_rule_returns_only_exact_candidate() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-            AllGameCacheOne::new(
-                39075,
-                "サクラノ詩 -櫻の森の上を舞う- 10th Anniversary Edition".to_string(),
-            ),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩\\BGI.exe",
-            0.2,
-            5,
-        )
-        .unwrap();
-
-        assert_eq!(res.len(), 1);
-        assert_eq!(res.first().unwrap().id, 4529);
+        assert_eq!(candidate_ids(BGI_GAMES, BGI_PATH, 0.2, 5), [4529]);
     }
 
     #[test]
     fn test_get_game_candidates_bgi_from_exact_derived_parent_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(4529, "サクラノ詩 -櫻の森の上を舞う-".to_string()),
-            AllGameCacheOne::new(11396, "サクラノ詩 春ノ雪".to_string()),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\枕\\サクラノ詩 春ノ雪\\BGI.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-
-        assert_eq!(res.first().unwrap().id, 11396);
+        let path = r"E:\VisualNovel\枕\サクラノ詩 春ノ雪\BGI.exe";
+        assert_eq!(candidate_ids(&BGI_GAMES[..2], path, 0.8, 1), [11396]);
     }
 
     #[test]
     fn test_get_game_candidates_sumire_from_specific_folder() {
-        let cache = vec![
-            AllGameCacheOne::new(373, "すみれ".to_string()),
-            AllGameCacheOne::new(20178, "すみれ".to_string()),
-        ];
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\nekoneko\\すみれ\\すみれ.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-
-        assert_eq!(res.first().unwrap().id, 20178);
+        let cache = [(373, "すみれ"), (20178, "すみれ")];
+        let path = r"E:\VisualNovel\nekoneko\すみれ\すみれ.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [20178]);
     }
 
-    // RED: SiglusEngine.exe はnot_game対象ではないが、親フォルダ名から正しく推定できるべき
     #[test]
     fn test_get_game_candidates_siglusengine_from_parent_folder() {
-        let cache = vec![AllGameCacheOne::new(
-            29016,
-            "summer pockets reflection blue".to_string(),
-        )];
-        // パス：e:\VisualNovel\key\Summer Pockets REFLECTION BLUE\SiglusEngine.exe
-        let res = get_game_candidates_by_exe_path(
-            &cache,
-            "E:\\VisualNovel\\key\\Summer Pockets REFLECTION BLUE\\SiglusEngine.exe",
-            0.8,
-            1,
-        )
-        .unwrap();
-        assert!(
-            !res.is_empty(),
-            "SiglusEngine.exeの親フォルダからSummer Pocketsが推定できるべき"
+        let cache = [(29016, "summer pockets reflection blue")];
+        let path = r"E:\VisualNovel\key\Summer Pockets REFLECTION BLUE\SiglusEngine.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [29016]);
+    }
+
+    #[test]
+    fn test_get_game_candidates_exact_ties_follow_cache_order_and_url_uses_filename_only() {
+        let cache = [(63, "key"), (3, "dir"), (2, "file"), (1, "key")];
+        let path = "C:/key/dir/file.exe";
+        assert_eq!(candidate_ids(&cache, path, 0.8, 1), [3]);
+        assert_eq!(candidate_ids(&cache, path, 0.8, 5), [3, 2, 1]);
+        assert_eq!(candidate_ids(&cache, "C:/key/dir/file.URL", 0.8, 1), [2]);
+        assert!(candidate_ids(&cache, path, 1.0, 1).is_empty());
+        assert!(candidate_ids(&[(1, "")], "D:/a/「」.url", 0.8, 1).is_empty());
+    }
+
+    #[test]
+    fn test_get_game_candidates_keep_earlier_ties_and_allow_late_improvements() {
+        let cache = [
+            (1, "あい"),
+            (2, "あい"),
+            (3, "あ"),
+            (4, "あ"),
+            (5, "あいえ"),
+        ];
+        let path = "D:/a/あいえ.url";
+        let cutoff = crate::domain::distance::get_comparable_distance("あいえ", "あい");
+        assert_eq!(candidate_ids(&cache, path, 0.2, 2), [5, 1]);
+        assert_eq!(candidate_ids(&cache, path, cutoff, 5), [5]);
+    }
+
+    #[test]
+    fn test_get_game_candidates_fallback_retains_duplicates_and_ignored_ids() {
+        let cache = [(63, "abcdef")];
+        assert_eq!(
+            candidate_ids(&cache, "D:/abcdef/abcdef.exe", 0.8, 2),
+            [63, 63]
         );
-        assert_eq!(res.first().unwrap().id, 29016);
     }
 
     // ========================================
@@ -1094,79 +1703,57 @@ pub(crate) async fn acquire_file_discovery_slot() -> anyhow::Result<OwnedSemapho
         .await
         .map_err(|_| anyhow::anyhow!("File discovery concurrency limiter is closed"))
 }
+
+fn image_dir(root: &Path, name: &str) -> PathBuf {
+    let dir = root.join(name);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("Failed to create {}: {}", dir.display(), e);
+    }
+    dir
+}
+
+fn image_path(dir: &Path, id: &Id<CollectionElement>) -> String {
+    dir.join(format!("{}.png", id.value))
+        .to_string_lossy()
+        .into_owned()
+}
+
+// Resolve and prepare both directories once per list, not once per game.
+pub(crate) struct CollectionImageDirs {
+    icons: PathBuf,
+    thumbnails: PathBuf,
+}
+
+impl CollectionImageDirs {
+    pub fn new(handle: &AppHandle) -> Self {
+        Self::prepare(Path::new(&get_save_root_abs_dir(handle)))
+    }
+
+    pub(crate) fn prepare(root: &Path) -> Self {
+        Self {
+            icons: image_dir(root, ICONS_ROOT_DIR),
+            thumbnails: image_dir(root, THUMBNAILS_ROOT_DIR),
+        }
+    }
+
+    pub fn icon(&self, id: &Id<CollectionElement>) -> String {
+        image_path(&self.icons, id)
+    }
+
+    pub fn thumbnail(&self, id: &Id<CollectionElement>) -> String {
+        image_path(&self.thumbnails, id)
+    }
+}
+
 pub fn get_icon_path(
     handle: &Arc<AppHandle>,
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
-    let dir = Path::new(&get_save_root_abs_dir(handle)).join(ICONS_ROOT_DIR);
-    if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!("[get_icon_path] Failed to create {}: {}", dir.display(), e);
-    }
-    Path::new(&dir)
-        .join(format!("{}.png", collection_element_id.value))
-        .to_string_lossy()
-        .to_string()
+    let root = PathBuf::from(get_save_root_abs_dir(handle));
+    image_path(&image_dir(&root, ICONS_ROOT_DIR), collection_element_id)
 }
 
-pub fn find_icon_in_dir_recursive(file_path: &str) -> Option<String> {
-    let path = Path::new(file_path);
-    let parent = path.parent()?;
-
-    for entry in WalkDir::new(parent).into_iter().flatten() {
-        let p = entry.path();
-        if p.is_file()
-            && p.extension()
-                .is_some_and(|ext| ext.to_string_lossy().to_lowercase() == "ico")
-        {
-            return Some(p.to_string_lossy().to_string());
-        }
-    }
-    None
-}
-pub fn save_icon_to_png(
-    handle: &Arc<AppHandle>,
-    file_path: &str,
-    collection_element_id: &Id<CollectionElement>,
-) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
-    let save_png_path = get_icon_path(handle, collection_element_id);
-
-    // If icon already exists, do not overwrite it.
-    if Path::new(&save_png_path).exists() {
-        return Ok(tauri::async_runtime::spawn(async { Ok(()) }));
-    }
-
-    let handle = handle.clone();
-    let source_path = file_path.to_string();
-    Ok(spawn_icon_supervisor(async move {
-        let _slot = acquire_file_discovery_slot().await?;
-
-        // Another request may have completed while this request waited for the shared slot.
-        if Path::new(&save_png_path).exists() {
-            return Ok(());
-        }
-
-        let is_ico = source_path.to_lowercase().ends_with("ico");
-
-        if is_ico {
-            return save_ico_to_png(&source_path, &save_png_path)?.await?;
-        }
-
-        // EXE/LNKなどの場合、子孫フォルダ含め .ico があればそれを優先
-        let path_for_search = source_path.clone();
-        let sibling_ico =
-            tokio::task::spawn_blocking(move || find_icon_in_dir_recursive(&path_for_search))
-                .await?;
-        if let Some(sibling_ico) = sibling_ico {
-            return save_ico_to_png(&sibling_ico, &save_png_path)?.await?;
-        }
-
-        if Path::new(&source_path).exists() {
-            return save_exe_file_png(&handle, &source_path, &save_png_path)?.await?;
-        }
-        save_default_icon(&save_png_path)?.await?
-    }))
-}
-
+#[cfg(test)]
 pub fn save_default_icon(save_png_path: &str) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
     let final_path = PathBuf::from(save_png_path);
     Ok(spawn_icon_supervisor(async move {
@@ -1256,14 +1843,18 @@ impl Drop for StagedImageFile {
 fn validate_png_file(path: &Path) -> anyhow::Result<()> {
     let image = image::open(path)
         .with_context(|| format!("Failed to decode PNG {}", path.to_string_lossy()))?;
-    let (width, height) = image.dimensions();
-    if width == 0 || height == 0 {
-        return Err(anyhow::anyhow!(
-            "Decoded PNG has zero dimensions: {}",
-            path.to_string_lossy()
-        ));
-    }
+    anyhow::ensure!(
+        has_visible_pixels(&image),
+        "Empty image: {}",
+        path.display()
+    );
     Ok(())
+}
+
+fn has_visible_pixels(image: &image::DynamicImage) -> bool {
+    image.width() > 0
+        && image.height() > 0
+        && (!image.color().has_alpha() || image.pixels().any(|(_, _, pixel)| pixel[3] != 0))
 }
 
 static IMAGE_PUBLISH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -1294,15 +1885,10 @@ fn publish_validated_icon(
     validate_png_file(staging_file.path())?;
     let _publish_guard = lock_image_publication()?;
 
-    if let Err(error) = atomic_move_no_clobber(staging_file.path(), final_path) {
-        // If a concurrent producer already published a complete icon, keeping that winner is
-        // equivalent to the pre-existing "do not overwrite" contract.
-        if final_path.exists() && validate_png_file(final_path).is_ok() {
-            return Ok(());
-        }
-        return Err(error);
+    if artwork::has_original_icon(final_path) {
+        return Ok(());
     }
-
+    atomic_move_replace(staging_file.path(), final_path)?;
     staging_file.disarm();
     Ok(())
 }
@@ -1312,50 +1898,6 @@ fn write_default_icon_atomically(final_path: &Path) -> anyhow::Result<()> {
     let default_icon = include_bytes!("../../icons/notfound.png");
     std::fs::write(staging_file.path(), default_icon)?;
     publish_validated_icon(staging_file, final_path)
-}
-
-pub fn save_ico_to_png(
-    file_path: &str,
-    save_png_path: &str,
-) -> anyhow::Result<JoinHandle<anyhow::Result<()>>> {
-    if !file_path.to_lowercase().ends_with("ico") {
-        return Err(anyhow::anyhow!("icon path does not end with .ico"));
-    }
-
-    let source_path = file_path.to_string();
-    let final_path = PathBuf::from(save_png_path);
-    Ok(spawn_icon_supervisor(async move {
-        let staging_file = StagedImageFile::new(&final_path)?;
-        StagingJanitor::global().schedule(staging_file.path());
-        let staging_path_string = staging_file
-            .path()
-            .to_str()
-            .context("ICO staging path is not valid UTF-8")?
-            .to_string();
-        tokio::task::spawn_blocking(move || {
-            match save_ico_to_png_sync(&source_path, &staging_path_string) {
-                Ok(()) => {
-                    if let Err(error) = publish_validated_icon(staging_file, &final_path) {
-                        eprintln!(
-                            "[save_ico_to_png] converted PNG was not published: {}",
-                            error
-                        );
-                        return write_default_icon_atomically(&final_path);
-                    }
-                    Ok(())
-                }
-                Err(error) => {
-                    eprintln!("[save_ico_to_png] ICO conversion failed: {}", error);
-                    drop(staging_file);
-                    if final_path.exists() && validate_png_file(&final_path).is_ok() {
-                        return Ok(());
-                    }
-                    write_default_icon_atomically(&final_path)
-                }
-            }
-        })
-        .await?
-    }))
 }
 
 pub fn replace_game_image_atomically(
@@ -1414,42 +1956,19 @@ fn validate_ico_file(path: &Path) -> anyhow::Result<()> {
 }
 
 pub fn save_ico_to_png_sync(file_path: &str, save_png_path: &str) -> anyhow::Result<()> {
-    // Read an ICO file from disk:
-    let file = std::fs::File::open(file_path)?;
-    let icon_dir = ico::IconDir::read(file)?;
-
-    let largest_entry = icon_dir
-        .entries()
-        .iter()
-        .fold(None, |largest, v| match largest {
-            None => {
-                Some(v)
+    let icon_dir = ico::IconDir::read(fs::File::open(file_path)?)?;
+    let mut entries: Vec<_> = icon_dir.entries().iter().collect();
+    entries.sort_by_key(|entry| {
+        std::cmp::Reverse((entry.width(), entry.height(), entry.bits_per_pixel()))
+    });
+    for entry in entries {
+        if let Ok(image) = entry.decode() {
+            if image.rgba_data().chunks_exact(4).any(|pixel| pixel[3] != 0) {
+                return Ok(image.write_png(fs::File::create(save_png_path)?)?);
             }
-            Some(largest) => {
-                if largest.width() < v.width() {
-                    return Some(v);
-                }
-                Some(largest)
-            }
-        });
-
-    if let Some(entry) = largest_entry {
-        // Decode the first entry into an image:
-        let image = entry.decode()?;
-        // You can get raw RGBA pixel data to pass to another image library:
-        let rgba = image.rgba_data();
-        let expected_len = (4 * image.width() * image.height()) as usize;
-        if rgba.len() != expected_len {
-            return Err(anyhow::anyhow!(
-                "decoded icon has an invalid RGBA buffer length"
-            ));
         }
-        // Alternatively, you can save the image as a PNG file:
-        let file = std::fs::File::create(save_png_path)?;
-        Ok(image.write_png(file)?)
-    } else {
-        Err(anyhow::anyhow!("icon_dir.entries() is empty"))
     }
+    anyhow::bail!("ICO contains no decodable, visible image")
 }
 
 /// EXEファイルからアイコンを抽出してPNGとして保存
@@ -1481,9 +2000,7 @@ pub fn save_exe_file_png(
         let (mut rx, child) = match spawn_result {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("[save_exe_file_png] extract-icon spawn failed: {}", e);
-                drop(staging_file);
-                return write_default_icon_atomically(&final_path);
+                return Err(anyhow::anyhow!("extract-icon spawn failed: {e}"));
             }
         };
         let process_monitor = match ProcessExitMonitor::open(child.pid()) {
@@ -1499,14 +2016,7 @@ pub fn save_exe_file_png(
 
         match wait_for_command_termination(&mut rx, ICON_EXTRACTION_TIMEOUT).await {
             CommandWaitOutcome::Terminated => {
-                if let Err(error) = publish_validated_icon(staging_file, &final_path) {
-                    eprintln!(
-                        "[save_exe_file_png] extract-icon produced no valid PNG: {}",
-                        error
-                    );
-                    return write_default_icon_atomically(&final_path);
-                }
-                return Ok(());
+                return publish_validated_icon(staging_file, &final_path);
             }
             CommandWaitOutcome::Closed => {
                 eprintln!(
@@ -1549,9 +2059,8 @@ pub fn save_exe_file_png(
         }
         drop(staging_file);
 
-        // The sidecar only knows its unique staging path, so a delayed exit cannot race this
-        // independently staged fallback or mutate the final icon.
-        write_default_icon_atomically(&final_path)
+        // A late sidecar only knows the unique staging path. The caller can try the next source.
+        anyhow::bail!("extract-icon did not finish")
     }))
 }
 
@@ -1811,26 +2320,20 @@ pub fn get_thumbnail_path(
     handle: &Arc<AppHandle>,
     collection_element_id: &Id<CollectionElement>,
 ) -> String {
-    let dir = Path::new(&get_save_root_abs_dir(handle)).join(THUMBNAILS_ROOT_DIR);
-    if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!(
-            "[get_thumbnail_path] Failed to create {}: {}",
-            dir.display(),
-            e
-        );
-    }
-    Path::new(&dir)
-        .join(format!("{}.png", collection_element_id.value))
-        .to_string_lossy()
-        .to_string()
+    let root = PathBuf::from(get_save_root_abs_dir(handle));
+    image_path(
+        &image_dir(&root, THUMBNAILS_ROOT_DIR),
+        collection_element_id,
+    )
 }
 
 const SCREENSHOTS_ROOT_DIR: &str = "game-memos";
 const SCREENSHOT_THUMBNAILS_DIR: &str = "thumbnails";
 const SCREENSHOT_THUMBNAIL_MAX_WIDTH: u32 = 640;
 const SCREENSHOT_THUMBNAIL_QUALITY: u8 = 78;
-const THUMBNAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const THUMBNAIL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const THUMBNAIL_FETCH_BUDGET: Duration = Duration::from_secs(30);
+const THUMBNAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const THUMBNAIL_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 const THUMBNAIL_PIPELINE_CONCURRENCY: usize = 4;
 const THUMBNAIL_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 const STEAM_APP_DETAILS_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1862,6 +2365,69 @@ pub fn get_screenshot_thumbnail_path(
 
     let safe_name = filename.replace(['\\', '/'], "_");
     dir.join(format!("{safe_name}.thumb.jpg"))
+}
+
+/// Files owned by one import. No Drop cleanup after publication: an aborted DB await may
+/// already have committed. Only a reported insertion failure may remove these UUID outputs.
+pub(crate) struct ImportedScreenshot {
+    pub filename: String,
+    file_path: PathBuf,
+    thumbnail_path: PathBuf,
+}
+
+impl ImportedScreenshot {
+    pub(crate) fn remove_created_files(&self) {
+        remove_icon_staging_file(&self.thumbnail_path);
+        remove_icon_staging_file(&self.file_path);
+    }
+}
+
+pub(crate) fn import_screenshot_copy(
+    save_root_dir: &str,
+    game_id: i32,
+    source: &Path,
+) -> anyhow::Result<ImportedScreenshot> {
+    let provisional_path = get_screenshot_file_path(
+        save_root_dir, game_id, &format!("{}.png", uuid::Uuid::new_v4()),
+    );
+    fs::create_dir_all(provisional_path.parent().unwrap())?;
+    let mut staging = StagedImageFile::new_for(&provisional_path, "screenshot", "tmp")?;
+    let mut input = fs::File::open(source)?;
+    let length = input.metadata()?.len();
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(staging.path())?;
+    let copied = std::io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    if copied != length || output.metadata()?.len() != length {
+        anyhow::bail!("Screenshot copy length does not match its source");
+    }
+    drop(output);
+    let reader = image::io::Reader::open(staging.path())?.with_guessed_format()?;
+    let format = reader.format().ok_or_else(|| anyhow::anyhow!("Unknown screenshot format"))?;
+    let decoded = reader.decode()?;
+    if decoded.width() == 0 || decoded.height() == 0 {
+        anyhow::bail!("Screenshot has zero dimensions");
+    }
+    let filename = format!("{}.{}", uuid::Uuid::new_v4(), format.extensions_str()[0]);
+    let file_path = get_screenshot_file_path(save_root_dir, game_id, &filename);
+    let thumbnail_path = get_screenshot_thumbnail_path(save_root_dir, game_id, &filename);
+    fs::create_dir_all(thumbnail_path.parent().unwrap())?;
+    let mut thumbnail_staging = StagedImageFile::new_for(&thumbnail_path, "screenshot", "jpg")?;
+    let rgb = decoded.thumbnail(SCREENSHOT_THUMBNAIL_MAX_WIDTH, decoded.height()).to_rgb8();
+    let mut thumbnail_output = fs::OpenOptions::new().write(true).create_new(true)
+        .open(thumbnail_staging.path())?;
+    JpegEncoder::new_with_quality(&mut thumbnail_output, SCREENSHOT_THUMBNAIL_QUALITY)
+        .encode(&rgb, rgb.width(), rgb.height(), ColorType::Rgb8)?;
+    thumbnail_output.sync_all()?;
+    drop(thumbnail_output);
+    // A UUID collision is an error, never permission to replace another import.
+    atomic_move_no_clobber(staging.path(), &file_path)?;
+    staging.disarm();
+    if let Err(error) = atomic_move_no_clobber(thumbnail_staging.path(), &thumbnail_path) {
+        remove_icon_staging_file(&file_path);
+        return Err(error);
+    }
+    thumbnail_staging.disarm();
+    Ok(ImportedScreenshot { filename, file_path, thumbnail_path })
 }
 
 pub fn ensure_screenshot_thumbnail(
@@ -1906,80 +2472,92 @@ pub fn ensure_screenshot_thumbnail(
     Ok(Some(thumbnail_path.to_string_lossy().to_string()))
 }
 
-pub fn save_thumbnail_from_candidates(
-    handle: &Arc<AppHandle>,
-    collection_element_id: &Id<CollectionElement>,
-    src_urls: Vec<String>,
-) -> JoinHandle<anyhow::Result<()>> {
-    let collection_element_id = collection_element_id.clone();
-    let handle_cloned = handle.clone();
-    tauri::async_runtime::spawn(async move {
-        let save_path = get_thumbnail_path(&handle_cloned, &collection_element_id);
-        let src_urls: Vec<String> = src_urls
-            .into_iter()
-            .filter(|url| !url.trim().is_empty())
-            .collect();
-        let steam_app_id = get_steam_app_id_from_thumbnail_candidates(&src_urls);
+async fn save_thumbnail_from_candidates(save_path: &str, urls: Vec<String>) -> anyhow::Result<()> {
+    if urls.is_empty() {
+        return Ok(());
+    }
+    let client = thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
+    try_thumbnail_sources(&client, save_path, urls).await
+}
 
-        with_thumbnail_pipeline_slot(async move {
-            let existing_thumbnail_path = PathBuf::from(&save_path);
-            let existing_thumbnail_is_valid = tokio::task::spawn_blocking(move || {
-                validate_png_file(&existing_thumbnail_path).is_ok()
-            })
-            .await?;
-            if existing_thumbnail_is_valid || src_urls.is_empty() {
-                return Ok(());
+async fn try_thumbnail_sources(
+    client: &reqwest::Client,
+    save_path: &str,
+    urls: Vec<String>,
+) -> anyhow::Result<()> {
+    let deadline = tokio::time::Instant::now() + THUMBNAIL_FETCH_BUDGET;
+    let mut last_error = None;
+    let mut retry = None;
+    let mut stalled = std::collections::HashSet::new();
+    let mut deferred = Vec::new();
+    let mut steam_app = get_steam_app_id_from_thumbnail_candidates(&urls);
+    let mut candidates = urls;
+    loop {
+        for url in &candidates {
+            // Steam's fixed URLs share one CDN. Give other origins and App Details
+            // a chance before spending the entire deadline on a stalled origin.
+            let origin = url::Url::parse(url).ok().map(|parsed| parsed.origin());
+            if origin.as_ref().is_some_and(|key| stalled.contains(key)) {
+                deferred.push(url.clone());
+                continue;
             }
-
-            let client =
-                thumbnail_http_client(THUMBNAIL_REQUEST_TIMEOUT, THUMBNAIL_CONNECT_TIMEOUT)?;
-            let mut last_error: Option<anyhow::Error> = None;
-            for src_url in &src_urls {
-                match save_thumbnail_url(&client, src_url, &save_path).await {
-                    Ok(_) => return Ok(()),
-                    Err(e) => {
-                        eprintln!("[save_thumbnail_from_candidates] failed {}: {}", src_url, e);
-                        last_error = Some(e);
-                    }
+            let error = match save_thumbnail_url(client, url, save_path, deadline).await {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(error);
+            }
+            if let Some(http) = error.downcast_ref::<reqwest::Error>() {
+                let unavailable = http.is_timeout() || http.is_connect();
+                if unavailable {
+                    stalled.extend(origin);
+                }
+                if retry.is_none()
+                    && (unavailable
+                        || http.is_body()
+                        || http.status().is_some_and(|status| status.is_server_error()))
+                {
+                    retry = Some(url.clone());
                 }
             }
-
-            if let Some(app_id) = steam_app_id {
-                match fetch_steam_app_details_thumbnail_urls(&client, app_id).await {
-                    Ok(steam_urls) => {
-                        for src_url in steam_urls {
-                            if src_urls.contains(&src_url) {
-                                continue;
-                            }
-                            match save_thumbnail_url(&client, &src_url, &save_path).await {
-                                Ok(_) => return Ok(()),
-                                Err(e) => {
-                                    eprintln!(
-                                        "[save_thumbnail_from_candidates] failed {}: {}",
-                                        src_url, e
-                                    );
-                                    last_error = Some(e);
-                                }
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "[save_thumbnail_from_candidates] Steam app details fallback failed for {}: {}",
-                            app_id, error
-                        );
-                    }
-                }
+            last_error = Some(error);
+        }
+        let Some(app_id) = steam_app.take() else {
+            break;
+        };
+        candidates = match tokio::time::timeout_at(
+            deadline,
+            fetch_steam_app_details_thumbnail_urls(client, app_id),
+        )
+        .await?
+        {
+            Ok(urls_from_store) => urls_from_store
+                .into_iter()
+                .filter(|u| !candidates.contains(u))
+                .collect(),
+            Err(error) => {
+                last_error = Some(error);
+                break;
             }
-
-            if let Some(e) = last_error {
-                return Err(e);
-            }
-
-            Ok(())
-        })
-        .await
-    })
+        };
+    }
+    for url in deferred {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        match save_thumbnail_url(client, &url, save_path, deadline).await {
+            Ok(()) => return Ok(()),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if let Some(url) = retry {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if tokio::time::Instant::now() < deadline {
+            return save_thumbnail_url(client, &url, save_path, deadline).await;
+        }
+    }
+    Err(last_error.context("No thumbnail URL")?)
 }
 
 async fn with_thumbnail_pipeline_slot<F, T>(operation: F) -> anyhow::Result<T>
@@ -2002,6 +2580,7 @@ fn thumbnail_http_client(
     connect_timeout: Duration,
 ) -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
+        .user_agent(concat!("Launcherg/", env!("CARGO_PKG_VERSION")))
         .timeout(request_timeout)
         .connect_timeout(connect_timeout)
         .build()?)
@@ -2037,15 +2616,14 @@ async fn save_thumbnail_url(
     client: &reqwest::Client,
     src_url: &str,
     save_path: &str,
+    deadline: tokio::time::Instant,
 ) -> anyhow::Result<()> {
-    let mut response = client.get(src_url).send().await?;
-    if !response.status().is_success() {
-        return Err(anyhow::anyhow!(
-            "thumbnail request returned {}",
-            response.status()
-        ));
-    }
-    let bytes = read_bounded_thumbnail_body(&mut response, THUMBNAIL_RESPONSE_MAX_BYTES).await?;
+    // Never time out a writer: a late blocking task must not publish after rollback.
+    let bytes = tokio::time::timeout_at(deadline, async {
+        let mut response = client.get(src_url).send().await?.error_for_status()?;
+        read_bounded_thumbnail_body(&mut response, THUMBNAIL_RESPONSE_MAX_BYTES).await
+    })
+    .await??;
 
     let final_path = PathBuf::from(save_path);
     tokio::task::spawn_blocking(move || save_thumbnail_bytes_atomically(&bytes, &final_path))
@@ -2123,7 +2701,6 @@ fn save_thumbnail_bytes_atomically(bytes: &[u8], final_path: &Path) -> anyhow::R
     let staging_file = StagedImageFile::new_for(final_path, "thumbnail", "png")?;
     let image = image::load_from_memory(bytes)?;
     image.save(staging_file.path())?;
-    validate_png_file(staging_file.path())?;
     publish_downloaded_thumbnail(staging_file, final_path)
 }
 
@@ -2131,10 +2708,11 @@ fn publish_downloaded_thumbnail(
     mut staging_file: StagedImageFile,
     final_path: &Path,
 ) -> anyhow::Result<()> {
+    validate_png_file(staging_file.path())?;
     let _publish_guard = lock_image_publication()?;
     // Manual replacement and automatic repair share this critical section. A complete manual
     // image published while the download was in flight must remain the winner.
-    if validate_png_file(final_path).is_ok() {
+    if artwork::has_original_thumbnail(final_path) {
         return Ok(());
     }
     atomic_move_replace(staging_file.path(), final_path)?;
@@ -2155,25 +2733,27 @@ pub async fn get_exe_path_from_lnk(path: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
+struct TempDir(PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("launcherg-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
 mod timeout_tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("launcherg-{name}-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn test_png_bytes(pixel: [u8; 4]) -> Vec<u8> {
         let image =
@@ -2284,11 +2864,11 @@ mod timeout_tests {
     async fn concurrent_icon_publish_keeps_the_first_complete_winner() {
         let directory = TempDir::new("concurrent-icon-publish");
         let final_path = directory.0.join("icon.png");
-        write_default_icon_atomically(&final_path).unwrap();
+        fs::write(&final_path, test_png_bytes([100, 50, 10, 255])).unwrap();
         let first_icon = std::fs::read(&final_path).unwrap();
         let competing_staging_file = StagedImageFile::new(&final_path).unwrap();
         let competing_staging = competing_staging_file.path().to_path_buf();
-        image::RgbaImage::new(2, 2)
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
             .save(&competing_staging)
             .unwrap();
 
@@ -2629,6 +3209,7 @@ mod timeout_tests {
             &client,
             &format!("http://{address}/thumbnail.png"),
             "unused-timeout-thumbnail.png",
+            tokio::time::Instant::now() + Duration::from_secs(1),
         )
         .await;
         server.abort();

@@ -24,6 +24,28 @@ describe("tooltip utility", () => {
   });
 
   describe("setupGlobalTooltips", () => {
+    it("Shadow DOM内のホバー説明を表示し、更新と破棄に追従する", async () => {
+      const host = document.createElement('div'); document.body.append(host);
+      const shadow = host.attachShadow({mode:'open'});
+      const cell = document.createElement('button'); cell.title = '最初の記録'; shadow.append(cell);
+      const cleanup = setupGlobalTooltips(shadow);
+      try {
+        cell.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,composed:true}));
+        await vi.waitFor(() => expect(document.querySelector('.tippy-content')?.textContent).toBe('最初の記録'));
+        cell.dispatchEvent(new MouseEvent('mouseleave'));
+        cell.title = '更新後の記録';
+        await vi.waitFor(() => expect(cell.getAttribute('data-tippy-content')).toBe('更新後の記録'));
+        cell.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,composed:true}));
+        await vi.waitFor(() => expect(document.querySelector('.tippy-content')?.textContent).toBe('更新後の記録'));
+        cell.remove();
+        await vi.waitFor(() => expect(document.querySelector('[data-tippy-root]')).toBeNull());
+        const next = document.createElement('button'); next.title = 'フォーカスの説明'; shadow.append(next);
+        await vi.waitFor(() => expect(next.getAttribute('data-tippy-content')).toBe('フォーカスの説明'));
+        next.dispatchEvent(new FocusEvent('focusin',{bubbles:true,composed:true}));
+        await vi.waitFor(() => expect(document.querySelector('.tippy-content')?.textContent).toBe('フォーカスの説明'));
+      } finally { cleanup(); host.remove(); }
+      expect(document.querySelector('[data-tippy-root]')).toBeNull();
+    });
     it("should migrate existing title attributes on setup", () => {
       const container = document.createElement("div");
       const child = document.createElement("span");

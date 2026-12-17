@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { hasContext, onDestroy, onMount, setContext } from "svelte";
+  import { theme } from "@/store/theme";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_PALETTE, channels, WORK_COLOR, createWorkColors } from "./workPalette";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import WorkLoading from "./WorkLoading.svelte";
   import Hero from "@/components/Work/Hero.svelte";
   import GlassInfo from "@/components/Work/GlassInfo.svelte";
   import {
@@ -8,15 +12,29 @@
     createAnimationFrameScheduler,
     createLatestImageLoader,
     ensureCanvasBackingStore,
+    hasStableWorkLayoutMeasurements,
     releaseCanvasBackingStores,
     WORK_LAYOUT_CANVAS_FILTER,
   } from "@/components/Work/workLayoutCanvas";
   import type { Work, CollectionElement } from "@/lib/types";
 
+  export let sectioned = false;
+  export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let work: Work;
   export let element: CollectionElement;
   export let scrollY: number = 0;
   const isDemoBuild = import.meta.env.BASE_URL === "./";
+
+  // A palette belongs to this detail view only. Embedded designs own their colors.
+  // undefined is still measuring, null shows the default theme when the cover is unavailable or skipped.
+  const colors = createWorkColors();
+  const palette = colors.palette;
+  const themeable = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT);
+  if (themeable) {
+    setContext(WORK_PALETTE, palette);
+    setContext(WORK_COLOR, colors);
+  }
+  $: if (themeable) colors.select(element.id);
 
   let actualRenderedH = 0;
   let heroHeight = 0;
@@ -32,6 +50,11 @@
 
   // 下限（画像の下端）を守りつつ、40px 下に下げるための有効オフセット
   $: effectiveOffset = Math.max(0, offset - 40);
+  $: layoutReady = hasStableWorkLayoutMeasurements(
+    innerHeight,
+    heroHeight,
+    actualRenderedH,
+  );
 
   // 背景描画ロジックの移行
   $: bgImage =
@@ -47,6 +70,7 @@
   let off2Canvas: HTMLCanvasElement | null = null;
   let resizeObserver: ResizeObserver | null = null;
   let destroyed = false;
+  const fallbackImage = "/images/dummy_thumbnail.svg";
 
   const renderScheduler = createAnimationFrameScheduler(() =>
     renderBgToCanvas(),
@@ -57,12 +81,19 @@
       loadedImage = image;
       renderScheduler.request();
     },
-    onError: (error) => {
+    onError: (error, src) => {
       console.error("Failed to preload layout background image:", error);
+      if (src !== fallbackImage) {
+        imageLoader.load(fallbackImage);
+        return;
+      }
+      actualRenderedH = Math.max(1, Math.round(layoutWidth * 9 / 16));
     },
   });
 
-  $: if (bgImage) {
+  $: if (bgImage && !sectioned) {
+    actualRenderedH = 0;
+    loadedImage = null;
     imageLoader.load(bgImage);
   }
 
@@ -189,8 +220,9 @@
   $: glassTopY = heroHeight - defaultNegativeMargin - effectiveOffset;
 
   onMount(() => {
+    if (!containerEl) return;
     resizeObserver = new ResizeObserver(() => renderScheduler.request());
-    if (containerEl) resizeObserver.observe(containerEl);
+    resizeObserver.observe(containerEl);
     renderScheduler.request();
   });
 
@@ -218,6 +250,27 @@
 </script>
 
 <svelte:window bind:innerHeight />
+{#if presentation === "atelier" || presentation === "orbit" || presentation === "index"}
+  <div class="{presentation}-work">
+    <Hero {element} editorial={presentation === "atelier"} inspector={presentation === "orbit"} indexed={presentation === "index"} />
+    <GlassInfo {work} {element} />
+  </div>
+{:else if sectioned}
+  {#if $palette === undefined}
+    <WorkLoading params={{ id: String(element.id) }} onSkip={() => palette.set(null)} />
+  {/if}
+  <div
+    style:display={$palette === undefined ? "none" : undefined}
+    class="session-work w-full min-w-0"
+    class:work-tinted={!!$palette}
+    style:--work-tint={$palette?.tint}
+    style:--work-action={$palette?.action}
+    style:--work-ink={$palette && channels($palette[$theme])}
+  >
+    <Hero {element} sessioned />
+    <GlassInfo {work} {element} journal={presentation === "folio"} />
+  </div>
+{:else}
 
 <div 
   class="w-full min-h-full relative bg-transparent" 
@@ -255,17 +308,24 @@
     </div>
   </div>
 
-  <Hero 
-    {element} 
-    offset={effectiveOffset}
-    glassBoundaryY={glassTopY}
-    bind:heroHeight
-  />
-
-  <div 
-    class="relative w-full max-w-[1600px] mx-auto transition-transform duration-300 ease-out z-10"
-    style="margin-top: -{effectiveOffset + defaultNegativeMargin}px;"
+  <div
+    class:invisible={!layoutReady}
+    aria-busy={!layoutReady}
   >
-    <GlassInfo {work} {element} />
+    <Hero
+      {element}
+      offset={effectiveOffset}
+      glassBoundaryY={glassTopY}
+      bind:heroHeight
+    />
+
+    <div
+      class="relative w-full max-w-[1600px] mx-auto z-10"
+      style="margin-top: -{effectiveOffset + defaultNegativeMargin}px;"
+    >
+      <GlassInfo {work} {element} />
+    </div>
   </div>
 </div>
+
+{/if}

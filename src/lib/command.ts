@@ -152,11 +152,13 @@ export const commandGetDefaultImportDirs = async () => {
   return await invoke<string[]>("get_default_import_dirs", {});
 };
 
+export const commandGetStoreImportDirs = () => invoke<string[]>("get_store_import_dirs");
+
 export const commandPlayGame = async (
   collectionElementId: number,
   isRunAsAdmin: boolean
 ) => {
-  return await invoke<number | null>("play_game", {
+  return await invoke<void>("play_game", {
     elementId: collectionElementId,
     isRunAsAdmin,
   });
@@ -201,6 +203,12 @@ export const commandCreateElementDetails = async (
 export const commandGetAllElements = async () => {
   return await invoke<CollectionElement[]>("get_all_elements", {});
 };
+
+export const commandGetPendingGameImages = () =>
+  invoke<{ id: number; thumbnail: boolean }[]>("get_pending_game_images");
+
+export const commandRepairGameImages = (id: number, thumbnailUrl?: string) =>
+  invoke<boolean>("repair_game_images", { id, thumbnailUrl });
 
 export const commandUpdateElementLike = async (id: number, isLike: boolean) => {
   return await invoke<void>("update_element_like", { id, isLike });
@@ -316,12 +324,24 @@ export const commandSaveScreenshotByPid = async (
   });
 };
 
-export const commandSaveFullscreenScreenshot = async (workId: number) => {
-  return await invoke<string>("save_fullscreen_screenshot", { workId });
+export const commandSaveFullscreenScreenshot = async (workId: number, sessionId?: string) => {
+  return await invoke<string>("save_fullscreen_screenshot", { workId, ...(sessionId === undefined ? {} : { sessionId }) });
 };
 
 export const commandSendRightClick = async () => {
   return await invoke<void>("send_right_click");
+};
+
+export const commandSendRightClickForTrackingGame = async (
+  gameId: number,
+  expectedProcessId?: number,
+  sessionId?: string,
+) => {
+  return await invoke<number>("send_right_click_for_tracking_game", {
+    gameId,
+    expectedProcessId,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
 };
 
 export const commandUpdateGameImage = async (
@@ -369,6 +389,10 @@ export const commandTogglePauseTracking = async () => {
   return await invoke<boolean>("toggle_pause_tracking");
 };
 
+export const commandReadMemoImage = async (gameId: number, path: string) => {
+  return await invoke<number[]>("read_memo_image", { gameId, path });
+};
+
 export const commandResumePauseTracking = async () => {
   return await invoke<boolean>("resume_pause_tracking");
 };
@@ -377,7 +401,17 @@ export const commandGetPauseState = async () => {
   return await invoke<boolean>("get_pause_state");
 };
 
+export type TrackingSession = {
+  gameId: number;
+  sessionId: string;
+  processId: number | null;
+  phase: "launching" | "discovering" | "launchUncertain" | "tracking" | "finishing";
+  isPaused: boolean;
+};
+
 export type TrackingState = {
+  sessions: TrackingSession[];
+  revision: number;
   isTracking: boolean;
   isPaused: boolean;
   activeGameId: number | null;
@@ -447,6 +481,21 @@ export const commandLaunchShortcutGame = async () => {
 export const commandShowMainWindow = async () => {
   return await invoke<void>("show_main_window", {});
 };
+
+export const commandIsMainWindowFullscreen = async () => {
+  return await invoke<boolean>("is_main_window_fullscreen");
+};
+
+export const commandSetMainWindowFullscreen = async (fullscreen: boolean) => {
+  return await invoke<void>("set_main_window_fullscreen", { fullscreen });
+};
+
+export const commandRestoreMainWindowFullscreen = async () => {
+  return await invoke<void>("restore_main_window_fullscreen");
+};
+
+export const commandGetLaunchRequest = async () =>
+  invoke<import("@/lib/launchModeRouting").LaunchRequest>("get_launch_request");
 
 export const commandHideTrayMenu = async () => {
   return await invoke<void>("hide_tray_menu", {});

@@ -6,12 +6,15 @@
   export let rightIcon = "";
   export let appendClass = "";
   export let text = "";
+  export let textClass = "text-body2";
+  export let textWeightClass = "font-medium";
   export let type: "button" | "submit" | undefined = undefined;
   export let tooltip: Partial<TippyOption> | undefined = undefined;
   export let variant: Variant = "normal";
   export let disabled = false;
   export let wrappable = false;
   export let borderless = false;
+  export let ariaLabel: string | undefined = undefined;
 
   let iconSizeClass = "w-4 h-4";
 
@@ -32,6 +35,7 @@
   {tooltip}
   {disabled}
   {borderless}
+  {ariaLabel}
   on:click
 >
   {#if leftIcon}
@@ -39,7 +43,7 @@
   {/if}
   {#if text}
     <div
-      class={`text-body2 font-medium ${wrappable ? "" : "whitespace-nowrap"}`}
+      class={`${textClass} ${textWeightClass} ${wrappable ? "" : "whitespace-nowrap"}`}
     >
       {text}
     </div>

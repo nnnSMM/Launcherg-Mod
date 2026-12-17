@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { createEventDispatcher } from "svelte";
+  import { convertFileSrc } from "@tauri-apps/api/core";
   import Button from "@/components/UI/Button.svelte";
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
     commandOpenFolder,
-    commandPlayGame,
     commandUpdateElementLike,
     commandSetAppSetting,
   } from "@/lib/command";
@@ -24,14 +25,27 @@
   import type { AllGameCacheOne } from "@/lib/types";
   import OtherInformation from "@/components/Work/OtherInformation.svelte";
   import { completeCollectionElementReplacement } from "@/lib/completeCollectionElementReplacement";
-  import { startProcessMap } from "@/store/startProcessMap";
+  import { launchGame, startingGameIds } from "@/store/startProcessMap";
+  import { trackingState } from "@/store/trackingState";
 
   export let id: number;
+  export let sticky = false;
+
+  const dispatch = createEventDispatcher<{
+    scrollToTop: void;
+  }>();
 
   $: element = $sidebarCollectionElements.find((e) => e.id === id);
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
+  $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
+  $: isLaunching = $startingGameIds.has(id);
+  $: stickyImageSrc = element?.icon
+    ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
+    : element?.thumbnail
+      ? `${convertFileSrc(element.thumbnail)}?v=${element.updatedAt}`
+      : "/images/dummy_thumbnail.svg";
 
   const isAdminRecord = localStorageWritable<Record<number, boolean>>(
     "play-admin-cache",
@@ -49,7 +63,10 @@
   };
 
   const play = async (isAdmin: boolean | undefined) => {
-    sidebarCollectionElements.refetch();
+    if (isLaunching) return;
+    void sidebarCollectionElements.refetch().catch((error) => {
+      reportError("game.play.refresh", error);
+    });
     if (isAdmin !== undefined) {
       isAdminRecord.update((v) => {
         v[id] = isAdmin;
@@ -64,13 +81,7 @@
       }
     }
     try {
-      const processId = await commandPlayGame(id, _isAdmin);
-      startProcessMap.update((v) => {
-        if (processId) {
-          v[id] = processId;
-        }
-        return v;
-      });
+      await launchGame(id, _isAdmin);
     } catch (e) {
       reportError("game.play.detail", e);
       if (classifyError(e) === "notFound") {
@@ -92,9 +103,21 @@
     }
   };
 
+  const likeUpdatesInFlight = new Set<number>();
   const toggleLike = async () => {
-    await commandUpdateElementLike(id, !isLike);
-    sidebarCollectionElements.updateLike(id, !isLike);
+    const workId = id;
+    if (likeUpdatesInFlight.has(workId)) return;
+    const targetLike = !$sidebarCollectionElements.find((e) => e.id === workId)?.likeAt;
+    likeUpdatesInFlight.add(workId);
+    try {
+      await commandUpdateElementLike(workId, targetLike);
+      sidebarCollectionElements.updateLike(workId, targetLike);
+    } catch (error) {
+      reportError("game.like.update", error);
+      showErrorToast(getFriendlyErrorMessage(error, "お気に入りの更新に失敗しました"));
+    } finally {
+      likeUpdatesInFlight.delete(workId);
+    }
   };
 
   let isOpenImportManually = false;
@@ -135,61 +158,117 @@
 </script>
 
 {#if element}
-  <div class="w-full min-w-0 flex flex-col gap-2 sm:flex-row sm:items-center">
-    <div class="min-w-0 flex flex-wrap items-center gap-2">
-      {#if isInstalled}
-        <PlayButton
-          text="Play"
-          icon="i-material-symbols-power-rounded"
-          variant="success"
-          wrapperClass="shrink-0"
-          buttonClass="h-9 min-w-24 justify-center px-3"
-          menuClass="h-9 w-9"
-          on:play={handlePlayClick}
-        />
-      {:else}
-        <Button
-          text="パスを設定"
-          leftIcon="i-material-symbols-folder-open-rounded"
-          variant="warning"
-          appendClass="h-9 justify-center px-3"
-          wrappable
-          on:click={() => (isOpenImportManually = true)}
-        />
+  <div
+    class="w-full min-w-0 flex sm:flex-row sm:items-center"
+    class:items-center={sticky}
+    class:flex-col={!sticky}
+    class:gap-2={!sticky}
+  >
+    <div
+      class="min-w-0 flex items-center"
+      class:w-full={sticky}
+      class:gap-5={sticky}
+      class:flex-wrap={!sticky}
+      class:gap-2={!sticky}
+    >
+      <div
+        class:contents={!sticky}
+        class:min-w-0={sticky}
+        class:shrink-0={sticky}
+      >
+        {#if isInstalled}
+          <PlayButton
+            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
+            icon={session?.phase === "tracking" ? "i-material-symbols-power-rounded" : "i-material-symbols-play-arrow-rounded"}
+            variant="success"
+            wrapperClass="shrink-0"
+            buttonClass="!h-9 !min-w-34 justify-center px-3"
+            menuClass="h-9 w-9"
+            disabled={isLaunching}
+            on:play={handlePlayClick}
+          />
+        {:else}
+          <Button
+            text="パスを設定"
+            leftIcon="i-material-symbols-folder-open-rounded"
+            variant="warning"
+            appendClass="h-9 justify-center px-3"
+            wrappable
+            on:click={() => (isOpenImportManually = true)}
+          />
+        {/if}
+      </div>
+
+      {#if sticky}
+        <div class="min-w-0 flex flex-1 items-center gap-2">
+          <img
+            src={stickyImageSrc}
+            alt=""
+            class="h-8 w-8 shrink-0 rounded object-cover bg-bg-secondary ring-1 ring-white/10"
+            on:error={(event) => {
+              if (event.currentTarget instanceof HTMLImageElement) {
+                event.currentTarget.src = "/images/dummy_thumbnail.svg";
+              }
+            }}
+          />
+          <span
+            class="min-w-0 truncate text-body2 font-semibold text-text-primary"
+            title={element.gamename}
+          >{element.gamename}</span>
+        </div>
       {/if}
-      <APopover let:close panelClass="right-0">
+
+      <div
+        class:contents={!sticky}
+        class:flex={sticky}
+        class:shrink-0={sticky}
+        class:items-center={sticky}
+        class:gap-2={sticky}
+      >
+        <APopover focusOptions let:close centered>
+          <ButtonCancel
+            icon="i-material-symbols-settings-rounded"
+            iconClass="h-6 w-6"
+            ariaLabel="その他の操作"
+            slot="button"
+          />
+          <SettingPopover
+            canOpenFolder={!!(element.exePath || element.lnkPath)}
+            on:close={() => close(null)}
+            on:selectChange={() => (isOpenImportManually = true)}
+            on:selectDelete={() => (isOpenDelete = true)}
+            on:selectOpen={() => {
+              const path = element?.exePath ?? element?.lnkPath;
+              if (path) commandOpenFolder(path);
+            }}
+            on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
+            on:selectShortcut={setAsShortcutGame}
+          />
+        </APopover>
+        {#if sticky}
+          <ButtonCancel
+            icon="i-material-symbols-arrow-upward-rounded"
+            iconClass="h-5 w-5"
+            ariaLabel="ページ上部へ戻る"
+            on:click={() => dispatch("scrollToTop")}
+          />
+        {/if}
         <ButtonCancel
-          icon="i-material-symbols-settings-rounded"
-          iconClass="h-6 w-6"
-          ariaLabel="その他の操作"
-          slot="button"
+          icon={isLike
+            ? "i-material-symbols-favorite-rounded"
+            : "i-material-symbols-favorite-outline-rounded"}
+          colorClass={isLike
+            ? "color-text-primary hover:color-text-primary"
+            : "color-text-tertiary hover:color-text-primary"}
+          ariaLabel={isLike ? "お気に入りを解除" : "お気に入りに追加"}
+          on:click={toggleLike}
         />
-        <SettingPopover
-          on:close={() => close(null)}
-          on:selectChange={() => (isOpenImportManually = true)}
-          on:selectDelete={() => (isOpenDelete = true)}
-          on:selectOpen={() => {
-            const path = element?.exePath ?? element?.lnkPath;
-            if (path) commandOpenFolder(path);
-          }}
-          on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
-          on:selectShortcut={setAsShortcutGame}
-        />
-      </APopover>
-      <ButtonCancel
-        icon={isLike
-          ? "i-material-symbols-favorite-rounded"
-          : "i-material-symbols-favorite-outline-rounded"}
-        colorClass={isLike
-          ? "color-text-primary hover:color-text-primary"
-          : "color-text-tertiary hover:color-text-primary"}
-        ariaLabel={isLike ? "お気に入りを解除" : "お気に入りに追加"}
-        on:click={toggleLike}
-      />
+      </div>
     </div>
   </div>
 
   <ImportManually
+    editing
     bind:isOpen={isOpenImportManually}
     idInput={`${id}`}
     path={element.exePath ?? element.lnkPath}

@@ -65,6 +65,39 @@ describe("demo tauri core", () => {
       .showDirectoryPicker;
   });
 
+  it("simulates a completed minute of play without inventing a running process", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const idle = {
+      sessions: [], isTracking: false, isPaused: false, activeGameId: null, activeProcessId: null,
+    };
+    const [game] = await invoke<CollectionElement[]>("get_all_elements", {});
+    expect(await invoke("get_tracking_state", {})).toMatchObject(idle);
+    await invoke("play_game", { elementId: game.id });
+    const [played] = await invoke<CollectionElement[]>("get_all_elements", {});
+    expect(played.totalPlayTimeSeconds).toBe(game.totalPlayTimeSeconds + 60);
+    expect(await invoke("get_tracking_state", {})).toMatchObject(idle);
+  });
+
+  it("手動の加算は累計だけを補正し、プレイ日時を変更しない", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const [before] = await invoke<CollectionElement[]>("get_all_elements", {});
+    const { id, totalPlayTimeSeconds, firstPlayAt, lastPlayAt } = before;
+    await invoke("adjust_untracked_play_time_seconds", { id, seconds: 60 });
+    const after = (await invoke<CollectionElement[]>("get_all_elements", {})).find(game => game.id === id);
+    expect(after?.totalPlayTimeSeconds).toBe(totalPlayTimeSeconds + 60);
+    expect(after?.firstPlayAt).toBe(firstPlayAt);
+    expect(after?.lastPlayAt).toBe(lastPlayAt);
+  });
+
+  it("自動追加には検索を試せる数のサンプル候補を用意し、実際のインストール先を使わない", async () => {
+    const { invoke } = await import("@/mock/tauri-core");
+    const menu = await invoke<string[]>("get_default_import_dirs");
+    const stores = await invoke<string[]>("get_store_import_dirs");
+    expect(menu).toHaveLength(2);
+    expect(new Set(stores).size).toBeGreaterThan(6);
+    expect(stores.every(path => path.startsWith("D:\\Demo\\Games\\"))).toBe(true);
+  });
+
   it("adds a matched game from a folder path through the automatic import command", async () => {
     const { invoke } = await import("@/mock/tauri-core");
 

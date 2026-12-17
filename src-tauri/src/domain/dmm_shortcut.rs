@@ -1,0 +1,694 @@
+use std::{
+    fs,
+    io::Read,
+    path::{Component, Path, PathBuf, Prefix},
+};
+
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct DmmConfigFile {
+    contents: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Installation {
+    product_id: Option<serde_json::Value>,
+    game_type: Option<serde_json::Value>,
+    detail: InstallDetail,
+}
+
+#[derive(Deserialize)]
+struct InstallDetail {
+    installed: bool,
+    path: PathBuf,
+}
+
+fn parse_installations(bytes: &[u8]) -> anyhow::Result<Vec<Installation>> {
+    let config: DmmConfigFile = serde_json::from_slice(bytes).map_err(|error| {
+        anyhow::anyhow!(
+            "DMM install settings could not be parsed ({:?})",
+            error.classify()
+        )
+    })?;
+    Ok(config
+        .contents
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<Installation>(entry).ok())
+        .filter(|entry| entry.detail.installed && entry.detail.path.is_absolute())
+        .collect())
+}
+
+fn read_installations(path: &Path) -> anyhow::Result<Vec<Installation>> {
+    const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_CONFIG_BYTES,
+        "DMM install settings exceed size limit"
+    );
+    parse_installations(&bytes)
+}
+
+fn existing_directory(path: &Path) -> Option<PathBuf> {
+    let directory = path.canonicalize().ok()?;
+    (directory.is_dir() && directory.parent().is_some()).then_some(directory)
+}
+
+pub(crate) fn read_dmm_install_dirs(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    Ok(install_directories(&read_installations(path)?))
+}
+
+fn install_directories(entries: &[Installation]) -> Vec<PathBuf> {
+    entries
+        .iter()
+        .filter_map(|entry| existing_directory(&entry.detail.path))
+        .collect()
+}
+
+fn dmm_config_path() -> Option<PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("dmmgameplayer5")
+            .join("dmmgame.cnf"),
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct DmmInstallations(Vec<Installation>);
+
+impl DmmInstallations {
+    pub(crate) fn read_current() -> Self {
+        Self(
+            dmm_config_path()
+                .and_then(|path| read_installations(&path).ok())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn directories(&self) -> Vec<PathBuf> {
+        install_directories(&self.0)
+    }
+
+    pub(crate) fn registration_needs_shortcut(&self, path: &Path) -> bool {
+        self.registration_needs_shortcut_in(path, super::dmm_player::shortcut_folders)
+    }
+
+    fn registration_needs_shortcut_in(
+        &self,
+        path: &Path,
+        folders: impl FnOnce() -> Vec<PathBuf>,
+    ) -> bool {
+        if !is_dmm_executable_path(path) || !self.0.iter().any(is_player_required_edition) {
+            return false;
+        }
+        let Some(executable) = canonical_dmm_executable(path) else {
+            return false;
+        };
+        if !has_known_required_dmm_executable_name(&executable) {
+            return false;
+        }
+        resolve_installed_dmm_executable(&executable, &self.0, folders)
+            .is_err_and(|error| error.is::<StoreShortcutRequired>())
+    }
+}
+
+struct PlayLink<'a> {
+    uri: &'a str,
+    product_id: &'a str,
+    game_type: &'a str,
+    icon_file: Option<&'a str>,
+}
+
+fn parse_play_link(contents: &str) -> Option<PlayLink<'_>> {
+    let mut shortcut_section = false;
+    let mut section_seen = false;
+    let mut url = None;
+    let mut icon_file = None;
+    for line in contents
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+    {
+        if line.starts_with('[') {
+            shortcut_section = line.eq_ignore_ascii_case("[InternetShortcut]");
+            if shortcut_section && std::mem::replace(&mut section_seen, true) {
+                return None;
+            }
+        } else if shortcut_section {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            if key.trim().eq_ignore_ascii_case("URL") {
+                if url.replace(value).is_some() {
+                    return None;
+                }
+            } else if key.trim().eq_ignore_ascii_case("IconFile")
+                && icon_file.replace(value).is_some()
+            {
+                return None;
+            }
+        }
+    }
+
+    let uri = url?;
+    let (scheme, route) = uri.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("dmmgameplayer") {
+        return None;
+    }
+    let mut parts = route.split('/');
+    let (
+        Some("play"),
+        Some(game_type @ "GMAIN"),
+        Some(product_id),
+        Some(client),
+        Some("win"),
+        None,
+    ) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    )
+    else {
+        return None;
+    };
+    if product_id.is_empty()
+        || product_id.len() > 128
+        || !product_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || client.len() != 4
+        || !client.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+
+    Some(PlayLink {
+        uri,
+        product_id,
+        game_type,
+        icon_file,
+    })
+}
+
+pub(crate) struct DmmShortcutTarget {
+    pub install_dir: PathBuf,
+    pub executable: Option<PathBuf>,
+}
+
+fn select_target(link: PlayLink<'_>, entries: &[Installation]) -> Option<DmmShortcutTarget> {
+    let mut matching = entries.iter().filter(|entry| {
+        entry
+            .product_id
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            == Some(link.product_id)
+            && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some(link.game_type)
+    });
+    let entry = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let install_dir = existing_directory(&entry.detail.path)?;
+    if entries
+        .iter()
+        .filter(|other| !std::ptr::eq(*other, entry))
+        .any(|other| {
+            existing_directory(&other.detail.path).is_some_and(|other| {
+                install_dir.starts_with(&other) || other.starts_with(&install_dir)
+            })
+        })
+    {
+        return None;
+    }
+
+    let executable = link.icon_file.filter(|path| !path.chars().any(char::is_control))
+        .map(Path::new)
+        .filter(|path| path.is_absolute() && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        ))
+        .and_then(|path| path.canonicalize().ok())
+        .filter(|path| path.is_file() && path.starts_with(&install_dir)
+            && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("exe")));
+    Some(DmmShortcutTarget {
+        install_dir,
+        executable,
+    })
+}
+
+pub(crate) fn resolve_explicit_dmm_shortcut(contents: &str) -> Option<DmmShortcutTarget> {
+    let link = parse_play_link(contents)?;
+    let config = dmm_config_path()?;
+    let mut target = select_target(link, &read_installations(&config).ok()?)?;
+    target.executable = target.executable.filter(|path| is_kirikiri_game(path));
+    Some(target)
+}
+
+/// An existing official launch request whose body matches the registered EXE.
+pub(crate) struct DmmExecutableLaunch {
+    pub scope: DmmLaunchScope,
+    uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DmmLaunchScope {
+    pub executable: PathBuf,
+    pub install_dir: PathBuf,
+    pub product_id: String,
+    pub game_type: String,
+}
+
+impl DmmExecutableLaunch {
+    pub(crate) fn open(self, player: super::dmm_player::VerifiedDmmPlayer) -> anyhow::Result<()> {
+        player.open(&self.uri)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("STORE_SHORTCUT_REQUIRED")]
+pub(crate) struct StoreShortcutRequired;
+
+pub(crate) fn resolve_dmm_executable_launch(
+    path: &Path,
+) -> anyhow::Result<Option<DmmExecutableLaunch>> {
+    if !is_dmm_executable_path(path) {
+        return Ok(None);
+    }
+    let installations = DmmInstallations::read_current();
+    if installations.0.is_empty() {
+        return Ok(None);
+    }
+    let Some(executable) = canonical_dmm_executable(path) else {
+        return Ok(None);
+    };
+    resolve_installed_dmm_executable(
+        &executable,
+        &installations.0,
+        super::dmm_player::shortcut_folders,
+    )
+}
+
+fn is_dmm_executable_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && super::file::steamapps_ancestor(path).is_none()
+}
+
+fn canonical_dmm_executable(path: &Path) -> Option<PathBuf> {
+    let executable = path.canonicalize().ok()?;
+    super::file::steamapps_ancestor(&executable)
+        .is_none()
+        .then_some(executable)
+}
+
+fn has_known_required_dmm_executable_name(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("Kinsenka.exe"))
+}
+
+fn is_player_required_edition(entry: &Installation) -> bool {
+    // The public product page requires the Player, and its local ID was
+    // confirmed against a shortcut produced by the Player.
+    // https://dlsoft.dmm.com/detail/fwing_0045/
+    entry
+        .product_id
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        == Some("gp_fw87m55i")
+        && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some("GMAIN")
+}
+
+fn resolve_installed_dmm_executable(
+    executable: &Path,
+    entries: &[Installation],
+    folders: impl FnOnce() -> Vec<PathBuf>,
+) -> anyhow::Result<Option<DmmExecutableLaunch>> {
+    let Some((directory, entry)) = dmm_executable_installation(executable, entries) else {
+        return Ok(None);
+    };
+    let launch = is_kirikiri_game(executable)
+        .then(|| find_launch_in_shortcut_folders(executable, entries, folders()))
+        .flatten();
+
+    let official_required = is_player_required_edition(entry)
+        && executable.parent() == Some(directory.as_path())
+        && has_known_required_dmm_executable_name(executable);
+    if launch.is_none() && official_required {
+        return Err(StoreShortcutRequired.into());
+    }
+    Ok(launch)
+}
+
+pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<PathBuf> {
+    if super::file::steamapps_ancestor(executable).is_some() {
+        return None;
+    }
+    let config = dmm_config_path()?;
+    let entries = read_installations(&config).ok()?;
+    let (directory, _) = dmm_executable_installation(executable, &entries)?;
+    is_kirikiri_game(executable).then_some(directory)
+}
+
+fn dmm_executable_installation<'a>(
+    executable: &Path,
+    entries: &'a [Installation],
+) -> Option<(PathBuf, &'a Installation)> {
+    let mut directories = entries.iter().filter_map(|entry| {
+        let directory = existing_directory(&entry.detail.path)?;
+        executable
+            .starts_with(&directory)
+            .then_some((directory, entry))
+    });
+    let (directory, entry) = directories.next()?;
+    (directories.next().is_none()
+        && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some("GMAIN"))
+    .then_some((directory, entry))
+}
+
+fn find_launch_in_shortcut_folders(
+    executable: &Path,
+    entries: &[Installation],
+    folders: impl IntoIterator<Item = PathBuf>,
+) -> Option<DmmExecutableLaunch> {
+    const MAX_ENTRIES_PER_FOLDER: usize = 512;
+    const MAX_SHORTCUT_BYTES: usize = 16 * 1024;
+    let mut chosen: Option<DmmExecutableLaunch> = None;
+    for folder in folders {
+        let Ok(folder) = folder.canonicalize() else {
+            continue;
+        };
+        let paths = walkdir::WalkDir::new(&folder)
+            .max_depth(4)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| {
+                !entry.file_type().is_dir()
+                    || entry
+                        .path()
+                        .canonicalize()
+                        .is_ok_and(|path| path.starts_with(&folder))
+            });
+        for (index, entry) in paths.enumerate() {
+            if index >= MAX_ENTRIES_PER_FOLDER {
+                return None;
+            }
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_file()
+                || !entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
+            {
+                continue;
+            }
+            let Ok(path) = entry.path().canonicalize() else {
+                continue;
+            };
+            let Some(path_string) = path.to_str().filter(|_| path.starts_with(&folder)) else {
+                continue;
+            };
+            let Ok(contents) =
+                super::file::read_internet_shortcut_with_limit(path_string, MAX_SHORTCUT_BYTES)
+            else {
+                continue;
+            };
+            let Some(link) = parse_play_link(&contents) else {
+                continue;
+            };
+            let uri = link.uri;
+            let product_id = link.product_id;
+            let game_type = link.game_type;
+            let Some(target) = select_target(link, entries) else {
+                continue;
+            };
+            if target.executable.as_deref() != Some(executable) {
+                continue;
+            }
+            if let Some(current) = &chosen {
+                if current.uri != uri {
+                    return None;
+                }
+            } else {
+                chosen = Some(DmmExecutableLaunch {
+                    scope: DmmLaunchScope {
+                        executable: executable.to_path_buf(),
+                        install_dir: target.install_dir,
+                        product_id: product_id.to_owned(),
+                        game_type: game_type.to_owned(),
+                    },
+                    uri: uri.to_owned(),
+                });
+            }
+        }
+    }
+    chosen
+}
+
+// The icon path is also used by setup tools and launchers. Require engine
+// metadata observed on the actual game binary before using it for tracking.
+#[cfg(windows)]
+fn is_kirikiri_game(path: &Path) -> bool {
+    super::windows::version_fields_match(
+        path,
+        &[
+            ("OriginalFilename", "tvpwin32.exe"),
+            ("InternalName", "tvp2/win32"),
+        ],
+    )
+}
+
+#[cfg(not(windows))]
+fn is_kirikiri_game(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINK: &str =
+        "[InternetShortcut]\r\nURL=dmmgameplayer://play/GMAIN/synthetic_title/abcd/win\r\n";
+
+    #[test]
+    fn only_unambiguous_observed_play_routes_provide_a_product() {
+        let parsed = parse_play_link(LINK).unwrap();
+        assert_eq!(
+            (parsed.game_type, parsed.product_id),
+            ("GMAIN", "synthetic_title")
+        );
+        for suffix in ["?launch=1", "#frag", "/extra", "%2f"] {
+            assert!(parse_play_link(&format!("{}{suffix}", LINK.trim_end())).is_none());
+        }
+        for invalid in [
+            LINK.replace("/play/", "/details/"),
+            LINK.replace("://play/", "://details/"),
+            LINK.replace("GMAIN", "AMAIN"),
+            LINK.replace("synthetic_title", "other%2Ftitle"),
+            format!("{LINK}{LINK}"),
+            format!("{LINK}URL=https://example.invalid/\r\n"),
+        ] {
+            assert!(parse_play_link(&invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn product_scope_requires_one_install_and_icon_containment() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-target-{}", uuid::Uuid::new_v4()));
+        let install = root.join("game");
+        fs::create_dir_all(&install).unwrap();
+        let executable = install.join("game.exe");
+        let outside = root.join("other.exe");
+        fs::write(&executable, []).unwrap();
+        fs::write(&outside, []).unwrap();
+        let entry = serde_json::json!({ "productId": "synthetic_title", "gameType": "GMAIN",
+            "detail": { "installed": true, "path": install } });
+        let catalog = serde_json::json!({ "contents": [entry, { "detail": "invalid" }] });
+        let entries = parse_installations(catalog.to_string().as_bytes()).unwrap();
+        let contents = format!("{LINK}IconFile={}\r\n", executable.display());
+        let target = select_target(parse_play_link(&contents).unwrap(), &entries).unwrap();
+        assert_eq!(target.install_dir, install.canonicalize().unwrap());
+        assert!(!is_kirikiri_game(&executable));
+        assert_eq!(target.executable, Some(executable.canonicalize().unwrap()));
+
+        let escaped = format!("{LINK}IconFile={}\r\n", outside.display());
+        assert!(select_target(parse_play_link(&escaped).unwrap(), &entries)
+            .unwrap()
+            .executable
+            .is_none());
+        let shared = serde_json::json!({ "contents": [entry, { "productId": "other",
+            "gameType": "GMAIN", "detail": { "installed": true, "path": install } }] });
+        let shared = parse_installations(shared.to_string().as_bytes()).unwrap();
+        assert!(select_target(parse_play_link(&contents).unwrap(), &shared).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LAUNCHERG_DMM_VERIFY_SHORTCUT pointing to a local official shortcut"]
+    fn resolves_local_official_shortcut_without_launching() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let contents =
+            super::super::file::read_internet_shortcut(&path).expect("read the local shortcut");
+        let target = resolve_explicit_dmm_shortcut(&contents).expect("resolve installed product");
+        assert!(
+            target.executable.is_some(),
+            "no supported game executable was identified"
+        );
+    }
+
+    #[test]
+    fn existing_shortcut_must_match_the_registered_executable_and_agree_with_copies() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-discovery-{}", uuid::Uuid::new_v4()));
+        let desktop = root.join("Desktop");
+        let game = root.join("Game");
+        fs::create_dir_all(&desktop).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        let executable = game.join("Game.exe");
+        let other = game.join("Other.exe");
+        fs::write(&executable, []).unwrap();
+        fs::write(&other, []).unwrap();
+        let executable = executable.canonicalize().unwrap();
+        let other = other.canonicalize().unwrap();
+        let catalog = serde_json::json!({"contents":[{"productId":"synthetic_title","gameType":"GMAIN",
+            "detail":{"installed":true,"path":game}}]});
+        let entries = parse_installations(catalog.to_string().as_bytes()).unwrap();
+        let contents = format!("{LINK}IconFile={}\r\n", executable.display());
+        fs::write(desktop.join("a.url"), &contents).unwrap();
+        fs::write(desktop.join("b.url"), &contents).unwrap();
+        let resolve =
+            |exe: &Path| find_launch_in_shortcut_folders(exe, &entries, [desktop.clone()]);
+        assert_eq!(resolve(&executable).unwrap().scope.executable, executable);
+        assert!(resolve(&other).is_none());
+
+        fs::write(desktop.join("b.url"), contents.replace("/abcd/", "/wxyz/")).unwrap();
+        assert!(resolve(&executable).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a locally installed DMM game and explicit LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    fn finds_local_official_shortcut_from_its_executable() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let contents =
+            super::super::file::read_internet_shortcut(&path).expect("read the official shortcut");
+        let expected = parse_play_link(&contents).expect("supported official shortcut");
+        let game = resolve_explicit_dmm_shortcut(&contents)
+            .and_then(|target| target.executable)
+            .expect("locate the real game executable");
+        let discovered = resolve_dmm_executable_launch(&game)
+            .expect("resolve the registered executable")
+            .expect("find the shortcut in a known folder");
+        assert!(
+            discovered.uri == expected.uri,
+            "the request from the official link must stay intact"
+        );
+    }
+
+    #[test]
+    fn missing_official_link_blocks_only_the_confirmed_dmm_edition_and_main_exe() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-required-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let directory = root.canonicalize().unwrap();
+        let game = directory.join("Kinsenka.exe");
+        let setup = directory.join("SupportTools.exe");
+        let url = directory.join("Game.url");
+        let lnk = directory.join("Game.lnk");
+        for path in [&game, &setup, &url, &lnk] {
+            fs::write(path, []).unwrap();
+        }
+        let entries = |product_id| {
+            let config = serde_json::json!({"contents": [
+                {"productId": product_id, "gameType": "GMAIN", "detail": {
+                    "installed": true, "path": directory
+                }}
+            ]});
+            parse_installations(config.to_string().as_bytes()).unwrap()
+        };
+        let confirmed = entries("gp_fw87m55i");
+        assert_eq!(
+            resolve_installed_dmm_executable(&game, &confirmed, Vec::new)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("STORE_SHORTCUT_REQUIRED")
+        );
+        assert!(
+            resolve_installed_dmm_executable(&setup, &confirmed, Vec::new)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            resolve_installed_dmm_executable(&game, &entries("different-edition"), Vec::new)
+                .unwrap()
+                .is_none()
+        );
+        let installations = DmmInstallations(confirmed);
+        assert!(installations.registration_needs_shortcut_in(&game, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&setup, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&url, Vec::new));
+        assert!(!installations.registration_needs_shortcut_in(&lnk, Vec::new));
+        assert!(!DmmInstallations(entries("different-edition"))
+            .registration_needs_shortcut_in(&game, Vec::new));
+        assert!(!DmmInstallations::default().registration_needs_shortcut_in(&game, Vec::new));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "checks the locally installed Kinsenka DMM edition; requires LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    fn confirmed_dmm_edition_requires_its_official_shortcut() {
+        let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
+        let contents =
+            super::super::file::read_internet_shortcut(&path).expect("read the official shortcut");
+        let executable = resolve_explicit_dmm_shortcut(&contents)
+            .and_then(|target| target.executable)
+            .expect("resolve the installed game");
+        let config = dirs::config_dir()
+            .unwrap()
+            .join("dmmgameplayer5")
+            .join("dmmgame.cnf");
+        let entries = read_installations(&config).expect("read the installed games");
+        let error = resolve_installed_dmm_executable(&executable, &entries, Vec::new)
+            .err()
+            .expect("a verified official link is required");
+        assert!(error.is::<StoreShortcutRequired>());
+        assert_eq!(error.to_string(), "STORE_SHORTCUT_REQUIRED");
+        let installations = DmmInstallations(entries);
+        assert!(installations.registration_needs_shortcut_in(&executable, Vec::new));
+        assert!(!installations.registration_needs_shortcut(&executable));
+        assert!(resolve_dmm_executable_launch(&executable)
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn auto_import_skips_malformed_uninstalled_and_missing_entries() {
+        let root =
+            std::env::temp_dir().join(format!("launcherg-dmm-import-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let settings = serde_json::json!({ "contents": [
+            { "productId": 42, "detail": { "installed": true, "path": root, "shortcut": "" } },
+            { "detail": { "installed": "wrong" } },
+            { "detail": { "installed": false, "path": root } },
+            { "detail": { "installed": true, "path": root.join("missing") } }
+        ]});
+        let entries = parse_installations(settings.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            install_directories(&entries),
+            [root.canonicalize().unwrap()]
+        );
+        assert!(parse_installations(br#"{"unknown":[]}"#).is_err());
+        assert!(parse_installations(b"{").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

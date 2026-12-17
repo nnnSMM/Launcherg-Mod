@@ -108,31 +108,39 @@ where
 }
 
 impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
-    pub async fn save_screenshot_by_pid(
+    pub async fn save_game_screenshot(
         &self,
-        process_id: u32,
         filepath: &str,
+        manager: super::pause_manager::PauseManager,
+        target: super::pause_manager::TrackingSession,
+        hwnd: isize,
+        fullscreen: bool,
     ) -> anyhow::Result<()> {
+        use crate::interface::logic::{foreground_game_window, is_primary_monitor_window};
         let windows = self.windows.clone();
-        capture_screenshot(
-            filepath,
-            SCREENSHOT_OPERATION_TIMEOUT,
-            move |staging_path| {
-                windows
-                    .process()
-                    .save_screenshot_by_process_id(process_id, &staging_path)
-            },
-        )
-        .await
-    }
-
-    pub async fn save_fullscreen_screenshot(&self, filepath: &str) -> anyhow::Result<()> {
-        let windows = self.windows.clone();
-        capture_screenshot(
-            filepath,
-            SCREENSHOT_OPERATION_TIMEOUT,
-            move |staging_path| windows.process().save_fullscreen_screenshot(&staging_path),
-        )
+        capture_screenshot(filepath, SCREENSHOT_OPERATION_TIMEOUT, move |staging| {
+            let validate = || {
+                let (current, _guard) = manager
+                    .tracking_game_guard(target.game_id, Some(target.process_id))
+                    .context("撮影対象の追跡セッションが終了しました")?;
+                anyhow::ensure!(
+                    current == target && foreground_game_window() == Some((hwnd, target.process)),
+                    "撮影対象のウィンドウが切り替わりました"
+                );
+                anyhow::ensure!(
+                    !fullscreen || is_primary_monitor_window(hwnd),
+                    "全画面撮影はゲームがプライマリモニターにある場合に利用できます"
+                );
+                Ok::<_, anyhow::Error>(())
+            };
+            validate()?;
+            if fullscreen {
+                windows.process().save_fullscreen_screenshot(&staging)?;
+            } else {
+                windows.process().save_window_screenshot(hwnd, &staging)?;
+            }
+            validate()
+        })
         .await
     }
 }

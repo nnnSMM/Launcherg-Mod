@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { hasContext, onMount, setContext } from "svelte";
+  import { get } from "svelte/store";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_COVER, createCoverPreload } from "@/components/Work/workPalette";
   import { works } from "@/store/works";
   import Work from "@/components/Work/Work.svelte";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -8,12 +11,36 @@
   import { listen } from "@tauri-apps/api/event";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+  import WorkLoading from "@/components/Work/WorkLoading.svelte";
+  import RouteLoading from "@/components/UI/RouteLoading.svelte";
 
+  export let sectioned = true;
+  export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let params: { id: string };
+
+  const cover = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)
+    ? setContext(WORK_COVER, createCoverPreload())
+    : undefined;
 
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
+  // Startup image repair refreshes the library in batches, including an open work.
+  $: if (currentElement) {
+    const fresh = $sidebarCollectionElements.find((game) => game.id === currentElement?.id);
+    if (fresh && Date.parse(fresh.updatedAt) > Date.parse(currentElement.updatedAt)) {
+      currentElement = {
+        ...currentElement,
+        icon: fresh.icon,
+        thumbnail: fresh.thumbnail,
+        thumbnailWidth: fresh.thumbnailWidth,
+        thumbnailHeight: fresh.thumbnailHeight,
+        updatedAt: fresh.updatedAt,
+      };
+    }
+  }
+  let pendingWork: WorkType | null = null;
   let errorMsg: string | null = null;
+  let isRouteLoading = true;
   let loadRequestId = 0;
   let elementRefreshRequestId = 0;
   let isDestroyed = false;
@@ -58,7 +85,7 @@
   ) =>
     !isDestroyed &&
     requestId === elementRefreshRequestId &&
-    currentWork?.id === workId &&
+    (pendingWork ?? currentWork)?.id === workId &&
     +params.id === workId;
 
   const applyElementRefreshError = (
@@ -162,6 +189,11 @@
         cycle.inFlight -= 1;
         finishElementRequest();
         if (isCurrentElementRefresh(refresh.workId, refresh.requestId)) {
+          if (pendingWork?.id === refresh.workId) {
+            currentWork = pendingWork;
+            pendingWork = null;
+            isRouteLoading = false;
+          }
           currentElement = element;
           errorMsg = null;
         }
@@ -337,29 +369,39 @@
 
   const loadData = async (id: number) => {
     const requestId = ++loadRequestId;
+    isRouteLoading = true;
+    pendingWork = null;
     elementRefreshRequestId += 1;
     retireInitialElementLoad();
     retireElementRefreshCycle();
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
-      const w = await works.get(id);
+      cover?.start(get(sidebarCollectionElements).find(game => game.id === id));
+      let refreshed: WorkType | undefined;
+      const w = await works.get(id, (updated) => {
+        if (isDestroyed || requestId !== loadRequestId || updated.id !== id) return;
+        refreshed = updated;
+        if (pendingWork?.id === id) pendingWork = updated;
+        if (currentWork?.id === id) currentWork = updated;
+      });
       if (isDestroyed || requestId !== loadRequestId) return;
       if (!w) throw new Error("Work not found");
       const refreshRequestId = elementRefreshRequestId;
       try {
         const e = await requestInitialElement(w.id);
         if (isDestroyed || requestId !== loadRequestId) return;
-        currentWork = w;
         if (refreshRequestId === elementRefreshRequestId) {
+          currentWork = refreshed ?? w;
           currentElement = e;
         } else {
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
         }
       } catch (error) {
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId !== elementRefreshRequestId) {
-          currentWork = w;
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
           return;
         }
@@ -372,12 +414,14 @@
         error,
         "ゲーム情報の読み込みに失敗しました",
       );
+    } finally {
+      if (!isDestroyed && requestId === loadRequestId && pendingWork === null) {
+        isRouteLoading = false;
+      }
     }
   };
 
   $: if (params.id) {
-    currentWork = null;
-    currentElement = null;
     void loadData(+params.id);
   }
 
@@ -388,7 +432,9 @@
         reportError("work.sidebar.refetch", error);
       });
 
-    void refetchSidebar();
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("work.sidebar.load", error);
+    });
 
     const disposeCollectionListener = manageAsyncCleanup(
       listen<number>("collection-element-updated", (event) => {
@@ -396,12 +442,13 @@
         if (event.payload === +params.id) {
           const refreshRequestId = ++elementRefreshRequestId;
           // UIの再構築を防ぐため、プロパティの静かな更新のみ行う
-          if (currentWork?.id === event.payload) {
-            const workId = currentWork.id;
+          const refreshWork = pendingWork ?? currentWork;
+          if (refreshWork?.id === event.payload) {
+            const workId = refreshWork.id;
             queueElementRefresh(
               workId,
               refreshRequestId,
-              currentElement === null,
+              pendingWork !== null || currentElement === null,
             );
           }
         }
@@ -422,12 +469,25 @@
   });
 </script>
 
-{#if errorMsg}
-  <div class="p-4 text-text-error">
-    Error loading game data: {errorMsg}
-  </div>
-{:else if currentWork && currentElement}
-  <div class="w-full h-full">
-    <Work work={currentWork} element={currentElement} />
-  </div>
-{/if}
+<div class="relative h-full w-full">
+  {#if errorMsg}
+    <div class="p-4 text-text-error">
+      ゲームデータの読み込みに失敗しました: {errorMsg}
+    </div>
+  {:else if currentWork && currentElement}
+    <div
+      class="h-full w-full"
+      class:pointer-events-none={isRouteLoading}
+      aria-busy={isRouteLoading}
+      inert={isRouteLoading}
+    >
+      <Work {sectioned} {presentation} work={currentWork} element={currentElement} />
+    </div>
+  {:else}
+    <WorkLoading {params} />
+  {/if}
+
+  {#if isRouteLoading && currentWork && currentElement}
+    <RouteLoading label="次のゲームを読み込み中" />
+  {/if}
+</div>

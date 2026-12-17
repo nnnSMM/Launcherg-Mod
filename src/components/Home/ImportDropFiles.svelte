@@ -9,7 +9,7 @@
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import type { AllGameCacheOne } from "@/lib/types";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
-  import { reportError } from "@/lib/errors";
+  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
   const demoRegistrationDisabledMessage =
@@ -19,16 +19,9 @@
     importFileDropPaths = [];
     console.log("[drag-drop] payload:", files);
     for (const file of files) {
-      const exts = ["exe", "lnk", "url"];
-      let isIgnore = true;
-      for (const ext of exts) {
-        if (file.toLowerCase().endsWith(ext)) {
-          isIgnore = false;
-        }
-      }
-      if (isIgnore) {
+      if (!/\.(exe|lnk|url)$/i.test(file)) {
         showErrorToast(
-          "EXEファイルかショートカットファイルをドラッグアンドドロップしてください。フォルダから追加したい場合は画面左上の「ゲーム追加」から「自動スキャン」を選択してください。"
+          "ゲームの起動ファイル（.exe / .lnk / .url）をドラッグアンドドロップしてください。フォルダは「ゲーム追加」から「フォルダから自動追加」を選んでください。"
         );
         continue;
       }
@@ -92,7 +85,13 @@
       setTimeout(next, 0);
       return;
     }
-    await commandUpsertCollectionElement(arg);
+    try {
+      await commandUpsertCollectionElement(arg);
+    } catch (error) {
+      reportError("import.drop.upsert", error);
+      showErrorToast(getFriendlyErrorMessage(error, "ゲームの登録に失敗しました"));
+      return;
+    }
     await registerCollectionElementDetails();
     await sidebarCollectionElements.refetch();
     showGameRegistrationToast(arg.gameCache);
@@ -109,7 +108,7 @@
   <ImportManually
     bind:isOpen={isOpenImportFileDrop}
     path={importFileDropPaths[importFileDropPathIndex]}
-    cancelText="Skip"
+    cancelText="スキップ"
     on:confirm={(e) => importManually(e.detail)}
     on:cancel={skipImport}
   />

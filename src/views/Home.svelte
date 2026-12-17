@@ -1,342 +1,154 @@
+<script context="module" lang="ts">
+  // Preserve the position while inspecting a game, but never across app launches.
+  let recentFirstId: number | null = null;
+  let lastView = { key: "", top: 0 };
+</script>
+
 <script lang="ts">
-  import { commandGetAppSetting, commandPlayGame } from "@/lib/command";
-  import { convertFileSrc } from "@tauri-apps/api/core";
-  import { push } from "svelte-spa-router";
+  import type { CollectionElement } from "@/lib/types";
+  import { useHomeLibrary } from "@/components/Home/libraryCollection";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
-  import VirtualScrollerMasonry from "@/components/UI/VirtualScrollerMasonry.svelte";
-  import { derived } from "svelte/store";
+  import RecentGames from "@/components/Home/RecentGames.svelte";
+  import LibraryToolbar from "@/components/Home/LibraryToolbar.svelte";
+  import LibraryShelf from "@/components/Home/LibraryShelf.svelte";
   import Button from "@/components/UI/Button.svelte";
-  import { showErrorToast } from "@/lib/toast";
-  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import RecentlyPlayedScroller from "@/components/Home/RecentlyPlayedScroller.svelte";
-  import GameCard from "@/components/UI/GameCard.svelte";
-  import { formatLastPlayed, localStorageWritable } from "@/lib/utils";
+  import { localStorageWritable } from "@/lib/utils";
   import Card from "@/components/UI/Card.svelte";
-  import ArrowButton from "@/components/Home/ArrowButton.svelte";
-  import { onMount, tick } from "svelte";
-  import { backgroundState } from "@/store/background";
-  import { startProcessMap } from "@/store/startProcessMap";
-  import { listen } from "@tauri-apps/api/event";
+  import { startingGameIds } from "@/store/startProcessMap";
   import DemoMatchingTrial from "@/components/Home/DemoMatchingTrial.svelte";
-  import { manageAsyncCleanup } from "@/lib/asyncCleanup";
+  import SessionLibrary from "@/components/Home/SessionLibrary.svelte";
+  import { query } from "@/store/query";
+  import { clearLibraryFilters, currentAttributes, currentSortOrder } from "@/store/viewSettings";
+  export let collectionLayout = false;
 
-  const isDemoBuild = import.meta.env.BASE_URL === "./";
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
-  let scrollable: RecentlyPlayedScroller | null = null;
   let shortcutGameId: number | null = null;
 
-  onMount(() => {
-    backgroundState.set({
-      imageUrl: null,
-      opacity: 0,
-    });
-
-    const loadShortcutGameId = async () => {
-      const savedShortcutGameId = await commandGetAppSetting("shortcut_game_id");
-      const parsed = Number(savedShortcutGameId);
-      shortcutGameId = Number.isFinite(parsed) ? parsed : null;
-    };
-
-    const reloadShortcutGameId = () =>
-      loadShortcutGameId().catch((error) => {
-        reportError("home.shortcut.load", error);
-      });
-
-    void reloadShortcutGameId();
-    void sidebarCollectionElements.load().catch((error) => {
-      reportError("home.collection.load", error);
-    });
-    return manageAsyncCleanup(
-      listen("shortcut-game-changed", () => {
-        void reloadShortcutGameId();
-      }),
-      (error) => reportError("home.shortcut.listen", error),
-    );
-  });
-
-  $: if ($recentlyPlayed && scrollable) {
-    const currentScrollable = scrollable;
-    tick().then(() => {
-      if (typeof currentScrollable?.reInit === "function") {
-        currentScrollable.reInit();
-      }
-    });
-  }
-
-  import Skeleton from "@/components/UI/Skeleton.svelte";
-
-  let isOpenGettingStarted = true;
+  const { flattenShown, recentlyPlayed, retryCollection, handlePlay } =
+    useHomeLibrary(collectionLayout, id => shortcutGameId = id);
 
   const loading = sidebarCollectionElements.loading;
-  const shown = sidebarCollectionElements.shown;
-  const flattenShown = derived(shown, ($shown) =>
-    $shown.flatMap((v) => v.elements),
-  );
+  $: initialLoad = $loading && !$sidebarCollectionElements.length;
+  const collectionError = sidebarCollectionElements.error;
   $: shortcutGame =
     shortcutGameId === null
       ? null
       : $sidebarCollectionElements.find((v) => v.id === shortcutGameId) ?? null;
 
-  const recentlyPlayed = derived(flattenShown, ($flattenShown) =>
-    $flattenShown
-      .filter((v) => v.lastPlayAt)
-      .sort((a, b) => {
-        const dateA = new Date(a.lastPlayAt!);
-        const dateB = new Date(b.lastPlayAt!);
-        return dateB.getTime() - dateA.getTime();
-      })
-      .slice(0, 10),
-  );
-
-  let innerWidth = 0;
-
-  const isAdminRecord = localStorageWritable<Record<number, boolean>>(
-    "play-admin-cache",
-    {},
-  );
-
-  const handlePlay = async (id: number) => {
-    let _isAdmin = false;
-    const cache = $isAdminRecord[id];
-    if (cache) {
-      _isAdmin = cache;
-    }
-    try {
-      const processId = await commandPlayGame(id, _isAdmin);
-      startProcessMap.update((v) => {
-        if (processId) {
-          v[id] = processId;
-        }
-        return v;
-      });
-    } catch (e) {
-      reportError("game.play.home", e);
-      showErrorToast(getFriendlyErrorMessage(e, "ゲームの起動に失敗しました"));
-    }
-  };
+  function rememberScroll(event: Event) {
+    lastView.top = (event.currentTarget as HTMLElement).scrollTop;
+  }
+  let scroller: VirtualScroller;
+  let toolbarHeight = 0;
+  const recentExpanded = localStorageWritable("home-recent-expanded", true);
+  const selectedList = localStorageWritable("library-list-view", false);
+  $: filtering = !!$query.trim() || $currentAttributes.some(attr => attr.enabled);
+  // Keep the menu under the pointer while its live result count changes.
+  let filterOpen = false;
+  let compactHeader = false;
+  let picks: CollectionElement[] = [];
+  $: if (!filterOpen) {
+    compactHeader = filtering;
+    picks = shortcutGame
+      ? [shortcutGame, ...$recentlyPlayed.filter(item => item.id !== shortcutGame?.id)]
+      : $recentlyPlayed;
+  }
+  $: viewKey = JSON.stringify([$query, $currentAttributes, $currentSortOrder]);
+  $: if (!collectionLayout && !filterOpen && lastView.key !== viewKey) {
+    lastView = { key: viewKey, top: 0 };
+    scroller?.scrollToTop();
+  }
 </script>
 
-<svelte:window bind:innerWidth />
-
-<VirtualScroller
-  className="p-8"
-  let:containerHeight
-  let:contentsWidth
-  let:contentsScrollY
-  let:setVirtualHeight
-  let:contentsScrollTo
->
-  <div class="space-y-8 mb-2" slot="header">
-    {#if isDemoBuild}
-      <DemoMatchingTrial />
-    {/if}
-
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-6">
-      {#if $loading}
-        <div class="p-6 rounded-xl glass space-y-3">
-          <Skeleton width="40%" height="1.5rem" />
-          <div class="space-y-2">
-            <Skeleton width="100%" height="1rem" />
-            <Skeleton width="80%" height="1rem" />
-          </div>
+{#if collectionLayout}
+  <SessionLibrary collection={$sidebarCollectionElements} elements={$flattenShown} recent={$recentlyPlayed} loading={$loading} error={$collectionError} startingIds={$startingGameIds} on:play={(event) => void handlePlay(event.detail.id)} on:retry={retryCollection} />
+{:else}
+  <VirtualScroller bind:this={scroller} className="library-page" initialScrollTop={lastView.top} on:scroll={rememberScroll} let:containerHeight let:contentsWidth let:contentsScrollY let:contentsScrollTo let:setVirtualHeight
+    stickyHeight={toolbarHeight}>
+    <div slot="header" class="intro" class:compact={initialLoad ? filtering : compactHeader || !picks.length}>
+      {#if initialLoad}
+        <div role="status" aria-label="ゲーム一覧を読み込み中">
+          {#if !filtering}
+            <RecentGames loading expanded={$recentExpanded} games={[]} shortcutId={null} startingIds={$startingGameIds} />
+          {/if}
         </div>
-        <div class="p-6 rounded-xl glass space-y-3">
-          <Skeleton width="30%" height="1.5rem" />
-          <div class="space-y-2">
-            <Skeleton width="60%" height="1rem" />
-            <Skeleton width="50%" height="1rem" />
-          </div>
-        </div>
-      {:else if $sidebarCollectionElements.length === 0 && isOpenGettingStarted}
-        <Card title="Getting started">
-          持っているゲームをこのランチャーに登録してみましょう。画面左上にある「ゲーム追加」ボタンから追加できます。また、実行ファイルをこの画面に直接ドラッグ＆ドロップすることでも登録可能です。
+      {:else if $collectionError}
+        <Card title="ゲーム一覧を読み込めませんでした">
+          <p>{$collectionError}</p>
+          <Button text="再読み込み" variant="accent" appendClass="mt-3" on:click={retryCollection} />
         </Card>
+      {:else if !$sidebarCollectionElements.length}
+        <div class="welcome">
+          <h1>最初のゲームを追加しましょう</h1>
+          <p>ゲームの実行ファイルをここにドロップして登録できます。</p>
+          <button on:click={() => window.dispatchEvent(new Event("launcherg-open-import"))}>＋ ゲーム追加</button>
+        </div>
+      {:else}
+        {#if !compactHeader && picks.length}
+          <RecentGames initialGameId={recentFirstId} on:position={event => recentFirstId = event.detail}
+            bind:expanded={$recentExpanded} games={picks} shortcutId={shortcutGameId} startingIds={$startingGameIds} on:play={event => void handlePlay(event.detail.id)} />
+        {/if}
       {/if}
     </div>
-
-    <!-- Recently Played Section -->
-    {#if $loading}
-      <div class="space-y-2">
-        <div class="flex items-center">
-          <Skeleton width="150px" height="1.5rem" />
-        </div>
-        <div class="flex gap-4 overflow-hidden">
-          {#each Array(5) as _}
-            <div class="flex-shrink-0" style="width: 10rem;">
-              <div class="aspect-[4/5] rounded-lg overflow-hidden mb-1">
-                <Skeleton width="100%" height="100%" />
-              </div>
-              <Skeleton width="80%" height="0.8rem" />
-            </div>
-          {/each}
-        </div>
-      </div>
-    {:else if shortcutGame || $recentlyPlayed.length > 0}
-      {@const TARGET_AREA =
-        innerWidth < 768 ? 50000 : innerWidth < 1280 ? 70000 : 100000}
-      {@const imageWidth = (() => {
-        if (shortcutGame?.thumbnailWidth && shortcutGame.thumbnailHeight) {
-          const ratio = shortcutGame.thumbnailWidth / shortcutGame.thumbnailHeight;
-          let w = Math.sqrt(TARGET_AREA * ratio);
-          let h = w / ratio;
-          const MAX_HEIGHT = 320;
-          if (h > MAX_HEIGHT) {
-            h = MAX_HEIGHT;
-            w = h * ratio;
-          }
-          return w;
-        }
-        return 192; // Default width (w-48)
-      })()}
-
-      {#if shortcutGame}
-        {@const heroGame = shortcutGame}
-        <!-- Hero Section for Shortcut Game -->
-        <div
-          role="button"
-          tabindex="0"
-          on:click={() =>
-            push(`/works/${heroGame.id}?gamename=${heroGame.gamename}`)}
-          on:keydown={(e) =>
-            e.key === "Enter" &&
-            push(`/works/${heroGame.id}?gamename=${heroGame.gamename}`)}
-          class="relative w-full h-[400px] rounded-lg overflow-hidden group mb-8 block cursor-pointer"
-        >
-          <!-- Background Image -->
-          <div class="absolute inset-0 z-0">
-            {#if heroGame.thumbnail}
-              <img
-                src={`${convertFileSrc(heroGame.thumbnail)}?v=${heroGame.updatedAt}`}
-                alt={heroGame.gamename}
-                class="w-full h-full object-cover opacity-60 blur-md scale-105 transition-transform duration-700 group-hover:scale-110"
-              />
-            {:else}
-              <div class="w-full h-full bg-bg-secondary/50" />
-            {/if}
-            <div
-              class="absolute inset-0 bg-gradient-to-t from-bg-primary via-bg-primary/50 to-transparent"
-            />
-            <div
-              class="absolute inset-0 bg-gradient-to-r from-bg-primary/80 via-transparent to-transparent"
-            />
-          </div>
-
-          <!-- Content -->
-          <div class="relative z-10 h-full flex items-end p-8 gap-8">
-            <!-- Cover Art -->
-
-            <div
-              class="shrink-0 rounded-md overflow-hidden shadow-2xl transform transition-transform duration-300 group-hover:-translate-y-2"
-              style="width: {imageWidth}px;"
-            >
-              <img
-                src={heroGame.thumbnail
-                  ? `${convertFileSrc(heroGame.thumbnail)}?v=${heroGame.updatedAt}`
-                  : ""}
-                alt="Cover"
-                class="w-full h-auto"
-              />
-            </div>
-
-            <!-- Info -->
-            <div class="flex-1 mb-2">
-              <div class="flex items-center gap-3 mb-2">
-                <span class="text-text-tertiary text-sm">
-                  ショートカット
-                  {#if heroGame.lastPlayAt}
-                    / Last played: {formatLastPlayed(heroGame.lastPlayAt)}
-                  {/if}
-                </span>
-              </div>
-
-              <h2
-                class="text-4xl font-bold text-white mb-6 drop-shadow-lg line-clamp-2"
-              >
-                {heroGame.gamename}
-              </h2>
-
-              <div class="flex gap-4">
-                <Button
-                  text="Play Now"
-                  leftIcon="i-material-symbols-play-arrow-rounded"
-                  variant="accent"
-                  appendClass="!px-8 !py-3 !text-lg shadow-lg shadow-accent-accent/20"
-                  on:click={(e) => {
-                    e.stopPropagation();
-                    handlePlay(heroGame.id);
-                  }}
-                />
-              </div>
-            </div>
-          </div>
+    <div slot="toolbar" let:pinned class="library-controls" class:pinned bind:clientHeight={toolbarHeight}>
+      {#if initialLoad || (!$collectionError && $sidebarCollectionElements.length)}
+        <LibraryToolbar bind:filterOpen count={initialLoad ? null : $flattenShown.length} list={$selectedList} {pinned} disabled={initialLoad}
+          on:top={() => scroller.scrollToTop()} on:view={event => selectedList.set(event.detail)} />
+      {/if}
+    </div>
+    <div slot="footer">
+      {#if !initialLoad && !$collectionError && $sidebarCollectionElements.length && filtering && !$flattenShown.length}
+        <div class="empty" role="status">
+          <h2>条件に一致するゲームがありません</h2>
+          <Button text="すべてのゲームを表示" variant="normal" appendClass="mt-4 mx-auto" on:click={clearLibraryFilters} />
         </div>
       {/if}
-
-      <!-- Recent History Scroller -->
-      {#if $recentlyPlayed.length > 0}
-        <div class="space-y-2">
-          <div class="flex items-center">
-            <h3 class="text-text-primary text-h3 font-medium mr-auto">
-              最近の履歴
-            </h3>
-            <div class="flex items-center">
-              <ArrowButton back on:click={() => scrollable?.scrollPrev?.()} />
-              <ArrowButton on:click={() => scrollable?.scrollNext?.()} />
-            </div>
-          </div>
-          <div class="relative">
-            <RecentlyPlayedScroller bind:this={scrollable}>
-              {#each $recentlyPlayed as element (element.id)}
-                {@const isPortrait =
-                  element.thumbnailHeight &&
-                  element.thumbnailWidth &&
-                  element.thumbnailHeight > element.thumbnailWidth}
-                {@const ar = isPortrait ? 4 / 5 : 5 / 4}
-                {@const heightRem = 13}
-                {@const widthRem = heightRem * ar}
-                <div
-                  class="embla__slide flex-shrink-0"
-                  style="flex: 0 0 {widthRem}rem; padding-left: 1rem;"
-                >
-                  <div class="text-sm text-text-tertiary px-1 truncate mb-1">
-                    {formatLastPlayed(element.lastPlayAt)}
-                  </div>
-                  <div style="height: {heightRem}rem;" class="w-full">
-                    <GameCard collectionElement={element} />
-                  </div>
-                </div>
-              {/each}
-            </RecentlyPlayedScroller>
-          </div>
-        </div>
+      {#if isDemoBuild}
+        <details class="trial"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>
       {/if}
-    {/if}
-
-    <div class="flex items-center gap-4 flex-wrap">
-      <h3 class="text-text-primary text-h3 font-medium mr-auto">登録したゲーム</h3>
     </div>
-  </div>
+    <LibraryShelf loading={initialLoad} games={initialLoad || $collectionError ? [] : $flattenShown} list={$selectedList}
+      {setVirtualHeight} {contentsScrollTo} {contentsScrollY} {contentsWidth} {containerHeight}
+      on:play={event => void handlePlay(event.detail.id)} />
+  </VirtualScroller>
+{/if}
 
-  {#if $loading}
-    <div class="p-8 grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
-      {#each Array(12) as _}
-        <div class="space-y-2">
-          <div class="aspect-[4/5] rounded-lg overflow-hidden">
-            <Skeleton width="100%" height="100%" />
-          </div>
-          <Skeleton width="90%" height="1rem" />
-        </div>
-      {/each}
-    </div>
-  {:else}
-    <VirtualScrollerMasonry
-      elements={flattenShown}
-      {setVirtualHeight}
-      {contentsScrollY}
-      {contentsWidth}
-      {containerHeight}
-      {contentsScrollTo}
-    />
-  {/if}
-</VirtualScroller>
+<style>
+  :global(.library-page) {
+    --status-column: 100px;
+    --time-column: 92px;
+    --played-column: 112px;
+    --inset: clamp(16px, 2.3vw, 42px);
+    padding: 0 var(--inset) var(--inset);
+    color: rgb(var(--color-text-primary));
+    overflow-anchor: none;
+    scrollbar-gutter: stable;
+  }
+  .intro { padding-top: var(--inset); }
+  .intro.compact { padding-top: calc(var(--inset) - 12px); }
+  .library-controls {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin-inline: calc(-1 * var(--inset));
+    padding-inline: var(--inset);
+    background: rgb(var(--color-bg-primary));
+  }
+  .library-controls.pinned { box-shadow: 0 1px var(--color-border-primary); }
+  .library-controls :global(.toolbar) { padding-block: 12px 14px; }
+  @media (max-height: 480px) {
+    .library-controls { position: static; box-shadow: none; }
+    :global(.library-page) { scroll-padding-top: 0 !important; }
+  }
+  .trial { font-size: 12px; color: rgb(var(--color-text-tertiary)); padding-bottom: 14px; }
+  summary { cursor: pointer; }
+  summary:hover { color: var(--highlight); }
+  .empty { padding: 12vh 0; text-align: center; }
+  .empty h2 { font-size: 17px; font-weight: 600; }
+  .welcome { padding: 12% 5%; text-align: center; }
+  h1 { font-size: 21px; font-weight: 700; }
+  .welcome p { margin: 12px 0 24px; color: rgb(var(--color-text-tertiary)); font-size: 14px; }
+  .welcome button { background: var(--action); padding: 12px 20px; border-radius: 8px; color: white; font-weight: 600; }
+</style>

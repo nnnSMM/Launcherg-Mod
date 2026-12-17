@@ -1,9 +1,7 @@
-import { writable } from "svelte/store";
 import { skyWay } from "./skyway";
+import { memo } from "./memoState";
 
-export const memo = writable<
-  { workId: number; value: string; lastModified: "remote" | "local" }[]
->([]);
+export { memo };
 
 export function updateAndSyncMemo(workId: number, value: string) {
   localStorage.setItem(`smde_memo-${workId}`, value);

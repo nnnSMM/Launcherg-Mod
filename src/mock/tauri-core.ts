@@ -232,7 +232,16 @@ export const invoke = async <T = unknown>(
   }
 
   if (cmd === "get_default_import_dirs") {
-    return [] as T;
+    return [
+      "C:\\Users\\Demo\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs",
+      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    ] as T;
+  }
+
+  if (cmd === "get_store_import_dirs") {
+    return demoData.collectionElements.map(({ gamename }) =>
+      "D:\\Demo\\Games\\" + gamename.replace(/[<>:"/\\|?*]/g, ""),
+    ) as T;
   }
 
   if (cmd === "get_game_candidates") {
@@ -445,12 +454,6 @@ export const invoke = async <T = unknown>(
       element.id === id
         ? {
             ...element,
-            firstPlayAt:
-              appliedSeconds > 0
-                ? element.firstPlayAt ?? playedAt
-                : element.firstPlayAt,
-            lastPlayAt:
-              appliedSeconds > 0 ? playedAt : element.lastPlayAt,
             totalPlayTimeSeconds:
               element.totalPlayTimeSeconds + appliedSeconds,
             updatedAt: playedAt,
@@ -574,7 +577,7 @@ export const invoke = async <T = unknown>(
         : element,
     );
     saveCollectionElements();
-    return Math.floor(Math.random() * 100000) as T;
+    return undefined as T;
   }
 
   if (cmd === "get_play_time_minutes") {
@@ -694,12 +697,16 @@ export const invoke = async <T = unknown>(
   }
 
   if (cmd === "get_pause_state") return pauseState as T;
+  if (cmd === "is_main_window_fullscreen") return false as T;
+  if (cmd === "set_main_window_fullscreen" || cmd === "restore_main_window_fullscreen") return undefined as T;
   if (cmd === "get_tracking_state") {
     return {
-      isTracking: true,
-      isPaused: pauseState,
-      activeGameId: 1,
-      activeProcessId: 1000,
+      revision: 0,
+      sessions: [],
+      isTracking: false,
+      isPaused: false,
+      activeGameId: null,
+      activeProcessId: null,
     } as T;
   }
   if (cmd === "get_game_screenshots") return [] as T;

@@ -69,8 +69,15 @@ export const useVirtualScroller = () => {
     };
   };
 
-  const container = (node: HTMLElement) => {
+  const container = (
+    node: HTMLElement,
+    options: { scrollToTop?: boolean } = {},
+  ) => {
     containerNode = node;
+    if (options.scrollToTop) {
+      node.scrollTop = 0;
+      scrollY.set(0);
+    }
     if (notAppliedContentsScrollY) {
       contentsScrollTo(notAppliedContentsScrollY);
     }

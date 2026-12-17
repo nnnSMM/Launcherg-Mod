@@ -1,4 +1,5 @@
 import { scrapeAllGameCacheOnes } from "./scrapeAllGame";
+import { commandGetGameCacheById } from "@/lib/command";
 import { showErrorToast } from "@/lib/toast";
 
 export const useImportManually = () => {
@@ -32,17 +33,19 @@ export const useImportManually = () => {
   ) => {
     const id = parseErogameScapeId(idInput);
     if (!id) {
-      return showErrorToast("ErogameScape の id として解釈できませんでした");
+      return showErrorToast("エロゲー批評空間の ID として解釈できませんでした");
     }
 
-    const gameCache = (await scrapeAllGameCacheOnes([id]))[0];
-    if (!gameCache) {
+    // The online lookup can return an empty result on a network failure.
+    const fresh = await scrapeAllGameCacheOnes([id]).catch(() => []);
+    const gameCache = fresh.find((game) => game.id === id) ?? await commandGetGameCacheById(id);
+    if (gameCache?.id !== id) {
       return showErrorToast(
-        "存在しない id でした。ErogameScape を確認して存在していたらバグなので @ryoha000 に連絡していただけると幸いです。"
+        "作品情報を取得できませんでした。作品IDとネットワーク接続を確認してください。"
       );
     }
 
-    if (pathInput.toLowerCase().endsWith("exe")) {
+    if (pathInput.toLowerCase().endsWith(".exe")) {
       return { exePath: pathInput, lnkPath: null, gameCache };
     } else {
       return { exePath: null, lnkPath: pathInput, gameCache };

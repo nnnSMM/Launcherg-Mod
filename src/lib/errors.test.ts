@@ -33,6 +33,28 @@ describe("classifyError", () => {
 });
 
 describe("getFriendlyErrorMessage", () => {
+  it("公式ショートカットで起動済みのDMM PLAYERが更新中なら再作成を促さない", () => {
+    const message = getFriendlyErrorMessage("DMM_PLAYER_WAITING", "起動失敗");
+    expect(message).toContain("更新や認証");
+    expect(message).toContain("もう一度Play");
+    expect(message).not.toContain("ショートカット");
+  });
+
+  it("公式ショートカットを作成してからPlayするよう案内する", () => {
+    expect(
+      getFriendlyErrorMessage("STORE_SHORTCUT_REQUIRED", "起動失敗"),
+    ).toContain("ショートカットを作成してからPlay");
+  });
+
+  it("ストアの確認不能とゲーム本体候補の曖昧さを区別する", () => {
+    const unavailable = "LAUNCH_SCOPE_UNAVAILABLE: Steam install not found";
+    expect(classifyError(unavailable)).toBe("busy");
+    expect(getFriendlyErrorMessage(unavailable, "起動失敗")).toContain("前回の起動先を確認できません");
+    expect(
+      getFriendlyErrorMessage("LAUNCH_CANDIDATE_AMBIGUOUS", "起動失敗"),
+    ).toContain("ゲーム本体を一意に確認できません");
+  });
+
   it("見つからないエラーではパス再設定を促す", () => {
     expect(
       getFriendlyErrorMessage(

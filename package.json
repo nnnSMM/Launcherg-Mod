@@ -14,10 +14,13 @@
     "tauri": "tauri",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:window-tabs": "vitest run src/components/TitleBar.window.test.ts src/components/UI/GeneratedTitlebar.test.ts src/components/UI/ScrollableHorizontal.test.ts src/lib/titlebarDrag.test.ts src/components/Tab/ATabList.test.ts src/store/tabs.test.ts src/views/BigPicture.test.ts src/lib/fullscreenLease.test.ts src/lib/extensionNavigation.test.ts && cargo test --manifest-path src-tauri/Cargo.toml main_window_state::tests -- --test-threads=1",
     "test:stability": "vitest run --sequence.shuffle --pool=forks --maxWorkers=4 --minWorkers=1",
     "build-demo": "vite build -c vite.demo.config.ts",
     "build-demo:refresh": "npx vitest run src/lib/fetch-demo-descriptions.test.ts && vite build -c vite.demo.config.ts",
-    "graph:check": "node script/validate-skill-graph.mjs"
+    "graph:check": "node script/validate-skill-graph.mjs",
+    "design:assets": "node script/build-design-samples.mjs",
+    "design:check": "vitest run src/lib/designChecklist.test.js"
   },
   "dependencies": {
     "@skyway-sdk/room": "^1.5.4",
@@ -32,6 +35,7 @@
     "@tauri-apps/plugin-shell": "^2.0.0-rc.0",
     "@tauri-apps/plugin-updater": "2.8.1",
     "@unocss/reset": "^0.52.5",
+    "dompurify": "^3.4.16",
     "easymde": "^2.18.0",
     "embla-carousel-svelte": "^8.6.0",
     "encoding-japanese": "^2.0.0",
@@ -65,6 +69,7 @@
     "@unocss/preset-wind": "^0.52.5",
     "@unocss/transformer-variant-group": "^0.52.5",
     "autoprefixer": "^10.4.14",
+    "esbuild": "0.18.20",
     "eslint": "^8.41.0",
     "eslint-plugin-svelte": "^2.29.0",
     "jsdom": "^27.4.0",

@@ -1,0 +1,77 @@
+:host:host:host([data-theme]) .shiori-workspace{background:rgb(var(--s-bg));color:rgb(var(--s-ink))}
+:host:host:host([data-theme]) .shiori-tabs{background:rgb(var(--s-paper));border-bottom:1px solid var(--s-line)}
+:host:host:host([data-theme]) .shiori-tabs .tab-wrapper{background:transparent;padding:0 12px;box-shadow:none}
+:host:host:host([data-theme]) .shiori-tabs .tab-container{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;box-shadow:none;color:rgb(var(--s-muted));height:40px}
+:host:host:host([data-theme]) .shiori-tabs .tab-container.tab-selected{background:rgb(var(--s-bg));color:rgb(var(--s-ink));border-bottom-color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) .shiori-tabs .tab-container:hover{background:rgb(var(--s-raised));color:rgb(var(--s-ink))}
+:host:host:host([data-theme]) .shiori-navigation{padding:26px 14px 18px;border-right:1px solid var(--s-line);gap:4px;background:rgb(var(--s-paper))}
+:host:host:host([data-theme]) .shiori-wordmark{padding:0 14px 30px;display:flex;flex-direction:column;gap:5px}
+:host:host:host([data-theme]) .shiori-wordmark>span{font:34px/1.2 "Yu Mincho",serif;color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) .shiori-wordmark small{font-size:11px;letter-spacing:.08em;color:rgb(var(--s-muted))}
+:host:host:host([data-theme]) .shiori-navigation :is(a,button){display:flex;align-items:center;gap:9px;min-height:44px;padding:10px 12px;text-align:left;text-decoration:none;color:rgb(var(--s-muted));background:transparent;border:0;border-radius:3px;width:100%;font-size:13px;white-space:nowrap}
+:host:host:host([data-theme]) .shiori-navigation :is(a,button)>span{display:block;width:19px;height:19px}
+:host:host:host([data-theme]) .shiori-navigation :is(a,button):hover{color:rgb(var(--s-ink));background:rgb(var(--s-raised))}
+:host:host:host([data-theme]) .shiori-navigation [aria-current=page]{color:rgb(var(--s-moss));background:rgb(var(--s-moss),.1);font-weight:600;box-shadow:inset 2px 0 rgb(var(--s-moss))}
+:host:host:host([data-theme]) .shiori-nav-tools{border-top:1px solid var(--s-line);padding-top:12px}
+:host:host:host([data-theme]) .shiori-skip{background:rgb(var(--s-moss));color:rgb(var(--s-action));padding:8px 16px}
+:host:host:host([data-theme]) .shiori-library-inner{padding:32px clamp(20px,3.5vw,56px) 48px}
+:host:host:host([data-theme]) .shiori-library-heading{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:26px}
+:host:host:host([data-theme]) .shiori-library-heading h1{margin:4px 0 0}
+:host:host:host([data-theme]) .shiori-library-heading>span{color:rgb(var(--s-muted));font-size:12px;white-space:nowrap;padding-bottom:7px}
+:host:host:host([data-theme]) .shiori-eyebrow{font-size:11px;font-weight:600;letter-spacing:.12em;color:rgb(var(--s-moss));margin:0 0 8px}
+:host:host:host([data-theme]) .shiori-resume{gap:24px;background:rgb(var(--s-paper));border-top:1px solid var(--s-line);border-bottom:1px solid var(--s-line);padding:24px;margin-bottom:38px}
+:host:host:host([data-theme]) .shiori-resume-cover{background:rgb(var(--s-raised));padding:8px}
+:host:host:host([data-theme]) .shiori-resume-copy h2{font-size:clamp(20px,2.2vw,30px);margin:0 0 6px;overflow-wrap:anywhere}
+:host:host:host([data-theme]) .shiori-resume-copy a{color:inherit;text-decoration:none}
+:host:host:host([data-theme]) .shiori-resume-copy>p:not(.shiori-eyebrow){color:rgb(var(--s-muted));font-size:12px;margin-bottom:18px}
+:host:host:host([data-theme]) .shiori-resume-copy dl{display:flex;flex-wrap:wrap;gap:12px 24px;margin:0;font-size:12px}
+:host:host:host([data-theme]) .shiori-resume-copy dt{color:rgb(var(--s-muted));font-size:10px;letter-spacing:.05em}
+:host:host:host([data-theme]) .shiori-resume-copy dd{margin:2px 0 0}
+:host:host:host([data-theme]) .shiori-resume-action{max-width:180px}
+:host:host:host([data-theme]) :is(.shiori-play,.shiori-resume .shiori-play){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 20px;border:1px solid transparent;background:rgb(var(--s-moss));color:rgb(var(--s-action));font-weight:600;white-space:nowrap;box-shadow:none}
+:host:host:host([data-theme]) .shiori-play>span{width:21px;height:21px}
+:host:host:host([data-theme]) .shiori-play:hover:not(:disabled){background:rgb(var(--color-accent-primary-hover))}
+:host:host:host([data-theme]) .shiori-resume-action p{font-size:11px;line-height:1.6;color:rgb(var(--s-muted));margin:8px 0 0}
+:host:host:host([data-theme]) .shiori-shelf-heading{display:flex;gap:16px;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--s-line);padding-bottom:10px;margin-bottom:20px}
+:host:host:host([data-theme]) .shiori-shelf-heading h2{font-size:23px;margin:0}
+:host:host:host([data-theme]) .shiori-shelf-heading p{font-size:12px;color:rgb(var(--s-muted));margin:0}
+:host:host:host([data-theme]) .shiori-search{margin-bottom:24px}
+:host:host:host([data-theme]) .shiori-search :is(input,select){min-height:40px;border-radius:4px}
+:host:host:host([data-theme]) .shiori-search :is(button,summary){min-height:36px}
+:host:host:host([data-theme]) .shiori-clear{font-size:12px;color:rgb(var(--s-moss));background:transparent;border:0;text-decoration:underline;text-underline-offset:4px;margin:-12px 0 22px;padding:4px}
+:host:host:host([data-theme]) .shiori-artworks{gap:30px 24px}
+:host:host:host([data-theme]) .shiori-artwork{padding-bottom:15px;border-bottom:1px solid var(--s-line)}
+:host:host:host([data-theme]) .shiori-artwork-image{padding:12px;background:rgb(var(--s-paper));border:1px solid transparent;transition:background .2s,border-color .2s}
+:host:host:host([data-theme]) .shiori-artwork-image:hover{background:rgb(var(--s-raised));border-color:var(--s-line)}
+:host:host:host([data-theme]) .shiori-artwork-image img{filter:drop-shadow(0 3px 4px rgb(var(--color-bg-backdrop),.12))}
+:host:host:host([data-theme]) .shiori-artwork-caption{padding:13px 0 12px}
+:host:host:host([data-theme]) .shiori-artwork-caption h3{margin:0 0 4px;overflow-wrap:anywhere}
+:host:host:host([data-theme]) .shiori-artwork-caption a{color:rgb(var(--s-ink));text-decoration:none}
+:host:host:host([data-theme]) .shiori-artwork-caption a:hover{text-decoration:underline;text-underline-offset:4px}
+:host:host:host([data-theme]) .shiori-artwork-caption p{color:rgb(var(--s-muted));font-size:11px;margin:0}
+:host:host:host([data-theme]) .shiori-artwork-foot{gap:10px;font-size:11px;color:rgb(var(--s-muted))}
+:host:host:host([data-theme]) .shiori-artwork-foot button{display:flex;align-items:center;gap:4px;min-height:36px;padding:5px 10px;background:transparent;color:rgb(var(--s-moss));border:1px solid var(--s-line);font-size:12px}
+:host:host:host([data-theme]) .shiori-artwork-foot button:hover:not(:disabled){background:rgb(var(--s-raised));border-color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) .shiori-artwork-foot button>span{width:18px;height:18px}
+:host:host:host([data-theme]) .shiori-unavailable{font-size:11px;margin:8px 0 0;color:rgb(var(--s-muted))}
+:host:host:host([data-theme]) :is(.shiori-unavailable,.shiori-resume-action) a{color:rgb(var(--s-moss));text-decoration:underline;text-underline-offset:3px}
+:host:host:host([data-theme]) .shiori-notice{text-align:center;padding:56px 20px;background:rgb(var(--s-paper));border-block:1px solid var(--s-line)}
+:host:host:host([data-theme]) .shiori-notice p{font-size:13px;color:rgb(var(--s-muted));margin:12px auto;max-width:48em}
+:host:host:host([data-theme]) .shiori-notice button:not(.shiori-play){background:rgb(var(--s-raised));border:1px solid var(--s-line);padding:8px 18px;margin:8px}
+:host:host:host([data-theme]) .shiori-pagination{display:flex;gap:20px;align-items:center;justify-content:center;margin-top:34px;font-size:12px}
+:host:host:host([data-theme]) .shiori-pagination button{background:transparent;border:1px solid var(--s-line);padding:8px 14px;min-height:40px}
+:host:host:host([data-theme]) .shiori-pagination button:hover:not(:disabled){background:rgb(var(--s-raised))}
+:host:host:host([data-theme]) .shiori-skeleton>div{aspect-ratio:4/3;background:rgb(var(--s-raised));animation:shiori-breathe 1.6s ease-in-out infinite}
+:host:host:host([data-theme]) .shiori-skeleton :is(span,small){display:block;height:13px;margin-top:15px;background:rgb(var(--s-raised));width:85%}
+:host:host:host([data-theme]) .shiori-skeleton small{width:50%;height:9px}
+@keyframes shiori-breathe{50%{opacity:.45}}
+:host:host:host([data-theme]) .shiori-demo{margin-top:35px;border-top:1px solid var(--s-line);padding-top:15px;font-size:12px;color:rgb(var(--s-muted))}
+:host:host:host([data-theme]) .shiori-catalog-backdrop{background:rgb(var(--color-bg-backdrop),.55);opacity:1}
+:host:host:host([data-theme]) .shiori-catalog{background:rgb(var(--s-paper));border-right:1px solid var(--s-line);box-shadow:10px 0 30px rgb(var(--color-bg-backdrop),.15)}
+:host:host:host([data-theme]) .shiori-catalog>header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--s-line);padding:24px}
+:host:host:host([data-theme]) .shiori-catalog h2{margin:0;font-size:24px}
+:host:host:host([data-theme]) .shiori-catalog small{font-size:11px;color:rgb(var(--s-muted))}
+:host:host:host([data-theme]) .shiori-catalog>header button{padding:8px 12px;border:1px solid var(--s-line);background:transparent;font-size:12px}
+:host:host:host([data-theme]) .shiori-catalog :is(.bg-bg-primary,.bg-bg-secondary){background:rgb(var(--s-paper))}
+@media(max-width:760px){:host:host:host([data-theme]) .shiori-wordmark{display:none}}
+@media(max-width:760px){:host:host:host([data-theme]) .shiori-navigation{padding:8px 12px;gap:2px;border-right:0;border-bottom:1px solid var(--s-line)}:host:host:host([data-theme]) .shiori-navigation :is(a,button){width:auto;padding:7px 9px;font-size:12px;min-height:40px}:host:host:host([data-theme]) .shiori-navigation [aria-current=page]{box-shadow:inset 0 -2px rgb(var(--s-moss))}:host:host:host([data-theme]) .shiori-library-inner{padding:24px 18px 36px}:host:host:host([data-theme]) .shiori-library-heading{align-items:start}:host:host:host([data-theme]) .shiori-resume{padding:16px;gap:14px}:host:host:host([data-theme]) .shiori-resume-copy dl{gap:6px 18px}:host:host:host([data-theme]) .shiori-resume-action{max-width:none}:host:host:host([data-theme]) .shiori-artworks{gap:24px 18px}}

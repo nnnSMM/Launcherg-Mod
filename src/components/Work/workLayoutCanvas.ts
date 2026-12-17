@@ -1,6 +1,15 @@
 const MOSAIC_SCALE = 3;
 export const WORK_LAYOUT_CANVAS_FILTER = "url(#ink-water)";
 
+export const hasStableWorkLayoutMeasurements = (
+  viewportHeight: number,
+  heroHeight: number,
+  renderedImageHeight: number,
+) =>
+  [viewportHeight, heroHeight, renderedImageHeight].every(
+    (value) => Number.isFinite(value) && value > 0,
+  );
+
 export type WorkLayoutCanvasPlan = {
   tileWidth: number;
   tileHeight: number;

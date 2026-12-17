@@ -11,10 +11,10 @@ export const playStatusLabel: Record<PlayStatusType, string> = {
 
 export const playStatusShortLabel: Record<PlayStatusType, string> = {
   [PlayStatus.Unplayed]: "未",
-  [PlayStatus.Playing]: "PLAY",
-  [PlayStatus.Cleared]: "CLEAR",
-  [PlayStatus.Interrupted]: "STOP",
-  [PlayStatus.LegacyShelved]: "STOP",
+  [PlayStatus.Playing]: "中",
+  [PlayStatus.Cleared]: "済",
+  [PlayStatus.Interrupted]: "中断",
+  [PlayStatus.LegacyShelved]: "中断",
 };
 
 export const playStatusFilterKey: Record<PlayStatusType, AttributeKey> = {

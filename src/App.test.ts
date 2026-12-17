@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import appSource from "./App.svelte?raw";
 
 // @ts-expect-error Vitest runtime global used by the Vite build.
 globalThis.__PUBLIC_DEMO_BUILD__ = false;
@@ -7,11 +8,14 @@ const mocks = vi.hoisted(() => ({
   initializeTabs: vi.fn(),
   syncSelectedToLocation: vi.fn(),
   initializeAllGameCache: vi.fn(),
+  repairGameImages: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
   initializeAppUpdate: vi.fn(),
   reportError: vi.fn(),
   setupGlobalTooltips: vi.fn(() => () => {}),
+  getLaunchRequest: vi.fn().mockResolvedValue({ mode: "normal", revision: 0 }),
+  listen: vi.fn().mockResolvedValue(() => {}),
   windowLabel: "tray_menu",
   mountCleanups: [] as Array<() => void>,
 }));
@@ -20,6 +24,9 @@ vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
   return {
     ...actual,
+    onDestroy: (callback: () => void) => {
+      mocks.mountCleanups.push(callback);
+    },
     onMount: (callback: () => void | (() => void)) => {
       const cleanup = callback();
       if (typeof cleanup === "function") {
@@ -36,6 +43,14 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
 }));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+
+vi.mock("@/router/route", async () => {
+  const { default: Route } = await import("./test/LaunchModeLayout.svelte");
+  return { routes: { "/": Route, "*": Route } };
+});
+vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
@@ -55,6 +70,10 @@ vi.mock("@/store/theme", () => ({
 
 vi.mock("@/lib/scrapeAllGame", () => ({
   initializeAllGameCache: mocks.initializeAllGameCache,
+}));
+
+vi.mock("@/lib/repairGameImages", () => ({
+  repairGameImagesForStartup: mocks.repairGameImages,
 }));
 
 vi.mock("@/store/works", () => ({
@@ -88,6 +107,7 @@ vi.mock("@/lib/pwa", () => ({
 }));
 
 vi.mock("@/lib/command", () => ({
+  commandGetLaunchRequest: mocks.getLaunchRequest,
   commandGetAllElements: vi.fn().mockResolvedValue([]),
   commandGetAppSetting: vi.fn().mockResolvedValue(null),
   commandHideTrayMenu: vi.fn(),
@@ -104,7 +124,6 @@ describe("App window initialization", () => {
       .__TAURI_INTERNALS__;
     document.body.innerHTML = "";
     vi.clearAllMocks();
-    vi.resetModules();
     vi.doUnmock("@/views/TrayMenu.svelte");
     mocks.windowLabel = "tray_menu";
   });
@@ -124,8 +143,10 @@ describe("App window initialization", () => {
       });
 
       expect(mocks.initializeTabs).not.toHaveBeenCalled();
+      expect(mocks.getLaunchRequest).not.toHaveBeenCalled();
       expect(mocks.syncSelectedToLocation).not.toHaveBeenCalled();
       expect(mocks.initializeAllGameCache).not.toHaveBeenCalled();
+      expect(mocks.repairGameImages).not.toHaveBeenCalled();
       expect(mocks.ensureRegisteredStories).not.toHaveBeenCalled();
       expect(mocks.registerCollectionElementDetails).not.toHaveBeenCalled();
 
@@ -134,7 +155,7 @@ describe("App window initialization", () => {
     15_000,
   );
 
-  it("main window starts update initialization only once", async () => {
+  it("main window starts update initialization and image repair only once", async () => {
     mocks.windowLabel = "main";
     (window as Window & { __TAURI_INTERNALS__?: unknown })
       .__TAURI_INTERNALS__ = {};
@@ -143,12 +164,36 @@ describe("App window initialization", () => {
 
     await vi.waitFor(() => {
       expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
+      expect(mocks.repairGameImages).toHaveBeenCalledOnce();
     });
     await Promise.resolve();
     expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
 
     app.$destroy();
   });
+
+  it("initializes the main window in the native requested mode", async () => {
+    mocks.windowLabel = "main";
+    mocks.getLaunchRequest.mockResolvedValueOnce({ mode: "big-picture", revision: 0 });
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const app = new App({ target: document.body });
+    await vi.waitFor(() => expect(mocks.initializeTabs).toHaveBeenCalledWith(true));
+    expect(mocks.listen).toHaveBeenCalledWith("launch-request", expect.any(Function));
+    app.$destroy();
+  });
+
+  it("keeps one route viewport without location-keyed fades", () => {
+    const routeViewportMarkup = appSource.match(
+      /<div class="route-viewport[\s\S]*?<\/div>/,
+    )?.[0];
+
+    expect(routeViewportMarkup).toContain("<Router");
+    expect(routeViewportMarkup).not.toContain("in:fade");
+    expect(routeViewportMarkup).not.toContain("out:fade");
+    expect(appSource).not.toContain("{#key $location}");
+  });
+
 
   it("keeps the main shell available when detail registration fails", async () => {
     const error = new Error("detail registration failed");

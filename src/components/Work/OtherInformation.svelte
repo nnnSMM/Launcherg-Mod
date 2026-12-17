@@ -1,39 +1,42 @@
 <script lang="ts">
-  import Button from "@/components/UI/Button.svelte";
   import Modal from "@/components/UI/Modal.svelte";
   import OtherInfomationSection from "@/components/Work/OtherInfomationSection.svelte";
-  import {
-    commandDeleteCollectionElement,
-    commandGetGameCacheById,
-  } from "@/lib/command";
+  import { commandGetGameCacheById } from "@/lib/command";
   import type { CollectionElement } from "@/lib/types";
-  import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { deleteTab, tabs, selected } from "@/store/tabs";
 
   export let isOpen: boolean;
   export let element: CollectionElement;
 
-  $: gameCache = commandGetGameCacheById(element.id);
+  $: gameId = element.id;
 </script>
 
 <Modal
   {isOpen}
   on:close={() => (isOpen = false)}
   on:cancel={() => (isOpen = false)}
-  title={`Infomation`}
+  title="その他の情報"
   autofocusCloseButton
   withFooter={false}
 >
-  <div class="space-y-4">
-    <OtherInfomationSection label="ErogameScape ID" value={element.id} />
-    <OtherInfomationSection label="Execute file path" value={element.exePath} />
+  <div class="work-metadata">
+    <h3>{element.gamename}</h3>
+    <OtherInfomationSection label="エロゲー批評空間 ID" value={element.id} />
+    <OtherInfomationSection label="実行ファイルの場所" value={element.exePath} />
     <OtherInfomationSection
-      label="Shortcut file path"
+      label="ショートカットの場所"
       value={element.lnkPath}
     />
-    <OtherInfomationSection label="Icon file path" value={element.icon} />
-    {#await gameCache then c}
-      <OtherInfomationSection label="Thumbnail URL" value={c?.thumbnailUrl} />
+    <OtherInfomationSection label="アイコンの場所" value={element.icon} />
+    {#await commandGetGameCacheById(gameId)}
+      <OtherInfomationSection label="サムネイルURL" value={null} placeholder="読み込み中…" />
+    {:then c}
+      <OtherInfomationSection label="サムネイルURL" value={c?.thumbnailUrl} />
+    {:catch}
+      <OtherInfomationSection label="サムネイルURL" value={null} placeholder="取得できませんでした" />
     {/await}
   </div>
 </Modal>
+
+<style>
+  h3 { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; margin-bottom: 12px; }
+</style>

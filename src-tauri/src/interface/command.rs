@@ -8,12 +8,12 @@ use super::{
 };
 use crate::{
     domain::{
-        collection::NewCollectionElement,
         distance::find_nearest,
+        dmm_shortcut::{DmmInstallations, StoreShortcutRequired},
         file::{
-            get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
-            get_thumbnail_candidate_urls, get_thumbnail_path, normalize,
-            replace_game_image_atomically,
+            artwork::repair::PendingGameImages, artwork::GameRegistration, get_exe_path_from_lnk,
+            get_icon_path, get_thumbnail_path, is_internet_shortcut, normalize,
+            replace_game_image_atomically, save_exe_file_png, CollectionImageDirs,
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
@@ -25,6 +25,7 @@ use crate::{
     usecase::models::collection::CreateCollectionElementDetail,
 };
 use std::{
+    collections::HashSet,
     future::Future,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -34,11 +35,12 @@ use tauri::{
     WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
 };
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,14 +53,7 @@ pub struct WindowScreenshot {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackingState {
-    pub is_tracking: bool,
-    pub is_paused: bool,
-    pub active_game_id: Option<i32>,
-    pub active_process_id: Option<u32>,
-}
+use crate::usecase::pause_manager::TrackingState;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -402,30 +397,68 @@ fn register_screenshot_window_ack(
     });
 }
 
-async fn run_collection_registration_steps<Persist, Icon, Thumbnail, ThumbnailSize>(
-    persist: Persist,
-    save_icon: Icon,
-    save_thumbnail: Thumbnail,
-    update_thumbnail_size: ThumbnailSize,
-) -> anyhow::Result<()>
-where
-    Persist: Future<Output = anyhow::Result<()>>,
-    Icon: Future<Output = anyhow::Result<()>>,
-    Thumbnail: Future<Output = anyhow::Result<()>>,
-    ThumbnailSize: Future<Output = anyhow::Result<()>>,
-{
-    persist.await?;
-    save_icon.await?;
-
-    if let Err(error) = save_thumbnail.await {
-        log::warn!(
-            "[upsert_collection_element] thumbnail fetch failed; registration kept: {error:#}"
-        );
-        return Ok(());
+async fn prepare_game_registration(
+    modules: &Modules,
+    game: AllGameCacheOne,
+    exe: Option<String>,
+    lnk: Option<String>,
+) -> anyhow::Result<(GameRegistration, Vec<String>)> {
+    let id = game.id;
+    let registration = tauri::async_runtime::spawn_blocking(move || {
+        GameRegistration::from_paths(id, game.gamename, exe, lnk)
+    })
+    .await??;
+    let mut urls = vec![game.thumbnail_url];
+    if let Ok(Some(cached)) = modules.all_game_cache_use_case().get(id).await {
+        urls.push(cached.thumbnail_url);
     }
-    update_thumbnail_size.await?;
+    Ok((registration, urls))
+}
 
-    Ok(())
+async fn notify_missing_dmm_shortcuts(
+    handle: &AppHandle,
+    modules: &Modules,
+    added: &[GameRegistration],
+    dmm_installations: Option<DmmInstallations>,
+) {
+    let executables: Vec<_> = added
+        .iter()
+        .filter_map(|registration| {
+            let game = &registration.element;
+            let path = game.exe_path.as_ref()?;
+            std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                .then(|| (game.id.value, path.clone()))
+        })
+        .collect();
+    if executables.is_empty() {
+        return;
+    }
+
+    let missing = tauri::async_runtime::spawn_blocking(move || {
+        let dmm_installations = dmm_installations.unwrap_or_else(DmmInstallations::read_current);
+        executables
+            .into_iter()
+            .filter(|(_, path)| {
+                dmm_installations.registration_needs_shortcut(std::path::Path::new(path))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    for (id, path) in missing {
+        let current = modules
+            .collection_use_case()
+            .get_collection_element_registration(&Id::new(id))
+            .await
+            .ok()
+            .flatten();
+        if current.as_ref().and_then(|game| game.exe_path.as_deref()) == Some(path.as_str()) {
+            let _ = handle.emit("game-launch-notice", (id, StoreShortcutRequired.to_string()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -433,85 +466,81 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    #[tokio::test]
-    async fn missing_remote_thumbnail_does_not_fail_collection_registration() {
-        let persisted = Arc::new(AtomicBool::new(false));
-        let icon_saved = Arc::new(AtomicBool::new(false));
-        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
-
-        let result = run_collection_registration_steps(
-            {
-                let persisted = persisted.clone();
-                async move {
-                    persisted.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-            {
-                let icon_saved = icon_saved.clone();
-                async move {
-                    icon_saved.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-            async { Err(anyhow::anyhow!("thumbnail request returned 404 Not Found")) },
-            {
-                let thumbnail_size_checked = thumbnail_size_checked.clone();
-                async move {
-                    thumbnail_size_checked.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-        )
-        .await;
-
-        assert!(result.is_ok());
-        assert!(persisted.load(Ordering::SeqCst));
-        assert!(icon_saved.load(Ordering::SeqCst));
-        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
+    #[test]
+    fn managed_memo_images_reject_external_other_game_and_oversized_files() {
+        let root = std::env::temp_dir().join(format!("launcherg-memo-image-{}", uuid::Uuid::new_v4()));
+        let save_root = root.join("save");
+        let game_dir = save_root.join("game-memos").join("42");
+        let other_dir = save_root.join("game-memos").join("43");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let image = game_dir.join("image.png");
+        let external = root.join("private.png");
+        let other_game = other_dir.join("image.png");
+        for path in [&image, &external, &other_game] {
+            std::fs::write(path, b"managed image bytes").unwrap();
+        }
+        assert_eq!(read_managed_memo_image(&save_root, 42, &image).unwrap(), b"managed image bytes");
+        assert!(read_managed_memo_image(&save_root, 42, &external).is_err());
+        assert!(read_managed_memo_image(&save_root, 42, &other_game).is_err());
+        assert!(read_managed_memo_image(&save_root, 42, &game_dir.join("../43/image.png")).is_err());
+        assert!(read_managed_memo_image(&save_root, 0, &image).is_err());
+        let oversized = game_dir.join("large.png");
+        std::fs::File::create(&oversized).unwrap().set_len(MAX_REMOTE_MEMO_IMAGE_BYTES + 1).unwrap();
+        assert!(read_managed_memo_image(&save_root, 42, &oversized).is_err());
+        let text = game_dir.join("memo.txt");
+        std::fs::write(&text, b"private text").unwrap();
+        assert!(read_managed_memo_image(&save_root, 42, &text).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[tokio::test]
-    async fn icon_failure_still_fails_collection_registration_before_optional_artwork() {
-        let thumbnail_attempted = Arc::new(AtomicBool::new(false));
-        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
-
-        let result = run_collection_registration_steps(
-            async { Ok(()) },
-            async { Err(anyhow::anyhow!("icon write failed")) },
-            {
-                let thumbnail_attempted = thumbnail_attempted.clone();
-                async move {
-                    thumbnail_attempted.store(true, Ordering::SeqCst);
+    #[test]
+    fn tracking_game_input_rejects_wrong_game_process_and_foreground_before_input() {
+        use crate::usecase::pause_manager::PauseManager;
+        let manager = PauseManager::new();
+        let (owner, guard) = manager.begin_tracking(42).unwrap();
+        drop(guard);
+        assert!(manager.set_process_if_owner(owner, crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }));
+        let sent = AtomicUsize::new(0);
+        for (game_id, expected_process_id, foreground_id) in [
+            (43, None, 100),
+            (42, Some(99), 100),
+            (42, None, 101),
+        ] {
+            assert!(send_tracking_game_input(
+                &manager,
+                game_id,
+                expected_process_id,
+                None,
+                || Ok(crate::usecase::pause_manager::ProcessKey { pid: foreground_id, created_at: 1 }),
+                || {
+                    sent.fetch_add(1, Ordering::SeqCst);
                     Ok(())
-                }
+                },
+            ).is_err());
+        }
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
+        assert_eq!(send_tracking_game_input(
+            &manager,
+            42,
+            Some(100),
+            None,
+            || Ok(crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }),
+            || {
+                sent.fetch_add(1, Ordering::SeqCst);
+                Ok(())
             },
-            {
-                let thumbnail_size_checked = thumbnail_size_checked.clone();
-                async move {
-                    thumbnail_size_checked.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-        )
-        .await;
-
-        assert!(result.is_err());
-        assert!(!thumbnail_attempted.load(Ordering::SeqCst));
-        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn thumbnail_size_failure_remains_a_registration_failure() {
-        let result = run_collection_registration_steps(
-            async { Ok(()) },
-            async { Ok(()) },
-            async { Ok(()) },
-            async { Err(anyhow::anyhow!("thumbnail size database write failed")) },
-        )
-        .await;
-
-        assert!(result.is_err());
+        ).unwrap(), 100);
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+        drop(manager.finish_tracking_if_owner(owner));
+        assert!(send_tracking_game_input(
+            &manager,
+            42,
+            Some(100),
+            None,
+            || Ok(crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }),
+            || panic!("input must not be sent after tracking ends"),
+        ).is_err());
     }
 
     #[test]
@@ -1102,7 +1131,7 @@ pub async fn update_pause_shortcut_registration(
     }
 
     ensure_pause_shortcut_change_allowed(
-        modules.pause_manager().is_tracking(),
+        modules.pause_manager().has_reservations(),
         new_shortcut,
         old_shortcut,
     )?;
@@ -1232,10 +1261,15 @@ pub async fn launch_shortcut_game(
         .await
     {
         if let Ok(game_id) = game_id_str.parse::<i32>() {
-            modules
+            let launch = modules
                 .collection_use_case()
-                .play_game_and_track(handle.into(), game_id)
-                .await?;
+                .play_game_and_track(handle.clone().into(), game_id)
+                .await;
+            if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
+                super::shortcut::show_store_shortcut_required(&handle);
+                return Ok(());
+            }
+            launch?;
         }
     }
     Ok(())
@@ -1273,11 +1307,17 @@ pub async fn create_elements_in_pc(
     }));
 
     let explored_caches = modules.explored_cache_use_case().get_cache().await?;
+    let generated_steam = handle.path().app_config_dir().ok()
+        .and_then(|dir| dir.join("shortcuts").join("steam").canonicalize().ok());
     let explore_files: Vec<String> = modules
         .file_use_case()
         .concurrency_get_file_paths(explore_dir_paths)
         .await?
         .into_iter()
+        .filter(|path| {
+            !generated_steam.as_ref().is_some_and(|root| is_internet_shortcut(path)
+                && std::path::Path::new(path).canonicalize().is_ok_and(|actual| actual.starts_with(root)))
+        })
         .filter_map(|v| match use_cache && explored_caches.contains(&v) {
             true => None,
             false => Some(v),
@@ -1285,7 +1325,7 @@ pub async fn create_elements_in_pc(
         .collect();
 
     emit_progress(format!(
-        "指定したフォルダの .lnk .exe ファイルを取得しました。ファイル数: {}",
+        "指定したフォルダの .exe / .lnk / .url ファイルを取得しました。ファイル数: {}",
         explore_files.len()
     ))?;
     if let Err(e) = handle.emit(
@@ -1300,66 +1340,77 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
-    let (new_elements, _game_guards) = modules
+    let (store_dirs, dmm_installations) =
+        tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories_with_dmm)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let (new_elements, scanned_files, game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
-            &handle,
-            explore_files.clone(),
+            explore_files,
             all_game_cache,
-            emit_progress,
+            emit_progress.clone(),
             process_each_game_file_callback,
-            |game_ids| {
-                modules
-                    .collection_use_case()
-                    .acquire_game_mutations(game_ids)
+            |candidates| async {
+                let collection = modules.collection_use_case();
+                let guards = collection.acquire_game_mutations(candidates.iter().map(|(id, _)| *id)).await?;
+                let mut protected = HashSet::new();
+                for (id, candidate) in candidates {
+                    if collection.ensure_registration_idle(id).is_err() {
+                        protected.insert(id);
+                        continue;
+                    }
+                    let registration = collection.get_collection_element_registration(&Id::new(id)).await?;
+                    let Some(path) = registration.and_then(|game| game.exe_path.or(game.lnk_path))
+                        .filter(|path| !path.is_empty()) else { continue };
+                    // Either side can be an alternate store edition of the existing game.
+                    let store_path = |path: &str| {
+                        std::path::Path::new(path).canonicalize().is_ok_and(|actual| {
+                            store_dirs.iter().any(|root| actual.starts_with(root))
+                        })
+                    };
+                    if is_internet_shortcut(&candidate) || is_internet_shortcut(&path)
+                        || path.to_ascii_lowercase().ends_with(".lnk")
+                        || path.to_ascii_lowercase().contains("steamapps")
+                        || store_path(&path) || store_path(&candidate)
+                    {
+                        protected.insert(id);
+                    }
+                }
+                Ok((guards, protected))
             },
         )
         .await?;
 
-    let new_elements_game_caches = modules
-        .all_game_cache_use_case()
-        .get_by_ids(new_elements.iter().map(|v| v.id.value).collect())
-        .await?;
-    let new_element_ids = new_elements
-        .iter()
-        .map(|element| element.id.clone())
-        .collect::<Vec<Id<_>>>();
+    let mut thumbnail_urls = std::collections::HashMap::new();
+    for games in new_elements.chunks(900) {
+        let ids = games.iter().map(|game| game.element.id.value).collect();
+        let cached = modules.all_game_cache_use_case().get_by_ids(ids).await?;
+        thumbnail_urls.extend(cached.into_iter().map(|game| (game.id, game.thumbnail_url)));
+    }
     modules
         .collection_use_case()
-        .concurrency_save_thumbnails_from_candidates_unchecked(
-            &handle,
-            new_elements_game_caches
-                .into_iter()
-                .map(|v| {
-                    let urls = new_elements
-                        .iter()
-                        .find(|element| element.id.value == v.id)
-                        .map(|element| {
-                            get_thumbnail_candidate_urls(element, v.thumbnail_url.clone())
-                        })
-                        .unwrap_or_else(|| vec![v.thumbnail_url.clone()]);
-                    (Id::new(v.id), urls)
-                })
-                .collect(),
-        )
+        .register_scanned_games_unchecked(&handle, &new_elements, thumbnail_urls)
         .await?;
-
-    modules
-        .collection_use_case()
-        .upsert_collection_elements_unchecked(&new_elements)
-        .await?;
-
-    modules
-        .collection_use_case()
-        .concurrency_upsert_collection_element_thumbnail_size_unchecked(&handle, new_element_ids)
-        .await?;
+    let _ = emit_progress("アイコンとサムネイルの処理が完了しました。".to_owned());
 
     modules
         .explored_cache_use_case()
-        .add_cache(explore_files)
+        .add_cache(scanned_files)
         .await?;
 
-    Ok(new_elements.into_iter().map(|v| v.gamename).collect())
+    drop(game_guards);
+    notify_missing_dmm_shortcuts(
+        &handle,
+        modules.inner(),
+        &new_elements,
+        Some(dmm_installations),
+    )
+    .await;
+    Ok(new_elements
+        .into_iter()
+        .map(|game| game.element.gamename)
+        .collect())
 }
 
 #[tauri::command]
@@ -1414,50 +1465,15 @@ pub async fn upsert_collection_element(
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
 ) -> Result<bool, CommandError> {
-    if let Some(path) = &exe_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-    if let Some(path) = &lnk_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-
-    let install_at;
-    if let Some(path) = exe_path.clone() {
-        install_at = get_file_created_at_sync(&path);
-    } else if let Some(path) = lnk_path.clone() {
-        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
-        let metadata = metadatas
-            .get(path.as_str())
-            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-
-        install_at = get_file_created_at_sync(&metadata.path);
-    } else {
-        install_at = None;
-    }
-    let thumbnail_url = game_cache.thumbnail_url;
-    let new_element = NewCollectionElement::new(
-        Id::new(game_cache.id),
-        game_cache.gamename,
-        exe_path,
-        lnk_path,
-        install_at,
-    );
-    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
+    let (registration, thumbnail_urls) =
+        prepare_game_registration(modules.inner(), game_cache, exe_path, lnk_path).await?;
+    let new_element = &registration.element;
     let handle = Arc::new(handle);
-    let _game_guards = modules
+    let game_guards = modules
         .collection_use_case()
         .acquire_game_mutations([new_element.id.value])
         .await?;
+    modules.collection_use_case().ensure_registration_idle(new_element.id.value)?;
     let previous = modules
         .collection_use_case()
         .get_collection_element_registration(&new_element.id)
@@ -1467,25 +1483,10 @@ pub async fn upsert_collection_element(
     let thumbnail_existed =
         std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
 
-    let upsert_result = run_collection_registration_steps(
-        modules
-            .collection_use_case()
-            .upsert_collection_element_unchecked(&new_element),
-        modules
-            .collection_use_case()
-            .save_element_icon_unchecked(&handle, &new_element),
-        modules
-            .collection_use_case()
-            .save_element_thumbnail_from_candidates_unchecked(
-                &handle,
-                &new_element.id,
-                thumbnail_urls,
-            ),
-        modules
-            .collection_use_case()
-            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id),
-    )
-    .await;
+    let upsert_result = modules
+        .collection_use_case()
+        .register_game_unchecked(&handle, &registration, thumbnail_urls)
+        .await;
 
     if let Err(upsert_error) = upsert_result {
         if let Err(rollback_error) = modules
@@ -1506,6 +1507,16 @@ pub async fn upsert_collection_element(
         return Err(CommandError::Anyhow(upsert_error));
     }
 
+    drop(game_guards);
+    if previous.as_ref().and_then(|game| game.exe_path.as_ref()) != new_element.exe_path.as_ref() {
+        notify_missing_dmm_shortcuts(
+            &handle,
+            modules.inner(),
+            std::slice::from_ref(&registration),
+            None,
+        )
+        .await;
+    }
     Ok(created)
 }
 
@@ -1518,49 +1529,14 @@ pub async fn prepare_collection_element_replacement(
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
 ) -> Result<String, CommandError> {
-    if let Some(path) = &exe_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-    if let Some(path) = &lnk_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-
-    let install_at = if let Some(path) = exe_path.clone() {
-        get_file_created_at_sync(&path)
-    } else if let Some(path) = lnk_path.clone() {
-        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
-        let metadata = metadatas
-            .get(path.as_str())
-            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-        get_file_created_at_sync(&metadata.path)
-    } else {
-        None
-    };
-    let thumbnail_url = game_cache.thumbnail_url;
-    let new_element = NewCollectionElement::new(
-        Id::new(game_cache.id),
-        game_cache.gamename,
-        exe_path,
-        lnk_path,
-        install_at,
-    );
-    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
+    let (registration, thumbnail_urls) =
+        prepare_game_registration(modules.inner(), game_cache, exe_path, lnk_path).await?;
     Ok(modules
         .collection_use_case()
         .prepare_collection_element_replacement(
             &Arc::new(handle),
             current_id,
-            &new_element,
+            &registration,
             thumbnail_urls,
         )
         .await?)
@@ -1644,16 +1620,32 @@ pub async fn get_default_import_dirs() -> Result<Vec<String>, CommandError> {
 }
 
 #[tauri::command]
+pub async fn get_store_import_dirs() -> Result<Vec<String>, CommandError> {
+    let dirs = tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories)
+        .await.map_err(anyhow::Error::from)?;
+    Ok(dirs.into_iter().map(|path| path.to_string_lossy().into_owned()).collect())
+}
+
+#[tauri::command]
 pub async fn play_game(
     handle: AppHandle,
+    window: WebviewWindow,
     modules: State<'_, Arc<Modules>>,
     element_id: i32,
     _is_admin: Option<bool>,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    let launch = modules
         .collection_use_case()
-        .play_game_and_track(handle.into(), element_id)
-        .await?)
+        .play_game_and_track(handle.clone().into(), element_id)
+        .await;
+    if window.label() == "tray_menu"
+        && launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>())
+    {
+        super::shortcut::show_store_shortcut_required(&handle);
+        return Ok(());
+    }
+    launch?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1729,7 +1721,7 @@ pub async fn get_collection_element(
         .collection_use_case()
         .get_element_by_element_id(&Id::new(collection_element_id))
         .await
-        .map(|v| CollectionElement::from_domain(&Arc::new(handle), v))
+        .map(|v| CollectionElement::from_domain(&CollectionImageDirs::new(&handle), v))
     {
         Ok(v) => Ok(v),
         Err(e) => {
@@ -1784,17 +1776,51 @@ pub async fn create_element_details(
 }
 
 #[tauri::command]
+pub async fn get_pending_game_images(
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<PendingGameImages>, CommandError> {
+    Ok(modules.collection_use_case().pending_game_images().await?)
+}
+
+#[tauri::command]
+pub async fn repair_game_images(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    id: i32,
+    thumbnail_url: Option<String>,
+) -> Result<bool, CommandError> {
+    let mut urls: Vec<_> = thumbnail_url.into_iter().collect();
+    if let Ok(Some(cached)) = modules.all_game_cache_use_case().get(id).await {
+        urls.push(cached.thumbnail_url);
+    }
+    let handle = Arc::new(handle);
+    let image_handle = &handle;
+    let changed = modules
+        .collection_use_case()
+        .repair_game_images(id, urls, |exe, dest| async move {
+            save_exe_file_png(image_handle, &exe, &dest)?.await?
+        })
+        .await?;
+    if changed {
+        let _ = handle.emit("recent-games-changed", ());
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
 pub async fn get_all_elements(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<Vec<CollectionElement>, CommandError> {
-    let handle = &Arc::new(handle);
-    Ok(modules
+    let handle = Arc::new(handle);
+    let elements = modules
         .collection_use_case()
-        .get_all_elements(handle)
-        .await?
+        .get_all_elements(&handle)
+        .await?;
+    let dirs = CollectionImageDirs::new(&handle);
+    Ok(elements
         .into_iter()
-        .map(|v| CollectionElement::from_domain(handle, v))
+        .map(|v| CollectionElement::from_domain(&dirs, v))
         .collect())
 }
 
@@ -1966,18 +1992,59 @@ pub async fn save_screenshot_by_pid(
     work_id: i32,
     process_id: u32,
 ) -> Result<String, CommandError> {
-    let _game_guards = modules
-        .collection_use_case()
-        .acquire_game_mutations([work_id])
-        .await?;
-    let upload_path = modules
-        .file_use_case()
-        .get_new_upload_image_path(&Arc::new(handle.clone()), work_id)?;
-    modules
-        .process_use_case()
-        .save_screenshot_by_pid(process_id, &upload_path)
-        .await?;
-    Ok(upload_path)
+    let (target, hwnd) = tracking_capture_target(&modules, work_id, Some(process_id))?;
+    Ok(capture_tracking_game(handle, &modules, target, hwnd, false).await?)
+}
+
+// The current chunk wire format has an 8-bit index; keep memo images below 256 chunks.
+const MAX_REMOTE_MEMO_IMAGE_BYTES: u64 = 4_000_000;
+
+fn read_managed_memo_image(
+    save_root: &std::path::Path,
+    game_id: i32,
+    path: &std::path::Path,
+) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    if game_id <= 0 {
+        anyhow::bail!("メモ画像のゲームIDが不正です");
+    }
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+    if !["png", "jpg", "jpeg", "gif", "webp"].iter().any(|allowed| extension.eq_ignore_ascii_case(allowed)) {
+        anyhow::bail!("対応していないメモ画像の形式です");
+    }
+    let root = save_root.canonicalize()?;
+    let game_dir = root.join("game-memos").join(game_id.to_string()).canonicalize()?;
+    let image_path = path.canonicalize()?;
+    // Validate resolved paths: a junction/symlink must not turn the game directory or image
+    // into an authorization for files outside this game's PC-managed storage.
+    if !game_dir.starts_with(&root) || !image_path.starts_with(&game_dir) {
+        anyhow::bail!("管理対象外のメモ画像はスマホへ送信できません");
+    }
+    let file = std::fs::File::open(image_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_REMOTE_MEMO_IMAGE_BYTES {
+        anyhow::bail!("メモ画像が送信可能なサイズを超えています");
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REMOTE_MEMO_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_REMOTE_MEMO_IMAGE_BYTES {
+        anyhow::bail!("メモ画像が送信可能なサイズを超えています");
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn read_memo_image(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    path: String,
+) -> Result<Vec<u8>, CommandError> {
+    let _game_guards = modules.collection_use_case().acquire_game_mutations([game_id]).await?;
+    let root = crate::infrastructure::util::get_save_root_abs_dir(&handle);
+    Ok(tokio::task::spawn_blocking(move || {
+        read_managed_memo_image(std::path::Path::new(&root), game_id, std::path::Path::new(&path))
+    }).await.map_err(|error| anyhow::anyhow!("メモ画像の読み取りに失敗しました: {error}"))??)
 }
 
 #[tauri::command]
@@ -1985,26 +2052,45 @@ pub async fn save_fullscreen_screenshot(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     work_id: i32,
+    session_id: Option<String>,
 ) -> Result<String, CommandError> {
-    let tracking_session = modules.pause_manager().tracking_session();
-    if tracking_session.as_ref().map(|session| session.game_id) != Some(work_id) {
-        return Err(
-            anyhow::anyhow!("対象ゲームがLauncherg-Modで起動中として記録されていません").into(),
-        );
+    let (target, hwnd) = tracking_capture_target(&modules, work_id, None)?;
+    if session_id.is_some_and(|id| id != target.owner.session_id()) {
+        return Err(anyhow::anyhow!("撮影対象の追跡セッションが変更されました").into());
     }
-    let _game_guards = modules
-        .collection_use_case()
-        .acquire_game_mutations([work_id])
-        .await?;
+    Ok(capture_tracking_game(handle, &modules, target, hwnd, true).await?)
+}
 
+fn tracking_capture_target(
+    modules: &Modules,
+    work_id: i32,
+    pid: Option<u32>,
+) -> anyhow::Result<(crate::usecase::pause_manager::TrackingSession, isize)> {
+    let (target, _guard) = modules.pause_manager().tracking_game_guard(work_id, pid)
+        .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションを確認できません"))?;
+    let (hwnd, process) = super::logic::foreground_game_window()
+        .ok_or_else(|| anyhow::anyhow!("撮影対象の前面ウィンドウを確認できません"))?;
+    anyhow::ensure!(target.process == process, "対象ゲームを前面にしてください");
+    Ok((target, hwnd))
+}
+
+pub(crate) async fn capture_tracking_game(
+    handle: AppHandle,
+    modules: &Modules,
+    target: crate::usecase::pause_manager::TrackingSession,
+    hwnd: isize,
+    fullscreen: bool,
+) -> anyhow::Result<String> {
+    let work_id = target.game_id;
+    let _guards = modules.collection_use_case().acquire_game_mutations([work_id]).await?;
     let handle = Arc::new(handle);
-    let upload_path = modules
-        .file_use_case()
-        .get_new_upload_image_path(&handle, work_id)?;
-    modules
-        .process_use_case()
-        .save_fullscreen_screenshot(&upload_path)
-        .await?;
+    let upload_path = modules.file_use_case().get_new_upload_image_path(&handle, work_id)?;
+    modules.process_use_case().save_game_screenshot(
+        &upload_path, modules.pause_manager().clone(), target, hwnd, fullscreen,
+    ).await?;
+    if !fullscreen {
+        return Ok(upload_path);
+    }
     let filename = std::path::Path::new(&upload_path)
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Invalid screenshot filename"))?
@@ -2037,6 +2123,10 @@ fn mouse_input(flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_F
 
 #[tauri::command]
 pub async fn send_right_click() -> Result<(), CommandError> {
+    send_right_click_input().map_err(CommandError::Anyhow)
+}
+
+fn send_right_click_input() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let inputs = [
@@ -2045,15 +2135,63 @@ pub async fn send_right_click() -> Result<(), CommandError> {
         ];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent != inputs.len() as u32 {
-            return Err(anyhow::anyhow!("右クリック入力の送信に失敗しました").into());
+            return Err(anyhow::anyhow!("右クリック入力の送信に失敗しました"));
         }
         Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        Err(anyhow::anyhow!("右クリック入力はWindowsでのみ利用できます").into())
+        Err(anyhow::anyhow!("右クリック入力はWindowsでのみ利用できます"))
     }
+}
+
+fn send_tracking_game_input<F, I>(
+    pause_manager: &crate::usecase::pause_manager::PauseManager,
+    game_id: i32,
+    expected_process_id: Option<u32>,
+    session_id: Option<&str>,
+    foreground_process_id: F,
+    send_input: I,
+) -> anyhow::Result<u32>
+where
+    F: FnOnce() -> anyhow::Result<crate::usecase::pause_manager::ProcessKey>,
+    I: FnOnce() -> anyhow::Result<()>,
+{
+    // Keep the tracking owner stable through validation and synchronous input delivery.
+    let (session, _owner_guard) = pause_manager
+        .tracking_game_guard(game_id, expected_process_id)
+        .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションが終了または変更されました"))?;
+    anyhow::ensure!(session_id.is_none_or(|id| id == session.owner.session_id()), "対象ゲームの追跡セッションが変更されました");
+    if foreground_process_id()? != session.process {
+        anyhow::bail!("対象ゲームが前面にないため、右クリック入力を送信しませんでした");
+    }
+    send_input()?;
+    Ok(session.process_id)
+}
+
+#[tauri::command]
+pub async fn send_right_click_for_tracking_game(
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    expected_process_id: Option<u32>,
+    session_id: Option<String>,
+) -> Result<u32, CommandError> {
+    send_tracking_game_input(
+        modules.pause_manager(),
+        game_id,
+        expected_process_id,
+        session_id.as_deref(),
+        || {
+            let (hwnd, process) = super::logic::foreground_game_window()
+                .ok_or_else(|| anyhow::anyhow!("前面ウィンドウを確認できません"))?;
+            anyhow::ensure!(super::logic::cursor_is_over_game(hwnd), "カーソルが対象ゲーム外にあります");
+            anyhow::ensure!(super::logic::foreground_game_window() == Some((hwnd, process)), "前面ウィンドウが変わりました");
+            Ok(process)
+        },
+        send_right_click_input,
+    )
+    .map_err(CommandError::Anyhow)
 }
 
 #[tauri::command]
@@ -2137,15 +2275,11 @@ pub async fn get_pause_state(modules: State<'_, Arc<Modules>>) -> Result<bool, C
 
 #[tauri::command]
 pub async fn get_tracking_state(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<TrackingState, CommandError> {
-    let session = modules.pause_manager().tracking_session();
-    Ok(TrackingState {
-        is_tracking: modules.pause_manager().is_tracking(),
-        is_paused: modules.pause_manager().is_paused(),
-        active_game_id: session.as_ref().map(|session| session.game_id),
-        active_process_id: session.as_ref().map(|session| session.process_id),
-    })
+    super::logic::refresh_control_target(&handle, modules.pause_manager());
+    Ok(modules.pause_manager().snapshot())
 }
 use crate::domain::repository::screenshot::Screenshot;
 
@@ -2240,29 +2374,37 @@ pub async fn update_screenshots_order(
 
 #[tauri::command]
 pub async fn update_collection_element_path(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     id: i32,
     path: String,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    modules
         .collection_use_case()
         .update_collection_element_path(&Id::new(id), path)
-        .await?)
+        .await?;
+    let _ = handle.emit("tracking-state-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn delete_collection_element_logical(
+    handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
     id: i32,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    modules
         .collection_use_case()
         .delete_collection_element_logical(&Id::new(id))
-        .await?)
+        .await?;
+    let _ = handle.emit("tracking-state-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub fn show_main_window(handle: AppHandle) -> Result<(), CommandError> {
+    crate::launch_mode::request(&handle, crate::launch_mode::LaunchMode::Normal)
+        .map_err(anyhow::Error::from)?;
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.unminimize();
         window.show().map_err(anyhow::Error::from)?;
@@ -2276,20 +2418,8 @@ pub fn show_main_window(handle: AppHandle) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn window_state_flags() -> StateFlags {
-    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
-}
-
 fn save_current_window_state(handle: &AppHandle) -> anyhow::Result<()> {
-    if let Some(window) = handle.get_webview_window("main") {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-    }
-
-    handle
-        .save_window_state(window_state_flags())
-        .map_err(anyhow::Error::from)
+    crate::main_window_state::save(handle)
 }
 
 #[tauri::command]
@@ -2307,27 +2437,48 @@ pub fn hide_tray_menu(handle: AppHandle) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
-pub fn quit_app(handle: AppHandle) {
+pub async fn quit_app(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<(), CommandError> {
+    let manager = modules.pause_manager();
+    if !manager.begin_shutdown() {
+        return Ok(());
+    }
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        while !manager.shutdown_ready() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await;
+    if result.is_err() {
+        manager.cancel_shutdown();
+        let _ = handle.emit("game-launch-notice", (0, "PLAYTIME_PERSISTENCE_PENDING"));
+        return Err(anyhow::anyhow!("PLAYTIME_PERSISTENCE_PENDING").into());
+    }
     let _ = save_current_window_state(&handle);
     handle.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn restore_foreground_window(hwnd: String) -> Result<(), CommandError> {
-    let hwnd = hwnd.parse::<isize>().unwrap_or(0);
-    if hwnd == 0 {
+pub fn restore_foreground_window(
+    window: tauri::WebviewWindow,
+    hwnd: String,
+    game_id: Option<i32>,
+    session_id: Option<String>,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<(), CommandError> {
+    let (Ok(hwnd), Some(game_id), Some(session_id)) = (hwnd.parse::<isize>(), game_id, session_id) else {
+        return Ok(());
+    };
+    if !is_screenshot_notification_label(window.label()) {
         return Ok(());
     }
-
-    #[cfg(target_os = "windows")]
-    {
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                windows::Win32::Foundation::HWND(hwnd),
-            )
-        };
+    if let Some((target, _guard)) = modules.pause_manager().tracking_game_guard(game_id, None) {
+        if target.owner.session_id() == session_id {
+            super::logic::return_from_notification(&window, hwnd, target.process);
+        }
     }
-
     Ok(())
 }
 
@@ -2409,18 +2560,35 @@ pub fn spawn_screenshot_notification(
     let handle_clone = handle.clone();
     let filename = filename.to_string();
     let file_path = file_path.to_string();
-    #[cfg(target_os = "windows")]
-    let restore_hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 };
-    #[cfg(not(target_os = "windows"))]
-    let restore_hwnd = 0;
-
     let _ = handle.run_on_main_thread(move || {
-        let restore_hwnd_string = restore_hwnd.to_string();
+        let mut can_show_notification = true;
+        for (existing_label, window) in handle_clone.webview_windows() {
+            if is_screenshot_notification_label(&existing_label) {
+                if let Err(destroy_error) = window.destroy() {
+                    log::warn!(
+                        "Failed to replace screenshot notification {}: {}",
+                        existing_label,
+                        destroy_error
+                    );
+                    if let Err(hide_error) = window.hide() {
+                        log::error!(
+                            "Failed to hide screenshot notification {}: {}",
+                            existing_label,
+                            hide_error
+                        );
+                        can_show_notification = false;
+                    }
+                }
+            }
+        }
+        if !can_show_notification {
+            return;
+        }
+
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("gameId", &game_id.to_string())
             .append_pair("filename", &filename)
             .append_pair("path", &file_path)
-            .append_pair("restoreHwnd", &restore_hwnd_string)
             .finish();
         let url = format!("index.html?{}", query);
         let label = new_screenshot_notification_label();
@@ -2432,6 +2600,7 @@ pub fn spawn_screenshot_notification(
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
+                .focused(false)
                 .focusable(false)
                 .resizable(false)
                 .shadow(false);
@@ -2440,10 +2609,38 @@ pub fn spawn_screenshot_notification(
             builder = builder.position(x, y);
         }
 
-        match builder.visible(true).build() {
-            Ok(_) => {
-                log::info!("Successfully created screenshot notification window.");
-                schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
+        match builder.visible(false).build() {
+            Ok(window) => {
+                #[cfg(target_os = "windows")]
+                match window.hwnd() {
+                    Ok(hwnd) => {
+                        // Tauri and this crate may use different `windows` crate versions.
+                        let hwnd = windows::Win32::Foundation::HWND(hwnd.0 as isize);
+                        if let Err(error) =
+                            unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }
+                        {
+                            log::warn!(
+                                "Failed to exclude screenshot notification from capture: {}",
+                                error
+                            );
+                        }
+                    }
+                    Err(error) => log::warn!(
+                        "Failed to get screenshot notification handle for capture exclusion: {}",
+                        error
+                    ),
+                }
+
+                match window.show() {
+                    Ok(()) => {
+                        log::info!("Successfully created screenshot notification window.");
+                        schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
+                    }
+                    Err(error) => {
+                        log::error!("Failed to show screenshot notification window: {:?}", error);
+                        let _ = window.destroy();
+                    }
+                }
             }
             Err(e) => {
                 log::error!("Failed to create screenshot notification window: {:?}", e);
@@ -2451,21 +2648,5 @@ pub fn spawn_screenshot_notification(
             }
         }
 
-        #[cfg(target_os = "windows")]
-        if restore_hwnd != 0 {
-            let _ = unsafe {
-                windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                    windows::Win32::Foundation::HWND(restore_hwnd),
-                )
-            };
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                let _ = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                        windows::Win32::Foundation::HWND(restore_hwnd),
-                    )
-                };
-            });
-        }
     });
 }

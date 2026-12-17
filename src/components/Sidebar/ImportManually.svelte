@@ -1,16 +1,18 @@
 <script lang="ts">
   import Input from "@/components/UI/Input.svelte";
-  import InputFilePath from "@/components/UI/InputFilePath.svelte";
+  import InputPath from "@/components/UI/InputPath.svelte";
   import Modal from "@/components/UI/Modal.svelte";
   import { commandGetGameCandidates } from "@/lib/command";
   import { useImportManually } from "@/lib/importManually";
   import type { AllGameCacheOne } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
-  import { showInfoToast } from "@/lib/toast";
+  import { createEventDispatcher, onDestroy, tick } from "svelte";
+  import { getFriendlyErrorMessage } from "@/lib/errors";
+  import { showErrorToast, showInfoToast } from "@/lib/toast";
 
   export let isOpen: boolean;
   export let withInputPath = true;
-  export let cancelText = "Cancel";
+  export let editing = false;
+  export let cancelText = "キャンセル";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
   const demoRegistrationDisabledMessage = "demo ではゲーム登録はできません。";
@@ -29,59 +31,121 @@
 
   let candidates: [number, string][] = [];
   let candidateRequestId = 0;
-  $: {
-    (async () => {
-      const requestId = ++candidateRequestId;
-      if (isDemoBuild || !isOpen) {
-        candidates = [];
-        return;
-      }
-      if (!path) {
-        candidates = [];
-        return;
-      }
-      const nextCandidates = await commandGetGameCandidates(path);
+  let isLoadingCandidates = false;
+  let candidateError = "";
+  let candidateTimer: ReturnType<typeof setTimeout> | undefined;
+  let isSubmitting = false;
+
+  const resetCandidateLookup = () => {
+    if (candidateTimer) clearTimeout(candidateTimer);
+    candidateTimer = undefined;
+    candidateRequestId += 1;
+    isLoadingCandidates = false;
+    candidateError = "";
+    candidates = [];
+  };
+
+  const loadCandidates = async (requestId: number, requestedPath: string) => {
+    try {
+      const nextCandidates = await commandGetGameCandidates(requestedPath);
       if (requestId === candidateRequestId) {
         candidates = nextCandidates;
       }
-    })();
+    } catch (error) {
+      if (requestId === candidateRequestId) {
+        candidates = [];
+        candidateError = getFriendlyErrorMessage(
+          error,
+          "候補の検索に失敗しました。パスを確認して再度お試しください。",
+        );
+      }
+    } finally {
+      if (requestId === candidateRequestId) {
+        isLoadingCandidates = false;
+      }
+    }
+  };
+
+  const scheduleCandidateLookup = (requestedPath: string) => {
+    if (candidateTimer) clearTimeout(candidateTimer);
+    const requestId = ++candidateRequestId;
+    isLoadingCandidates = true;
+    candidateError = "";
+    candidates = [];
+    candidateTimer = setTimeout(() => {
+      candidateTimer = undefined;
+      void loadCandidates(requestId, requestedPath);
+    }, 250);
+  };
+
+  $: if (isOpen && !isDemoBuild && path?.trim()) {
+    scheduleCandidateLookup(path);
+  } else {
+    resetCandidateLookup();
   }
+
+  onDestroy(resetCandidateLookup);
+  const focusInput = (node: HTMLElement) => {
+    void tick().then(() => {
+      if (!isOpen) return;
+      const fields = Array.from(node.querySelectorAll<HTMLInputElement>("input:enabled"));
+      (fields.find(field => !field.value) ?? fields[0])?.focus();
+    });
+  };
+
   const clickCandidate = (id: number) => {
     idInput = `${id}`;
   };
 
   const { getNewCollectionElementByInputs } = useImportManually();
   const onConfirm = async () => {
+    if (isSubmitting) return;
     if (isDemoBuild) {
       showInfoToast(demoRegistrationDisabledMessage);
       isOpen = false;
       return;
     }
-    const val = await getNewCollectionElementByInputs(idInput, path);
-    if (val) {
-      dispather("confirm", val);
+    isSubmitting = true;
+    try {
+      const val = await getNewCollectionElementByInputs(idInput, path);
+      if (val) {
+        dispather("confirm", val);
+      }
+    } catch (error) {
+      showErrorToast(
+        getFriendlyErrorMessage(error, "ゲーム情報の取得に失敗しました。再度お試しください。"),
+      );
+    } finally {
+      isSubmitting = false;
     }
   };
 </script>
 
 <Modal
   {isOpen}
-  on:close={() => (isOpen = false)}
-  on:cancel={() => dispather("cancel")}
-  title="Manually import game"
-  confirmText="Import"
+  on:close={() => {
+    if (!isSubmitting) isOpen = false;
+  }}
+  on:cancel={() => {
+    if (!isSubmitting) dispather("cancel");
+  }}
+  title={editing ? "ゲームの登録内容を変更" : "ゲームを手動で追加"}
+  confirmText={isSubmitting ? "確認中…" : editing ? "変更を保存" : "追加"}
   {cancelText}
   footerButtonBorderless
-  confirmDisabled={!isDemoBuild && (!idInput || (!path && withInputPath))}
+  confirmDisabled={
+    isSubmitting || (!isDemoBuild && (!idInput.trim() || (withInputPath && !path?.trim())))
+  }
   on:confirm={onConfirm}
 >
-  <div class="space-y-4">
+  <div class="registration-fields" use:focusInput>
     {#if withInputPath}
-      <InputFilePath
+      <InputPath
         {path}
-        disabled={isDemoBuild}
-        label="EXEファイル または ショートカットファイル のパス"
-        placeholder="C:\game\Monkeys!!\Monkeys!!.exe"
+        disabled={isDemoBuild || isSubmitting}
+        label="ゲームの起動ファイル"
+        hint=".exe / .lnk / .url"
+        placeholder="C:\Games\Monkeys!!\game.exe"
         browseButtonBorderless
         on:update={(e) => (path = e.detail.value)}
       />
@@ -89,32 +153,84 @@
     <div class="space-y-2">
       <Input
         bind:value={idInput}
-        disabled={isDemoBuild}
-        label="ErogameScape ID or URL"
-        placeholder="17909 or https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909"
+        disabled={isDemoBuild || isSubmitting}
+        label="エロゲー批評空間の作品IDまたはURL"
+        placeholder="17909 または作品ページのURL"
         on:update={(e) => (idInput = e.detail.value)}
       />
-      {#if candidates.length !== 0}
-        <div class="space-y-1 pl-2">
-          <h4 class="text-text-primary text-body font-medium mb-1">候補</h4>
-          <div class="w-full">
-            {#each candidates as [id, gamename] (id)}
-              <button
-                class={`rounded hover:bg-bg-button-hover transition-all px-4 block max-w-full ${
-                  idInput === `${id}` ? "bg-bg-button" : "bg-inherit"
-                }`}
-                on:click={() => clickCandidate(id)}
-              >
-                <div
-                  class="text-text-secondary text-left text-body2 overflow-ellipsis whitespace-nowrap overflow-hidden w-full"
-                >
-                  {gamename}
-                </div>
-              </button>
-            {/each}
-          </div>
+      {#if !isDemoBuild && (withInputPath || path?.trim())}
+        <p role="status" class="lookup-state">
+          {#if !path?.trim()}
+            起動ファイルを選ぶと作品の候補が表示されます。
+          {:else if isLoadingCandidates}
+            作品の候補を検索中…
+          {:else if candidateError}
+            <span class="text-accent-error">{candidateError}</span>
+          {:else if candidates.length}
+            作品の候補<span class="count">{candidates.length}件</span>
+          {:else}
+            候補が見つかりません。作品IDまたはURLを入力してください。
+          {/if}
+        </p>
+      {/if}
+      {#if candidates.length}
+        <div class="candidates" role="group" aria-label="作品の候補">
+          {#each candidates as [id, gamename] (id)}
+            <button
+              type="button"
+              disabled={isSubmitting}
+              title={`${gamename}（ID ${id}）`}
+              aria-pressed={idInput === `${id}`}
+              on:click={() => clickCandidate(id)}
+            >
+              <span class="truncate">{gamename}</span>
+              <span class="game-id">ID {id}</span>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="m2.5 8.5 3.5 3.4 7.5-8" stroke="currentColor" stroke-width="1.8"
+                  stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          {/each}
         </div>
       {/if}
     </div>
   </div>
 </Modal>
+
+<style>
+  .registration-fields { display: flex; flex-direction: column; gap: 18px; }
+  .lookup-state {
+    color: rgb(var(--color-text-tertiary));
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .count { margin-left: 8px; font-size: 12px; }
+  .candidates { padding: 4px; border: 1px solid var(--color-border-primary); border-radius: 11px; }
+  .candidates button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 16px;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    min-height: 36px;
+    border-radius: 7px;
+    background: transparent;
+    text-align: left;
+    color: rgb(var(--color-text-secondary));
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .candidates button:hover:enabled { background: rgb(var(--color-bg-tertiary)); }
+  .candidates button[aria-pressed="true"] {
+    background: rgba(var(--color-text-link), .13);
+    color: rgb(var(--color-text-primary));
+    font-weight: 600;
+  }
+  .game-id { font-size: 12px; font-variant-numeric: tabular-nums; color: rgb(var(--color-text-tertiary)); }
+  svg { color: rgb(var(--color-text-link)); }
+  [aria-pressed="false"] svg { visibility: hidden; }
+  @media (max-height: 550px) { .registration-fields { gap: 12px; } }
+</style>

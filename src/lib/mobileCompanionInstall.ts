@@ -16,6 +16,13 @@ export const createMobileCompanionInstallStartUrl = (
   href: string,
   query: URLSearchParams,
 ) => {
+  const lanToken = query.get("lanToken");
+  if (lanToken) {
+    const url = new URL("./companion.html", href);
+    const params = new URLSearchParams({lanToken,mode:query.get("mode") || "controller"});
+    url.hash = `/companion?${params}`;
+    return url.toString();
+  }
   const roomId = query.get("roomId")?.trim();
   if (!roomId) {
     return null;
@@ -51,9 +58,9 @@ export const createMobileCompanionInstallManifest = (
   const iconUrl = new URL("./icon.png", baseUrl);
 
   return {
-    name: "Launcherg Mobile Companion",
+    name: "Launcherg スマホ連携",
     short_name: "Launcherg",
-    description: "Launcherg-Mod companion PWA for mobile play support.",
+    description: "Launcherg-Modのスマホ向け連携PWAです。",
     id: companionIdUrl.toString(),
     start_url: startUrl,
     scope: baseUrl.toString(),

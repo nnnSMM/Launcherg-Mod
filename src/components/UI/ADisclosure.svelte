@@ -23,7 +23,7 @@
     </div>
   </DisclosureButton>
   {#if open}
-    <div transition:fly={{ y: -40, duration: 150 }}>
+    <div transition:fly|local={{ y: -40, duration: 150 }}>
       <DisclosurePanel static>
         <slot />
       </DisclosurePanel>

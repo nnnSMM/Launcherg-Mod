@@ -6,6 +6,13 @@ import {
 } from "./mobileCompanionInstall";
 
 describe("createMobileCompanionInstallStartUrl", () => {
+  it("LAN連携の接続情報を同一PCのfragmentに保持する", () => {
+    const result = new URL(createMobileCompanionInstallStartUrl("http://192.168.1.3:4567/companion.html",new URLSearchParams({lanToken:"secret",mode:"controller"}))!);
+    expect(result.origin).toBe("http://192.168.1.3:4567");
+    expect(result.pathname).toBe("/companion.html");
+    expect(result.search).toBe("");
+    expect(result.hash).toContain("lanToken=secret");
+  });
   it("keeps the room in the installed launch URL", () => {
     const query = new URLSearchParams({
       client: "mobile-pwa-v13",

@@ -5,19 +5,21 @@ aliases:
 title: Launcherg-Mod Improvement MOC
 type: moc
 status: active
-updated: 2026-07-28
+updated: 2026-12-15
 links:
   - source-skill-graphs-note
   - product-context
   - architecture-map
   - stability-branch-moc
   - improvement-loop
+  - review-and-commit
   - external-research
   - idea-pipeline
   - quality-gates
   - maintenance-routine
   - usage-update-ledger
   - decision-log
+  - ai-design-customization
 ---
 
 # Launcherg-Mod Improvement MOC
@@ -29,10 +31,13 @@ Launcherg-Modを継続的に改善するための見取り図です。作業を�
 - [[source-skill-graphs-note]]: この基盤を作るきっかけになったSkill Graph記事の公開部分から抽出した設計原則。
 - [[product-context]]: アプリが解決する問題、ユーザー価値、主要ワークフロー。
 - [[architecture-map]]: Svelte/Tauri/Rust/SQLite/Windows統合の現在地。
-- [[improvement-loop]]: 要望、実装、検証、学習更新までの作業ループ。
+- [[improvement-loop]]: 要望、実装、検証、学習更新、レビュー、コミットまでの作業ループ。
+- [[review-and-commit]]: 変更後の独立レビュー、修正、検証、目的別コミットまでの完了手順。
 - [[external-research]]: 新機能相談やアイデア出しで外部情報を使う時の調査ルール。
 
 ## Domain
+
+- [[ai-design-customization]]: 外部AIが画面と新機能を実装する拡張基盤。
 
 - [[idea-pipeline]]: アイデア出し、分類、評価、実験化の流れ。
 - [[quality-gates]]: 変更ごとの検証基準と実行コマンド。
@@ -42,7 +47,7 @@ Launcherg-Modを継続的に改善するための見取り図です。作業を�
 - [[app-inventory]]: 主要ファイル、画面、コマンド、テストの棚卸し。
 - [[idea-bank]]: まだ実装しない改善候補の置き場。
 
-- [[usage-update-ledger]]: USAGE.md更新待ちのユーザー向け変更と必要スクリーンショットを管理する。
+- [[usage-update-ledger]]: README.md の使い方に反映する変更と必要なスクリーンショットを管理する。
 - [[stability-branch-moc]]: 挙動を変えずに安定性を継続改善する専用ブランチの入口。
 
 ## Topic Templates

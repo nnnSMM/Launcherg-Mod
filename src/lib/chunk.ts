@@ -22,9 +22,9 @@ export const useChunk = () => {
     return currentChunkId;
   };
 
-  const createChunks = async (filePath: string) => {
+  const createChunks = async (filePath: string, read = readFile) => {
     // ファイルをバイナリとして読み込む
-    const data = await readFile(filePath);
+    const data = await read(filePath);
     const mimeType = getMimeTypeFromPath(filePath);
     const chunkId = createNewChunkId();
 

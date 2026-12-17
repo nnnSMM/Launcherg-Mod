@@ -1,0 +1,457 @@
+// Gallery is a quieter, ink-blue alternative to the existing Glass palette.
+html[data-design="gallery"] {
+  --color-accent-accent: 125, 187, 200;
+  --color-accent-primary: 45, 112, 133;
+  --color-accent-primary-hover: 55, 130, 151;
+  --color-bg-primary: 20, 35, 43;
+  --color-bg-secondary: 26, 46, 56;
+  --color-bg-tertiary: 36, 60, 72;
+  --color-bg-disabled: 17, 30, 38;
+  --color-bg-button: 36, 60, 72;
+  --color-bg-button-hover: 45, 73, 87;
+  --color-bg-backdrop: 13, 24, 31;
+  --color-border-primary: rgba(165, 201, 211, 0.16);
+  --color-text-primary: 237, 243, 245;
+  --color-text-secondary: 213, 227, 231;
+  --color-text-tertiary: 164, 187, 196;
+  --color-text-link: 145, 204, 218;
+  --color-tooltip-bg: 26, 46, 56;
+  --color-tooltip-text: 237, 243, 245;
+  --color-editor-bg: 26, 46, 56;
+  --color-editor-border: 61, 90, 103;
+  --color-editor-active: 36, 60, 72;
+  --color-toast-bg: 26, 46, 56;
+  --color-toast-text: 237, 243, 245;
+}
+
+html[data-design="gallery"][data-theme="light"] {
+  --color-accent-accent: 33, 103, 121;
+  --color-accent-primary: 33, 103, 121;
+  --color-accent-primary-hover: 24, 82, 99;
+  --color-bg-primary: 238, 244, 246;
+  --color-bg-secondary: 250, 253, 254;
+  --color-bg-tertiary: 221, 233, 238;
+  --color-bg-disabled: 228, 238, 242;
+  --color-bg-button: 228, 238, 242;
+  --color-bg-button-hover: 210, 226, 233;
+  --color-bg-backdrop: 250, 253, 254;
+  --color-border-primary: rgba(30, 67, 82, 0.16);
+  --color-text-primary: 22, 48, 61;
+  --color-text-secondary: 43, 73, 87;
+  --color-text-tertiary: 74, 102, 115;
+  --color-text-link: 33, 103, 121;
+  --color-tooltip-bg: 250, 253, 254;
+  --color-tooltip-text: 22, 48, 61;
+  --color-editor-bg: 250, 253, 254;
+  --color-editor-border: 182, 204, 215;
+  --color-editor-active: 221, 233, 238;
+  --color-toast-bg: 250, 253, 254;
+  --color-toast-text: 22, 48, 61;
+}
+
+.design-select {
+  height: 28px;
+  max-width: 100px;
+  margin-right: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 6px;
+  background: rgb(var(--color-bg-secondary));
+  color: rgb(var(--color-text-secondary));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.desktop-titlebar {
+  min-height: 48px;
+
+  > div:last-child,
+  > div:last-child > button {
+    height: 48px;
+  }
+}
+
+.desktop-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgb(var(--color-text-tertiary));
+  font-size: 13px;
+  font-weight: 600;
+
+  img {
+    height: 20px;
+    width: 20px;
+  }
+}
+
+.library-navigation {
+  display: grid;
+  gap: 4px;
+  padding: 16px 12px 12px;
+  border-bottom: 1px solid var(--color-border-primary);
+}
+
+.library-navigation :is(a, button),
+.library-tools :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgb(var(--color-text-tertiary));
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(var(--color-bg-button-hover), 0.5);
+    color: rgb(var(--color-text-primary));
+  }
+
+  &.nav-current {
+    background: rgba(var(--color-accent-accent), 0.12);
+    color: rgb(var(--color-text-primary));
+    font-weight: 600;
+
+    span {
+      color: rgb(var(--color-accent-accent));
+    }
+  }
+}
+
+.library-tools {
+  display: grid;
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-border-primary);
+}
+
+.library-filters {
+  color: rgb(var(--color-text-tertiary));
+  font-size: 12px;
+
+  summary {
+    padding: 8px;
+    cursor: pointer;
+
+    span {
+      float: right;
+      color: rgb(var(--color-accent-accent));
+    }
+  }
+
+  > div {
+    margin-bottom: 8px;
+  }
+}
+
+.desktop-layout .tab-content-area {
+  height: 34px;
+  margin: 3px 3px 3px 0;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 7px;
+  background: rgba(var(--color-bg-secondary), 0.55);
+}
+
+.desktop-layout .tab-selected .tab-content-area {
+  background: rgba(var(--color-accent-accent), 0.1);
+  border-color: rgba(var(--color-accent-accent), 0.3);
+}
+
+.library-home {
+  padding: 28px 32px 32px;
+}
+
+.home-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-bottom: 18px;
+}
+
+.home-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: rgb(var(--color-text-primary));
+
+  h1 {
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+  }
+
+  p {
+    margin-top: 6px;
+    color: rgb(var(--color-text-tertiary));
+    font-size: 13px;
+  }
+}
+
+.home-count {
+  flex-shrink: 0;
+  color: rgb(var(--color-text-tertiary));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-notices:empty {
+  display: none;
+}
+
+.home-demo-trial {
+  color: rgb(var(--color-text-secondary));
+  font-size: 13px;
+
+  summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+}
+
+.home-feature {
+  min-height: 240px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 16px;
+}
+
+.home-feature-content {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 28px;
+  min-height: inherit;
+}
+
+.home-feature-cover {
+  max-width: 42%;
+  max-height: 184px;
+
+  img {
+    max-height: 184px;
+    object-fit: contain;
+  }
+}
+
+.home-feature-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-feature-title {
+  font-size: clamp(20px, 2.4vw, 32px);
+  line-height: 1.4;
+  margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+
+.home-play > div:first-child {
+  color: inherit;
+}
+
+.home-section-heading h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.home-quick-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -12px;
+
+  button {
+    padding: 7px 14px;
+    border: 1px solid var(--color-border-primary);
+    border-radius: 20px;
+    background: transparent;
+    color: rgb(var(--color-text-secondary));
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover,
+    &[aria-pressed="true"] {
+      border-color: rgb(var(--color-accent-accent));
+      background: rgba(var(--color-accent-accent), 0.12);
+    }
+
+    &.clear-filters {
+      border-color: transparent;
+      color: rgb(var(--color-text-tertiary));
+    }
+  }
+}
+
+.home-empty {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px 0;
+  color: rgb(var(--color-text-secondary));
+
+  h2 { font-size: 18px; }
+  p { font-size: 13px; }
+}
+
+.library-heading-inner {
+  padding: 12px;
+}
+
+.library-search {
+  min-height: 36px;
+  background: rgba(var(--color-bg-primary), 0.35);
+  border-radius: 7px;
+}
+
+.library-item {
+  min-height: 32px;
+}
+
+.game-card-link {
+  border: 1px solid var(--color-border-primary);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12);
+  transition: border-color 150ms ease;
+}
+
+.game-card:hover .game-card-link,
+.game-card:focus-within .game-card-link {
+  border-color: rgb(var(--color-accent-accent));
+}
+
+.game-card-shade {
+  background: linear-gradient(transparent 35%, rgba(0, 0, 0, 0.82));
+}
+
+.game-card-caption {
+  padding: 12px 68px 12px 12px;
+}
+
+.game-card-launch {
+  place-items: end;
+  padding: 10px;
+}
+
+.game-card-meta {
+  display: none;
+}
+
+.game-card-brand { display: none; }
+
+.game-card:hover .game-card-meta,
+.game-card:focus-within .game-card-meta {
+  display: flex;
+}
+
+// Keep artwork as the only expressive backdrop in Glass. Gallery uses solid
+// surfaces around it, plus a book-like title treatment for a VN collection.
+html[data-design="gallery"] {
+  .desktop-titlebar {
+    background: rgb(var(--color-bg-secondary));
+    backdrop-filter: none;
+  }
+
+  .library-sidebar {
+    background: rgb(var(--color-bg-secondary));
+  }
+
+  .library-heading-inner {
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    padding-left: 2px;
+  }
+
+  .home-intro {
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--color-border-primary);
+
+    h1 {
+      font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+      font-size: 30px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+  }
+
+  .home-feature {
+    background: rgb(var(--color-bg-secondary));
+    border-radius: 8px;
+    min-height: 260px;
+
+    > .absolute {
+      display: none;
+    }
+  }
+
+  .home-feature-cover {
+    box-shadow: none;
+    max-height: 204px;
+
+    img {
+      max-height: 204px;
+    }
+  }
+
+  .home-feature-title {
+    text-shadow: none;
+    filter: none;
+  }
+
+  .home-section-heading {
+    border-bottom: 1px solid var(--color-border-primary);
+    padding-bottom: 10px;
+  }
+
+  .game-card-link {
+    border-radius: 4px;
+    box-shadow: none;
+  }
+
+  .tab-selected .tab-content-area {
+    box-shadow: inset 0 2px rgb(var(--color-accent-accent));
+  }
+
+  .work-information {
+    background: rgba(var(--color-bg-primary), 0.92);
+    box-shadow: none;
+  }
+}
+
+// index.scss suppresses outlines globally; restore a visible keyboard focus
+// for the redesigned desktop surfaces, including the window controls.
+.desktop-layout :is(button, a, select, input, [tabindex]):focus-visible,
+.desktop-layout summary:focus-visible,
+.desktop-titlebar :is(button, a, select):focus-visible {
+  outline: 2px solid rgb(var(--color-accent-accent)) !important;
+  outline-offset: -2px !important;
+}
+
+@media (max-width: 850px) {
+  .desktop-brand { display: none; }
+}
+
+@media (max-width: 1100px) {
+  .library-home {
+    padding: 20px;
+  }
+
+  .home-feature-content {
+    padding: 20px;
+    gap: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-layout *,
+  .desktop-titlebar * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

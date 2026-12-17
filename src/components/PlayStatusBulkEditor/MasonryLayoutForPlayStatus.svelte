@@ -7,10 +7,12 @@
   } from "@/lib/types";
   import type { Readable, Writable } from "svelte/store";
 
+  export let sectioned = false;
   export let elementsStore: Readable<CollectionElement[]>;
   export let selectedIdsStore: Writable<Set<number>>;
   export let onToggleSelection: (id: number) => void;
   export let previewTargetPlayStatus: PlayStatusType;
+  export let disabled = false;
 
   export let setVirtualHeight: (v: number) => void;
   export let contentsWidth: Readable<number>;
@@ -46,13 +48,14 @@
       class="absolute"
       style="left: {left}px; top: {top}px; width: {width}px; height: {height}px; display: flex; justify-content: center;"
     >
-      <GameTileSelectable
+      <GameTileSelectable {sectioned}
         game={element}
         isSelected={$selectedIdsStore.has(element.id)}
         previewTargetPlayStatus={$selectedIdsStore.has(element.id)
           ? previewTargetPlayStatus
           : undefined}
-        on:toggle={() => onToggleSelection(element.id)}
+        {disabled}
+        on:click={() => onToggleSelection(element.id)}
         itemHeight={height}
         targetImageWidth={imgDisplayWidth}
         imageDisplayHeight={imgDisplayHeight}

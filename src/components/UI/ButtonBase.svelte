@@ -110,7 +110,8 @@
   {type}
   {disabled}
   aria-label={ariaLabel}
-  class={`rounded transition-all ${buttonVariantClass} ${borderlessClass} ${appendClass} focus-ring`}
+  data-variant={variant}
+  class={`ui-button rounded transition-all ${buttonVariantClass} ${borderlessClass} ${appendClass} focus-ring`}
   on:click
 >
   <slot />

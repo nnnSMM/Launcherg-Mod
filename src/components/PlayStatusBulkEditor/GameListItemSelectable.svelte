@@ -1,19 +1,19 @@
 <script lang="ts">
+  import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus as PSConst } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
+  export let sectioned = false;
   import Icon from "/icon.png";
 
   export let game: CollectionElement;
   export let isSelected: boolean = false;
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
-
-  const dispatch = createEventDispatcher<{ toggle: void }>();
+  export let disabled = false;
 
   const playStatusInfo: Record<
     PlayStatusType,
@@ -78,6 +78,9 @@
     isSelected && previewTargetPlayStatus !== undefined
       ? previewTargetPlayStatus
       : game.playStatus;
+  $: originalLabel = playStatusLabel[game.playStatus] ?? "不明";
+  $: targetLabel = playStatusLabel[displayPlayStatus] ?? "不明";
+  $: changed = originalLabel !== targetLabel;
   $: currentStatusInfo = playStatusInfo[displayPlayStatus] || {
     label: "不明",
     icon: "i-material-symbols-help-outline-rounded",
@@ -120,17 +123,19 @@
     }
   })();
 
-  $: visibleTileRingStyle = `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
+  $: visibleTileRingStyle = sectioned
+    ? `box-shadow: none; border-color: ${isSelected ? "rgb(var(--color-accent-primary))" : "var(--color-border-primary)"};`
+    : `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
 
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
 
-  $: textFillColor = isSelected
+  $: textFillColor = sectioned ? "rgb(var(--color-text-primary))" : isSelected
     ? textColorSelected
     : displayPlayStatus === PSConst.Unplayed
       ? textColorNormalBase
       : currentStatusColor;
-  $: textFillColorForLabel = isSelected
+  $: textFillColorForLabel = sectioned ? "rgb(var(--color-text-secondary))" : isSelected
     ? textColorSelected
     : displayPlayStatus === PSConst.Unplayed
       ? textColorNormalBase
@@ -138,16 +143,19 @@
 </script>
 
 <button
-  class="w-full flex items-center p-3 rounded-lg border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
-  style="background-color: {currentHoverBgColor};
+  class="bulk-game-row w-full flex items-center text-left p-3 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-primary focus-visible:ring-accent-accent"
+  aria-pressed={isSelected}
+  data-game-id={game.id}
+  title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
+  style="background-color: {sectioned ? `rgb(var(--color-bg-${isSelected || isHovered ? 'tertiary' : 'secondary'}))` : currentHoverBgColor};
          {visibleTileRingStyle}
          min-height: 4rem;
          z-index: {isHovered ? 10 : 1};"
-  class:shadow-md={isHovered || isSelected}
-  on:click={() => dispatch("toggle")}
+  class:shadow-md={!sectioned && (isHovered || isSelected)}
+  on:click
+  {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
-  title={`${game.gamename}\n現在の状態: ${currentStatusInfo.label}`}
 >
   <div
     class="flex-shrink-0 w-10 h-10 mr-3 rounded-md overflow-hidden bg-gray-200 dark:bg-gray-700 flex items-center justify-center border border-gray-300 dark:border-gray-600"
@@ -159,7 +167,7 @@
     {:else}
       <img
         src={imageSrcToDisplay}
-        alt="{game.gamename} icon"
+        alt=""
         class="w-full h-full object-contain"
         on:error={handleImageError}
         loading="lazy"
@@ -167,15 +175,15 @@
     {/if}
   </div>
 
-  <div class="flex-1 min-w-0">
+  <div class="flex-1 min-w-0" style="text-align: left;">
     <p
       class="text-sm font-medium text-gray-800 dark:text-gray-100 truncate"
       style="color: {textFillColor};"
     >
       {game.gamename}
     </p>
-    <p class="text-xs opacity-90" style="color: {textFillColorForLabel};">
-      {currentStatusInfo.label}
+    <p class="text-xs truncate" style="color: {textFillColorForLabel};">
+      {originalLabel}{#if changed}<span aria-hidden="true"> → </span><span class="sr-only">から変更先 </span><strong>{targetLabel}</strong>{/if}
     </p>
   </div>
 

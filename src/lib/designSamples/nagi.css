@@ -1,0 +1,155 @@
+/* Reuse the native secondary screens with the active pack's palette. */
+:host {
+  --s-bg:var(--color-bg-primary); --s-paper:var(--color-bg-secondary); --s-raised:var(--color-bg-tertiary);
+  --s-ink:var(--color-text-primary); --s-muted:var(--color-text-secondary); --s-line:var(--color-border-primary);
+  --s-moss:var(--color-accent-primary); --s-action:var(--session-action-text);
+  --ink:rgb(var(--s-ink)); --muted:rgb(var(--s-muted)); --paper:rgb(var(--s-paper)); --foam:rgb(var(--s-raised));
+  --accent:rgb(var(--s-moss)); --tint:rgba(var(--s-moss),.12); --line:1px solid var(--s-line);
+  --shadow:0 10px 26px #060e2026; --pad:clamp(16px,3vw,44px);
+  font:14px/1.55 "Yu Gothic UI",Meiryo,sans-serif; font-variant-numeric:tabular-nums;
+  color:var(--ink); background:rgb(var(--s-bg)); color-scheme:dark;
+}
+:host([data-theme=light]){color-scheme:light;--shadow:0 10px 26px #27557512}
+:host :is(a,button,summary){cursor:pointer}
+:host button:disabled{opacity:.48;cursor:not-allowed}
+:host :is(a,button,input,textarea,summary,select,[tabindex]):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:host .shiori-workspace{grid-template-columns:96px minmax(0,1fr);color:var(--ink);background:rgb(var(--s-bg))}
+:host .shiori-tabs{background:var(--paper);border-bottom:var(--line)}
+:host .shiori-tabs:not(:has(.tab-container)){height:0;overflow:hidden}
+:host .shiori-tabs .tab-wrapper{padding:4px 3px}
+:host .shiori-tabs .tab-content-area,:host .shiori-tabs .grid>.w-full{border:0;background:transparent;backdrop-filter:none}
+:host .shiori-tabs .tab-content-area{height:32px}
+:host .shiori-tabs .tab-container{background:none;border:0;border-radius:9px;color:var(--muted);height:32px;box-shadow:none}
+:host .shiori-tabs .tab-container:hover{background:var(--foam)}
+:host .shiori-tabs .tab-selected{background:var(--tint);color:var(--accent)}
+:host .shiori-skip{padding:8px 12px;background:var(--paper);border-radius:8px}
+:host .shiori-navigation{padding:20px 9px 14px;gap:6px;background:var(--paper);border-right:var(--line)}
+:host .shiori-wordmark{display:none}
+:host .shiori-navigation :is(a,button){
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;
+  width:100%;min-height:64px;flex-shrink:0;font-size:11px;color:var(--muted);border-radius:13px;background:transparent;
+}
+:host .shiori-navigation :is(a,button)>span{width:22px;height:22px}
+:host .shiori-navigation :is(a,button):hover{background:var(--foam);color:var(--ink)}
+:host .shiori-navigation [aria-current=page]{background:var(--tint);color:var(--accent);font-weight:700}
+:host .shiori-nav-tools{padding-top:10px;border-top:var(--line)}
+:host .shiori-catalog-backdrop{background:#050e20a8}
+:host .shiori-catalog{background:var(--paper);box-shadow:var(--shadow)}
+:host .shiori-catalog>header{display:flex;align-items:center;justify-content:space-between;padding:20px;border-bottom:var(--line)}
+:host .shiori-catalog small{color:var(--muted)}
+:host .shiori-catalog h2{font-size:21px;font-weight:600}
+
+:host .shiori-library-inner{max-width:1580px;padding:0 var(--pad) 36px}
+:host .shiori-library :is(h1,h2,h3,p,dl,dd){margin:0}
+:host .shiori-library a{color:inherit;text-decoration:none}
+:host .shiori-library a:hover{color:var(--accent)}
+:host .shiori-library .shiori-resume{
+  position:relative;grid-template-columns:clamp(132px,14vw,198px) minmax(0,1fr) auto;gap:22px;
+  background:var(--paper);border:var(--line);border-radius:20px;padding:12px 26px 12px 12px;
+  margin-top:-34px;box-shadow:var(--shadow);
+}
+:host .shiori-library .shiori-resume-cover{height:clamp(108px,9.8vw,142px);overflow:hidden;border-radius:11px;background:var(--foam)}
+:host .shiori-library .shiori-resume-cover img,:host .shiori-library .shiori-artwork-image img{object-fit:cover;object-position:50% 35%}
+:host .shiori-library .shiori-resume-copy .shiori-eyebrow{font-size:11px;font-weight:700;letter-spacing:.13em;color:var(--accent)}
+:host .shiori-library .shiori-resume-copy h2{font-size:clamp(17px,1.65vw,25px);font-weight:700;line-height:1.4;margin:3px 0;overflow-wrap:anywhere}
+:host .shiori-library .shiori-resume-copy>p,:host .shiori-library .shiori-resume-copy dt,:host .shiori-library .shiori-resume-action p{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+:host .shiori-library .shiori-resume-copy dl{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;margin-top:10px}
+:host .shiori-library .shiori-resume-copy dl>div{display:flex;gap:7px}
+:host .shiori-library .shiori-resume-action{max-width:175px}
+:host .shiori-library .shiori-resume-action p{margin-top:5px}
+:host .shiori-play,:host .shiori-library .shiori-artwork-foot button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;border-radius:30px;
+  background:var(--accent);color:rgb(var(--s-action));padding:12px 24px;font-weight:700;font-size:14px;
+}
+:host .shiori-play>span{width:23px;height:23px}
+:host .shiori-play:hover:not(:disabled){box-shadow:0 0 0 5px var(--tint)}
+:host .shiori-library :is(.shiori-resume-action,.shiori-unavailable) a{color:var(--accent);text-decoration:underline}
+
+:host .shiori-shelf{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:start;margin-top:30px}
+:host .shiori-shelf>*{grid-column:1/-1;min-width:0}
+:host .shiori-shelf-heading{grid-column:1;display:flex;align-items:center;gap:14px}
+:host .shiori-shelf-heading h2{font-size:22px;line-height:40px;font-weight:700}
+:host .shiori-shelf-heading p{color:var(--muted);font-size:12px}
+:host .shiori-search{grid-column:2}
+:host .shiori-search>div{display:flex;gap:12px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+:host .shiori-search>div>div:first-child{flex:1;max-width:410px}
+:host .shiori-search .group{border-radius:12px;padding:7px 12px;background:var(--paper)}
+:host .shiori-search .group:focus-within{border-color:var(--accent)}
+:host .shiori-workspace button.bg-accent-accent[aria-pressed=true]{color:rgb(var(--s-action))}
+:host .shiori-search input{outline:none}
+:host .shiori-search .library-filters{margin:0}
+:host .shiori-search .library-filters[open]{width:100%}
+:host .shiori-search .library-filters[open]>div{margin-top:8px;background:var(--paper);border-radius:12px}
+:host .shiori-search summary,:host .shiori-search [aria-label=ゲームの並べ替え],:host .shiori-catalog header button,
+:host .shiori-pagination button,:host .shiori-notice button:not(.shiori-play){
+  padding:9px 15px;border-radius:12px;border:var(--line);color:var(--ink);background:var(--paper);font-size:13px;
+}
+:host .shiori-search [aria-label=ゲームの並べ替え]{width:40px;height:40px;padding:7px}
+:host .shiori-clear{justify-self:end;color:var(--accent);background:transparent;font-size:13px;padding:6px 0;text-decoration:underline;text-underline-offset:4px}
+:host .shiori-library .shiori-artworks{grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:22px 18px}
+:host .shiori-library .shiori-artwork{background:var(--paper);border-radius:15px;box-shadow:0 3px 9px #0614290c;min-width:0}
+:host .shiori-library .shiori-artwork-image{border-radius:15px 15px 0 0;aspect-ratio:1.55;background:var(--foam)}
+:host .shiori-library .shiori-artwork-caption{padding:13px 15px;overflow-wrap:anywhere}
+:host .shiori-library .shiori-artwork-caption h3{font-size:15px;font-weight:650;line-height:1.5}
+:host .shiori-library .shiori-artwork-caption p,:host .shiori-library .shiori-artwork-foot,:host .shiori-unavailable{font-size:12px;color:var(--muted)}
+:host .shiori-library .shiori-artwork-caption p{margin-top:4px}
+:host .shiori-library .shiori-artwork-foot{gap:6px;margin-inline:14px;border-top:var(--line);padding:9px 0}
+:host .shiori-library .shiori-artwork-foot button{background:var(--tint);color:var(--accent);font-size:12px;padding:7px 12px 7px 8px;gap:4px}
+:host .shiori-library .shiori-artwork-foot button>span{width:17px;height:17px}
+:host .shiori-library .shiori-artwork-foot button:hover:not(:disabled){background:var(--accent);color:rgb(var(--s-action))}
+:host .shiori-library .shiori-artwork:focus-within,:host .shiori-library .shiori-artwork:hover{box-shadow:0 0 0 1px var(--accent),var(--shadow)}
+:host .shiori-unavailable{padding:0 14px 12px}
+:host .shiori-pagination{display:flex;justify-content:center;align-items:center;gap:14px;font-size:12px}
+:host .shiori-notice{text-align:center;padding:38px 14px;border-radius:18px;background:var(--paper);line-height:2}
+:host .shiori-notice :is(h2,h3){font-size:19px;font-weight:600}
+:host .shiori-notice p{color:var(--muted);margin:10px auto;overflow-wrap:anywhere}
+:host .shiori-skeleton>div{aspect-ratio:1.55;background:var(--foam);border-radius:14px}
+:host .shiori-demo{margin-top:32px;padding-top:16px;border-top:var(--line);font-size:12px;color:var(--muted)}
+
+:host:host:host([data-theme]) :is(.session-work-hero,.journal-calendar,.journal-day-detail,.journal-month-games,.stats-panel,.stats-card,.journal-monthbar,.design-studio .design-card,.shortcut-settings-fields>section){border-radius:16px}
+:host:host:host([data-theme]) .session-work .session-work-hero{border-radius:20px}
+:host:host:host([data-theme]) .session-work .work-hero-cover>div{border-radius:12px}
+:host:host:host([data-theme]) .work-information [role=tab]{flex:1;border-radius:12px 12px 0 0}
+:host:host:host([data-theme]) .journal-day{border-radius:9px}
+:host:host:host([data-theme]) :is(.design-studio,.bulk-editor,.work-information,.shortcut-settings) button{border-radius:10px}
+:host:host:host([data-theme]) .ui-button:is([data-variant=primary],[data-variant=success]){background:var(--accent);color:rgb(var(--s-action))}
+:host:host:host([data-theme]) .ui-button:is([data-variant=primary],[data-variant=success]) .color-text-white{color:inherit}
+:host:host:host([data-theme]) .work-actions>div{border-radius:14px;min-height:56px}
+:host:host:host([data-theme]) .work-actions{height:56px}
+:host:host:host([data-theme]) .work-actions .ui-button.rounded-r-0{border-radius:10px 0 0 10px}
+:host:host:host([data-theme]) .work-actions .ui-button.rounded-l-0{border-radius:0 10px 10px 0;box-shadow:inset 1px 0 rgba(var(--s-action),.25)}
+:host:host:host([data-theme]) .design-studio .studio-navigation button[aria-current]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
+:host:host:host([data-theme]) .design-studio .design-list{grid-template-columns:repeat(auto-fit,minmax(min(216px,100%),1fr))}
+@media(prefers-reduced-motion:no-preference){
+  :host .shiori-library .shiori-artwork-image img{transition:transform .35s ease}
+  :host .shiori-library .shiori-artwork-image:hover img{transform:scale(1.035)}
+  :host :is(.shiori-artwork,.shiori-play,button){transition:box-shadow .2s,background-color .2s}
+}
+@media(max-width:1000px){
+  :host .shiori-library .shiori-resume{grid-template-columns:128px minmax(0,1fr);gap:10px 16px;padding:14px}
+  :host .shiori-library .shiori-resume-cover{height:128px}
+  :host .shiori-play{padding:9px 16px;font-size:13px}
+}
+@media(max-width:760px){
+  :host .shiori-workspace{grid-template-columns:minmax(0,1fr)}
+  :host .shiori-navigation{padding:5px;gap:2px;border:0;justify-content:space-around;border-bottom:var(--line)}
+  :host .shiori-navigation :is(a,button){width:auto;min-width:36px;flex:1 0 auto;min-height:46px;font-size:10px;gap:2px;white-space:nowrap}
+  :host .shiori-navigation :is(a,button)>span{width:18px;height:18px}
+  :host .shiori-shelf{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:18px}
+  :host .shiori-search{grid-column:1}
+  :host .shiori-search>div>div:first-child{max-width:none}
+  :host .shiori-library .shiori-artworks{grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:14px}
+  :host .shiori-library .shiori-artwork-caption{padding:10px}
+  :host .shiori-library .shiori-artwork-caption h3{font-size:13px}
+  :host .shiori-library .shiori-artwork-foot{margin-inline:8px;font-size:11px;flex-wrap:wrap}
+}
+@media(max-width:520px){
+  :host .shiori-library .shiori-resume{grid-template-columns:80px minmax(0,1fr);gap:8px 12px;margin-top:-20px}
+  :host .shiori-library .shiori-resume-cover{height:106px;grid-row:1}
+  :host .shiori-library .shiori-resume-action{grid-column:1/-1;max-width:none}
+  :host .shiori-play{width:100%}
+  :host .shiori-library .shiori-resume-copy dl{margin-top:5px}
+  :host .shiori-library .shiori-resume-copy dl,:host .shiori-library .shiori-resume-copy dt{font-size:11px}
+  :host .shiori-pagination{gap:8px}
+  :host .shiori-pagination button{padding:9px}
+}

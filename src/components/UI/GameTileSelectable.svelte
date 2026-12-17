@@ -1,17 +1,19 @@
 <script lang="ts">
+  import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus as PSConst } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
+  export let sectioned = false;
   import Icon from "/icon.png";
 
   export let game: CollectionElement;
   export let isSelected: boolean = false;
   export let previewTargetPlayStatus: PlayStatusType | undefined = undefined;
+  export let disabled = false;
 
   export let itemHeight: number;
   export let targetImageWidth: number;
@@ -27,8 +29,6 @@
 
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
-
-  const dispatch = createEventDispatcher<{ toggle: void }>();
 
   $: actualTileWidth = targetImageWidth + tilePadding * 2;
 
@@ -77,6 +77,9 @@
     isSelected && previewTargetPlayStatus !== undefined
       ? previewTargetPlayStatus
       : game.playStatus;
+  $: originalLabel = playStatusLabel[game.playStatus] ?? "不明";
+  $: targetLabel = playStatusLabel[displayPlayStatus] ?? "不明";
+  $: changed = originalLabel !== targetLabel;
   $: currentStatusInfo = playStatusInfo[displayPlayStatus] || {
     label: "不明",
     icon: "i-material-symbols-help-outline-rounded",
@@ -121,12 +124,14 @@
     }
   })();
 
-  $: visibleTileRingStyle = `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
+  $: visibleTileRingStyle = sectioned
+    ? `box-shadow: none; border-color: ${isSelected ? "rgb(var(--color-accent-primary))" : "var(--color-border-primary)"};`
+    : `box-shadow: 0 0 0 ${isSelected ? 4 : 2}px ${currentStatusColor} !important; border-color: transparent !important;`;
 
-  $: textFillColor = isSelected
+  $: textFillColor = sectioned ? "rgb(var(--color-text-primary))" : isSelected
     ? textColorSelected
     : currentStatusColor;
-  $: textFillColorForLabel = isSelected
+  $: textFillColorForLabel = sectioned ? "rgb(var(--color-text-secondary))" : isSelected
     ? textColorSelected
     : displayPlayStatus === PSConst.Unplayed
       ? textColorNormalBase
@@ -134,7 +139,7 @@
 </script>
 
 <button
-  class="p-0 rounded-lg border-2 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-primary
+  class="bulk-game-tile p-0 rounded-lg border-2 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-primary
          focus-visible:ring-accent-accent flex flex-col items-center
          hover:scale-102 hover:shadow-md"
   style="
@@ -142,10 +147,14 @@
     height: {itemHeight}px;
     padding: {tilePadding}px;
     z-index: {isHovered ? 10 : 1};
-    background-color: {isHovered ? currentHoverBgColor : currentBgColor};
+    background-color: {sectioned ? `rgb(var(--color-bg-${isSelected || isHovered ? 'tertiary' : 'secondary'}))` : isHovered ? currentHoverBgColor : currentBgColor};
     {visibleTileRingStyle}
   "
-  on:click={() => dispatch("toggle")}
+  aria-pressed={isSelected}
+  data-game-id={game.id}
+  title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
+  on:click
+  {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
 >
@@ -167,7 +176,7 @@
     {:else}
       <img
         src={thumbnailSrc}
-        alt={game.gamename}
+        alt=""
         class="w-full h-full object-cover"
         on:error={handleImageError}
         loading="lazy"
@@ -195,8 +204,8 @@
     >
       {game.gamename}
     </p>
-    <p class="text-xs text-opacity-90" style="color: {textFillColorForLabel};">
-      {currentStatusInfo.label}
+    <p class="text-xs truncate" style="color: {textFillColorForLabel};">
+      {originalLabel}{#if changed}<span aria-hidden="true"> → </span><span class="sr-only">から変更先 </span><strong>{targetLabel}</strong>{/if}
     </p>
   </div>
 </button>

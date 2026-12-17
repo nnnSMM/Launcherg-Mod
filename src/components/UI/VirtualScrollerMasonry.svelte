@@ -2,7 +2,8 @@
   import GameCard from "@/components/UI/GameCard.svelte";
   import { useVirtualScrollerMasonry } from "@/components/UI/virtualScrollerMasonry";
   import type { CollectionElement } from "@/lib/types";
-  import { onDestroy, onMount } from "svelte";
+  import { startingGameIds } from "@/store/startProcessMap";
+  import { createEventDispatcher } from "svelte";
   import type { Readable } from "svelte/store";
 
   export let elements: Readable<CollectionElement[]>;
@@ -10,7 +11,10 @@
   export let contentsWidth: Readable<number>;
   export let contentsScrollY: Readable<number>;
   export let containerHeight: Readable<number>;
-  export let contentsScrollTo: (v: number) => void;
+
+  const dispatch = createEventDispatcher<{
+    play: { id: number };
+  }>();
 
   const { visibleLayouts } = useVirtualScrollerMasonry(
     elements,
@@ -19,19 +23,6 @@
     contentsScrollY,
     containerHeight,
   );
-
-  const LAST_CONTENTS_SCROLL_Y_KEY = "lastContentsScrollY";
-  onMount(() => {
-    const lastContentsScrollY = localStorage.getItem(
-      LAST_CONTENTS_SCROLL_Y_KEY,
-    );
-    if (lastContentsScrollY) {
-      contentsScrollTo(+lastContentsScrollY);
-    }
-  });
-  onDestroy(() => {
-    localStorage.setItem(LAST_CONTENTS_SCROLL_Y_KEY, `${$contentsScrollY}`);
-  });
 </script>
 
 <div>
@@ -40,7 +31,11 @@
       class="absolute"
       style="left: {left}px; top: {top}px; width: {width}px; height: {height}px;"
     >
-      <GameCard collectionElement={element} />
+      <GameCard
+        collectionElement={element}
+        isLaunching={$startingGameIds.has(element.id)}
+        on:play={(event) => dispatch("play", event.detail)}
+      />
     </div>
   {/each}
 </div>

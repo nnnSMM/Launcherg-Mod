@@ -1,0 +1,43 @@
+:host{color:rgb(var(--s-ink));background:rgb(var(--s-bg));font:14px/1.7 "Yu Gothic UI",Meiryo,sans-serif;font-variant-numeric:tabular-nums;color-scheme:dark}
+:host([data-theme=light]){color-scheme:light}
+:host:host:host([data-theme]) :is(h1,h2,h3,p){margin-top:0;text-wrap:pretty}
+:host:host:host([data-theme]) :is(h1,h2){font-family:"Yu Mincho", "Hiragino Mincho ProN",serif;font-weight:600;letter-spacing:.015em}
+:host:host:host([data-theme]) h1{font-size:clamp(24px,2.6vw,36px);line-height:1.45}
+:host:host:host([data-theme]) h2{font-size:22px;line-height:1.5}
+:host:host:host([data-theme]) h3{font-size:15px;font-weight:600;line-height:1.6}
+:host:host:host([data-theme]) button{font:inherit;transition:background-color .18s,color .18s,border-color .18s,transform .12s}
+:host:host:host([data-theme]) :is(button,.ui-button){border-radius:4px}
+:host:host:host([data-theme]) :is(button,.ui-button):not(:disabled):active{transform:translateY(1px)}
+:host:host:host([data-theme]) :is(button,.ui-button):disabled{opacity:.5;cursor:not-allowed}
+:host:host:host([data-theme]) :is(a,button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid rgb(var(--s-moss));outline-offset:3px}
+:host:host:host([data-theme]) :is(input:not([type=checkbox]):not([type=radio]),textarea,select,.ui-field){background:rgb(var(--s-paper));color:rgb(var(--s-ink));border:1px solid var(--s-line);border-radius:4px;box-shadow:none;accent-color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) input::placeholder,:host:host:host([data-theme]) textarea::placeholder{color:rgb(var(--s-muted));opacity:1}
+:host:host:host([data-theme]) :is(input,textarea,select):focus{border-color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) :is(input[type=checkbox],input[type=radio]){accent-color:rgb(var(--s-moss));width:16px;height:16px}
+:host:host:host([data-theme]) :is(.ui-button,.option-button){background:rgb(var(--s-raised));border-color:var(--s-line);color:rgb(var(--s-ink));box-shadow:none}
+:host:host:host([data-theme]) :is(.ui-button,.option-button):hover:not(:disabled){background:rgb(var(--color-bg-button-hover))}
+:host:host:host([data-theme]) .ui-button:is([data-variant=primary],[data-variant=success]){background:rgb(var(--s-moss));border-color:transparent;color:rgb(var(--s-action))}
+:host:host:host([data-theme]) .ui-button:is([data-variant=primary],[data-variant=success]):hover:not(:disabled){background:rgb(var(--color-accent-primary-hover))}
+:host:host:host([data-theme]) .ui-button:is([data-variant=primary],[data-variant=success]) .color-text-white{color:inherit}
+:host:host:host([data-theme]) .ui-button[data-variant=accent]{color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) .ui-button[data-variant=error]{color:rgb(var(--color-accent-error));border-color:rgb(var(--color-accent-error));background:rgb(var(--color-accent-error),.06)}
+:host:host:host([data-theme]) .ui-button[data-variant=warning]{color:rgb(var(--color-accent-warning));border-color:rgb(var(--color-accent-warning));background:rgb(var(--color-accent-warning),.06)}
+:host:host:host([data-theme]) :is(.glass-menu-surface,.presentation-modal-panel,.generated-import,[role=menu]){background:rgb(var(--s-paper));color:rgb(var(--s-ink));border:1px solid var(--s-line);border-radius:6px;box-shadow:0 14px 36px rgb(var(--color-bg-backdrop),.22);backdrop-filter:none}
+:host:host:host([data-theme]) :is([role=menuitem],.option-button):hover{background:rgb(var(--s-raised));color:rgb(var(--s-ink))}
+:host:host:host([data-theme]) :is(.presentation-modal-panel h2,.presentation-modal-panel h3){font-family:"Yu Gothic UI",Meiryo,sans-serif}
+:host:host:host([data-theme]) .presentation-modal-backdrop{background:rgb(var(--color-bg-backdrop),.6);backdrop-filter:blur(3px)}
+:host:host:host([data-theme]) :is(.CodeMirror,.editor-toolbar,.editor-preview,.editor-statusbar){background:rgb(var(--s-paper));color:rgb(var(--s-ink));border-color:var(--s-line);border-radius:0}
+:host:host:host([data-theme]) .CodeMirror{font:14px/1.8 "Yu Gothic UI",Meiryo,sans-serif}
+:host:host:host([data-theme]) .CodeMirror-cursor{border-color:rgb(var(--s-moss))}
+:host:host:host([data-theme]) .CodeMirror-selected{background:rgb(var(--s-moss),.2)}
+:host:host:host([data-theme]) .editor-toolbar button{color:rgb(var(--s-ink))}
+:host:host:host([data-theme]) .editor-toolbar button:hover{background:rgb(var(--s-raised));border-color:var(--s-line)}
+:host:host:host([data-theme]) .tippy-box{background:rgb(var(--s-paper));color:rgb(var(--s-ink));border:1px solid var(--s-line);border-radius:4px;font:12px/1.6 "Yu Gothic UI",Meiryo,sans-serif;box-shadow:0 4px 12px rgb(var(--color-bg-backdrop),.15)}
+:host:host:host([data-theme]) .tippy-arrow{color:rgb(var(--s-paper))}
+:host:host:host([data-theme]) .toastify{background:rgb(var(--s-paper));color:rgb(var(--s-ink));border:1px solid var(--s-line);border-left:3px solid rgb(var(--s-moss));border-radius:4px;box-shadow:0 8px 24px rgb(var(--color-bg-backdrop),.18);font:14px/1.6 "Yu Gothic UI",Meiryo,sans-serif}
+:host:host:host([data-theme]) .toastify button{color:rgb(var(--s-ink))}
+:host:host:host([data-theme]) ::-webkit-scrollbar{width:8px;height:8px}
+:host:host:host([data-theme]) ::-webkit-scrollbar-track{background:rgb(var(--s-bg))}
+:host:host:host([data-theme]) ::-webkit-scrollbar-thumb{background:rgb(var(--color-scrollbar-thumb));border:2px solid rgb(var(--s-bg));border-radius:3px}
+:host:host:host([data-theme]) ::-webkit-scrollbar-thumb:hover{background:rgb(var(--color-scrollbar-thumb-hover))}
+@media(prefers-reduced-motion:reduce){:host:host:host([data-theme]) *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

@@ -1,4 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
+import { useImportManually } from './importManually';
+import { scrapeAllGameCacheOnes } from './scrapeAllGame';
+import { commandGetGameCacheById } from '@/lib/command';
+import { showErrorToast } from '@/lib/toast';
+
+vi.mock('@/lib/command', () => ({
+    commandGetGameCacheById: vi.fn(),
+}));
 
 vi.mock('./scrapeAllGame', () => ({
     scrapeAllGameCacheOnes: vi.fn(),
@@ -7,6 +15,29 @@ vi.mock('./scrapeAllGame', () => ({
 vi.mock('@/lib/toast', () => ({
     showErrorToast: vi.fn(),
 }));
+
+describe('手動追加・ドロップ・登録変更の作品情報', () => {
+    const { getNewCollectionElementByInputs } = useImportManually();
+    const game = { id: 42, gamename: '作品', thumbnailUrl: 'https://example.com/42.jpg' };
+
+    it.each(['EXE', 'lnk', 'URL'])('ネットワーク障害時は同じIDの画像情報で %s を登録できる', async (ext) => {
+        vi.mocked(scrapeAllGameCacheOnes).mockResolvedValueOnce([]);
+        vi.mocked(commandGetGameCacheById).mockResolvedValueOnce(game);
+        const path = 'C:/Games/作品.' + ext;
+        expect(await getNewCollectionElementByInputs('https://example.com/game.php?game=42', path))
+            .toEqual({ gameCache: game, exePath: ext === 'EXE' ? path : null, lnkPath: ext === 'EXE' ? null : path });
+        expect(commandGetGameCacheById).toHaveBeenCalledWith(42);
+    });
+
+    it('新しい画像情報を優先し、別のIDの情報は使わない', async () => {
+        vi.mocked(scrapeAllGameCacheOnes).mockResolvedValueOnce([{ ...game, id: 43 }, game]);
+        expect(await getNewCollectionElementByInputs('42', 'game.exe')).toMatchObject({ gameCache: game });
+        vi.mocked(scrapeAllGameCacheOnes).mockRejectedValueOnce(new Error('offline'));
+        vi.mocked(commandGetGameCacheById).mockResolvedValueOnce(null);
+        expect(await getNewCollectionElementByInputs('42', 'game.exe')).toBeUndefined();
+        expect(showErrorToast).toHaveBeenCalledOnce();
+    });
+});
 
 const parseErogameScapeId = (input: string): number | undefined => {
     const idNumber = +input;

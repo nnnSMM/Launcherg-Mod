@@ -1,0 +1,94 @@
+<script lang="ts">
+  import { createEventDispatcher, tick } from "svelte";
+  import { link } from "svelte-spa-router";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import type { CollectionElement } from "@/lib/types";
+  import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
+  import { workPath } from "@/lib/routeHelper";
+  import Search from "@/components/Sidebar/Search.svelte";
+  import DemoMatchingTrial from "./DemoMatchingTrial.svelte";
+  import { query } from "@/store/query";
+  import { currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
+  import { PLAY_STATUS_KEYS } from "@/components/Sidebar/searchAttributes";
+  import SessionPlayer from "./SessionPlayer.svelte";
+
+
+  export let collection: CollectionElement[];
+  export let elements: CollectionElement[];
+  export let recent: CollectionElement[];
+  export let loading = false;
+  export let error: string | null = null;
+  export let startingIds: Set<number>;
+  const dispatch = createEventDispatcher<{ play: { id: number }; retry: void }>();
+  let mode: "all" | "recent" = "all";
+  let page = 0;
+  let previousFilter = "";
+  let catalogue: HTMLElement;
+  const pageSize = 24;
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
+  $: lastPlayed = collection.filter(element => element.lastPlayAt && Number.isFinite(Date.parse(element.lastPlayAt)))
+    .sort((a, b) => Date.parse(b.lastPlayAt!) - Date.parse(a.lastPlayAt!))[0] ?? null;
+  $: visible = mode === "recent" ? recent : elements;
+  $: filter = `${mode}:${$query}:${$currentAttributes.map(attribute => attribute.enabled).join()}:${visible.map(element => element.id).join()}`;
+  $: if (previousFilter !== filter) { previousFilter = filter; page = 0; }
+  $: pages = Math.max(1, Math.ceil(visible.length / pageSize));
+  $: currentPage = Math.min(page, pages - 1);
+  $: pageElements = visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const cover = (element: CollectionElement) => element.thumbnail ? `${convertFileSrc(element.thumbnail)}?v=${element.updatedAt}` : "/images/dummy_thumbnail.svg";
+  const fallback = (event: Event) => { (event.currentTarget as HTMLImageElement).src = "/images/dummy_thumbnail.svg"; };
+  const clearFilters = () => {
+    query.set("");
+    for (const attribute of $currentAttributes) if (attribute.enabled) toggleAttribute(attribute.key);
+  };
+  const changePage = async (next: number) => {
+    page = next;
+    await tick();
+    catalogue?.scrollTo({ top: 0 });
+    catalogue?.querySelector<HTMLElement>("#session-collection-heading")?.focus();
+  };
+</script>
+
+<div class="session-library">
+  <section class="session-collection" aria-label="作品を探す" bind:this={catalogue}>
+    <header class="session-heading"><div><h1 id="session-collection-heading" tabindex="-1">コレクション</h1><p>{collection.length} 作品から、今日遊ぶ一作を。</p></div>
+      {#if isDemoBuild}<details class="session-demo"><summary>フォルダ紐づけを試す</summary><DemoMatchingTrial /></details>{/if}
+    </header>
+    <div class="session-search"><Search compact bind:query={$query} bind:order={$currentSortOrder} playStatusAttributes={$currentAttributes.filter(attribute => PLAY_STATUS_KEYS.includes(attribute.key))} otherAttributes={$currentAttributes.filter(attribute => !PLAY_STATUS_KEYS.includes(attribute.key))} on:toggleAttributeEnabled={(event) => toggleAttribute(event.detail.key)} /></div>
+    <div class="session-browse-modes" role="group" aria-label="作品の表示範囲">
+      <button type="button" aria-pressed={mode === "all"} on:click={() => mode = "all"}>すべて <span>{elements.length}</span></button>
+      <button type="button" aria-pressed={mode === "recent"} on:click={() => mode = "recent"}>最近遊んだ <span>{recent.length}</span></button>
+    </div>
+    {#if $query || $currentAttributes.some(attribute => attribute.enabled)}<button type="button" class="session-clear" on:click={clearFilters}>検索・絞り込みを解除</button>{/if}
+    {#if loading}
+      <div class="session-loading" role="status">作品を読み込んでいます…<div class="session-loading-art" /></div>
+    {:else if error}
+      <div class="session-empty"><h2>作品を読み込めませんでした</h2><p>{error}</p><button type="button" on:click={() => dispatch("retry")}>再読み込み</button></div>
+    {:else if collection.length === 0}
+      <div class="session-empty"><h2>最初の作品を登録しましょう</h2><p>上部の「ゲーム追加」、または実行ファイルのドラッグ＆ドロップで登録できます。</p></div>
+    {:else if visible.length === 0}
+      <div class="session-empty"><h2>{mode === "recent" && !$query && !$currentAttributes.some(attribute => attribute.enabled) ? "最近のプレイ履歴はまだありません" : "条件に合う作品がありません"}</h2><p>「すべて」で作品を探すか、検索・絞り込みを変更してください。</p><button type="button" on:click={() => { mode = "all"; clearFilters(); }}>すべての作品を見る</button></div>
+    {:else}
+      <div class="session-posters">
+        {#each pageElements as element (element.id)}
+          <article class="session-poster">
+            <a class="session-poster-art" href={workPath(element.id, element.gamename)} use:link aria-label={`${element.gamename}の詳細を開く`}><img src={cover(element)} alt="" loading="lazy" on:error={fallback} /></a>
+            <p class="session-poster-brand">{element.brandname}</p>
+            <h2><a href={workPath(element.id, element.gamename)} use:link>{element.gamename}</a></h2>
+            <p class="session-poster-record">{formatPlayTime(element.totalPlayTimeSeconds)}<span>{element.lastPlayAt ? formatLastPlayed(element.lastPlayAt) : "未プレイ"}</span></p>
+            <div class="session-poster-actions">
+              <button type="button" class="session-direct-play" aria-label={`${element.gamename}を起動`} disabled={startingIds.has(element.id) || !(element.exePath || element.lnkPath)} on:click={() => dispatch("play", { id: element.id })}><span class="i-material-symbols-play-arrow-rounded" aria-hidden="true" /></button>
+            </div>
+          </article>
+        {/each}
+      </div>
+      <nav class="session-pagination" aria-label="作品一覧のページ"><button type="button" disabled={currentPage === 0} on:click={() => void changePage(currentPage - 1)}>前のページ</button><span>{currentPage + 1} / {pages}</span><button type="button" disabled={currentPage === pages - 1} on:click={() => void changePage(currentPage + 1)}>次のページ</button></nav>
+    {/if}
+  </section>
+
+  <SessionPlayer resume selected={lastPlayed} {loading} {error} {startingIds} on:play={(event) => dispatch("play", event.detail)} />
+</div>
+
+<style>
+  /* Keep imported historical two-column CSS from reserving a removed feature. */
+  .session-library.session-library{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+</style>

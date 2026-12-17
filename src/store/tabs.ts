@@ -1,7 +1,13 @@
 import { createLocalStorageWritable } from "@/lib/utils";
+import { getPreferredStartupPath } from "@/lib/bigPicture";
 import { push, replace, type RouteLoadedEvent } from "svelte-spa-router";
+import { writable } from "svelte/store";
 
-let isDemoBuildVal = import.meta.env.BASE_URL === "./";
+// A page change can recreate the tab strip; keep its horizontal position for
+// this window without persisting it in the user's saved tabs.
+export const tabStripScrollLeft = writable(0);
+
+let isDemoBuildVal = typeof __PUBLIC_DEMO_BUILD__ !== "undefined" && __PUBLIC_DEMO_BUILD__;
 
 export const isDemoBuild = () => isDemoBuildVal;
 
@@ -29,17 +35,13 @@ export const isValidTabType = (
   );
 };
 
-const PLAY_STATUS_EDITOR_TAB_ID = -100;
 const PLAY_STATUS_EDITOR_PATH = "/settings/play-status";
-const PLAY_STATUS_EDITOR_TITLE = "プレイ状態一括編集";
 
-const SHORTCUT_SETTINGS_TAB_ID = -101;
 const SHORTCUT_SETTINGS_PATH = "/settings/shortcut";
-const SHORTCUT_SETTINGS_TITLE = "ショートカット設定";
 
-const STATS_TAB_ID = -102;
 const STATS_PATH = "/stats";
-const STATS_TITLE = "統計";
+
+const DESIGN_SETTINGS_PATH = "/settings/design";
 
 const LEGACY_DISPLAY_SETTINGS_PATH = "/settings/display";
 const ROOT_PATHS = new Set(["/", "/demo"]);
@@ -70,29 +72,6 @@ const createTabs = () => {
     return insertIndex;
   };
 
-  const findOrCreateFixedTab = (
-    tabId: number,
-    tabPath: string,
-    tabTitle: string,
-    tabType: "settings" | "stats",
-  ): number => {
-    let index = getTabs().findIndex(
-      (tab) => tab.id === tabId && tab.type === tabType,
-    );
-
-    if (index === -1) {
-      index = insertNewTab({
-        id: tabId,
-        type: tabType,
-        scrollTo: 0,
-        title: tabTitle,
-        path: tabPath,
-      });
-    }
-
-    return index;
-  };
-
   const getSelectedIndexForLocation = (rawLocation: string): number => {
     const location =
       rawLocation === LEGACY_DISPLAY_SETTINGS_PATH
@@ -101,26 +80,6 @@ const createTabs = () => {
 
     if (ROOT_PATHS.has(location)) {
       return -1;
-    }
-
-    if (location === PLAY_STATUS_EDITOR_PATH) {
-      return getTabs().findIndex(
-        (tab) =>
-          tab.id === PLAY_STATUS_EDITOR_TAB_ID && tab.type === "settings",
-      );
-    }
-
-    if (location === SHORTCUT_SETTINGS_PATH) {
-      return getTabs().findIndex(
-        (tab) =>
-          tab.id === SHORTCUT_SETTINGS_TAB_ID && tab.type === "settings",
-      );
-    }
-
-    if (location === STATS_PATH) {
-      return getTabs().findIndex(
-        (tab) => tab.id === STATS_TAB_ID && tab.type === "stats",
-      );
     }
 
     const pathSegments = location.split("/").filter(Boolean);
@@ -174,39 +133,17 @@ const createTabs = () => {
         ? Number(pathSegments[1])
         : undefined;
 
-    if (!isValidTabType(tabTypeSegment)) {
-      console.error("Invalid tab type from route:", tabTypeSegment);
-      push(isDemoBuild() ? "/demo" : "/");
+    if (tabTypeSegment !== "works" && tabTypeSegment !== "memos") {
+      selected.set(-1);
+      // Unknown routes are rendered by the router's NotFound page. Do not
+      // redirect here, otherwise the user only sees a blank shell and loses
+      // the original URL that needs attention.
       return;
     }
 
     let tabToSelectIndex = -1;
 
-    if (location === PLAY_STATUS_EDITOR_PATH && tabTypeSegment === "settings") {
-      tabToSelectIndex = findOrCreateFixedTab(
-        PLAY_STATUS_EDITOR_TAB_ID,
-        PLAY_STATUS_EDITOR_PATH,
-        PLAY_STATUS_EDITOR_TITLE,
-        "settings",
-      );
-    } else if (
-      location === SHORTCUT_SETTINGS_PATH &&
-      tabTypeSegment === "settings"
-    ) {
-      tabToSelectIndex = findOrCreateFixedTab(
-        SHORTCUT_SETTINGS_TAB_ID,
-        SHORTCUT_SETTINGS_PATH,
-        SHORTCUT_SETTINGS_TITLE,
-        "settings",
-      );
-    } else if (location === STATS_PATH && tabTypeSegment === "stats") {
-      tabToSelectIndex = findOrCreateFixedTab(
-        STATS_TAB_ID,
-        STATS_PATH,
-        STATS_TITLE,
-        "stats",
-      );
-    } else if (tabTypeSegment === "works" || tabTypeSegment === "memos") {
+    if (tabTypeSegment === "works" || tabTypeSegment === "memos") {
       if (!entityId || Number.isNaN(entityId)) {
         console.error(
           "Missing or invalid entityId for works/memos tab at location:",
@@ -267,7 +204,7 @@ const createTabs = () => {
 
     if (newTabs.length === 0) {
       selected.set(-1);
-      replace(isDemoBuild() ? "/demo" : "/");
+      if (currentSelectedRaw !== -1) replace(isDemoBuild() ? "/demo" : "/");
       return;
     }
 
@@ -286,23 +223,29 @@ const createTabs = () => {
     selected.set(newSelectedRaw);
   };
 
-  const initialize = () => {
-    tabs.update((currentTabs) =>
-      currentTabs.filter((tab) => tab.path !== LEGACY_DISPLAY_SETTINGS_PATH),
-    );
+  const initialize = async (startInBigPicture = false) => {
+    const activeTab = getTabs()[getSelected()];
+    const restoredTabs = getTabs().filter(tab => tab.type === "works" || tab.type === "memos");
+    tabs.set(restoredTabs);
+    selected.set(activeTab ? restoredTabs.findIndex(tab => tab.id === activeTab.id) : -1);
 
     const lastPath = localStorage.getItem("last-path");
-    const isRemovedDiscoverPath = lastPath?.startsWith("/discover") ?? false;
+    const isRetiredPath = lastPath?.startsWith("/discover") || lastPath === DESIGN_SETTINGS_PATH || lastPath === "/extensions/current";
     const normalizedLastPath =
-      isRemovedDiscoverPath
+      isRetiredPath
         ? null
         : lastPath === LEGACY_DISPLAY_SETTINGS_PATH
         ? SHORTCUT_SETTINGS_PATH
         : lastPath;
     const currentHashPath = window.location.hash.replace(/^#/, "");
-    const isRootHash = currentHashPath === "" || currentHashPath === "/";
+    const startupPath = getPreferredStartupPath({
+      currentPath: currentHashPath,
+      previousPath: normalizedLastPath,
+      startInBigPicture,
+      isDemo: isDemoBuild(),
+    });
 
-    if (isRemovedDiscoverPath) {
+    if (isRetiredPath) {
       localStorage.removeItem("last-path");
     }
 
@@ -311,12 +254,11 @@ const createTabs = () => {
     }
 
     if (
-      normalizedLastPath &&
+      startupPath &&
       window.location.pathname === "/" &&
-      isRootHash &&
       !isDemoBuild()
     ) {
-      push(normalizedLastPath);
+      await push(startupPath);
       return;
     }
 
@@ -369,8 +311,6 @@ const createTabs = () => {
           (tab) => tab.id === activeTabId,
         );
         selected.set(newActiveIndex !== -1 ? newActiveIndex : 0);
-      } else if (reorderedTabs.length > 0) {
-        selected.set(0);
       } else {
         selected.set(-1);
       }
@@ -379,52 +319,15 @@ const createTabs = () => {
     });
   };
 
-  const openSpecificTab = (
-    tabId: number,
-    tabPath: string,
-    tabTitle: string,
-    tabType: "settings" | "stats",
-  ) => {
-    const existingTabIndex = getTabs().findIndex((tab) => tab.id === tabId);
-
-    if (existingTabIndex !== -1) {
-      selected.set(existingTabIndex);
-      replace(tabPath);
-      return;
-    }
-
-    const newIndex = insertNewTab({
-      id: tabId,
-      type: tabType,
-      scrollTo: 0,
-      title: tabTitle,
-      path: tabPath,
-    });
-    selected.set(newIndex);
-    push(tabPath);
+  const openPage = (path: string) => {
+    selected.set(-1);
+    return push(path);
   };
 
-  const openSettingsTab = () => {
-    openSpecificTab(
-      PLAY_STATUS_EDITOR_TAB_ID,
-      PLAY_STATUS_EDITOR_PATH,
-      PLAY_STATUS_EDITOR_TITLE,
-      "settings",
-    );
-  };
-
-  const openShortcutSettingsTab = () => {
-    openSpecificTab(
-      SHORTCUT_SETTINGS_TAB_ID,
-      SHORTCUT_SETTINGS_PATH,
-      SHORTCUT_SETTINGS_TITLE,
-      "settings",
-    );
-  };
-
-  const openStatsTab = () => {
-    openSpecificTab(STATS_TAB_ID, STATS_PATH, STATS_TITLE, "stats");
-  };
+  const openSettingsTab = () => openPage(PLAY_STATUS_EDITOR_PATH);
+  const openShortcutSettingsTab = () => openPage(SHORTCUT_SETTINGS_PATH);
+  const openStatsTab = () => openPage(STATS_PATH);
+  const openDesignSettingsTab = () => openPage(DESIGN_SETTINGS_PATH);
 
   return {
     tabs,
@@ -437,6 +340,7 @@ const createTabs = () => {
     openSettingsTab,
     openShortcutSettingsTab,
     openStatsTab,
+    openDesignSettingsTab,
     syncSelectedToLocation,
   };
 };
@@ -447,11 +351,12 @@ interface TabsStore {
   getSelectedTab: () => Tab | undefined;
   routeLoaded: (event: RouteLoadedEvent) => void;
   deleteTab: (idToDelete: number) => void;
-  initialize: () => void;
+  initialize: (startInBigPicture?: boolean) => Promise<void>;
   reorderTabs: (oldIndex: number, newIndex: number) => void;
   openSettingsTab: () => void;
   openShortcutSettingsTab: () => void;
   openStatsTab: () => void;
+  openDesignSettingsTab: () => Promise<void>;
   syncSelectedToLocation: (rawLocation: string) => void;
 }
 
@@ -468,5 +373,6 @@ export const {
   openSettingsTab,
   openShortcutSettingsTab,
   openStatsTab,
+  openDesignSettingsTab,
   syncSelectedToLocation,
 } = createdTabs;

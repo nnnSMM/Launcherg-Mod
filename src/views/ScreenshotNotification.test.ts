@@ -63,9 +63,9 @@ describe("ScreenshotNotification timers", () => {
     component.$destroy();
   });
 
-  it("破棄cleanupで未実行の復元・自動close timerを解除する", async () => {
+  it("破棄cleanupで自動close timerを解除する", async () => {
     const component = new ScreenshotNotification({ target: document.body });
-    expect(vi.getTimerCount()).toBe(2);
+    expect(vi.getTimerCount()).toBe(1);
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());
     await vi.advanceTimersByTimeAsync(4_000);
@@ -73,6 +73,19 @@ describe("ScreenshotNotification timers", () => {
     expect(mocks.close).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     component.$destroy();
+  });
+
+  it("古い通知 URL のウィンドウハンドルへフォーカスを移さない", async () => {
+    const previous = window.location.href;
+    window.history.replaceState(null, "", "?restoreHwnd=123");
+    try {
+      const component = new ScreenshotNotification({ target: document.body });
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(mocks.invoke).not.toHaveBeenCalled();
+      component.$destroy();
+    } finally {
+      window.history.replaceState(null, "", previous);
+    }
   });
 
   it("window close失敗後は表示を戻してクリックで再試行できる", async () => {

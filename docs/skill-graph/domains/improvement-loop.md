@@ -3,12 +3,13 @@ id: improvement-loop
 title: Improvement Loop
 type: workflow
 status: active
-updated: 2026-05-10
+updated: 2026-09-30
 links:
   - launcherg-improvement-moc
   - product-context
   - architecture-map
   - quality-gates
+  - review-and-commit
   - decision-log
   - maintenance-routine
 ---
@@ -35,4 +36,10 @@ links:
 
 ## 5. Learn
 
-重要な判断、見つけたリスク、次回使える改善案を [[decision-log]] または [[idea-bank]] に残します。グラフを編集したら `npm run graph:check` を実行します。
+重要な判断、見つけたリスク、次回使える改善案を [[decision-log]] または [[idea-bank]] に残します。記録もレビューとコミットの対象に含めます。グラフを編集したら `npm run graph:check` を実行します。
+
+## 6. Review and Commit
+
+[[review-and-commit]] に従い、独立したレビュアーが最終差分を確認します。指摘を修正し、影響する検証と再レビューを完了してから、要求の目的ごとにローカルコミットします。コミット直前に、stage済み差分がレビュー対象と一致し、他セッションの変更を含んでいないことを確認します。
+
+完了時はコミットID、レビュー結果、検証結果、未実施の確認、残る差分を報告します。ユーザーが未コミットやレビューのみを指定した場合は、その指示を優先します。

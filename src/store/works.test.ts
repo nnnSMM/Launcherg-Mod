@@ -4,11 +4,17 @@ import type { CollectionElement, Work } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
   loadCollectionElements: vi.fn(),
+  readFile: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-fs", () => ({
+  BaseDirectory: { AppLocalData: 15 },
+  readFile: mocks.readFile,
 }));
 
 vi.mock("@/store/sidebarCollectionElements", () => ({
   sidebarCollectionElements: {
-    load: mocks.loadCollectionElements,
+    snapshot: mocks.loadCollectionElements,
   },
 }));
 
@@ -69,7 +75,112 @@ describe("works.ensureRegisteredStories", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.readFile.mockReset();
     localStorage.clear();
+  });
+
+  it("保存済みの説明文が揃っていれば起動時に再取得も全件書き戻しもしない", async () => {
+    localStorage.setItem("works-cache", JSON.stringify({
+      1: { value: work(1, "保存済み"), version: 8, createdAt: 1 },
+    }));
+    mocks.loadCollectionElements.mockResolvedValueOnce([collectionElement(1)]);
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      const works = await loadWorks();
+      await works.ensureRegisteredStories();
+      expect(getWorkByScrape).not.toHaveBeenCalled();
+      expect(mocks.readFile).not.toHaveBeenCalled();
+      expect(writes).not.toHaveBeenCalledWith("works-cache", expect.any(String));
+    } finally {
+      writes.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("再取得で作品名が変わったときは新しい作品名に一致する本文を復元する", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    try {
+      localStorage.setItem("works-cache", JSON.stringify({
+        1: { version: 8, createdAt: 0, value: { ...work(1, "古い本文"), name: "旧作品名" } },
+      }));
+      mocks.readFile.mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify({
+        1: work(1, "復元した本文"),
+      })));
+      vi.mocked(getWorkByScrape).mockResolvedValueOnce(work(1));
+      const works = await loadWorks();
+      expect((await works.get(1)).description).toBe("復元した本文");
+      expect(JSON.parse(localStorage.getItem("works-cache")!)[1].value.description).toBe("復元した本文");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("同じID・作品名・ブランドの説明文だけを復元し、既存の本文と更新時刻を保つ", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const createdAt = Date.now() - 500;
+    const saved = (value: Work) => ({ version: 8, createdAt, value });
+    localStorage.setItem("works-cache", JSON.stringify({
+      1: saved(work(1, " ")), 2: saved(work(2, "現在の本文")),
+      3: saved(work(3)), 4: saved(work(4)),
+    }));
+    mocks.readFile.mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify({
+      1: work(1, "以前の本文"), 2: work(2, "古い本文"),
+      3: { ...work(3, "別の作品"), name: "別タイトル" },
+      4: { ...work(4, "別の作品"), brandName: "別ブランド" },
+    })));
+    const works = await loadWorks();
+    expect((await works.get(1)).description).toBe("以前の本文");
+    expect(mocks.readFile).toHaveBeenCalledWith("work-stories-v8.json", {baseDir: 15});
+    expect(getWorkByScrape).not.toHaveBeenCalled();
+    const cache = JSON.parse(localStorage.getItem("works-cache")!);
+    expect(cache[1].createdAt).toBe(createdAt);
+    expect(cache[2].value.description).toBe("現在の本文");
+    expect(cache[3].value.description).toBeUndefined();
+    expect(cache[4].value.description).toBeUndefined();
+  });
+
+  it("更新が空や通信失敗でも別作品を含む前回の説明文を失わない", async () => {
+    const saved = (id: number) => ({version: 8, createdAt: 0, value: work(id, "前回の本文")});
+    localStorage.setItem("works-cache", JSON.stringify({1: saved(1), 2: saved(2), 3: saved(3), 4: saved(4)}));
+    vi.mocked(getWorkByScrape)
+      .mockResolvedValueOnce({...work(1), imgUrl: "updated"})
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({...work(3), name: ""})
+      .mockResolvedValueOnce({...work(4), brandName: ""});
+    const works = await loadWorks();
+    expect(await works.get(1)).toMatchObject({description: "前回の本文", imgUrl: "updated"});
+    expect((await works.get(2)).description).toBe("前回の本文");
+    expect((await works.get(3)).description).toBe("前回の本文");
+    expect((await works.get(4)).description).toBe("前回の本文");
+  });
+
+  it("期限内でも本文がなければ取得し直し、同時に開いた場合の通信をまとめる", async () => {
+    localStorage.setItem("works-cache", JSON.stringify({
+      1: {version: 8, createdAt: Date.now(), value: work(1)},
+    }));
+    vi.mocked(getWorkByScrape).mockResolvedValueOnce(work(1, "新しい本文"));
+    const works = await loadWorks();
+    const results = await Promise.all([works.get(1), works.get(1)]);
+    expect(results.map(w => w.description)).toEqual(["新しい本文", "新しい本文"]);
+    expect(getWorkByScrape).toHaveBeenCalledOnce();
+  });
+
+  it("本文の再取得を待たずに作品を開き、取得できた本文を後で通知する", async () => {
+    localStorage.setItem("works-cache", JSON.stringify({
+      1: {version: 8, createdAt: Date.now(), value: work(1)},
+    }));
+    let resolve!: (w: Work) => void;
+    const response = new Promise<Work>(done => { resolve = done; });
+    vi.mocked(getWorkByScrape).mockReturnValueOnce(response);
+    const works = await loadWorks();
+    const update = vi.fn();
+    expect(await works.get(1, update)).toEqual(work(1));
+    expect(update).not.toHaveBeenCalled();
+    resolve(work(1, "復元した本文"));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(work(1, "復元した本文")));
+    expect((await works.get(1)).description).toBe("復元した本文");
+    expect(getWorkByScrape).toHaveBeenCalledOnce();
   });
 
   it("fetches stories only for registered works missing a cached description", async () => {

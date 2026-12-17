@@ -1,0 +1,20 @@
+:host{display:block;height:48px;color:rgb(var(--s-muted));background:rgb(var(--s-paper));font:12px/1.5 "Yu Gothic UI",Meiryo,sans-serif}
+.shiori-titlebar{height:100%;display:flex;align-items:center;border-bottom:1px solid var(--s-line)}
+.shiori-titlebar-brand{display:flex;align-items:center;gap:8px;width:180px;padding-left:24px;font-size:12px;font-weight:600;letter-spacing:.04em;color:rgb(var(--s-ink));flex-shrink:0}
+.shiori-titlebar-brand img{height:18px;width:18px}
+nav{display:flex;align-items:center;gap:2px}
+.shiori-titlebar-space{flex:1;min-width:20px;height:100%}
+button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:34px;height:34px;padding:0 7px;background:transparent;border:1px solid transparent;border-radius:3px;color:inherit;font:inherit;transition:background .18s,color .18s}
+button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6}
+button:hover{background:rgb(var(--s-raised));color:rgb(var(--s-ink))}
+button:focus-visible{outline:2px solid rgb(var(--s-moss));outline-offset:1px}
+button:disabled{opacity:.35;cursor:not-allowed}
+button:active:not(:disabled){transform:translateY(1px)}
+.shiori-titlebar-add{border-color:var(--s-line);padding:0 12px;color:rgb(var(--s-moss));margin-left:8px}
+.shiori-titlebar-tools{padding:0 8px}
+.shiori-window{height:100%;border-left:1px solid var(--s-line);gap:0}
+.shiori-window button{height:100%;width:42px;min-width:0;border:0;border-radius:0}
+.shiori-window [data-titlebar-action=close]:hover{background:#A23927;color:#FFFBF5}
+@media(max-width:1050px){.shiori-titlebar-brand{width:auto;padding:0 14px}.shiori-titlebar-brand span{display:none}}
+@media(max-width:760px){:host{height:90px}.shiori-titlebar{position:relative;flex-wrap:wrap}.shiori-titlebar-brand{display:none}.shiori-history{height:44px;flex:0 0 calc(100% - 126px);padding-left:6px}.shiori-titlebar-tools{height:45px;flex:1;justify-content:flex-end;padding-right:8px;border-top:1px solid var(--s-line)}.shiori-titlebar-space{display:none}.shiori-window{position:absolute;top:0;right:0;height:44px}.shiori-titlebar-add{padding:0 7px;margin-left:2px}.shiori-titlebar-add span{font-size:11px}.shiori-history button{min-width:29px;padding:0 5px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}

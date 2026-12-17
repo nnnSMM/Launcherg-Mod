@@ -1,0 +1,19 @@
+.screenshot-window .titlebar{background:rgb(var(--color-bg-primary));border-color:var(--color-border-primary);backdrop-filter:none}
+.screenshot-window .titlebar .text-accent-primary{color:rgb(var(--color-accent-accent))}
+.screenshot-window .screenshot-back,.screenshot-window .screenshot-game-name{color:rgb(var(--color-text-secondary))}
+.screenshot-window .screenshot-back:hover{color:rgb(var(--color-accent-accent))}
+.screenshot-window .screenshot-game-selector>button,.screenshot-window .screenshot-game-menu,.screenshot-window .screenshot-game-menu>div:first-child,.screenshot-window .screenshot-game-menu input{background:rgb(var(--color-bg-secondary)) !important;border-color:var(--color-border-primary) !important;color:rgb(var(--color-text-primary)) !important;border-radius:var(--screenshot-radius)}
+.screenshot-window .screenshot-game-selector [style*="color:"]{color:rgb(var(--color-text-secondary)) !important}
+.screenshot-window .screenshot-game-menu .game-option{color:rgb(var(--color-text-secondary));border-radius:var(--screenshot-radius)}
+.screenshot-window .screenshot-game-menu .game-option:hover,.screenshot-window .screenshot-game-menu .game-option-selected{background:rgb(var(--color-accent-primary));color:#fff}
+.screenshot-window .screenshot-card{border-radius:var(--screenshot-radius);box-shadow:none;outline:1px solid var(--color-border-primary);outline-offset:-1px}
+.screenshot-window .screenshot-card:hover{outline-color:rgb(var(--color-accent-accent))}
+.screenshot-window .screenshot-viewer-footer{background:rgb(var(--color-bg-secondary));border-color:var(--color-border-primary)}
+.screenshot-window .screenshot-viewer-footer>div:first-child{color:rgb(var(--color-text-secondary))}
+.screenshot-window .screenshot-viewer-footer button,.screenshot-window .screenshot-fullscreen-exit{background:rgb(var(--color-bg-tertiary));color:rgb(var(--color-text-primary));border-radius:var(--screenshot-radius);box-shadow:none}
+.screenshot-window .screenshot-viewer-footer button:hover,.screenshot-window .screenshot-fullscreen-exit:hover{background:rgb(var(--color-accent-primary));color:#fff}
+.screenshot-window .screenshot-filmstrip{background:rgba(var(--color-bg-secondary),.96);border:1px solid var(--color-border-primary);border-radius:var(--screenshot-radius);box-shadow:none;backdrop-filter:none;--un-ring-color:transparent}
+.screenshot-window .screenshot-filmstrip button{border-color:var(--color-border-primary);border-radius:var(--screenshot-radius)}
+.screenshot-window .screenshot-filmstrip button[aria-current=true]{border-color:rgb(var(--color-accent-accent));outline:1px solid rgb(var(--color-accent-accent));outline-offset:-1px}
+.screenshot-window [role=dialog]>div{border-radius:var(--screenshot-radius);box-shadow:none}
+.screenshot-window :is(button,input):focus-visible{outline:2px solid rgb(var(--color-accent-accent));outline-offset:-2px}

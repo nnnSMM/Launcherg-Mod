@@ -9,9 +9,9 @@
   };
 </script>
 
-<div class="w-full px-3 pt-3">
+<div class="library-heading w-full px-3 pt-3">
   <div
-    class="flex items-center gap-3 rounded-lg border border-border-primary bg-bg-primary/30 px-3 py-2"
+    class="library-heading-inner flex items-center gap-3 rounded-lg border border-border-primary bg-bg-primary/30 px-3 py-2"
   >
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2 min-w-0">

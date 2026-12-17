@@ -5,22 +5,28 @@
     selected,
     tabs,
     reorderTabs,
+    tabStripScrollLeft,
     type Tab as TabType,
-    getSelectedTab,
   } from "@/store/tabs";
-  import { onDestroy, onMount, tick } from "svelte";
-  import { push, location } from "svelte-spa-router";
+  import { tick } from "svelte";
+  import { location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
 
   const isDemoBuild = import.meta.env.BASE_URL === "./";
   $: isWorkDetail = isWorkDetailRoute($location);
 
   let tabElements: HTMLElement[] = [];
+  let tabScrollElement: HTMLElement | undefined;
+  let revealFrame: number | undefined;
+  let scrollRestored = false;
   let draggingTabId: number | null = null;
   let draggingTabIndex: number | null = null;
   let originalTabRect: DOMRect | null = null;
   let placeholderIndex: number | null = null;
   let isActuallyDragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let ignoreClickAfterDrag = false;
 
   let showGhostTab = false;
   let ghostTabContent: TabType | null = null;
@@ -38,23 +44,22 @@
     tabData: TabType,
     index: number,
   ) => {
-    isActuallyDragging = false;
-
-    const currentSelectedTab = getSelectedTab();
-    if (!currentSelectedTab || currentSelectedTab.id !== tabData.id) {
-      const targetPath = tabData.path || `/${tabData.type}/${tabData.workId}`;
-      const currentPathWithQuery = window.location.hash.replace(/^#/, "");
-      if (currentPathWithQuery !== targetPath) {
-        push(targetPath);
-      }
-    }
-
-    draggingTabId = tabData.id;
-    draggingTabIndex = index;
+    if (event.button !== 0) return;
+    resetDragState();
+    ignoreClickAfterDrag = false;
 
     const tabElement = tabElements[index];
     if (!tabElement) return;
 
+    // Keep the pre-click viewport; browser focus scrolling must not compete
+    // with the nearest-edge reveal after activation.
+    event.preventDefault();
+    tabElement.querySelector<HTMLElement>(".tab-container")?.focus({ preventScroll: true });
+
+    draggingTabId = tabData.id;
+    draggingTabIndex = index;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
     originalTabRect = tabElement.getBoundingClientRect();
 
     ghostTabContent = { ...tabData };
@@ -76,8 +81,8 @@
     event.preventDefault();
 
     if (!isActuallyDragging) {
-      const deltaXFromInitialRect = event.clientX - originalTabRect.left;
-      const deltaYFromInitialRect = event.clientY - originalTabRect.top;
+      const deltaXFromInitialRect = event.clientX - dragStartX;
+      const deltaYFromInitialRect = event.clientY - dragStartY;
       if (
         Math.sqrt(deltaXFromInitialRect ** 2 + deltaYFromInitialRect ** 2) >
         DRAG_START_THRESHOLD
@@ -146,6 +151,7 @@
       return;
     }
 
+    ignoreClickAfterDrag = isActuallyDragging;
     if (isActuallyDragging && placeholderIndex !== null) {
       let finalNewIndex = placeholderIndex;
       if (draggingTabIndex < finalNewIndex) {
@@ -158,26 +164,81 @@
     resetDragState();
   };
 
-  onMount(() => {
-    return () => {
-      resetDragState();
-    };
-  });
+  const handleClickCapture = (event: MouseEvent) => {
+    if (ignoreClickAfterDrag && event.detail > 0) {
+      ignoreClickAfterDrag = false;
+      event.stopPropagation();
+      event.preventDefault();
+      return;
+    }
+    rememberTabScroll();
+    scheduleSelectedTabReveal();
+  };
 
-  $: if ($selected !== -1) {
-    tick().then(() => {
-      const el = tabElements[$selected] as HTMLElement & { scrollIntoView: (options: any) => void };
-      if (el) {
-        el.scrollIntoView({ behavior: "instant", inline: "nearest" });
+  const handleMouseDownCapture = (event: MouseEvent) => {
+    if (event.button === 0) ignoreClickAfterDrag = false;
+  };
+
+  const rememberTabScroll = () => {
+    if (scrollRestored && tabScrollElement?.isConnected && tabScrollElement.clientWidth) {
+      tabStripScrollLeft.set(tabScrollElement.scrollLeft);
+    }
+  };
+
+  const scheduleSelectedTabReveal = () => {
+    if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
+    revealFrame = requestAnimationFrame(() => {
+      revealFrame = undefined;
+      const scroller = tabScrollElement;
+      const tab = tabElements[$selected];
+      if (!scroller?.isConnected || !scroller.clientWidth) { scrollRestored = false; return; }
+      if (!scrollRestored) {
+        scroller.scrollLeft = $tabStripScrollLeft;
+        scrollRestored = true;
       }
+      if (!tab?.isConnected) return;
+      // Scroll only SimpleBar's viewport, after its layout is measurable.
+      const tabRect = tab.getBoundingClientRect();
+      const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+      const right = left + scroller.clientWidth;
+      const delta = tabRect.width > scroller.clientWidth || tabRect.left < left
+        ? tabRect.left - left
+        : tabRect.right > right ? tabRect.right - right : 0;
+      if (delta) scroller.scrollLeft += delta;
+      rememberTabScroll();
     });
-  }
+  };
+
+  const observeTabSize = (row: HTMLElement, scroller: HTMLElement | undefined) => {
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(scheduleSelectedTabReveal) : undefined;
+    const observe = (element: HTMLElement | undefined) => {
+      observer?.disconnect();
+      observer?.observe(row);
+      if (element) observer?.observe(element);
+      scheduleSelectedTabReveal();
+    };
+    observe(scroller);
+    return {
+      update: observe,
+      destroy: () => {
+        rememberTabScroll();
+        observer?.disconnect();
+        if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
+        resetDragState();
+      },
+    };
+  };
+
+  $: if (tabScrollElement && $selected !== -1 && $tabs.length) scheduleSelectedTabReveal();
 </script>
 
-<ScrollableHorizontal>
+<ScrollableHorizontal bind:scrollElement={tabScrollElement} on:scroll={rememberTabScroll}>
   <div class="grid grid-cols-[min-content_1fr] items-center">
-    <div class="flex items-center h-10 relative" style="min-height: 2.5rem;">
+    <div use:observeTabSize={tabScrollElement} class="flex items-center h-10 relative" style="min-height: 2.5rem;">
       {#each $tabs as tab, i (tab.id)}
+        <!-- Keyboard activation is handled by ATab; capture only suppresses drag-generated mouse clicks. -->
+        <!-- svelte-ignore a11y-click-events-have-key-events -->
         <div
           bind:this={tabElements[i]}
           class="tab-wrapper"
@@ -185,6 +246,8 @@
             isActuallyDragging}
           style="order: {i};"
           on:mousedown={(e) => handleMouseDown(e, tab, i)}
+          on:mousedown|capture={handleMouseDownCapture}
+          on:click|capture={handleClickCapture}
         >
           <ATab
             {tab}
@@ -260,4 +323,6 @@
     z-index: 20;
     pointer-events: none;
   }
+  :global(html[data-theme="light"]) .ghost-tab { background-color: rgb(var(--color-bg-secondary)); }
+  :global(html[data-theme="light"]) .drop-indicator { background-color: var(--highlight); }
 </style>

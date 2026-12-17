@@ -1,0 +1,11 @@
+{
+  "identifier": "screenshot-notification",
+  "description": "Allow screenshot notification windows to close themselves after displaying.",
+  "local": true,
+  "windows": [
+    "screenshot_notification_*"
+  ],
+  "permissions": [
+    "core:window:allow-close"
+  ]
+}

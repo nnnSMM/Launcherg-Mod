@@ -18,4 +18,4 @@
   });
 </script>
 
-<canvas bind:this={canvas} />
+<canvas bind:this={canvas} style="max-width:100%;height:auto" />

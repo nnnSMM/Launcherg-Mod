@@ -4,6 +4,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import tippy, { type Instance, type Props as TippyOption } from "tippy.js";
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
+  import { workPath } from "@/lib/routeHelper";
 
   export let collectionElement: CollectionElement;
   export let objectFit: "contain" | "cover" = "contain";
@@ -63,7 +64,7 @@
   >
     <a
       tabIndex={0}
-      href={`/works/${collectionElement.id}?gamename=${collectionElement.gamename}`}
+      href={workPath(collectionElement.id, collectionElement.gamename)}
       use:link
       class="w-full h-full block"
     >

@@ -17,6 +17,7 @@ export type PlayHeatmapDay = {
   weekday: number;
   isToday: boolean;
   isFuture: boolean;
+  isOutsideRange: boolean;
 };
 
 export type PlayHeatmapMonth = {
@@ -47,7 +48,7 @@ export const fallbackHeatmapColor: RgbColor = {
 const startOfLocalDay = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
-const addDays = (date: Date, days: number) => {
+export const addDays = (date: Date, days: number) => {
   const next = new Date(date);
   next.setDate(next.getDate() + days);
   return next;
@@ -82,6 +83,65 @@ export const buildPlayHeatmap = (
   const normalizedToday = startOfLocalDay(today);
   const currentWeekStart = addDays(normalizedToday, -normalizedToday.getDay());
   const firstDate = addDays(currentWeekStart, -(weekCount - 1) * DAYS_IN_WEEK);
+  const lastDate = addDays(firstDate, weekCount * DAYS_IN_WEEK - 1);
+
+  return buildPlayHeatmapInRange(
+    source,
+    normalizedToday,
+    firstDate,
+    lastDate,
+    firstDate,
+    weekCount,
+  );
+};
+
+export const buildPlayHeatmapForYear = (
+  source: PlayHeatmapSource[],
+  year: number,
+  today = new Date(),
+): PlayHeatmap => {
+  const normalizedToday = startOfLocalDay(today);
+  const rangeStart = new Date(year, 0, 1);
+  const rangeEnd = new Date(year, 11, 31);
+  const firstDate = addDays(rangeStart, -rangeStart.getDay());
+  const lastDate = addDays(rangeEnd, DAYS_IN_WEEK - 1 - rangeEnd.getDay());
+  const dayCount =
+    Math.round((lastDate.getTime() - firstDate.getTime()) / 86_400_000) + 1;
+  const weekCount = Math.ceil(dayCount / DAYS_IN_WEEK);
+
+  return buildPlayHeatmapInRange(
+    source,
+    normalizedToday,
+    rangeStart,
+    rangeEnd,
+    firstDate,
+    weekCount,
+  );
+};
+
+export const getPlayHeatmapYears = (
+  source: PlayHeatmapSource[],
+  today = new Date(),
+) => {
+  const currentYear = today.getFullYear();
+  const years = new Set<number>([currentYear]);
+  for (const row of source) {
+    const date = parseLocalDateKey(row.playDate);
+    if (date && date.getFullYear() <= currentYear) {
+      years.add(date.getFullYear());
+    }
+  }
+  return [...years].sort((a, b) => b - a);
+};
+
+const buildPlayHeatmapInRange = (
+  source: PlayHeatmapSource[],
+  normalizedToday: Date,
+  rangeStart: Date,
+  rangeEnd: Date,
+  firstDate: Date,
+  weekCount: number,
+): PlayHeatmap => {
   const secondsByDate = new Map<string, number>();
 
   for (const row of source) {
@@ -93,66 +153,64 @@ export const buildPlayHeatmap = (
     secondsByDate.set(key, (secondsByDate.get(key) ?? 0) + seconds);
   }
 
-  const rawDays = Array.from({ length: weekCount * DAYS_IN_WEEK }, (_, index) => {
+  const todayKey = formatLocalDateKey(normalizedToday);
+  const days = Array.from({ length: weekCount * DAYS_IN_WEEK }, (_, index) => {
     const date = addDays(firstDate, index);
     const key = formatLocalDateKey(date);
     const isFuture = date.getTime() > normalizedToday.getTime();
+    const isOutsideRange =
+      date.getTime() < rangeStart.getTime() || date.getTime() > rangeEnd.getTime();
     return {
       date: key,
-      seconds: isFuture ? 0 : secondsByDate.get(key) ?? 0,
+      seconds: isFuture || isOutsideRange ? 0 : secondsByDate.get(key) ?? 0,
       level: 0,
       weekIndex: Math.floor(index / DAYS_IN_WEEK),
       weekday: date.getDay(),
-      isToday: key === formatLocalDateKey(normalizedToday),
+      isToday: key === todayKey,
       isFuture,
+      isOutsideRange,
     };
   });
 
-  const maxDailySeconds = rawDays.reduce(
-    (max, day) => Math.max(max, day.seconds),
-    0,
-  );
-  const days = rawDays.map((day) => ({
-    ...day,
-    level:
-      day.seconds <= 0 || maxDailySeconds <= 0
-        ? 0
-        : Math.max(1, Math.ceil((day.seconds / maxDailySeconds) * 5)),
-  }));
-  const activeDays = days.filter((day) => day.seconds > 0);
-  const activeWeeks = new Set(activeDays.map((day) => day.weekIndex)).size;
+  const maxDailySeconds = days.reduce((max, day) => Math.max(max, day.seconds), 0);
+  const activeWeeks = new Set<number>();
+  const months: PlayHeatmapMonth[] = [];
+  let previousMonthKey = "";
+  let totalSeconds = 0;
+  let activeDays = 0;
   let longestStreakDays = 0;
   let currentStreakDays = 0;
   for (const day of days) {
+    day.level = day.seconds <= 0 || maxDailySeconds <= 0
+      ? 0
+      : Math.max(1, Math.ceil((day.seconds / maxDailySeconds) * 5));
+    totalSeconds += day.seconds;
     if (day.seconds > 0) {
+      activeDays++;
+      activeWeeks.add(day.weekIndex);
       currentStreakDays += 1;
       longestStreakDays = Math.max(longestStreakDays, currentStreakDays);
     } else {
       currentStreakDays = 0;
     }
-  }
-
-  const months: PlayHeatmapMonth[] = [];
-  let previousMonth = -1;
-  for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
-    const weekStart = addDays(firstDate, weekIndex * DAYS_IN_WEEK);
-    const month = weekStart.getMonth();
-    if (month !== previousMonth) {
-      months.push({
-        label: `${month + 1}月`,
-        weekIndex,
-      });
-      previousMonth = month;
-    }
+    if (day.isOutsideRange) continue;
+    const monthKey = day.date.slice(0, 7);
+    if (monthKey === previousMonthKey) continue;
+    const date = parseLocalDateKey(day.date);
+    if (!date) continue;
+    const month = { label: `${date.getMonth() + 1}月`, weekIndex: day.weekIndex };
+    if (months.at(-1)?.weekIndex === day.weekIndex) months[months.length - 1] = month;
+    else months.push(month);
+    previousMonthKey = monthKey;
   }
 
   return {
     days,
     months,
     weekCount,
-    totalSeconds: days.reduce((sum, day) => sum + day.seconds, 0),
-    activeDays: activeDays.length,
-    activeWeeks,
+    totalSeconds,
+    activeDays,
+    activeWeeks: activeWeeks.size,
     maxDailySeconds,
     longestStreakDays,
   };
@@ -162,6 +220,8 @@ const HISTOGRAM_BLOCKS = 8;
 
 export const calculateDominantColorFromImageData = (
   data: ArrayLike<number>,
+  mode: "heatmap" | "cover" = "heatmap",
+  width = 0,
 ): RgbColor | null => {
   interface PixelInfo {
     r: number;
@@ -171,6 +231,18 @@ export const calculateDominantColorFromImageData = (
     w: number;
   }
   const pixels: PixelInfo[] = [];
+  // 表紙は色相環上で近い色をまとめる。中心から20度以内を主に拾い、40度で重みをゼロにする。
+  function affinity(distance: number) {
+    return Math.max(0, 1 - (distance / 40) ** 2);
+  }
+
+  // 上下左右より鮮やかな画素を加点する。画像の端や透明な余白は対比に使わない。
+  const stride = width * 4;
+  function neighborChroma(i: number, fallback: number) {
+    if (!data[i + 3]) return fallback;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    return (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+  }
 
   // 色相の粗い分布を把握するための36ビン（10度刻み）の細粒度ヒストグラム
   const fineHistogram = new Float64Array(36);
@@ -189,6 +261,7 @@ export const calculateDominantColorFromImageData = (
     const lightness = (max + min) / 2;
     const chroma = max - min;
 
+    if (mode === "cover" && chroma < 0.07) continue;
     let hue = 0;
     if (chroma !== 0) {
       if (max === r) {
@@ -202,17 +275,38 @@ export const calculateDominantColorFromImageData = (
       if (hue < 0) hue += 360;
     }
 
-    // HSL明度で白・黒ピクセルの影響を半減
-    const w = (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
+    // 表紙は低彩度のノイズを抑え、一定以上は面積と彩度に比例させる。
+    let w = mode === "cover"
+      ? alpha * chroma * Math.min(1, chroma / 0.22)
+      : (lightness > 0.8 || lightness < 0.15) ? alpha * 0.5 : alpha;
+
+    // ノイズ除外は加点前の面積と彩度で判定する。
+    totalWeight += w;
+    if (mode === "cover" && width > 0) {
+      const x = i % stride;
+      const surrounding = (
+        (x ? neighborChroma(i - 4, chroma) : chroma) +
+        (x + 4 < stride ? neighborChroma(i + 4, chroma) : chroma) +
+        neighborChroma(i - stride, chroma) + neighborChroma(i + stride, chroma)
+      ) / 4;
+      w *= 1 + 10 * Math.max(0, chroma - surrounding);
+    }
 
     pixels.push({ r: data[i], g: data[i + 1], b: data[i + 2], hue, w });
 
     const fineBin = Math.min(35, Math.floor(hue / 10));
-    fineHistogram[fineBin] += w;
-    totalWeight += w;
+    if (mode === "cover") {
+      for (let bin = fineBin - 3; bin <= fineBin + 4; bin++) {
+        fineHistogram[(bin + 36) % 36] += w * affinity(hue - bin * 10);
+      }
+    } else {
+      fineHistogram[fineBin] += w;
+    }
   }
 
   if (totalWeight <= 0 || pixels.length === 0) return null;
+  // ほぼ無彩色の表紙で圧縮ノイズだけを拾わない。
+  if (mode === "cover" && totalWeight < data.length / 4 * 0.008) return null;
 
   // 最もピクセルが多く集まっている（重みの大きい）支配的な色相ピーク P を探す
   let maxWeight = -1;
@@ -222,6 +316,17 @@ export const calculateDominantColorFromImageData = (
       maxWeight = fineHistogram[bin];
       maxBin = bin;
     }
+  }
+  if (mode === "cover") {
+    let r = 0, g = 0, b = 0;
+    for (const pixel of pixels) {
+      const delta = Math.abs(pixel.hue - maxBin * 10);
+      const weight = pixel.w * affinity(Math.min(delta, 360 - delta));
+      r += pixel.r * weight;
+      g += pixel.g * weight;
+      b += pixel.b * weight;
+    }
+    return { r: Math.round(r / maxWeight), g: Math.round(g / maxWeight), b: Math.round(b / maxWeight) };
   }
   const P = maxBin * 10 + 5; // ピーク色相ビンの中心角
 
@@ -245,28 +350,23 @@ export const calculateDominantColorFromImageData = (
     blockWeight[bin] += p.w;
   }
 
-  const half = totalWeight / 2;
   let cumulative = 0;
-  let medianBin = HISTOGRAM_BLOCKS - 1;
+  let selected = HISTOGRAM_BLOCKS - 1;
   for (let bin = 0; bin < HISTOGRAM_BLOCKS; bin++) {
     cumulative += blockWeight[bin];
-    if (cumulative >= half) {
-      medianBin = bin;
+    if (cumulative >= totalWeight / 2) {
+      selected = bin;
       break;
     }
   }
-
-  const bw = blockWeight[medianBin];
-  const rAvg = bw > 0 ? Math.round(blockSumR[medianBin] / bw) : 0;
-  const gAvg = bw > 0 ? Math.round(blockSumG[medianBin] / bw) : 0;
-  const bAvg = bw > 0 ? Math.round(blockSumB[medianBin] / bw) : 0;
-
-  return { r: rAvg, g: gAvg, b: bAvg };
+  const weight = blockWeight[selected];
+  const average = (sum: Float64Array) => weight > 0 ? Math.round(sum[selected] / weight) : 0;
+  return { r: average(blockSumR), g: average(blockSumG), b: average(blockSumB) };
 };
 
 export const heatmapColorForLevel = (baseColor: RgbColor, level: number) => {
   if (level <= 0) {
-    return "rgba(148, 163, 184, 0.16)";
+    return "#161b22";
   }
 
   const alphaByLevel = [0, 0.26, 0.42, 0.58, 0.76, 0.95];

@@ -3,7 +3,7 @@ id: idea-bank
 title: Idea Bank
 type: backlog
 status: active
-updated: 2026-07-18
+updated: 2026-10-17
 links:
   - launcherg-improvement-moc
   - idea-pipeline
@@ -12,9 +12,29 @@ links:
   - clauge-reference-integration
   - remote-play-hub
   - mobile-companion-service-blueprint
+  - market-feature-research-2026-10
 ---
 
 # Idea Bank
+
+## 2026-10の市場調査で集めた機能候補
+
+競合の公式資料と利用者報告を、現行実装と照合した12件を[[market-feature-research-2026-10]]に整理した。優先度と工数は定性評価で、利用者需要は未検証。
+
+- 保存検索と再開カードを最初に小さく試す候補とする。現在の絞り込み保存と作品別メモに、呼び戻す導線を足す。
+- セーブ世代バックアップ、作品別起動プロファイル、引っ越しパックも上位候補とする。ゲームセーブの保全とライブラリ全体の移行は分けて評価する。
+- 別版のまとめ表示、メタデータ更新プレビュー、短編棚、標準の次に遊ぶキュー、ネタバレ安全表示、所有ライブラリ取り込み、圧縮ファイル登録補助を次点または保留に置く。
+- ルートしおり、インポート・エクスポート、VNDB照合確認、今夜の1本、ネタバレ対策は既存案へ統合する。次に遊ぶキューはAI拡張サンプルにあるため、標準画面間での共有だけを追加候補とする。
+
+保留理由は、復元安全性、外部サービス依存、既存サンプルで先に試せること。実装の採用は未決定で、最小実験と検証方法は調査ノートに記載する。
+
+### Masonry配置アルゴリズムの共通化
+
+- Type: `maintenance`
+- 狙い: ゲーム一覧とプレイ状態一括編集にあるbeam search配置処理の重複を減らす。
+- 根拠: `src/components/UI/virtualScrollerMasonry.ts` と `src/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry.ts` は配置処理が似ている一方、画像高さ、状態変更の検出、候補の間引き方が異なる。表示範囲の共通処理は `masonryVisibility.ts` に切り出し済み。
+- 最初の一歩: 両画面の列数・配置順・高さを固定するテストを追加し、共通化しても結果と処理時間が変わらない範囲を特定する。
+- 注意: 全ゲーム一覧の配置順と仮想スクロールの負荷に影響するため、見た目だけの比較で統合しない。
 
 ### 全ゲーム照合の索引化と性能回帰テスト
 

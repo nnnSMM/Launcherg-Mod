@@ -40,7 +40,7 @@
       onSelect: async () => {
         const selected = await open({
           multiple: false,
-          filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg"] }],
+          filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg"] }],
         });
         if (typeof selected?.path === "string") {
           await commandUpdateGameImage(element.id, "thumbnail", selected.path);

@@ -72,7 +72,7 @@ export const pickDemoFile = async () => {
         multiple: false,
         types: [
           {
-            description: "Executable or shortcut",
+            description: "実行ファイルまたはショートカット",
             accept: {
               "application/octet-stream": [".exe", ".lnk", ".url"],
             },

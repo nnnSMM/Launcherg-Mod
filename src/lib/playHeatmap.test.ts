@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPlayHeatmap,
+  buildPlayHeatmapForYear,
   calculateDominantColorFromImageData,
   formatLocalDateKey,
   heatmapColorForLevel,
+  getPlayHeatmapYears,
   parseLocalDateKey,
 } from "./playHeatmap";
 
@@ -43,6 +45,41 @@ describe("playHeatmap", () => {
     expect(heatmap.activeDays).toBe(6);
     expect(heatmap.activeWeeks).toBe(2);
     expect(heatmap.longestStreakDays).toBe(3);
+  });
+
+  it("builds a selectable calendar year without counting padding days", () => {
+    const heatmap = buildPlayHeatmapForYear(
+      [
+        { playDate: "2023-12-31", playTimeSeconds: 99 },
+        { playDate: "2024-01-01", playTimeSeconds: 10 },
+        { playDate: "2024-12-31", playTimeSeconds: 20 },
+        { playDate: "2025-01-01", playTimeSeconds: 99 },
+      ],
+      2024,
+      new Date(2026, 0, 1),
+    );
+
+    expect(heatmap.days.find((day) => day.date === "2023-12-31")).toMatchObject({
+      seconds: 0,
+      isOutsideRange: true,
+    });
+    expect(heatmap.days.find((day) => day.date === "2024-01-01")?.seconds).toBe(10);
+    expect(heatmap.days.find((day) => day.date === "2024-12-31")?.seconds).toBe(20);
+    expect(heatmap.totalSeconds).toBe(30);
+  });
+
+  it("lists every recorded year newest first", () => {
+    expect(
+      getPlayHeatmapYears(
+        [
+          { playDate: "2024-01-01", playTimeSeconds: 1 },
+          { playDate: "2022-01-01", playTimeSeconds: 1 },
+          { playDate: "2024-06-01", playTimeSeconds: 1 },
+          { playDate: "2027-01-01", playTimeSeconds: 1 },
+        ],
+        new Date(2026, 0, 1),
+      ),
+    ).toEqual([2026, 2024, 2022]);
   });
 
   it("aggregates duplicate date rows and scales levels by the max day", () => {
@@ -101,7 +138,7 @@ describe("playHeatmap", () => {
       "rgba(10, 20, 30, 0.76)",
     );
     expect(heatmapColorForLevel({ r: 10, g: 20, b: 30 }, 0)).toBe(
-      "rgba(148, 163, 184, 0.16)",
+      "#161b22",
     );
   });
 
