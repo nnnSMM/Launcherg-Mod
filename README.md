@@ -25,6 +25,8 @@
 
 [詳しい使い方](#詳しい使い方)　·　[よくある質問](#よくある質問)　·　[0.7.0 の変更点](./docs/releases/0.7.0.md)
 
+[約2分の紹介動画で、フォルダーからの一括登録・起動・プレイ時間の記録を見る（YouTube）](https://www.youtube.com/watch?v=ugvuFqi5I9c)
+
 エロゲー批評空間に掲載されたノベルゲームを登録できます。一般向け作品も対象です。
 
 1. **インストールする**　[最新リリース](https://github.com/nnnSMM/Launcherg-Mod/releases/latest)の **Assets** から `.msi.zip` で終わるファイルをダウンロードします。ZIPを展開し、中の `.msi` でインストールして **Launcherg** を起動します。

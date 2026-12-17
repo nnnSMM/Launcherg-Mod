@@ -37,6 +37,19 @@ it("公開デモの画面例は手動で切り替え、選択した画面のロ�
   }
 });
 
+it("紹介ページとREADMEから同じYouTubeの紹介動画を開ける", () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  const page = new Landing({ target: document.body });
+  try {
+    const video = document.querySelector<HTMLAnchorElement>('.hero a[href^="https://www.youtube.com/watch"]')!;
+    expect(video.textContent).toContain("YouTube");
+    expect(new URL(video.href).searchParams.get("v")).toBe("ugvuFqi5I9c");
+    expect(readFileSync("README.md", "utf8")).toContain(`](${video.href})`);
+  } finally {
+    page.$destroy();
+  }
+});
+
 it("紹介ページの2つの使い方リンクがREADMEの基本操作を直接開く", () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
   const page = new Landing({ target: document.body });

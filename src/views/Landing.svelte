@@ -3,7 +3,7 @@
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import ScreenTour from "@/components/Landing/ScreenTour.svelte";
   import PlayWeek from "@/components/Landing/PlayWeek.svelte";
-  import { repositoryUrl as repo, usageUrl } from "@/lib/projectLinks";
+  import { introVideoUrl, repositoryUrl as repo, usageUrl } from "@/lib/projectLinks";
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { theme } from "@/store/theme";
 
@@ -111,6 +111,10 @@
         Windows x64 <span>·</span> ZIP形式 <span>·</span>
         <a href={latest} target="_blank" rel="noreferrer">{version || "リリース情報"}<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
       </div>
+      <a class="video" href={introVideoUrl} target="_blank" rel="noreferrer">
+        <span class="i-material-symbols-play-circle-outline-rounded" aria-hidden="true" />
+        2分で見る使い方（YouTube）
+      </a>
     </section>
 
     <section bind:this={tour} aria-label="画面紹介" tabindex="-1" class="showcase">
@@ -294,9 +298,11 @@
   .columns, footer { border-top: 1px solid var(--line); }
   .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 40px; }
   h2 { font-size: clamp(30px, 3.2vw, 42px); line-height: 1.4; font-weight: 700; letter-spacing: -.035em; }
-  .more, li a { color: var(--accent); font-weight: 600; }
+  .video, .more, li a { color: var(--accent); font-weight: 600; }
+  .video { font-size: 14px; min-height: 40px; }
+  .video span { font-size: 20px; }
   .more { margin-top: 12px; min-height: 40px; }
-  .more:hover, li a:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .video:hover, .more:hover, li a:hover { text-decoration: underline; text-underline-offset: 4px; }
   li { position: relative; padding: 0 0 32px 60px; }
   li:last-child { padding-bottom: 0; }
   li::before {
