@@ -62,6 +62,21 @@ function createSidebarCollectionElements() {
 
   let activeRequest: Promise<CollectionElement[]> | null = null;
   let trailingRefresh: DeferredRefresh | null = null;
+  // SQLite's updated_at has second precision. Keep the finer image version
+  // across refetches until a newer database update takes over.
+  const repairedAt = new Map<number, number>();
+  const applyImageVersions = (games: CollectionElement[]) => {
+    if (!repairedAt.size) return games;
+    return games.map((game) => {
+      const version = repairedAt.get(game.id);
+      if (version === undefined) return game;
+      if (Date.parse(game.updatedAt) >= version) {
+        repairedAt.delete(game.id);
+        return game;
+      }
+      return { ...game, updatedAt: new Date(version).toISOString() };
+    });
+  };
 
   const createDeferredRefresh = (): DeferredRefresh => {
     let resolve!: (elements: CollectionElement[]) => void;
@@ -86,9 +101,9 @@ function createSidebarCollectionElements() {
       try {
         // Start on the next microtask so independently mounted startup
         // consumers can join the same IPC request.
-        const freshElements = await withCollectionElementsDeadline(
+        const freshElements = applyImageVersions(await withCollectionElementsDeadline(
           Promise.resolve().then(() => commandGetAllElements()),
-        );
+        ));
 
         // If a mutation requested a trailing refresh, only that newer result
         // may become the confirmed store value.
@@ -154,6 +169,12 @@ function createSidebarCollectionElements() {
     return trailingRefresh.promise;
   };
 
+  const refetchImages = (ids: number[]) => {
+    const now = Date.now();
+    for (const id of ids) repairedAt.set(id, now % 1000 ? now : now + 1);
+    return refetch();
+  };
+
   const updateLike = (id: number, isLike: boolean) => {
     const now = new Date();
     const likeAt = `${now.getFullYear()}-${now.getMonth() + 1
@@ -182,6 +203,7 @@ function createSidebarCollectionElements() {
     load: () => load(),
     snapshot: () => load(true),
     refetch,
+    refetchImages,
     updateLike,
     updatePlayStatus,
     shown,

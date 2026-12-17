@@ -24,6 +24,20 @@
 
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
+  // Startup image repair refreshes the library in batches, including an open work.
+  $: if (currentElement) {
+    const fresh = $sidebarCollectionElements.find((game) => game.id === currentElement?.id);
+    if (fresh && Date.parse(fresh.updatedAt) > Date.parse(currentElement.updatedAt)) {
+      currentElement = {
+        ...currentElement,
+        icon: fresh.icon,
+        thumbnail: fresh.thumbnail,
+        thumbnailWidth: fresh.thumbnailWidth,
+        thumbnailHeight: fresh.thumbnailHeight,
+        updatedAt: fresh.updatedAt,
+      };
+    }
+  }
   let pendingWork: WorkType | null = null;
   let errorMsg: string | null = null;
   let isRouteLoading = true;

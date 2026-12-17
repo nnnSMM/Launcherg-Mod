@@ -34,7 +34,7 @@ vi.mock("@/lib/command", () => ({
 }));
 
 vi.mock("@/store/sidebarCollectionElements", async () => ({
-  sidebarCollectionElements: { ...(await import("svelte/store")).readable([]), load: mocks.refetchSidebar, refetch: mocks.refetchSidebar },
+  sidebarCollectionElements: { ...(await import("svelte/store")).writable([]), load: mocks.refetchSidebar, refetch: mocks.refetchSidebar },
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -147,6 +147,28 @@ describe("Work view loading", () => {
     );
 
     component.$destroy();
+  });
+
+  it("起動時に再取得した表紙を表示中の作品に反映する", async () => {
+    const { sidebarCollectionElements } = await import("@/store/sidebarCollectionElements");
+    const library = sidebarCollectionElements as unknown as { set: (games: unknown[]) => void };
+    mocks.getElement.mockResolvedValueOnce({ id: 1, marker: "keep", updatedAt: "2026-01-01" });
+    const component = new WorkView({ target: document.body, props: { params: { id: "1" } } });
+    try {
+      await vi.waitFor(() => expect(getCurrentElement(component)?.id).toBe(1));
+      library.set([
+        { id: 2, updatedAt: "2026-02-01", thumbnail: "other.png" },
+        { id: 1, updatedAt: "2026-02-01", thumbnail: "cover.png", thumbnailWidth: 240 },
+      ]);
+      await tick();
+      expect(getCurrentElement(component)).toMatchObject({
+        marker: "keep", updatedAt: "2026-02-01", thumbnail: "cover.png", thumbnailWidth: 240,
+      });
+      expect(mocks.workMounts).toBe(1);
+    } finally {
+      library.set([]);
+      component.$destroy();
+    }
   });
 
   it("説明文の更新を表示中の作品だけに反映する", async () => {

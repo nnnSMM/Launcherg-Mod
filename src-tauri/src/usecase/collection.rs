@@ -30,9 +30,10 @@ use crate::{
     domain::{
         collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
         file::{
-            artwork::GameRegistration, ensure_screenshot_thumbnail, get_icon_path,
-            get_screenshot_thumbnail_path, get_thumbnail_path, import_screenshot_copy,
-            is_internet_shortcut, CollectionImageDirs,
+            artwork::repair::{pending_images, ImageRepair, PendingGameImages},
+            artwork::GameRegistration,
+            ensure_screenshot_thumbnail, get_icon_path, get_screenshot_thumbnail_path,
+            get_thumbnail_path, import_screenshot_copy, is_internet_shortcut, CollectionImageDirs,
         },
         repository::collection::{
             CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
@@ -2890,6 +2891,69 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(applied_seconds)
     }
 
+    pub(crate) async fn pending_game_images(&self) -> anyhow::Result<Vec<PendingGameImages>> {
+        self.ensure_recovery_ready()?;
+        let ids = self
+            .repositories
+            .collection_repository()
+            .get_registered_game_ids()
+            .await?;
+        let root = PathBuf::from(&self.save_root_dir);
+        Ok(tokio::task::spawn_blocking(move || pending_images(&root, ids)).await?)
+    }
+
+    pub(crate) async fn repair_game_images<F, Fut>(
+        &self,
+        id: i32,
+        urls: Vec<String>,
+        sidecar: F,
+    ) -> anyhow::Result<bool>
+    where
+        F: FnOnce(String, String) -> Fut,
+        Fut: Future<Output = anyhow::Result<()>>,
+    {
+        self.ensure_recovery_ready()?;
+        let id = Id::new(id);
+        let Some(before) = self.get_collection_element_registration(&id).await? else {
+            return Ok(false);
+        };
+        let repair = ImageRepair::fetch(
+            PathBuf::from(&self.save_root_dir),
+            before.clone(),
+            urls,
+            sidecar,
+        )
+        .await?;
+
+        // Do not hold a launch/deletion lock during extraction or network I/O.
+        let _guards = self.acquire_game_mutations([id.value]).await?;
+        let Some(current) = self.get_collection_element_registration(&id).await? else {
+            return Ok(false);
+        };
+        if current.exe_path != before.exe_path || current.lnk_path != before.lnk_path {
+            return Ok(false);
+        }
+        let result = tokio::task::spawn_blocking(move || {
+            let thumbnail = repair.thumbnail.clone();
+            repair
+                .publish()
+                .map(|changed| changed.then(|| image::image_dimensions(thumbnail)))
+        })
+        .await??;
+        let Some(dimensions) = result else {
+            return Ok(false);
+        };
+        if let Some((width, height)) = checked_thumbnail_dimensions(dimensions) {
+            self.repositories
+                .collection_repository()
+                .upsert_collection_element_thumbnail_size(&id, width, height)
+                .await?;
+        } else {
+            self.touch_element_unchecked(&id).await?;
+        }
+        Ok(true)
+    }
+
     pub async fn get_all_elements(
         &self,
         handle: &Arc<AppHandle>,
@@ -4027,6 +4091,111 @@ mod staged_removal_tests {
             .unwrap()
             .unwrap();
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn startup_image_repair_preserves_game_data_and_discards_stale_outputs() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
+
+        let root = TempDir::new("startup-repair");
+        let dirs = CollectionImageDirs::prepare(&root.0);
+        let exe = root.0.join("game.exe");
+        fs::write(&exe, b"no embedded icon").unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY, gamename TEXT, exe_path TEXT, lnk_path TEXT,
+                install_at DATETIME, thumbnail_width INTEGER, thumbnail_height INTEGER,
+                total_play_time_seconds INTEGER, play_status INTEGER, created_at TEXT
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for id in 1..=3 {
+            query(
+                "INSERT INTO collection_elements VALUES
+                    (?, '作品', ?, NULL, NULL, 1, 1, 3600, 2, '2024-01-01')",
+            )
+            .bind(id)
+            .bind(exe.to_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool.clone()))));
+        let watcher =
+            crate::usecase::screenshot_watcher::ScreenshotWatcher::new(repositories.clone());
+        let collection = CollectionUseCase::new(
+            root.0.to_string_lossy().into_owned(),
+            repositories,
+            Arc::new(PauseManager::new()),
+            Arc::new(watcher),
+        );
+        collection
+            .game_mutation_context
+            .recovery_gate
+            .ready
+            .store(true, Ordering::Release);
+        assert_eq!(collection.pending_game_images().await.unwrap().len(), 3);
+        for id in 1..=3 {
+            let repair = collection.repair_game_images(id, vec![], |_, dest| async {
+                // A real edit or deletion must not be blocked by extraction.
+                let _guard = collection.acquire_game_mutations([id]).await?;
+                if id == 2 {
+                    query("DELETE FROM collection_elements WHERE id = 2")
+                        .execute(&pool)
+                        .await?;
+                } else if id == 3 {
+                    query("UPDATE collection_elements SET exe_path = 'other.exe' WHERE id = 3")
+                        .execute(&pool)
+                        .await?;
+                }
+                image::RgbaImage::from_pixel(32, 32, image::Rgba([1, 2, 3, 255])).save(dest)?;
+                Ok(())
+            });
+            let changed = tokio::time::timeout(Duration::from_secs(5), repair)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(changed, id == 1);
+            for path in [dirs.icon(&Id::new(id)), dirs.thumbnail(&Id::new(id))] {
+                assert_eq!(Path::new(&path).exists(), id == 1);
+            }
+        }
+        let row: (String, String, i32, i32, String, i32, i32) = query_as(
+            "SELECT gamename, exe_path, total_play_time_seconds, play_status,
+                    created_at, thumbnail_width, thumbnail_height
+               FROM collection_elements WHERE id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                "作品".into(),
+                exe.to_string_lossy().into_owned(),
+                3600,
+                2,
+                "2024-01-01".into(),
+                32,
+                32
+            )
+        );
+        for path in [dirs.icon(&Id::new(1)), dirs.thumbnail(&Id::new(1))] {
+            assert_eq!(
+                fs::read_dir(Path::new(&path).parent().unwrap())
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
     }
 
     #[tokio::test]

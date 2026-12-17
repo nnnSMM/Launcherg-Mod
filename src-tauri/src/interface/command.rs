@@ -11,8 +11,9 @@ use crate::{
         distance::find_nearest,
         dmm_shortcut::{DmmInstallations, StoreShortcutRequired},
         file::{
-            artwork::GameRegistration, get_exe_path_from_lnk, get_icon_path, get_thumbnail_path,
-            is_internet_shortcut, normalize, replace_game_image_atomically, CollectionImageDirs,
+            artwork::repair::PendingGameImages, artwork::GameRegistration, get_exe_path_from_lnk,
+            get_icon_path, get_thumbnail_path, is_internet_shortcut, normalize,
+            replace_game_image_atomically, save_exe_file_png, CollectionImageDirs,
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
@@ -1772,6 +1773,38 @@ pub async fn create_element_details(
             replacement_operation_id.as_deref(),
         )
         .await?)
+}
+
+#[tauri::command]
+pub async fn get_pending_game_images(
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<PendingGameImages>, CommandError> {
+    Ok(modules.collection_use_case().pending_game_images().await?)
+}
+
+#[tauri::command]
+pub async fn repair_game_images(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    id: i32,
+    thumbnail_url: Option<String>,
+) -> Result<bool, CommandError> {
+    let mut urls: Vec<_> = thumbnail_url.into_iter().collect();
+    if let Ok(Some(cached)) = modules.all_game_cache_use_case().get(id).await {
+        urls.push(cached.thumbnail_url);
+    }
+    let handle = Arc::new(handle);
+    let image_handle = &handle;
+    let changed = modules
+        .collection_use_case()
+        .repair_game_images(id, urls, |exe, dest| async move {
+            save_exe_file_png(image_handle, &exe, &dest)?.await?
+        })
+        .await?;
+    if changed {
+        let _ = handle.emit("recent-games-changed", ());
+    }
+    Ok(changed)
 }
 
 #[tauri::command]

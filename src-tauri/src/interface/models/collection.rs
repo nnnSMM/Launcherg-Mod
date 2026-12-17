@@ -25,6 +25,7 @@ pub struct CollectionElement {
     pub play_status: i32,
     pub total_play_time_seconds: i32,
     pub registered_at: String,
+    pub updated_at: String,
     pub thumbnail_width: Option<i32>,
     pub thumbnail_height: Option<i32>,
 }
@@ -52,6 +53,7 @@ impl CollectionElement {
             st.like_at.map(|v| v.to_rfc3339()),
             st.play_status,
             st.total_play_time_seconds,
+            st.created_at.to_rfc3339(),
             st.updated_at.to_rfc3339(),
             st.thumbnail_width,
             st.thumbnail_height,

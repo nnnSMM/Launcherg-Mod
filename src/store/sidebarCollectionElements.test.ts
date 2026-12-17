@@ -50,6 +50,27 @@ describe("sidebarCollectionElements.refetch", () => {
     stop();
   });
 
+  it("同じ秒の画像修復は対象だけ再表示し、次のDB更新まで画像の版を保持する", async () => {
+    const { sidebarCollectionElements: list } = await import("./sidebarCollectionElements");
+    vi.useFakeTimers();
+    const updatedAt = "2026-12-17T12:00:00Z";
+    vi.setSystemTime(new Date(updatedAt));
+    const rows = [1, 2].map((id) => ({ id, updatedAt, registeredAt: "2025-12-01" }));
+    mocks.commandGetAllElements.mockResolvedValue(rows);
+    await list.load();
+    await list.refetchImages([1]);
+    const [repaired, original] = list.value();
+    expect(Date.parse(repaired.updatedAt)).toBeGreaterThan(Date.parse(updatedAt));
+    expect(repaired.registeredAt).toBe(rows[0].registeredAt);
+    expect(original).toEqual(rows[1]);
+    await list.refetch();
+    expect(list.value()[0]).toEqual(repaired);
+    const later = { ...rows[0], updatedAt: "2026-12-17T12:00:01Z" };
+    mocks.commandGetAllElements.mockResolvedValueOnce([later, rows[1]]);
+    await list.refetch();
+    expect(list.value()[0]).toEqual(later);
+  });
+
   it("画面より先に届いた一覧を起動中だけ共有し、変更時と画面再訪時は再取得する", async () => {
     const { sidebarCollectionElements: list } = await import("./sidebarCollectionElements");
     const updated = [element(2, "new")];

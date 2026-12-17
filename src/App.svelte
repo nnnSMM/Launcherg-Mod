@@ -203,6 +203,11 @@
   };
 
   const startMaintenance = () => {
+    if (isTauriRuntime && !isPublicDemoBuild) {
+      void import("@/lib/repairGameImages")
+        .then(({ repairGameImagesForStartup }) => repairGameImagesForStartup())
+        .catch((error) => reportError("startup.gameImages", error));
+    }
     void loadComponentWithDeadline(async () => {
       const { registerCollectionElementDetailsForStartup } = await import(
         "@/lib/registerCollectionElementDetails"

@@ -87,6 +87,19 @@ describe("big picture touch flow", () => {
     if (originalTauriInternals) Object.defineProperty(window, "__TAURI_INTERNALS__", originalTauriInternals);
     else Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
+  it("再取得された表紙は同じゲームID・パスでも再表示する", async () => {
+    library.set([game(1, { thumbnail: "cover.png", updatedAt: "before" })]);
+    component = new BigPicture({ target: document.body });
+    await tick();
+    const cover = () => document.querySelector<HTMLImageElement>(".tile-cover img")!;
+    expect(cover().src).toContain("cover.png?v=before");
+    cover().dispatchEvent(new Event("error"));
+    await tick();
+    expect(cover().src).toContain("dummy_thumbnail.svg");
+    library.set([game(1, { thumbnail: "cover.png", updatedAt: "after" })]);
+    await tick();
+    expect(cover().src).toContain("cover.png?v=after");
+  });
   it("opens a game with a tap and accepts the native null success response", async () => {
     mocks.launch.mockResolvedValueOnce(null);
     localStorage.setItem("play-admin-cache", JSON.stringify({ 1: true }));

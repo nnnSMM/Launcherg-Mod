@@ -1729,7 +1729,7 @@ impl CollectionImageDirs {
         Self::prepare(Path::new(&get_save_root_abs_dir(handle)))
     }
 
-    fn prepare(root: &Path) -> Self {
+    pub(crate) fn prepare(root: &Path) -> Self {
         Self {
             icons: image_dir(root, ICONS_ROOT_DIR),
             thumbnails: image_dir(root, THUMBNAILS_ROOT_DIR),

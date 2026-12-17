@@ -379,6 +379,8 @@ fn main() {
             command::get_not_registered_detail_element_ids,
             command::create_element_details,
             command::get_all_elements,
+            command::get_pending_game_images,
+            command::repair_game_images,
             command::update_element_like,
             command::update_element_play_status, // 追加
             command::adjust_untracked_play_time_seconds,

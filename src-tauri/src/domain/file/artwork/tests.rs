@@ -22,6 +22,109 @@ async fn no_sidecar(_: String, _: String) -> anyhow::Result<()> {
     panic!("unexpected extract-icon request")
 }
 
+#[tokio::test]
+async fn startup_retries_only_missing_corrupt_or_fallback_images_and_keeps_manual_files() {
+    use repair::{pending_images, ImageRepair, PendingGameImages};
+    let root = TempDir::new("startup-images");
+    let dirs = CollectionImageDirs::prepare(&root.0);
+    let scan = || pending_images(&root.0, (1..=4).map(Id::new).collect());
+    let icon = |id| PathBuf::from(dirs.icon(&Id::new(id)));
+    let thumb = |id| PathBuf::from(dirs.thumbnail(&Id::new(id)));
+    let source = root.0.join("source.png");
+    fs::write(&source, image_bytes()).unwrap();
+    replace_game_image_atomically("icon", &source, &icon(1)).unwrap();
+    replace_game_image_atomically("thumbnail", &source, &thumb(1)).unwrap();
+    fs::write(icon(2), DEFAULT_ICON).unwrap();
+    fs::copy(&source, thumb(2)).unwrap();
+    fs::write(icon(3), b"partial").unwrap();
+    fs::write(thumb(3), png_with_pixel([0, 0, 0, 0])).unwrap();
+    assert_eq!(
+        scan(),
+        vec![
+            PendingGameImages {
+                id: 2,
+                thumbnail: false
+            },
+            PendingGameImages {
+                id: 3,
+                thumbnail: true
+            },
+            PendingGameImages {
+                id: 4,
+                thumbnail: true
+            },
+        ]
+    );
+    let legacy = NewCollectionElement::new(Id::new(2), "旧版".into(), None, None, None);
+    let fetch_legacy = || ImageRepair::fetch(root.0.clone(), legacy.clone(), vec![], no_sidecar);
+    assert!(fetch_legacy().await.unwrap().publish().unwrap());
+    assert_eq!(
+        image::open(icon(2)).unwrap().get_pixel(0, 0).0,
+        [12, 34, 56, 255]
+    );
+    assert!(!fetch_legacy().await.unwrap().publish().unwrap());
+
+    let game = NewCollectionElement::new(
+        Id::new(3),
+        "作品".into(),
+        None,
+        Some(path(&root.0.join("missing.lnk"))),
+        None,
+    );
+    let fetch = |urls| ImageRepair::fetch(root.0.clone(), game.clone(), urls, no_sidecar);
+    assert!(fetch(vec![]).await.unwrap().publish().unwrap());
+    assert!(is_fallback(&icon(3)) && is_fallback(&thumb(3)));
+    assert!(!fetch(vec![]).await.unwrap().publish().unwrap());
+    let (url, server) = serve(vec![("200 OK", image_bytes())]).await;
+    let staged = fetch(vec![url]).await.unwrap();
+    server.await.unwrap();
+    assert!(is_fallback(&thumb(3)));
+    assert!(staged.publish().unwrap());
+    assert_eq!(image::image_dimensions(thumb(3)).unwrap(), (240, 360));
+    assert!(has_original_thumbnail(&thumb(3)));
+    assert!(!scan().iter().find(|game| game.id == 3).unwrap().thumbnail);
+
+    // A manual image chosen while a request is in flight still wins.
+    let game = NewCollectionElement::new(Id::new(4), "別作品".into(), None, None, None);
+    let (url, server) = serve(vec![("200 OK", png_with_pixel([255, 0, 0, 255]))]).await;
+    let staged = ImageRepair::fetch(root.0.clone(), game, vec![url], no_sidecar)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    replace_game_image_atomically("thumbnail", &source, &thumb(4)).unwrap();
+    let manual = fs::read(thumb(4)).unwrap();
+    staged.publish().unwrap();
+    assert_eq!(fs::read(thumb(4)).unwrap(), manual);
+}
+
+#[tokio::test]
+async fn startup_publishes_the_other_image_when_one_destination_is_unwritable() {
+    let root = TempDir::new("independent-repairs");
+    let dirs = CollectionImageDirs::prepare(&root.0);
+    let exe = root.0.join("game.exe");
+    fs::write(&exe, b"stub").unwrap();
+    fs::write(
+        exe.with_extension("ico"),
+        include_bytes!("../../../../icons/icon.ico"),
+    )
+    .unwrap();
+    for id in 1..=2 {
+        let game =
+            NewCollectionElement::new(Id::new(id), "作品".into(), Some(path(&exe)), None, None);
+        let icon = PathBuf::from(dirs.icon(&game.id));
+        let thumb = PathBuf::from(dirs.thumbnail(&game.id));
+        let (url, server) = serve(vec![("200 OK", image_bytes())]).await;
+        let staged = repair::ImageRepair::fetch(root.0.clone(), game, vec![url], no_sidecar)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        fs::create_dir(if id == 1 { &icon } else { &thumb }).unwrap();
+        assert!(staged.publish().unwrap());
+        assert_eq!(has_original_icon(&icon), id == 2);
+        assert_eq!(has_original_thumbnail(&thumb), id == 1);
+    }
+}
+
 fn create_link(link: &Path, target: &Path, icon: &Path, index: i32) -> anyhow::Result<()> {
     unsafe {
         CoInitialize(None)?;

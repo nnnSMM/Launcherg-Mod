@@ -53,6 +53,10 @@ vi.mock("@/lib/scrapeAllGame", () => ({
   initializeAllGameCache: mocks.initializeAllGameCache,
 }));
 
+vi.mock("@/lib/repairGameImages", () => ({
+  repairGameImagesForStartup: vi.fn(),
+}));
+
 vi.mock("@/store/works", () => ({
   works: { ensureRegisteredStories: mocks.ensureRegisteredStories },
 }));

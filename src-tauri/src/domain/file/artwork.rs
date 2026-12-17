@@ -13,6 +13,8 @@ use windows::Win32::{
     },
 };
 
+pub(crate) mod repair;
+
 #[cfg(test)]
 mod tests;
 
@@ -88,6 +90,26 @@ impl GameRegistration {
         let id = &self.element.id;
         let icon = dirs.icon(id);
         let thumbnail = dirs.thumbnail(id);
+        self.fetch_images_to(Some(icon.clone()), Some(thumbnail.clone()), urls, sidecar)
+            .await?;
+        tokio::task::spawn_blocking(move || {
+            complete_images(Path::new(&icon), Path::new(&thumbnail))
+        })
+        .await?
+    }
+
+    async fn fetch_images_to<F, Fut>(
+        &self,
+        icon: Option<String>,
+        thumbnail: Option<String>,
+        urls: Vec<String>,
+        sidecar: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnOnce(String, String) -> Fut,
+        Fut: Future<Output = anyhow::Result<()>>,
+    {
+        let id = &self.element.id;
         let target = self
             .element
             .exe_path
@@ -99,9 +121,9 @@ impl GameRegistration {
             .as_ref()
             .filter(|link| !link.icon.is_empty())
             .map(|link| (link.icon.clone(), link.icon_index));
-        let icon_path = icon.clone();
         let launch_path = target.clone();
         let icon_job = async move {
+            let Some(icon_path) = icon else { return Ok(()) };
             let _permit = acquire_file_discovery_slot().await?;
             let dest = icon_path.clone();
             let remaining_exe = tokio::task::spawn_blocking(move || {
@@ -113,8 +135,10 @@ impl GameRegistration {
             }
             Ok::<_, anyhow::Error>(())
         };
-        let thumbnail_path = thumbnail.clone();
         let thumbnail_job = async move {
+            let Some(thumbnail_path) = thumbnail else {
+                return Ok(());
+            };
             let dest = thumbnail_path.clone();
             let candidates =
                 tokio::task::spawn_blocking(move || thumbnail_candidates(&target, &dest, urls))
@@ -130,10 +154,7 @@ impl GameRegistration {
             if let Err(error) = downloaded {
                 log::warn!("Game {} thumbnail download failed: {error:#}", id.value);
             }
-            tokio::task::spawn_blocking(move || {
-                complete_images(Path::new(&icon), Path::new(&thumbnail))
-            })
-            .await?
+            Ok(())
         })
         .await
     }
@@ -350,31 +371,65 @@ fn stage_fallback(image: DynamicImage, path: &Path) -> anyhow::Result<StagedImag
     Ok(staging)
 }
 
-fn complete_images(icon: &Path, thumbnail: &Path) -> anyhow::Result<bool> {
+fn same_fallback(staged: &StagedImageFile, current: &Path) -> bool {
+    let Ok(meta) = fs::metadata(current) else {
+        return false;
+    };
+    fs::metadata(staged.path()).is_ok_and(|file| file.len() == meta.len())
+        && matches!((fs::read(staged.path()), fs::read(current)), (Ok(a), Ok(b)) if a == b)
+}
+
+// A successful retry can also improve the other file, e.g. replace the legacy
+// bundled icon with a miniature of an existing cover. Do not republish identical PNGs.
+fn complete_icon(icon: &Path, thumbnail: &Path) -> anyhow::Result<bool> {
+    if has_original_icon(icon) {
+        return Ok(false);
+    }
     if has_original_thumbnail(thumbnail) {
-        if !has_original_icon(icon) {
-            let image = image::open(thumbnail)?.thumbnail(64, 64);
-            // Averaging sparse alpha values can make a visible cover completely transparent.
-            if has_visible_pixels(&image) {
-                publish_validated_icon(stage_fallback(image, icon)?, icon)?;
-            } else {
-                write_default_icon_atomically(icon)?;
+        let image = image::open(thumbnail)?.thumbnail(64, 64);
+        // Averaging sparse alpha values can make a visible cover completely transparent.
+        if has_visible_pixels(&image) {
+            let staged = stage_fallback(image, icon)?;
+            if same_fallback(&staged, icon) {
+                return Ok(false);
             }
+            publish_validated_icon(staged, icon)?;
+            return Ok(true);
         }
-    } else {
-        if !has_original_icon(icon) {
-            write_default_icon_atomically(icon)?;
-        }
-        let image = load_icon(icon).or_else(|_| image::load_from_memory(DEFAULT_ICON))?;
-        if let Err(error) = stage_fallback(image, thumbnail)
-            .and_then(|staging| publish_downloaded_thumbnail(staging, thumbnail))
-        {
-            log::warn!(
-                "Could not save fallback thumbnail {}: {error:#}",
-                thumbnail.display()
-            );
-            return Ok(false);
-        }
+    }
+    if validate_png_file(icon).is_ok() {
+        return Ok(false);
+    }
+    write_default_icon_atomically(icon)?;
+    Ok(true)
+}
+
+fn complete_thumbnail(icon: &Path, thumbnail: &Path) -> anyhow::Result<bool> {
+    if has_original_thumbnail(thumbnail)
+        || (!has_original_icon(icon) && validate_png_file(thumbnail).is_ok())
+    {
+        return Ok(false);
+    }
+    let image = match load_icon(icon) {
+        Ok(image) if has_visible_pixels(&image) => image,
+        _ => image::load_from_memory(DEFAULT_ICON)?,
+    };
+    let staged = stage_fallback(image, thumbnail)?;
+    if same_fallback(&staged, thumbnail) {
+        return Ok(false);
+    }
+    publish_downloaded_thumbnail(staged, thumbnail)?;
+    Ok(true)
+}
+
+fn complete_images(icon: &Path, thumbnail: &Path) -> anyhow::Result<bool> {
+    complete_icon(icon, thumbnail)?;
+    if let Err(error) = complete_thumbnail(icon, thumbnail) {
+        log::warn!(
+            "Could not save fallback thumbnail {}: {error:#}",
+            thumbnail.display()
+        );
+        return Ok(false);
     }
     Ok(true)
 }

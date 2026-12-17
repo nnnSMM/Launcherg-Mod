@@ -30,7 +30,7 @@
   let filter: BigPictureFilter = "installed";
   let search = "";
   let selectedId: number | null = null;
-  let failedImages = new Set<number>();
+  let failedImages = new Map<number, string>();
   let message = "";
   let exiting = false;
   let mounted = false;
@@ -95,13 +95,16 @@
     : null;
   $: filterLabel = filters.find((item) => item.value === filter)?.label ?? "ライブラリ";
 
-  const cover = (game: CollectionElement) =>
-    game.thumbnail && !failedImages.has(game.id)
+  $: cover = (game: CollectionElement) =>
+    game.thumbnail && failedImages.get(game.id) !== game.updatedAt
       ? `${convertFileSrc(game.thumbnail)}?v=${encodeURIComponent(game.updatedAt)}`
       : `${import.meta.env.BASE_URL}images/dummy_thumbnail.svg`;
 
   const failedCover = (id: number) => {
-    if (!failedImages.has(id)) failedImages = new Set([...failedImages, id]);
+    const game = $sidebarCollectionElements.find((item) => item.id === id);
+    if (game && failedImages.get(id) !== game.updatedAt) {
+      failedImages = new Map(failedImages).set(id, game.updatedAt);
+    }
   };
 
   const selectGame = async (id: number, fromKeyboard: boolean) => {
