@@ -12,19 +12,17 @@ use futures::StreamExt;
 use tauri::AppHandle;
 
 use crate::domain::all_game_cache::{AllGameCache, AllGameCacheOne};
-use crate::domain::file::{
-    get_file_created_at_sync, get_file_name_without_extension, get_game_candidates_by_exe_path,
-    PlayHistory,
-};
 use crate::{
     domain::{
-        collection::{CollectionElement, NewCollectionElement},
+        collection::CollectionElement,
         distance::get_comparable_distance,
         explorer::file::FileExplorer,
         file::{
-            acquire_file_discovery_slot, get_file_paths_by_exts, get_internet_shortcut_metadata,
-            get_lnk_metadatas, get_most_probable_game_candidate, get_play_history_path,
-            is_internet_shortcut, normalize, save_icon_to_png,
+            acquire_file_discovery_slot,
+            artwork::{read_shortcut, GameRegistration},
+            get_file_name_without_extension, get_file_paths_by_exts,
+            get_game_candidates_by_exe_path, get_most_probable_game_candidate,
+            get_play_history_path, is_internet_shortcut, normalize, PlayHistory,
         },
         Id,
     },
@@ -123,20 +121,6 @@ where
         return Err(error);
     }
     Ok(files)
-}
-
-async fn settle_icon_jobs(
-    handle: Arc<AppHandle>,
-    jobs: Vec<(String, Id<CollectionElement>)>,
-) -> anyhow::Result<()> {
-    let tasks = jobs.into_iter().map(move |(icon_path, id)| {
-        let handle = handle.clone();
-        async move { save_icon_to_png(&handle, &icon_path, &id)?.await? }
-    });
-    spawn_bounded_settlement(tasks, FILE_DISCOVERY_CONCURRENCY)
-        .await?
-        .into_iter()
-        .collect()
 }
 
 fn emit_progress_with_time(
@@ -288,13 +272,12 @@ impl<R: ExplorersExt> FileUseCase<R> {
     }
     pub async fn filter_files_to_collection_elements<F, A, AFut, G>(
         &self,
-        handle: &Arc<AppHandle>,
         files: Vec<String>,
         all_game_cache: AllGameCache,
         emit_progress: Arc<impl Fn(String) -> anyhow::Result<()>>,
         process_each_game_file_callback: Arc<Mutex<F>>,
         acquire_game_guards: A,
-    ) -> anyhow::Result<(Vec<NewCollectionElement>, G)>
+    ) -> anyhow::Result<(Vec<GameRegistration>, Vec<String>, G)>
     where
         F: Fn() -> anyhow::Result<()> + Send + 'static,
         A: FnOnce(IdPathPairs) -> AFut,
@@ -322,27 +305,14 @@ impl<R: ExplorersExt> FileUseCase<R> {
                 path.to_ascii_lowercase().ends_with(".lnk") || is_internet_shortcut(path)
             });
 
-        // キーを String にコピーして lnk_files の借用を解除
         let lnk_files_for_metadata = lnk_files.clone();
-        let lnk_metadatas: HashMap<String, _> = tauri::async_runtime::spawn_blocking(move || {
-            let (url_refs, lnk_refs): (Vec<_>, Vec<_>) = lnk_files_for_metadata
-                .iter()
-                .map(String::as_str)
-                .partition(|path| is_internet_shortcut(path));
-            let mut metadatas = get_lnk_metadatas(lnk_refs)?;
-            for path in url_refs {
-                if let Ok(metadata) = get_internet_shortcut_metadata(path) {
-                    metadatas.insert(path, metadata);
-                }
-            }
-            Ok::<_, anyhow::Error>(
-                metadatas
-                    .into_iter()
-                    .map(|(key, value)| (key.to_owned(), value))
-                    .collect(),
-            )
+        let mut lnk_metadatas: HashMap<_, _> = tauri::async_runtime::spawn_blocking(move || {
+            lnk_files_for_metadata
+                .into_iter()
+                .filter_map(|path| read_shortcut(&path).ok().map(|metadata| (path, metadata)))
+                .collect()
         })
-        .await??;
+        .await?;
 
         // ターゲットが見つからない .lnk や URL のない .url を除外する。
         let mut skipped_count = 0usize;
@@ -371,7 +341,7 @@ impl<R: ExplorersExt> FileUseCase<R> {
         let (exe_id_path_vec, lnk_id_path_vec): (IdPathPairs, IdPathPairs) = self
             .concurrency_get_path_game_map(
                 normalized_all_games,
-                filtered_files,
+                filtered_files.clone(),
                 process_each_game_file_callback,
             )
             .await?
@@ -387,62 +357,30 @@ impl<R: ExplorersExt> FileUseCase<R> {
             exe_id_path_vec.iter().chain(&lnk_id_path_vec).cloned().collect()
         ).await?;
 
-        let mut collection_elements = vec![];
-        let mut save_icon_jobs = vec![];
-        for (id, exe_path) in exe_id_path_vec.into_iter() {
+        let mut collection_elements = Vec::new();
+        for (id, path) in exe_id_path_vec.into_iter().chain(lnk_id_path_vec) {
             if protected_ids.contains(&id) {
                 continue;
             }
-            // icon
-            save_icon_jobs.push((exe_path.clone(), Id::new(id)));
-
-            // new collection element
-            if let Some(gamename) = all_erogamescape_game_map.get(&id) {
-                let install_at = get_file_created_at_sync(&exe_path);
-                collection_elements.push(NewCollectionElement::new(
-                    Id::new(id),
-                    gamename.clone(),
-                    Some(exe_path),
-                    None,
-                    install_at,
-                ));
-            }
-        }
-        for (id, lnk_path) in lnk_id_path_vec.iter() {
-            let id = Id::new(*id);
-            if protected_ids.contains(&id.value) {
+            let Some(gamename) = all_erogamescape_game_map.get(&id) else {
                 continue;
-            }
-            let install_at;
-            // icon (lnk_metadatas は既に事前解決済み)
-            if let Some(metadata) = lnk_metadatas.get(lnk_path.as_str()) {
-                let icon_path = if !metadata.icon.is_empty() {
-                    &metadata.icon
-                } else {
-                    &metadata.path
-                };
-                save_icon_jobs.push((icon_path.clone(), id.clone()));
-
-                install_at = get_file_created_at_sync(&metadata.path);
+            };
+            let metadata = lnk_metadatas.remove(&path);
+            let (exe, lnk) = if metadata.is_some() {
+                (None, Some(path))
             } else {
-                install_at = None;
-            }
-
-            if let Some(gamename) = all_erogamescape_game_map.get(&id.value) {
-                collection_elements.push(NewCollectionElement::new(
-                    id,
-                    gamename.clone(),
-                    None,
-                    Some(lnk_path.clone()),
-                    install_at,
-                ));
-            }
+                (Some(path), None)
+            };
+            collection_elements.push(GameRegistration::new(
+                id,
+                gamename.clone(),
+                exe,
+                lnk,
+                metadata,
+            ));
         }
-        settle_icon_jobs(handle.clone(), save_icon_jobs).await?;
-
-        emit_progress_with_time(emit_progress.clone(), start, "icon の保存が完了しました。")?;
-
-        Ok((collection_elements, game_guards))
+        // Unreadable shortcuts must remain eligible for the next cached scan.
+        Ok((collection_elements, filtered_files, game_guards))
     }
     pub fn get_new_upload_image_path(
         &self,

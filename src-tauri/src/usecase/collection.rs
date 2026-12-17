@@ -30,9 +30,9 @@ use crate::{
     domain::{
         collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
         file::{
-            ensure_screenshot_thumbnail, import_screenshot_copy, get_icon_path, get_lnk_metadatas,
-            get_screenshot_thumbnail_path, get_thumbnail_path, is_internet_shortcut, save_icon_to_png,
-            save_thumbnail_from_candidates,
+            artwork::GameRegistration, ensure_screenshot_thumbnail, get_icon_path,
+            get_screenshot_thumbnail_path, get_thumbnail_path, import_screenshot_copy,
+            is_internet_shortcut, CollectionImageDirs,
         },
         repository::collection::{
             CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
@@ -953,6 +953,18 @@ fn replacement_owner_is_unexpired(replacement: &ActiveReplacement, now: Instant)
 const THUMBNAIL_SIZE_CONCURRENCY: usize = 4;
 const SCREENSHOT_DELETE_CONCURRENCY: usize = 4;
 
+async fn run_collection_registration_steps(
+    persist: impl Future<Output = anyhow::Result<()>>,
+    save_images: impl Future<Output = anyhow::Result<bool>>,
+    update_thumbnail_size: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    persist.await?;
+    if save_images.await? {
+        update_thumbnail_size.await?;
+    }
+    Ok(())
+}
+
 async fn run_thumbnail_size_backfill<Query, QueryFuture, Backfill, BackfillFuture>(
     lock: &Mutex<()>,
     query_missing_ids: Query,
@@ -1421,9 +1433,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         handle: &Arc<AppHandle>,
         current_id: i32,
-        new_element: &NewCollectionElement,
+        registration: &GameRegistration,
         thumbnail_urls: Vec<String>,
     ) -> anyhow::Result<String> {
+        let new_element = &registration.element;
         self.ensure_recovery_ready()?;
         let operation_id = uuid::Uuid::new_v4().to_string();
         self.reserve_replacement(&operation_id, current_id, new_element.id.value)
@@ -1511,23 +1524,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
 
-            let prepare_result = async {
-                self.repositories
-                    .collection_repository()
-                    .upsert_collection_element(new_element)
-                    .await?;
-                self.save_element_icon_unchecked(handle, new_element)
-                    .await?;
-                self.save_element_thumbnail_from_candidates_unchecked(
-                    handle,
-                    &new_element.id,
-                    thumbnail_urls,
-                )
-                .await?;
-                self.upsert_collection_element_thumbnail_size_unchecked(handle, &new_element.id)
-                    .await
-            }
-            .await;
+            let prepare_result = self
+                .register_game_unchecked(handle, registration, thumbnail_urls)
+                .await;
 
             if let Err(prepare_error) = prepare_result {
                 let rollback_result = self
@@ -2429,6 +2428,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?;
         Ok(())
     }
+
+    pub(crate) async fn register_game_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        registration: &GameRegistration,
+        urls: Vec<String>,
+    ) -> anyhow::Result<()> {
+        let dirs = CollectionImageDirs::new(handle);
+        run_collection_registration_steps(
+            self.upsert_collection_element_unchecked(&registration.element),
+            registration.save_images(handle, &dirs, urls),
+            self.upsert_collection_element_thumbnail_size_unchecked(
+                handle,
+                &registration.element.id,
+            ),
+        )
+        .await
+    }
+
     pub async fn upsert_collection_element_thumbnail_size(
         &self,
         handle: &Arc<AppHandle>,
@@ -2531,14 +2549,32 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
-    pub(crate) async fn upsert_collection_elements_unchecked(
+    pub(crate) async fn register_scanned_games_unchecked(
         &self,
-        source: &[NewCollectionElement],
+        handle: &Arc<AppHandle>,
+        games: &[GameRegistration],
+        mut urls: HashMap<i32, String>,
     ) -> anyhow::Result<()> {
-        for element in source {
-            self.upsert_collection_element_unchecked(element).await?;
+        let dirs = CollectionImageDirs::new(handle);
+        let mut tasks = Vec::with_capacity(games.len());
+        for game in games {
+            let candidates = urls.remove(&game.element.id.value).into_iter().collect();
+            tasks.push(game.save_images(handle, &dirs, candidates));
         }
-        Ok(())
+        let results = super::file::settle_bounded_in_order(tasks, THUMBNAIL_SIZE_CONCURRENCY).await;
+        // Settle all writers before releasing the batch's per-game mutation guards.
+        let mut thumbnails = Vec::new();
+        for (game, result) in games.iter().zip(results) {
+            if result? {
+                thumbnails.push(game.element.id.clone());
+            }
+        }
+        for game in games {
+            self.upsert_collection_element_unchecked(&game.element)
+                .await?;
+        }
+        self.concurrency_upsert_collection_element_thumbnail_size_unchecked(handle, thumbnails)
+            .await
     }
 
     pub async fn get_element_by_element_id(
@@ -2613,109 +2649,6 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
         let save_icon_path = get_icon_path(handle, id);
         fs::copy(path, save_icon_path)?;
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub async fn save_element_icon(
-        &self,
-        handle: &Arc<AppHandle>,
-        element: &NewCollectionElement,
-    ) -> anyhow::Result<()> {
-        let _game_guards = self.acquire_game_mutations([element.id.value]).await?;
-        self.save_element_icon_unchecked(handle, element).await
-    }
-
-    pub(crate) async fn save_element_icon_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        element: &NewCollectionElement,
-    ) -> anyhow::Result<()> {
-        let id = &element.id;
-        let icon_path;
-        if let Some(lnk_path) = element.lnk_path.clone() {
-            let metadatas = get_lnk_metadatas(vec![lnk_path.as_str()])?;
-            let metadata = metadatas
-                .get(lnk_path.as_str())
-                .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-            if metadata.icon.to_lowercase().ends_with("ico") {
-                icon_path = metadata.icon.clone();
-            } else {
-                icon_path = metadata.path.clone();
-            }
-        } else if let Some(exe_path) = element.exe_path.clone() {
-            icon_path = exe_path;
-        } else {
-            eprintln!("lnk_path and exe_path are None");
-            return Ok(());
-        }
-        save_icon_to_png(handle, &icon_path, id)?.await?
-    }
-
-    pub async fn save_element_thumbnail_from_candidates(
-        &self,
-        handle: &Arc<AppHandle>,
-        id: &Id<CollectionElement>,
-        src_urls: Vec<String>,
-    ) -> anyhow::Result<()> {
-        let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        self.save_element_thumbnail_from_candidates_unchecked(handle, id, src_urls)
-            .await
-    }
-
-    pub(crate) async fn save_element_thumbnail_from_candidates_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        id: &Id<CollectionElement>,
-        src_urls: Vec<String>,
-    ) -> anyhow::Result<()> {
-        save_thumbnail_from_candidates(handle, id, src_urls).await?
-    }
-
-    #[allow(dead_code)]
-    pub async fn concurrency_save_thumbnails_from_candidates(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, false)
-            .await
-    }
-
-    pub(crate) async fn concurrency_save_thumbnails_from_candidates_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, true)
-            .await
-    }
-
-    async fn concurrency_save_thumbnails_from_candidates_with_mode(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-        unchecked: bool,
-    ) -> anyhow::Result<()> {
-        use futures::StreamExt as _;
-
-        futures::stream::iter(args.into_iter())
-            .map(|(id, urls)| async move {
-                if unchecked {
-                    self.save_element_thumbnail_from_candidates_unchecked(handle, &id, urls)
-                        .await
-                } else {
-                    self.save_element_thumbnail_from_candidates(handle, &id, urls)
-                        .await
-                }
-            })
-            .buffered(50)
-            .for_each(|v| async move {
-                if let Err(e) = v {
-                    eprintln!("[concurrency_save_thumbnails_from_candidates] {}", e)
-                }
-            })
-            .await;
         Ok(())
     }
 
@@ -3616,6 +3549,40 @@ mod thumbnail_size_backfill_tests {
         Condvar, Mutex as StdMutex,
     };
     use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn registration_skips_size_only_when_no_thumbnail_was_saved() {
+        run_collection_registration_steps(async { Ok(()) }, async { Ok(false) }, async {
+            panic!("no thumbnail to measure")
+        })
+        .await
+        .unwrap();
+        let error =
+            run_collection_registration_steps(async { Ok(()) }, async { Ok(true) }, async {
+                anyhow::bail!("size database error")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "size database error");
+    }
+
+    #[tokio::test]
+    async fn registration_propagates_required_local_write_failures_for_rollback() {
+        let database_error = run_collection_registration_steps(
+            async { anyhow::bail!("database error") },
+            async { panic!("must persist before writing images") },
+            async { panic!("must persist before writing dimensions") },
+        )
+        .await;
+        assert!(database_error.is_err());
+        let icon_error = run_collection_registration_steps(
+            async { Ok(()) },
+            async { anyhow::bail!("icon write failed") },
+            async { panic!("registration will be rolled back") },
+        )
+        .await;
+        assert!(icon_error.is_err());
+    }
 
     struct BlockingGate {
         is_open: StdMutex<bool>,
