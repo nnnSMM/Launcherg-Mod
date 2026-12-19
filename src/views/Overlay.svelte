@@ -16,49 +16,31 @@
 </script>
 
 <div class="pause-overlay" class:faded role="status">
-  <span class="pause-mark" aria-hidden="true"></span>
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <rect x="2" y="2" width="4" height="12" rx="1" />
+    <rect x="10" y="2" width="4" height="12" rx="1" />
+  </svg>
   <span class="text-center">計測を一時停止中</span>
 </div>
 
 <style>
   .pause-overlay {
     position: fixed;
-    inset: 2px 4px;
+    inset: 3px 8px;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 9px;
-    border: 1px solid rgb(255 255 255 / 18%);
+    gap: 8px;
+    border: 1px solid rgb(255 255 255 / 16%);
     border-radius: 999px;
-    background: rgb(22 26 35 / 92%);
-    color: #f7f8fb;
+    background: rgb(24 29 39 / 92%);
+    color: #f1f4f9;
     font: 600 13px/1.3 "Yu Gothic UI", "Meiryo", sans-serif;
     letter-spacing: .035em;
     white-space: nowrap;
     user-select: none;
     pointer-events: none;
     transition: opacity 150ms ease-out;
-  }
-
-  .pause-mark {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #ffce73;
-    color: #382408;
-  }
-
-  .pause-mark::before,
-  .pause-mark::after {
-    content: "";
-    width: 2.5px;
-    height: 8px;
-    border-radius: 1px;
-    background: currentColor;
   }
 
   .pause-overlay.faded {
