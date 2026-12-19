@@ -602,15 +602,17 @@
     align-items: center;
     gap: 12px;
   }
-  .settings-switch { margin-top: 18px; border-bottom: 1px solid var(--color-border-primary); }
+  .settings-switch { margin-top: 18px; gap: 20px; }
   .settings-switch button {
-    padding: 9px 10px;
-    font-weight: 600;
-    color: rgb(var(--color-text-secondary));
-    border-bottom: 2px solid transparent;
+    padding: 0;
+    background: none;
+    font-size: 14px;
+    font-weight: 400;
+    color: rgb(var(--color-text-tertiary));
   }
-  .settings-switch button[aria-pressed="true"] { color: var(--focus); border-color: currentColor; }
-  .settings-switch button:focus-visible { outline: 2px solid var(--focus); }
+  .settings-switch button:hover { background: none; color: rgb(var(--color-text-primary)); }
+  .settings-switch button[aria-pressed="true"] { color: rgb(var(--color-text-primary)); font-weight: 700; }
+  .settings-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .discord-settings { max-width: 720px; margin-top: 26px; overflow-wrap: anywhere; }
   .discord-heading h2 { font-size: 17px; font-weight: 650; }
   .discord-heading span { font-size: 13px; padding: 2px 10px; border-radius: 12px; background: rgb(var(--color-bg-tertiary)); }
