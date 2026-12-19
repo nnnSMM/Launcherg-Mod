@@ -23,6 +23,7 @@
     ScreenshotResultMessage,
     TakeScreenshotMessage,
     ThumbnailRequestMessage,
+    ThumbnailUnavailableMessage,
   } from "@/store/skywayMessage";
   import { configureMobileCompanionInstallManifest } from "@/lib/mobileCompanionInstall";
   import { SKYWAY_CONNECT_ENDPOINT } from "@/lib/mobileCompanionUrl";
@@ -61,6 +62,7 @@
     | MemoMessage
     | MemoAckMessage
     | ImageMetadataMessage
+    | ThumbnailUnavailableMessage
     | LibraryResponseMessage
     | ScreenshotResultMessage
     | ControlStatusMessage
@@ -168,11 +170,11 @@
   let didSelectGameManually = false;
   let imageUrlsByPath: Record<string, string> = {};
   let pendingImages = new Map<number, PendingImage>();
-  let objectUrls: string[] = [];
+  const completedThumbnails = new Set<string>();
   let visibleThumbnailGames: RemoteGameSummary[] = [];
   let thumbnailRequestsByPath = new Map<
     string,
-    { attempts: number; lastRequestedAt: number }
+    { attempts: number; lastRequestedAt: number; inFlight: boolean }
   >();
   let libraryRequestAttempts = 0;
   let libraryRetryTimer: ReturnType<typeof setInterval> | undefined;
@@ -260,7 +262,7 @@
     }
   };
 
-  const THUMBNAIL_BATCH_SIZE = 16;
+  const THUMBNAIL_BATCH_SIZE = 6;
   const THUMBNAIL_RETRY_DELAY_MS = 8000;
   const THUMBNAIL_MAX_ATTEMPTS = 3;
 
@@ -346,7 +348,7 @@
     selectedGameId === null
       ? null
       : games.find((game) => game.id === selectedGameId) ?? null;
-  $: selectedThumbnailUrl = selectedGame ? gameThumbnailUrl(selectedGame) : undefined;
+  $: selectedThumbnailUrl = selectedGame ? imageUrlsByPath[selectedGame.thumbnailPath?.trim() ?? ""] : undefined;
   $: playingGames = games.filter(
     (game) => game.playStatus === PLAY_STATUS.Playing,
   );
@@ -407,13 +409,37 @@
         return true;
     }
   });
+  let nearbyIds = new Set<number>();
+  const supportsObserver = typeof IntersectionObserver !== "undefined";
+  let cardObserver: IntersectionObserver | undefined;
+
+  function observeCover(node: HTMLElement) {
+    if (!supportsObserver) return;
+    cardObserver ??= new IntersectionObserver(entries => {
+      const next = new Set(nearbyIds);
+      for (const entry of entries) {
+        const id = Number((entry.target as HTMLElement).dataset.gameId);
+        if (entry.isIntersecting) next.add(id);
+        else next.delete(id);
+      }
+      nearbyIds = next;
+    }, { root: node.closest(".library-content"), rootMargin: "280px 0px" });
+    cardObserver.observe(node);
+    return {
+      destroy() {
+        cardObserver?.unobserve(node);
+        nearbyIds.delete(Number(node.dataset.gameId));
+      },
+    };
+  }
+
   $: visibleThumbnailGames =
     activeView === "library"
-      ? filteredGames
-      : selectedGame
-        ? [selectedGame]
-        : [];
-  $: if (connectionState === "connected") {
+      ? filteredGames.filter(game => !supportsObserver || nearbyIds.has(game.id))
+      : activeView === "controller" && !canControl
+        ? games.slice(0, 3)
+        : selectedGame ? [selectedGame] : [];
+  $: if (connectionState === "connected" && didReceiveLibrary) {
     requestThumbnailsForGames(visibleThumbnailGames);
   }
 
@@ -483,6 +509,8 @@
           Array.isArray(value.games) &&
           value.games.every((game) => isRemoteGameSummary(game))
         );
+      case "thumbnail_unavailable":
+        return typeof value.path === "string";
       case "image_metadata":
         return (
           typeof value.path === "string" &&
@@ -567,7 +595,7 @@
   };
 
   const handleImageMetadata = (message: ImageMetadataMessage) => {
-    if (message.totalChunkLength <= 0) return;
+    if (!Number.isInteger(message.totalChunkLength) || message.totalChunkLength <= 0 || message.totalChunkLength > 256) return;
     pendingImages.set(message.key, {
       path: message.path,
       mimeType: message.mimeType,
@@ -604,21 +632,14 @@
       type: pending.mimeType,
     });
     const previousUrl = imageUrlsByPath[pending.path];
-    if (previousUrl) {
-      URL.revokeObjectURL(previousUrl);
-      objectUrls = objectUrls.filter((url) => url !== previousUrl);
-    }
-    const imageUrl = URL.createObjectURL(blob);
-    objectUrls = [...objectUrls, imageUrl];
-    imageUrlsByPath = { ...imageUrlsByPath, [pending.path]: imageUrl };
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    imageUrlsByPath[pending.path] = URL.createObjectURL(blob);
     pendingImages.delete(key);
-    
+    if (thumbnailRequestsByPath.delete(pending.path)) {
+      completedThumbnails.add(pending.path);
+      requestVisibleThumbnails();
+    }
     void saveImageToCache(pending.path, blob);
-  };
-
-  const gameThumbnailUrl = (game: RemoteGameSummary) => {
-    const path = game.thumbnailPath?.trim();
-    return path ? imageUrlsByPath[path] : undefined;
   };
 
   const isCurrentConnection = (connection: Connection) =>
@@ -664,45 +685,35 @@
     }
   };
 
-  const requestThumbnailsForGames = (
-    targetGames: RemoteGameSummary[],
-    allowRetry = false,
-  ) => {
-    if (!dataStream || connectionState !== "connected") return;
-
+  // Only request a small window of covers. A failed transfer must not block
+  // the rest of the library or fill the LAN message queue with retries.
+  const requestThumbnailsForGames = (targetGames: RemoteGameSummary[]) => {
+    if (!dataStream || connectionState !== "connected" || !didReceiveLibrary) return;
     const now = Date.now();
+    let slots = THUMBNAIL_BATCH_SIZE;
+    for (const state of thumbnailRequestsByPath.values()) {
+      if (state.inFlight && now - state.lastRequestedAt < THUMBNAIL_RETRY_DELAY_MS) slots--;
+    }
     const paths: string[] = [];
     for (const game of targetGames) {
+      if (slots <= 0) break;
       const path = game.thumbnailPath?.trim();
-      if (!path || imageUrlsByPath[path]) continue;
-
-      const requestState = thumbnailRequestsByPath.get(path);
-      if (requestState) {
-        const canRetry =
-          allowRetry &&
-          requestState.attempts < THUMBNAIL_MAX_ATTEMPTS &&
-          now - requestState.lastRequestedAt >= THUMBNAIL_RETRY_DELAY_MS;
-        if (!canRetry) continue;
-      }
-
+      if (!path || completedThumbnails.has(path)) continue;
+      const state = thumbnailRequestsByPath.get(path);
+      if (state && (state.attempts >= THUMBNAIL_MAX_ATTEMPTS ||
+          now - state.lastRequestedAt < THUMBNAIL_RETRY_DELAY_MS)) continue;
       thumbnailRequestsByPath.set(path, {
-        attempts: (requestState?.attempts ?? 0) + 1,
+        attempts: (state?.attempts ?? 0) + 1,
         lastRequestedAt: now,
+        inFlight: true,
       });
       paths.push(path);
+      slots--;
     }
-
-    for (let i = 0; i < paths.length; i += THUMBNAIL_BATCH_SIZE) {
-      sendMessage({
-        type: "thumbnail_request",
-        paths: paths.slice(i, i + THUMBNAIL_BATCH_SIZE),
-      });
-    }
+    if (paths.length) sendMessage({ type: "thumbnail_request", paths });
   };
 
-  const requestVisibleThumbnails = (allowRetry = false) => {
-    requestThumbnailsForGames(visibleThumbnailGames, allowRetry);
-  };
+  const requestVisibleThumbnails = () => requestThumbnailsForGames(visibleThumbnailGames);
 
   const requestControlStatus = () => {
     sendMessage({ type: "control_status_request" });
@@ -763,7 +774,7 @@
     requestVisibleThumbnails();
     if (thumbnailRetryTimer) return;
     thumbnailRetryTimer = setInterval(() => {
-      requestVisibleThumbnails(true);
+      requestVisibleThumbnails();
     }, THUMBNAIL_RETRY_DELAY_MS);
     currentConnection?.cleanup.add(() => {
       if (thumbnailRetryTimer) {
@@ -882,6 +893,15 @@
   const handlePcMessage = (message: PcMessage) => {
     if (message.type === "library_response") {
       applyLibrary(message.games);
+      return;
+    }
+
+    if (message.type === "thumbnail_unavailable") {
+      const state = thumbnailRequestsByPath.get(message.path);
+      if (state) {
+        state.inFlight = false;
+        requestVisibleThumbnails();
+      }
       return;
     }
 
@@ -1005,6 +1025,7 @@
     currentConnection = connection;
     didReceiveLibrary = false;
     libraryRequestAttempts = 0;
+    completedThumbnails.clear();
     thumbnailRequestsByPath = new Map();
     connectionErrorText = "";
     connectionState = "connecting";
@@ -1142,6 +1163,7 @@
   const refreshLibrary = () => {
     didReceiveLibrary = false;
     libraryRequestAttempts = 0;
+    completedThumbnails.clear();
     thumbnailRequestsByPath = new Map();
     startLibrarySync();
   };
@@ -1222,12 +1244,12 @@
     void getAllCachedImages()
       .then((cached) => {
         if (isDestroyed) return;
-        cached.forEach(({ path, blob }) => {
-          if (isDestroyed) return;
-          const imageUrl = URL.createObjectURL(blob);
-          objectUrls = [...objectUrls, imageUrl];
-          imageUrlsByPath = { ...imageUrlsByPath, [path]: imageUrl };
-        });
+        // An older IndexedDB read may finish after a live transfer.
+        const restored = { ...imageUrlsByPath };
+        for (const { path, blob } of cached) {
+          if (!restored[path]) restored[path] = URL.createObjectURL(blob);
+        }
+        imageUrlsByPath = restored;
       })
       .catch((error) => {
         if (!isDestroyed) {
@@ -1276,8 +1298,8 @@
     void releaseWakeLock();
 
     cleanupRegistry.dispose();
-    objectUrls.forEach((url) => URL.revokeObjectURL(url));
-    objectUrls = [];
+    cardObserver?.disconnect();
+    Object.values(imageUrlsByPath).forEach(url => URL.revokeObjectURL(url));
   });
 </script>
 
@@ -1294,7 +1316,7 @@
       class:error={connectionState === "error" || connectionState === "missing"}
       class="status-pill"
     >
-      {statusText}
+      {connectionState === "connected" && didReceiveLibrary ? "PC接続中" : statusText}
     </div>
   </header>
   {#if lastActionText}
@@ -1357,18 +1379,21 @@
           </div>
         {:else}
           {#each filteredGames as game (game.id)}
-            {@const thumbnailUrl = gameThumbnailUrl(game)}
+            {@const thumbnailUrl = imageUrlsByPath[game.thumbnailPath?.trim() ?? ""]}
             <button
               type="button"
               class="game-card"
+              data-game-id={game.id}
+              use:observeCover
               on:click={() => selectGame(game)}
             >
               <div class="game-thumb">
                 {#if thumbnailUrl}
                   <img src={thumbnailUrl} alt="" loading="lazy" />
                 {:else}
-                  <span class="i-material-symbols:image-outline-rounded text-[30px]" />
+                  <span aria-hidden="true">{Array.from(game.title)[0]}</span>
                 {/if}
+                {#if game.liked}<span class="favorite" aria-label="お気に入り">♥</span>{/if}
               </div>
               <div class="game-card-body">
                 <div class="game-title">{game.title}</div>
@@ -1376,9 +1401,6 @@
                 <div class="meta-chips">
                   <span>{statusLabels[game.playStatus] ?? "不明"}</span>
                   <span>{formatLastPlay(game.lastPlayAt)}</span>
-                  {#if game.installed}
-                    <span>導入済み</span>
-                  {/if}
                 </div>
               </div>
             </button>
@@ -1406,16 +1428,19 @@
           <span class="i-material-symbols:arrow-back-rounded text-[20px]" />
           <span>一覧</span>
         </button>
-        <div class="detail-kicker">ゲーム詳細</div>
-        <div class="detail-title">{selectedGame.title}</div>
-        <div class="detail-brand">{selectedGame.brandName || "ブランド未設定"}</div>
-
-        <div class="detail-thumb" class:has-image={!!selectedThumbnailUrl}>
-          {#if selectedThumbnailUrl}
-            <img src={selectedThumbnailUrl} alt="" />
-          {:else}
-            <span class="i-material-symbols:image-outline-rounded text-[42px]" />
-          {/if}
+        <div class="detail-overview">
+          <div class="detail-thumb">
+            {#if selectedThumbnailUrl}
+              <img src={selectedThumbnailUrl} alt="" />
+            {:else}
+              <span aria-hidden="true">{Array.from(selectedGame.title)[0]}</span>
+            {/if}
+          </div>
+          <div>
+            <div class="detail-kicker">{selectedGame.installed ? "導入済み" : "未導入"}</div>
+            <div class="detail-title">{selectedGame.title}</div>
+            <div class="detail-brand">{selectedGame.brandName || "ブランド未設定"}</div>
+          </div>
         </div>
 
         <div class="detail-stats">
@@ -1425,18 +1450,17 @@
           </div>
           <div>
             <span>{formatPlayTime(selectedGame.totalPlayTimeSeconds)}</span>
-            <small>時間</small>
+            <small>プレイ時間</small>
           </div>
           <div>
             <span>{formatLastPlay(selectedGame.lastPlayAt)}</span>
-            <small>最終</small>
+            <small>最終プレイ</small>
           </div>
         </div>
 
         <section class="memo-preview">
           <div class="section-head">
             <h2>メモ</h2>
-            <span class="subtle">編集</span>
           </div>
           <div class="detail-memo-editor">
             <textarea
@@ -1516,11 +1540,18 @@
     {#if canControl && selectedGame}
       <section class="controller-panel">
         <div class="controller-header">
+          <div class="detail-thumb">
+            {#if selectedThumbnailUrl}
+              <img src={selectedThumbnailUrl} alt="" />
+            {:else}
+              <span aria-hidden="true">{Array.from(selectedGame.title)[0]}</span>
+            {/if}
+          </div>
           <div class="controller-header-text">
             <div class="controller-kicker">プレイ中</div>
             <div class="controller-game">{selectedGame.title}</div>
             <div class="controller-status">
-              {connectionState === "connected" ? "PC接続中" : "PC未接続"} / {isPaused ? "一時停止中" : "記録中"} / {formatPlayTime(selectedGame.totalPlayTimeSeconds)}
+              {isPaused ? "一時停止中" : "記録中"} ・ {formatPlayTime(selectedGame.totalPlayTimeSeconds)}
             </div>
           </div>
           <button
@@ -1597,10 +1628,26 @@
       </section>
     {:else}
       <section class="empty-state controller-waiting">
-        <span class="i-material-symbols:gamepad-outline-rounded text-[34px]" />
+        {#if connectionState === "connected" && games.length}
+          <div class="cover-stack" aria-hidden="true">
+            {#each games.slice(0, 3) as game (game.id)}
+              {@const cover = imageUrlsByPath[game.thumbnailPath?.trim() ?? ""]}
+              <div class="detail-thumb">
+                {#if cover}<img src={cover} alt="" />{:else}{Array.from(game.title)[0]}{/if}
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <span class="i-material-symbols:gamepad-outline-rounded text-[34px]" />
+        {/if}
         {#if connectionState === "connected"}
           <strong>起動中のゲームを待っています</strong>
-          <small>PC側でLauncherg-Modからゲームを起動すると、自動でコントローラーに接続します。</small>
+          <small>PCのLauncherg-Modでゲームを起動すると、ここでスクリーンショットの撮影やメモの編集ができます。</small>
+          {#if games.length}
+            <button type="button" class="primary-action" on:click={() => (activeView = "library")}>
+              ゲーム一覧を見る
+            </button>
+          {/if}
           <button type="button" class="secondary-full-action" on:click={requestControlStatus}>
             状態を更新
           </button>
@@ -1933,38 +1980,63 @@
     padding: 0;
   }
 
-  .game-card-list { display: grid; gap: 0; margin-top: 8px; }
+  .game-card-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 12px;
+    margin-top: 16px;
+    align-items: start;
+  }
+
+  @media (min-width: 540px) {
+    .game-card-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  .game-card-list .empty-state { grid-column: 1 / -1; }
   .game-card {
-    min-width: 0; width: 100%; display: flex; align-items: center; gap: 14px;
-    border: 0; border-bottom: 1px solid rgb(var(--ink) / 0.1); border-radius: 0;
-    background: transparent; color: rgb(var(--ink)); padding: 12px 0; text-align: left; overflow: hidden;
-  }
-  .game-thumb {
-    position: relative; flex: 0 0 88px; width: 88px; height: 74px; display: grid;
-    place-items: center; overflow: hidden; border-radius: 8px; background: rgb(var(--ink) / 0.08); color: var(--muted);
-  }
-  .game-thumb :global(img) {
-    width: 100% !important;
-    height: 100% !important;
-    display: block !important;
-    object-fit: cover !important;
-    justify-self: stretch !important;
-    align-self: stretch !important;
-  }
-
-  .detail-thumb :global(img) {
-    width: 100% !important;
-    height: auto !important;
-    display: block !important;
-    object-fit: contain !important;
-  }
-
-  .game-card-body {
     min-width: 0;
-    flex: 1;
-    align-self: center;
+    padding: 0;
     text-align: left;
+    color: rgb(var(--ink));
+    border: 0;
+    background: transparent;
   }
+
+  .game-thumb, .detail-thumb {
+    display: grid;
+    place-items: center;
+    position: relative;
+    aspect-ratio: 5 / 4;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--selected), var(--surface));
+    color: rgb(var(--accent));
+    font-size: 30px;
+    font-weight: 650;
+    overflow: hidden;
+  }
+
+  .favorite {
+    position: absolute;
+    right: 6px;
+    top: 6px;
+    width: 26px;
+    line-height: 26px;
+    font-size: 15px;
+    text-align: center;
+    color: #ff9eaf;
+    border-radius: 50%;
+    background: #111827cc;
+  }
+
+  .game-thumb img, .detail-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .game-card-body { padding: 9px 2px 0; }
 
   .game-card .game-title {
     display: -webkit-box;
@@ -1980,15 +2052,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-    margin-top: 8px;
+    margin-top: 4px;
   }
 
-  .meta-chips span { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .meta-chips span { color: var(--muted); font-size: 11px; font-weight: 500; }
   .meta-chips span + span::before { content: "·"; margin-right: 5px; }
   .detail-title,
   .controller-game {
-    margin-top: 10px;
-    font-size: 21px;
+    margin-top: 4px;
+    font-size: 19px;
     line-height: 1.25;
     font-weight: 900;
   }
@@ -2004,11 +2076,12 @@
   .controller-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 12px;
   }
 
   .controller-header-text {
+    flex: 1;
     min-width: 0;
   }
 
@@ -2045,33 +2118,22 @@
 
   .detail-kicker,
   .controller-kicker {
-    margin-top: 8px;
     color: rgb(var(--accent));
     font-size: 12px;
     font-weight: 900;
   }
 
-  .detail-thumb {
-    width: 100%;
-    max-width: 320px;
-    min-height: 172px;
-    margin: 14px auto 0 auto;
-    display: flex;
-    justify-content: center;
+  .detail-overview {
+    display: grid;
+    grid-template-columns: 36% minmax(0, 1fr);
     align-items: center;
-    overflow: hidden;
-    border: 1px solid rgb(var(--ink) / 0.1);
-    border-radius: 8px;
-    background:
-      linear-gradient(135deg, rgb(var(--accent) / 0.16), transparent),
-      rgb(var(--ink) / 0.055);
-    color: var(--muted);
+    gap: 16px;
+    margin-top: 8px;
   }
 
-  .detail-thumb.has-image {
-    min-height: 0 !important;
-    background: transparent !important;
-  }
+  .detail-thumb { aspect-ratio: 4 / 5; }
+  .detail-overview img { object-fit: contain; }
+  .controller-header .detail-thumb { flex: 0 0 23%; }
 
   .detail-stats {
     display: grid;
@@ -2260,7 +2322,7 @@
   }
 
   .shutter-button {
-    min-height: 56px;
+    min-height: 84px;
     width: 100%;
     display: flex;
     flex-direction: column;
@@ -2332,6 +2394,36 @@
   .controller-waiting {
     flex: 1 0 auto;
     align-content: center;
+    border: 0;
+    background: transparent;
+  }
+
+  .cover-stack {
+    display: flex;
+    justify-content: center;
+    margin: 20px 0 28px;
+  }
+
+  .cover-stack .detail-thumb {
+    width: min(23vw, 100px);
+    box-shadow: 0 5px 14px rgb(0 0 0 / 0.2);
+    border: 2px solid var(--surface);
+  }
+
+  .cover-stack .detail-thumb:first-child:not(:only-child) {
+    transform: translate(16%, 8%) rotate(-11deg);
+  }
+  .cover-stack .detail-thumb:last-child:not(:only-child) {
+    transform: translate(-16%, 8%) rotate(11deg);
+  }
+  .cover-stack .detail-thumb:nth-child(2) { z-index: 1; }
+  .controller-waiting button { width: min(100%, 240px); min-height: 46px; }
+  .controller-waiting .primary-action { margin-top: 18px; }
+  .controller-waiting .secondary-full-action {
+    margin-top: 0;
+    border: none;
+    background: transparent;
+    color: rgb(var(--accent));
   }
 
   .controller-waiting strong,
@@ -2352,9 +2444,6 @@
     line-height: 1.6;
   }
 
-  .controller-waiting .secondary-full-action {
-    max-width: 220px;
-  }
 
   .toast-line {
     padding: 10px 12px;
@@ -2411,7 +2500,7 @@
   .library-toolbar h2 { font-size: 21px; font-weight: 650; }
   .library-view, .detail-panel, .connect-view { min-width: 0; }
   .mobile-shell .filter-strip button { font-size: 13px; font-weight: 600; border-radius: 8px; min-height: 40px; }
-  .mobile-shell .game-title { font-weight: 600; font-size: 15px; }
+  .mobile-shell .game-title { font-weight: 650; font-size: 15px; }
   .detail-memo-editor textarea, .search-shell .search-input { font-size: 16px; }
   .detail-memo-editor textarea { background: var(--surface); }
   .detail-memo-editor button { background: #e5edff; color: #1c355c; font-weight: 650; }

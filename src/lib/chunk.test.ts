@@ -46,6 +46,11 @@ describe("chunk", () => {
     });
 
     describe("useChunk", () => {
+        it("uses the actual encoded type for a converted thumbnail", async () => {
+            const [meta] = await useChunk().createChunks("cover.png", undefined, "image/webp");
+            expect(meta.mimeType).toBe("image/webp");
+        });
+
         it("increments chunk ids for multiple images", async () => {
             const { createChunks } = useChunk();
 

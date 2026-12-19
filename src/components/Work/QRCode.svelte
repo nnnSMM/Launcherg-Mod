@@ -43,7 +43,7 @@
   const getDisplayUrl = (value: string) => {
     const url = new URL(value);
     url.searchParams.delete("authToken");
-    if (url.hash.includes("lanToken=")) url.hash = "/companion";
+    if (url.hash.includes("lanToken=")) return url.origin;
     return `${url.origin}${url.pathname}${url.search}${url.hash}`;
   };
 </script>
@@ -52,7 +52,7 @@
   {isOpen}
   on:close={() => (isOpen = false)}
   on:cancel={() => (isOpen = false)}
-  title="補助コントローラー連携"
+  title="スマホ連携"
   autofocusCloseButton
   withFooter={false}
 >
@@ -71,10 +71,13 @@
             {/key}
           </div>
           <div class="instructions">
-            <h3>スマホでQRコードを読み取る</h3>
-            <p>PCとスマホを同じWi-FiまたはVPNに接続してください。</p>
+            <h3>スマホでゲーム一覧とメモを開く</h3>
+            <ol>
+              <li>PCとスマホを同じWi-FiまたはVPNに接続します。</li>
+              <li>スマホのカメラでQRコードを読み取ります。</li>
+            </ol>
             {#if addresses.length > 1}
-              <label>接続するネットワーク
+              <label>ネットワーク
                 <select
                   value={address ?? new URL(value).hostname.replace(/^\[|\]$/g, "")}
                   on:change={event => {
@@ -96,6 +99,7 @@
               on:click={() => copyUrlToClipboard(value)}
             >
               <span>{getDisplayUrl(value)}</span>
+              <span>接続先をコピー</span>
               <span class="i-material-symbols-content-copy-outline-rounded w-4 h-4" aria-hidden="true"></span>
             </button>
             <div class="controls">
@@ -115,8 +119,7 @@
           </div>
         </div>
         <p class="network-help">
-          {#if addresses.length > 1}VPNを使う場合はVPN側のアドレスを選びます。{/if}
-          Windowsの確認が出たら、使用するネットワークでのアクセスを許可してください。
+          プレイ中はスマホからスクリーンショットの撮影や記録の一時停止もできます。
         </p>
       {:catch}
         <div role="alert" class="pairing-message">
@@ -147,6 +150,21 @@
   }
   .instructions { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
   h3 { font-size: 16px; font-weight: 650; }
+  ol { display: grid; gap: 8px; counter-reset: step; color: rgb(var(--color-text-secondary)); }
+  li { display: flex; gap: 8px; align-items: baseline; }
+  li::before {
+    counter-increment: step;
+    content: counter(step);
+    flex: none;
+    width: 21px;
+    line-height: 21px;
+    text-align: center;
+    border-radius: 50%;
+    background: rgb(var(--color-bg-tertiary));
+    color: rgb(var(--color-text-link));
+    font-size: 12px;
+    font-weight: 650;
+  }
   p { color: rgb(var(--color-text-secondary)); }
   label { display: grid; gap: 5px; color: rgb(var(--color-text-tertiary)); font-size: 13px; }
   button, select {
@@ -173,7 +191,7 @@
     text-align: left;
     overflow-wrap: anywhere;
   }
-  .copy-url span:last-child { flex: none; color: rgb(var(--color-text-link)); }
+  .copy-url span:not(:first-child) { flex: none; color: rgb(var(--color-text-link)); }
   .network-help {
     border-top: 1px solid var(--color-border-primary);
     padding-top: 14px;

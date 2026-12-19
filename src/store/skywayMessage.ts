@@ -54,6 +54,10 @@ export type ThumbnailRequestMessage = {
   type: "thumbnail_request";
   paths: string[];
 };
+export type ThumbnailUnavailableMessage = {
+  type: "thumbnail_unavailable";
+  path: string;
+};
 export type RemoteGameSummary = {
   id: number;
   title: string;
@@ -87,6 +91,7 @@ export type LocalMessage =
   | LibraryResponseMessage
   | ScreenshotResultMessage
   | ControlStatusMessage
+  | ThumbnailUnavailableMessage
   | ImageMetadataMessage;
 export type RemoteMessage =
   | PingMessage
