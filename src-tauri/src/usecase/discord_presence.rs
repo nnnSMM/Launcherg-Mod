@@ -965,7 +965,7 @@ impl DiscordPresence {
                 tokio::select! { biased;
                     _ = self.until_load_invalid(&mut wake, &cache, key, wire.stamp) => {},
                     result = time::timeout_at(deadline, self.read_work(key.owner.game_id())) => {
-                        if !wire.ack_expires.is_some_and(|expires| Instant::now() >= expires) {
+                        if wire.ack_expires.is_none_or(|expires| Instant::now() < expires) {
                             cache = Some(LoadedWork { key, work: result.ok().and_then(Result::ok) });
                         }
                     }
@@ -986,7 +986,7 @@ impl DiscordPresence {
             } else {
                 None
             };
-            if (clear && (clear_deadline.is_none() || wire.rejected)) || (!clear && wire.rejected) {
+            if wire.rejected || (clear && clear_deadline.is_none()) {
                 connection = None;
                 wire.ack = None;
                 self.show_connection(if clear {
