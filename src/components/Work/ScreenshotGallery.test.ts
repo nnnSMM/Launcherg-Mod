@@ -76,7 +76,7 @@ describe("ScreenshotGallery loading", () => {
     document.body.innerHTML = "";
     mocks.mountCleanups.length = 0;
     mocks.listener = null;
-    mocks.getScreenshots.mockResolvedValueOnce([]);
+    mocks.getScreenshots.mockReset().mockResolvedValue([]);
     mocks.importScreenshot.mockResolvedValue(undefined);
     mocks.open.mockResolvedValue(null);
     mocks.listen.mockImplementation(async (_event, listener) => {
@@ -91,13 +91,29 @@ describe("ScreenshotGallery loading", () => {
     document.body.innerHTML = "";
   });
 
+  it("初回の読み込み中も通知を取りこぼさず、計測前の画像数を抑える", async () => {
+    const first = deferred<any[]>();
+    mocks.getScreenshots.mockReturnValueOnce(first.promise).mockResolvedValueOnce(
+      Array.from({ length: 1000 }, (_, id) => screenshot(id, id + ".png")),
+    );
+    const component = new ScreenshotGallery({ target: document.body, props: { gameId: 1 } });
+    mocks.listener?.({ payload: 1 });
+    first.resolve([]);
+    await vi.waitFor(() => {
+      expect(document.querySelector(".gallery-count")?.textContent).toBe("1000枚");
+    });
+    expect(mocks.getScreenshots).toHaveBeenCalledTimes(2);
+    expect(document.querySelectorAll(".gallery-panel img").length).toBeLessThanOrEqual(4);
+    component.$destroy();
+  });
+
   it("更新イベントを実行中1件と末尾1件に集約する", async () => {
     const component = new ScreenshotGallery({
       target: document.body,
       props: { gameId: 1 },
     });
     await vi.waitFor(() => {
-      expect(mocks.listener).not.toBeNull();
+      expect(document.body.textContent).toContain("まだスクリーンショットはありません");
     });
 
     const first = deferred<any[]>();
@@ -136,7 +152,7 @@ describe("ScreenshotGallery loading", () => {
       props: { gameId: 1 },
     });
     await vi.waitFor(() => {
-      expect(mocks.listener).not.toBeNull();
+      expect(document.body.textContent).toContain("まだスクリーンショットはありません");
     });
 
     const previousGame = deferred<any[]>();
@@ -263,7 +279,8 @@ describe("ScreenshotGallery import", () => {
       );
       expect(mocks.showErrorToast).toHaveBeenCalledOnce();
     });
-    expect(mocks.getScreenshots).toHaveBeenCalledTimes(1);
+    // Successful paths are visible even if other files failed.
+    expect(mocks.getScreenshots).toHaveBeenCalledTimes(2);
     component.$destroy();
   });
 
@@ -378,8 +395,6 @@ describe("ScreenshotGallery import", () => {
 
   it("coalesces import events and the final explicit reload", async () => {
     const importResult = deferred<void>();
-    const eventLoad = deferred<any[]>();
-    const trailingLoad = deferred<any[]>();
     mocks.open.mockResolvedValue(["one.png"]);
     mocks.importScreenshot.mockReturnValue(importResult.promise);
     const component = new ScreenshotGallery({
@@ -389,9 +404,8 @@ describe("ScreenshotGallery import", () => {
     await vi.waitFor(() => {
       expect(mocks.listener).not.toBeNull();
     });
-    mocks.getScreenshots
-      .mockReturnValueOnce(eventLoad.promise)
-      .mockReturnValueOnce(trailingLoad.promise);
+    expect(mocks.listen).toHaveBeenCalledWith("screenshots-updated", expect.any(Function));
+    mocks.getScreenshots.mockResolvedValueOnce([screenshot(3, "final.png")]);
 
     clickImport();
     await vi.waitFor(() => {
@@ -399,21 +413,13 @@ describe("ScreenshotGallery import", () => {
     });
     mocks.listener?.({ payload: 8 });
     mocks.listener?.({ payload: 8 });
+    expect(mocks.getScreenshots).toHaveBeenCalledTimes(1);
     importResult.resolve();
-    await vi.waitFor(() => {
-      expect(mocks.getScreenshots).toHaveBeenCalledTimes(2);
-    });
-
-    eventLoad.resolve([]);
-    await vi.waitFor(() => {
-      expect(mocks.getScreenshots).toHaveBeenCalledTimes(3);
-    });
-    trailingLoad.resolve([screenshot(3, "final.png")]);
     await vi.waitFor(() => {
       expect(document.querySelector('img[alt="final.png"]')).not.toBeNull();
     });
 
-    expect(mocks.getScreenshots).toHaveBeenCalledTimes(3);
+    expect(mocks.getScreenshots).toHaveBeenCalledTimes(2);
     component.$destroy();
   });
 

@@ -12,7 +12,7 @@ impl ProcessWindows for WindowsImpl<Process> {
     fn save_window_screenshot(&self, hwnd: isize, filepath: &str) -> anyhow::Result<()> {
         take::take_screenshot_by_window(windows::Win32::Foundation::HWND(hwnd), filepath)
     }
-    fn save_fullscreen_screenshot(&self, filepath: &str) -> anyhow::Result<()> {
+    fn save_fullscreen_screenshot(&self, filepath: &str) -> anyhow::Result<image::RgbaImage> {
         take::take_fullscreen_screenshot(filepath)
     }
     fn save_top_window_screenshot(&self, filepath: &str) -> anyhow::Result<()> {

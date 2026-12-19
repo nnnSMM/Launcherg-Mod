@@ -711,6 +711,8 @@ export const invoke = async <T = unknown>(
   }
   if (cmd === "get_game_screenshots") return [] as T;
   if (cmd === "get_all_screenshots") return [] as T;
+  if (cmd === "get_screenshot_games") return [] as T;
+  if (cmd === "repair_screenshot_thumbnail") return null as T;
   if (cmd === "save_screenshot_by_pid" || cmd === "save_fullscreen_screenshot") {
     return "mock-screenshot.png" as T;
   }

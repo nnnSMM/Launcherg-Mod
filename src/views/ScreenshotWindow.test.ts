@@ -31,7 +31,7 @@ vi.mock("@/lib/command", () => ({
   commandGetAllScreenshots: async () => [1, 2].map((id) => ({
     id, gameId: id, filename: id + ".png", createdAt: "2026-01-01",
   })),
-  commandGetAllElements: async () => [1, 2].map((id) => ({
+  commandGetScreenshotGames: async () => [1, 2].map((id) => ({
     id, gamename: "作品" + id, gamenameRuby: id === 2 ? "サクヒンニ" : undefined,
   })),
   commandDeleteScreenshots: mocks.deleteScreenshots,

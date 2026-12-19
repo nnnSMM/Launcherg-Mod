@@ -144,10 +144,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> ScreenshotWatcher<R> {
                                         {
                                             Ok(_) => {
                                                 // 通知イベントを発火
-                                                let _ = handle.emit(
-                                                    "collection-element-updated",
-                                                    game_id.value,
-                                                );
+                                                let _ = handle
+                                                    .emit("screenshots-updated", game_id.value);
                                             }
                                             Err(e) => eprintln!(
                                                 "ScreenshotWatcher: Failed to copy screenshot: {}",

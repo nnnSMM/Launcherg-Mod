@@ -2124,12 +2124,24 @@ pub(crate) async fn capture_tracking_game(
     fullscreen: bool,
 ) -> anyhow::Result<String> {
     let work_id = target.game_id;
-    let _guards = modules.collection_use_case().acquire_game_mutations([work_id]).await?;
+    let _guards = modules
+        .collection_use_case()
+        .acquire_game_mutations([work_id])
+        .await?;
     let handle = Arc::new(handle);
-    let upload_path = modules.file_use_case().get_new_upload_image_path(&handle, work_id)?;
-    modules.process_use_case().save_game_screenshot(
-        &upload_path, modules.pause_manager().clone(), target, hwnd, fullscreen,
-    ).await?;
+    let upload_path = modules
+        .file_use_case()
+        .get_new_upload_image_path(&handle, work_id)?;
+    let thumbnail = modules
+        .process_use_case()
+        .save_game_screenshot(
+            &upload_path,
+            modules.pause_manager().clone(),
+            target,
+            hwnd,
+            fullscreen,
+        )
+        .await?;
     if !fullscreen {
         return Ok(upload_path);
     }
@@ -2138,11 +2150,16 @@ pub(crate) async fn capture_tracking_game(
         .ok_or_else(|| anyhow::anyhow!("Invalid screenshot filename"))?
         .to_string_lossy()
         .to_string();
-    spawn_screenshot_notification(handle.as_ref(), work_id, &filename, &upload_path);
-    modules
+    let preview = modules
         .collection_use_case()
-        .register_screenshot_file_unchecked(&handle, work_id, upload_path.clone())
+        .register_screenshot_file_unchecked(&handle, work_id, &filename, thumbnail)
         .await?;
+    spawn_screenshot_notification(
+        handle.as_ref(),
+        work_id,
+        &filename,
+        preview.as_deref().unwrap_or(&upload_path),
+    );
     Ok(upload_path)
 }
 
@@ -2326,6 +2343,48 @@ pub async fn get_tracking_state(
     Ok(modules.pause_manager().snapshot())
 }
 use crate::domain::repository::screenshot::Screenshot;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotGame {
+    id: i32,
+    gamename: String,
+    gamename_ruby: String,
+    icon: String,
+}
+
+#[tauri::command]
+pub async fn get_screenshot_games(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<ScreenshotGame>, CommandError> {
+    let games = modules
+        .collection_use_case()
+        .get_screenshot_game_names()
+        .await?;
+    let dirs = CollectionImageDirs::new(&handle);
+    Ok(games
+        .into_iter()
+        .map(|(id, gamename, gamename_ruby)| ScreenshotGame {
+            id,
+            gamename,
+            gamename_ruby,
+            icon: dirs.icon(&Id::new(id)),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn repair_screenshot_thumbnail(
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    screenshot_id: i32,
+) -> Result<Option<String>, CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .repair_screenshot_thumbnail(game_id, screenshot_id)
+        .await?)
+}
 
 #[tauri::command]
 pub async fn get_game_screenshots(

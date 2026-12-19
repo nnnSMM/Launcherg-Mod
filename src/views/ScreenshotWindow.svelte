@@ -1,9 +1,9 @@
 <script lang="ts">
     import { onMount, tick } from "svelte";
-    import type { Screenshot, CollectionElement } from "@/lib/types";
+    import type { Screenshot, ScreenshotGame } from "@/lib/types";
     import {
         commandGetAllScreenshots,
-        commandGetAllElements,
+        commandGetScreenshotGames,
         commandDeleteScreenshot,
         commandDeleteScreenshots,
     } from "@/lib/command";
@@ -16,8 +16,7 @@
     import GameSelector from "@/components/ScreenshotWindow/GameSelector.svelte";
     import ZoomableImage from "@/components/UI/ZoomableImage.svelte";
     import TitleBar from "@/components/TitleBar.svelte";
-    import emblaCarouselSvelte from "embla-carousel-svelte";
-    import type { EmblaCarouselType, EmblaOptionsType } from "embla-carousel";
+    import ScreenshotFilmstrip from "@/components/ScreenshotWindow/ScreenshotFilmstrip.svelte";
     import { isInsideTopEdgeArea, isNearTopEdge } from "@/lib/edgeDetection";
     import { manageAsyncCleanup } from "@/lib/asyncCleanup";
     import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -33,7 +32,7 @@
     } from "@/lib/screenshotWindowAsync";
 
     let allScreenshots: Screenshot[] = [];
-    let allGames: CollectionElement[] = [];
+    let allGames: ScreenshotGame[] = [];
 
     let viewMode: "grid" | "viewer" = "grid";
     let selectedGameId: number | null = null;
@@ -53,13 +52,7 @@
     let isHoveringChromeArea = false;
     let isHoveringFilmstripArea = false;
     let fullscreenUiTimer: ReturnType<typeof setTimeout> | null = null;
-    let fullscreenFilmstripApi: EmblaCarouselType | null = null;
     const fullscreenChromeHoverHeight = 104;
-    const fullscreenFilmstripOptions: EmblaOptionsType = {
-        align: "start",
-        containScroll: "trimSnaps",
-        dragFree: true,
-    };
     let currentWindowHandle: Awaited<
         ReturnType<typeof import("@tauri-apps/api/window").getCurrentWindow>
     > | null = null;
@@ -92,7 +85,7 @@
     const requestDataLoad = createTrailingSingleFlightLoader((canContinue) =>
         loadSequentialPair(
             commandGetAllScreenshots,
-            commandGetAllElements,
+            commandGetScreenshotGames,
             () => isComponentAlive && canContinue(),
         ),
     );
@@ -115,9 +108,7 @@
                         selectedIds.has(item.id) && (selectedGameId === null || item.gameId === selectedGameId),
                     ).map((item) => item.id));
                 }
-                allGames = g.sort((a, b) =>
-                    a.gamename.localeCompare(b.gamename),
-                );
+                allGames = g;
                 dataLoadError = "";
             }
             return s;
@@ -161,10 +152,9 @@
     $: screenshotsByGameId = groupScreenshotsByGameId(allScreenshots);
 
     // Filter games to only show those that have screenshots
-    $: gameIdsWithScreenshots = new Set(screenshotsByGameId.keys());
-    $: gamesWithScreenshots = allGames.filter((g) =>
-        gameIdsWithScreenshots.has(g.id),
-    );
+    $: gamesWithScreenshots = allGames
+        .filter((g) => screenshotsByGameId.has(g.id))
+        .sort((a, b) => a.gamename.localeCompare(b.gamename));
 
     const handleArgs = (args: WindowArgs, screenshots: Screenshot[]) => {
         if (showDeleteConfirm || isDeleting) return;
@@ -591,7 +581,6 @@
         if (!isFullscreenViewer) return;
         revealFullscreenUi();
 
-        // ドラッグ中（e.buttons === 1）なら、ストリップの再初期化（reInit）によるフリーズを防ぐため、トリガー処理を完全にスキップする
         if (e.buttons === 1) return;
 
         const isInsideChromeArea = isInsideTopEdgeArea(
@@ -626,7 +615,6 @@
         showFullscreenChrome = false;
         isHoveringFilmstripArea = true;
         scheduleFullscreenUiHide();
-        fullscreenFilmstripApi?.reInit();
     };
 
     const setFullscreenViewer = async (nextState: boolean) => {
@@ -724,72 +712,9 @@
         { icon: "next", label: "次の画像", go: next },
     ] as const;
 
-    const keepFullscreenFilmstripIndexVisible = (index: number) => {
-        if (!fullscreenFilmstripApi) return;
-        const root = fullscreenFilmstripApi.rootNode();
-        const slide = fullscreenFilmstripApi.slideNodes()[index];
-        if (!root || !slide) return;
-
-        const rootRect = root.getBoundingClientRect();
-        const slideRect = slide.getBoundingClientRect();
-        const overflowLeft = rootRect.left - slideRect.left;
-        const overflowRight = slideRect.right - rootRect.right;
-        const rawDistance =
-            overflowLeft > 0
-                ? overflowLeft
-                : overflowRight > 0
-                    ? -overflowRight
-                    : 0;
-
-        if (Math.abs(rawDistance) < 1) return;
-
-        const engine = fullscreenFilmstripApi.internalEngine();
-        const currentTarget = engine.target.get();
-        const nextTarget = engine.limit.constrain(currentTarget + rawDistance);
-        const distance = nextTarget - currentTarget;
-        if (Math.abs(distance) < 1) return;
-
-        engine.scrollBody.useDuration(0).useBaseFriction();
-        engine.scrollTo.distance(distance, false);
-    };
-
-    const selectViewerIndex = async (index: number) => {
+    const selectViewerIndex = (index: number) => {
         if (showDeleteConfirm || isDeleting) return;
         currentIndex = index;
-        if (isFullscreenViewer) {
-            revealFullscreenFilmstrip();
-            await tick();
-            keepFullscreenFilmstripIndexVisible(index);
-        }
-    };
-
-    const horizontalWheelScroll = (node: HTMLElement) => {
-        const handleWheel = (event: WheelEvent) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const delta = event.deltaX || event.deltaY;
-            if (delta > 0) {
-                fullscreenFilmstripApi?.scrollNext();
-            } else if (delta < 0) {
-                fullscreenFilmstripApi?.scrollPrev();
-            }
-            revealFullscreenFilmstrip();
-        };
-
-        node.addEventListener("wheel", handleWheel, { passive: false });
-
-        return {
-            destroy() {
-                node.removeEventListener("wheel", handleWheel);
-            },
-        };
-    };
-
-    const handleFullscreenFilmstripInit = (
-        event: CustomEvent<EmblaCarouselType>,
-    ) => {
-        fullscreenFilmstripApi = event.detail;
-        void tick().then(() => keepFullscreenFilmstripIndexVisible(currentIndex));
     };
 
     const handleKeydown = (e: KeyboardEvent) => {
@@ -977,15 +902,12 @@
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     };
 
-    $: fullscreenFilmstripScreenshots = viewerScreenshots.map((screenshot) => ({
-        screenshot,
-        src: convertFileSrc(screenshot.thumbnailFilename ?? screenshot.filename),
-    }));
-
-    $: if (fullscreenFilmstripApi && showFullscreenFilmstrip) {
-        fullscreenFilmstripApi.reInit();
-        void tick().then(() => keepFullscreenFilmstripIndexVisible(currentIndex));
-    }
+    // Once the current image is ready, let the WebView fetch just its two neighbours.
+    $: adjacentImages = viewMode === "viewer" && viewerImageReady && viewerScreenshots.length > 1
+        ? [...new Set([1, -1].map(direction =>
+            viewerScreenshots[(currentIndex + direction + viewerScreenshots.length) % viewerScreenshots.length].filename,
+        ))]
+        : [];
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
@@ -1083,6 +1005,9 @@
                 class="max-w-full max-h-full"
                 on:ready={handleViewerImageReady}
             />
+            {#each adjacentImages as filename (filename)}
+                <img hidden alt="" src={convertFileSrc(filename)} decoding="async" />
+            {/each}
 
             {#if isFullscreenViewer && viewerScreenshots.length > 1}
                 <div
@@ -1090,36 +1015,12 @@
                     on:mouseenter={revealFullscreenFilmstrip}
                     on:mouseleave={handleFilmstripMouseLeave}
                 >
-                    <div
-                        class="screenshot-filmstrip mx-auto max-w-[min(92vw,1200px)] overflow-hidden rounded-xl bg-black/55 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur transition-all duration-200 cursor-grab active:cursor-grabbing"
-                        class:translate-y-0={showFullscreenFilmstrip}
-                        class:opacity-100={showFullscreenFilmstrip}
-                        class:translate-y-28={!showFullscreenFilmstrip}
-                        class:opacity-0={!showFullscreenFilmstrip}
-                        use:horizontalWheelScroll
-                        use:emblaCarouselSvelte={{ options: fullscreenFilmstripOptions, plugins: [] }}
-                        on:emblaInit={handleFullscreenFilmstripInit}
-                    >
-                        <div class="flex gap-2">
-                            {#each fullscreenFilmstripScreenshots as item, index (item.screenshot.id)}
-                                <button
-                                    type="button"
-                                    class="h-16 w-28 shrink-0 overflow-hidden rounded border bg-bg-secondary transition-all {index === currentIndex ? 'border-white opacity-100' : 'border-white/20 opacity-60 hover:opacity-100'}"
-                                    aria-label={`${index + 1}枚目を表示`}
-                                    aria-current={index === currentIndex ? "true" : undefined}
-                                    on:click|stopPropagation={() => selectViewerIndex(index)}
-                                >
-                                    <img
-                                        src={item.src}
-                                        alt=""
-                                        class="h-full w-full object-cover"
-                                        loading="lazy"
-                                        decoding="async"
-                                    />
-                                </button>
-                            {/each}
-                        </div>
-                    </div>
+                    <ScreenshotFilmstrip
+                        screenshots={viewerScreenshots}
+                        {currentIndex}
+                        visible={showFullscreenFilmstrip}
+                        on:select={(event) => selectViewerIndex(event.detail)}
+                    />
                 </div>
             {/if}
         </div>
@@ -1492,14 +1393,12 @@
         .viewer-step span { transition: opacity 120ms ease; }
     }
     :global(html[data-theme="light"]) .viewer-stage { background: rgb(var(--color-bg-primary)); }
-    :global(html[data-theme="light"]) :is(.screenshot-fullscreen-exit, .screenshot-filmstrip) {
+    :global(html[data-theme="light"]) .screenshot-fullscreen-exit {
         color: rgb(var(--color-text-primary));
         background: rgba(var(--color-bg-secondary), .94);
         box-shadow: 0 4px 20px #10234426, 0 0 0 1px var(--color-border-primary);
     }
     :global(html[data-theme="light"]) .screenshot-fullscreen-exit:hover { background: var(--selection); color: var(--highlight); }
-    :global(html[data-theme="light"]) .screenshot-filmstrip button { border-color: var(--color-border-primary); }
-    :global(html[data-theme="light"]) .screenshot-filmstrip button[aria-current] { border-color: var(--highlight); box-shadow: 0 0 0 1px var(--highlight); }
     @media (max-width: 590px) {
         .gallery-toolbar { flex-wrap: wrap; padding-block: 12px; gap: 8px; }
         .gallery-filter { flex: 0 1 auto; max-width: 100%; }

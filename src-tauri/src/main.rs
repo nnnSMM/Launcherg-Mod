@@ -419,6 +419,8 @@ fn main() {
             command::get_tracking_state,
             command::get_game_screenshots,
             command::get_all_screenshots,
+            command::get_screenshot_games,
+            command::repair_screenshot_thumbnail,
             command::open_screenshot_window,
             command::app_log,
             command::import_screenshot,

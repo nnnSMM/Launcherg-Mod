@@ -108,6 +108,8 @@ export type AllGameCacheOne = {
   thumbnailUrl: string;
 };
 
+export type ScreenshotGame = Pick<CollectionElement, "id" | "gamename" | "gamenameRuby" | "icon">;
+
 export type Screenshot = {
   id: number;
   gameId: number;

@@ -1,11 +1,11 @@
 <script lang="ts">
-    import { convertFileSrc } from "@tauri-apps/api/core";
-    import type { CollectionElement, Screenshot } from "@/lib/types";
+    import { screenshotPreview } from "@/lib/screenshotPreview";
+    import type { ScreenshotGame, Screenshot } from "@/lib/types";
     import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
     import { createEventDispatcher } from "svelte";
 
     export let screenshots: Screenshot[] = [];
-    export let gamesById: ReadonlyMap<number, CollectionElement> = new Map();
+    export let gamesById: ReadonlyMap<number, ScreenshotGame> = new Map();
     export let list = false;
     export let filtered = false;
     export let selectionMode: boolean = false;
@@ -35,7 +35,6 @@
 
     type VisibleScreenshot = {
         screenshot: Screenshot;
-        src: string;
         title: string;
         createdAtText: string;
         top: number;
@@ -95,9 +94,6 @@
             return {
                 screenshot,
                 title: gamesById.get(screenshot.gameId)?.gamename || "作品名不明",
-                src: convertFileSrc(
-                    screenshot.thumbnailFilename ?? screenshot.filename,
-                ),
                 createdAtText: Number.isNaN(captured.getTime()) ? "撮影日時不明" : dateFormat.format(captured),
                 top: row * rowHeight,
                 left: col * (tileWidth + gap),
@@ -133,7 +129,7 @@
                 on:click={() => handleClick(screenshot)}
             >
                 <span class="preview">
-                    <img src={item.src} alt={screenshot.filename} loading="lazy" decoding="async" />
+                    <img use:screenshotPreview={screenshot} alt={screenshot.filename} loading="lazy" decoding="async" />
                     {#if selectionMode}
                         <span class="marker">
                             {#if item.isSelected}<LibraryIcon name="check" size={16} />{/if}

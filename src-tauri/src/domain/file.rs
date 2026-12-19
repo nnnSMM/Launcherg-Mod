@@ -12,7 +12,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     future::Future,
-    io::{Cursor, Read},
+    io::{Cursor, Read, Write},
     path::{Component, Path, PathBuf, Prefix},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
@@ -20,7 +20,7 @@ use std::{
 
 use anyhow::Context;
 use chrono::{DateTime, Local};
-use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ColorType, GenericImageView};
+use image::{codecs::jpeg::JpegEncoder, ColorType, GenericImageView};
 use serde::{Deserialize, Serialize};
 use tauri::{async_runtime::JoinHandle, AppHandle};
 use tauri_plugin_shell::process::CommandEvent;
@@ -2412,11 +2412,10 @@ pub(crate) fn import_screenshot_copy(
     let thumbnail_path = get_screenshot_thumbnail_path(save_root_dir, game_id, &filename);
     fs::create_dir_all(thumbnail_path.parent().unwrap())?;
     let mut thumbnail_staging = StagedImageFile::new_for(&thumbnail_path, "screenshot", "jpg")?;
-    let rgb = decoded.thumbnail(SCREENSHOT_THUMBNAIL_MAX_WIDTH, decoded.height()).to_rgb8();
+    let jpeg = encode_screenshot_thumbnail(decoded)?;
     let mut thumbnail_output = fs::OpenOptions::new().write(true).create_new(true)
         .open(thumbnail_staging.path())?;
-    JpegEncoder::new_with_quality(&mut thumbnail_output, SCREENSHOT_THUMBNAIL_QUALITY)
-        .encode(&rgb, rgb.width(), rgb.height(), ColorType::Rgb8)?;
+    thumbnail_output.write_all(&jpeg)?;
     thumbnail_output.sync_all()?;
     drop(thumbnail_output);
     // A UUID collision is an error, never permission to replace another import.
@@ -2430,7 +2429,43 @@ pub(crate) fn import_screenshot_copy(
     Ok(ImportedScreenshot { filename, file_path, thumbnail_path })
 }
 
-pub fn ensure_screenshot_thumbnail(
+pub(crate) fn encode_screenshot_thumbnail(image: image::DynamicImage) -> anyhow::Result<Vec<u8>> {
+    let rgb = if image.width() > SCREENSHOT_THUMBNAIL_MAX_WIDTH {
+        image
+            .thumbnail(SCREENSHOT_THUMBNAIL_MAX_WIDTH, image.height())
+            .into_rgb8()
+    } else {
+        image.into_rgb8()
+    };
+    // The JPEG encoder writes small chunks. Buffer the whole preview before touching disk.
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, SCREENSHOT_THUMBNAIL_QUALITY).encode(
+        &rgb,
+        rgb.width(),
+        rgb.height(),
+        ColorType::Rgb8,
+    )?;
+    Ok(jpeg)
+}
+
+pub(crate) fn publish_screenshot_thumbnail(
+    thumbnail_path: &Path,
+    jpeg: &[u8],
+) -> anyhow::Result<()> {
+    fs::create_dir_all(thumbnail_path.parent().context("No thumbnail directory")?)?;
+    let mut staging = StagedImageFile::new_for(thumbnail_path, "screenshot", "jpg")?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staging.path())?;
+    file.write_all(jpeg)?;
+    drop(file);
+    atomic_move_no_clobber(staging.path(), thumbnail_path)?;
+    staging.disarm();
+    Ok(())
+}
+
+pub(crate) fn ensure_screenshot_thumbnail(
     save_root_dir: &str,
     game_id: i32,
     filename: &str,
@@ -2445,29 +2480,8 @@ pub fn ensure_screenshot_thumbnail(
         return Ok(Some(thumbnail_path.to_string_lossy().to_string()));
     }
 
-    if let Some(parent) = thumbnail_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let img = image::open(&source_path)?;
-    let (width, height) = img.dimensions();
-    let resized = if width > SCREENSHOT_THUMBNAIL_MAX_WIDTH {
-        let resized_height = ((height as u64 * SCREENSHOT_THUMBNAIL_MAX_WIDTH as u64
-            + (width as u64 / 2))
-            / width as u64) as u32;
-        img.resize_exact(
-            SCREENSHOT_THUMBNAIL_MAX_WIDTH,
-            resized_height.max(1),
-            FilterType::Triangle,
-        )
-    } else {
-        img
-    };
-
-    let rgb = resized.to_rgb8();
-    let mut file = fs::File::create(&thumbnail_path)?;
-    let mut encoder = JpegEncoder::new_with_quality(&mut file, SCREENSHOT_THUMBNAIL_QUALITY);
-    encoder.encode(&rgb, rgb.width(), rgb.height(), ColorType::Rgb8)?;
+    let jpeg = encode_screenshot_thumbnail(image::open(&source_path)?)?;
+    publish_screenshot_thumbnail(&thumbnail_path, &jpeg)?;
 
     Ok(Some(thumbnail_path.to_string_lossy().to_string()))
 }

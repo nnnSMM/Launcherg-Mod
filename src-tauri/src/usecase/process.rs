@@ -9,7 +9,7 @@ use derive_new::new;
 use tokio::task::JoinHandle;
 
 use crate::{
-    domain::windows::process::ProcessWindows,
+    domain::{file::encode_screenshot_thumbnail, windows::process::ProcessWindows},
     infrastructure::{util::atomic_move_no_clobber, windowsimpl::windows::WindowsExt},
 };
 
@@ -71,13 +71,17 @@ impl Drop for StagedScreenshot {
     }
 }
 
-async fn wait_for_screenshot_task(
-    mut task: JoinHandle<anyhow::Result<StagedScreenshot>>,
+async fn wait_for_screenshot_task<T: Send + 'static>(
+    mut task: JoinHandle<anyhow::Result<(StagedScreenshot, T)>>,
     final_path: PathBuf,
     timeout: Duration,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<T> {
     match tokio::time::timeout(timeout, &mut task).await {
-        Ok(result) => result??.publish(&final_path).await,
+        Ok(result) => {
+            let (staged, output) = result??;
+            staged.publish(&final_path).await?;
+            Ok(output)
+        }
         Err(_) => {
             // A running blocking task cannot be cancelled. Keep its writes isolated in the
             // staging file. Awaiting it here drops the staging guard after capture returns.
@@ -92,17 +96,22 @@ async fn wait_for_screenshot_task(
     }
 }
 
-async fn capture_screenshot<F>(filepath: &str, timeout: Duration, capture: F) -> anyhow::Result<()>
+async fn capture_screenshot<T, F>(
+    filepath: &str,
+    timeout: Duration,
+    capture: F,
+) -> anyhow::Result<T>
 where
-    F: FnOnce(String) -> anyhow::Result<()> + Send + 'static,
+    T: Send + 'static,
+    F: FnOnce(String) -> anyhow::Result<T> + Send + 'static,
 {
     let final_path = PathBuf::from(filepath);
     let staging_path = unique_png_staging_path(&final_path)?;
     let capture_path = staging_path.to_string_lossy().to_string();
     let task = tokio::task::spawn_blocking(move || {
         let staged_screenshot = StagedScreenshot::new(staging_path);
-        capture(capture_path)?;
-        Ok(staged_screenshot)
+        let output = capture(capture_path)?;
+        Ok((staged_screenshot, output))
     });
     wait_for_screenshot_task(task, final_path, timeout).await
 }
@@ -115,7 +124,7 @@ impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
         target: super::pause_manager::TrackingSession,
         hwnd: isize,
         fullscreen: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<Vec<u8>>> {
         use crate::interface::logic::{foreground_game_window, is_primary_monitor_window};
         let windows = self.windows.clone();
         capture_screenshot(filepath, SCREENSHOT_OPERATION_TIMEOUT, move |staging| {
@@ -134,12 +143,18 @@ impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
                 Ok::<_, anyhow::Error>(())
             };
             validate()?;
-            if fullscreen {
-                windows.process().save_fullscreen_screenshot(&staging)?;
-            } else {
+            if !fullscreen {
                 windows.process().save_window_screenshot(hwnd, &staging)?;
+                validate()?;
+                return Ok(None);
             }
-            validate()
+            let frame = windows.process().save_fullscreen_screenshot(&staging)?;
+            validate()?;
+            // Keep the original PNG and derive the preview on this same blocking worker.
+            let thumbnail = encode_screenshot_thumbnail(image::DynamicImage::ImageRgba8(frame))
+                .map_err(|error| log::warn!("Screenshot preview failed: {error}"))
+                .ok();
+            Ok(thumbnail)
         })
         .await
     }
@@ -173,7 +188,7 @@ mod tests {
         let final_path = directory.0.join("capture.png");
         let expected_parent = directory.0.clone();
 
-        capture_screenshot(
+        let preview = capture_screenshot(
             final_path.to_str().unwrap(),
             Duration::from_secs(1),
             move |staging_path| {
@@ -181,12 +196,13 @@ mod tests {
                 assert_eq!(staging_path.parent().unwrap(), expected_parent);
                 assert_eq!(staging_path.extension().unwrap(), "png");
                 std::fs::write(staging_path, b"complete screenshot")?;
-                Ok(())
+                Ok(vec![1, 2, 3])
             },
         )
         .await
         .unwrap();
 
+        assert_eq!(preview, vec![1, 2, 3]);
         assert_eq!(std::fs::read(&final_path).unwrap(), b"complete screenshot");
         assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
     }
@@ -196,7 +212,7 @@ mod tests {
         let directory = TempDir::new("screenshot-failure");
         let final_path = directory.0.join("capture.png");
 
-        let result = capture_screenshot(
+        let result: anyhow::Result<()> = capture_screenshot(
             final_path.to_str().unwrap(),
             Duration::from_secs(1),
             move |staging_path| {
@@ -216,7 +232,7 @@ mod tests {
         let directory = TempDir::new("screenshot-panic");
         let final_path = directory.0.join("capture.png");
 
-        let result = capture_screenshot(
+        let result: anyhow::Result<()> = capture_screenshot(
             final_path.to_str().unwrap(),
             Duration::from_secs(1),
             move |staging_path| {

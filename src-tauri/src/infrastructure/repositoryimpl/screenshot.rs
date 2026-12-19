@@ -47,6 +47,25 @@ impl ScreenshotRepositoryImpl {
 
 #[async_trait]
 impl ScreenshotRepository for ScreenshotRepositoryImpl {
+    async fn get_game_ids(&self) -> anyhow::Result<Vec<i32>> {
+        Ok(
+            sqlx::query_scalar("SELECT DISTINCT game_id FROM screenshots")
+                .fetch_all(&*self.db.0)
+                .await?,
+        )
+    }
+
+    async fn get_game_names(&self) -> anyhow::Result<Vec<(i32, String, String)>> {
+        // Keep the label for an empty game opened directly from its detail page.
+        Ok(sqlx::query_as(
+            "SELECT c.id, c.gamename, COALESCE(d.gamename_ruby, '')
+             FROM collection_elements c
+             LEFT JOIN collection_element_details d ON d.collection_element_id = c.id",
+        )
+        .fetch_all(&*self.db.0)
+        .await?)
+    }
+
     async fn get_by_game_id(
         &self,
         game_id: &Id<CollectionElement>,
@@ -218,6 +237,40 @@ mod tests {
         .unwrap();
 
         Arc::new(Db(pool))
+    }
+
+    #[tokio::test]
+    async fn screenshot_selector_includes_games_without_images_or_details() {
+        let db = setup_db().await;
+        let repository = ScreenshotRepositoryImpl::new(db);
+        let pool = &*repository.db.0;
+        sqlx::query("ALTER TABLE collection_elements ADD COLUMN gamename TEXT")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE collection_element_details (collection_element_id INTEGER, gamename_ruby TEXT)")
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO collection_elements VALUES (1, '作品'), (2, '新作')")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO collection_element_details VALUES (1, 'サクヒン')")
+            .execute(pool)
+            .await
+            .unwrap();
+        repository.insert(&Id::new(1), "a.png").await.unwrap();
+        repository.insert(&Id::new(1), "b.png").await.unwrap();
+
+        assert_eq!(repository.get_game_ids().await.unwrap(), vec![1]);
+        let mut names = repository.get_game_names().await.unwrap();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                (1, "作品".into(), "サクヒン".into()),
+                (2, "新作".into(), String::new())
+            ]
+        );
     }
 
     #[tokio::test]

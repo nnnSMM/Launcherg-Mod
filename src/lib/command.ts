@@ -5,6 +5,7 @@ import type {
   CollectionElementDetail,
   PlayStatus,
   Screenshot,
+  ScreenshotGame,
 } from "@/lib/types";
 import {
   invoke as tauriInvoke,
@@ -461,6 +462,12 @@ export const commandGetTrackingState = async () => {
 export const commandGetGameScreenshots = async (gameId: number) => {
   return await invoke<Screenshot[]>("get_game_screenshots", { gameId });
 };
+
+export const commandGetScreenshotGames = () =>
+  invoke<ScreenshotGame[]>("get_screenshot_games", {});
+
+export const commandRepairScreenshotThumbnail = (gameId: number, screenshotId: number) =>
+  invoke<string | null>("repair_screenshot_thumbnail", { gameId, screenshotId });
 
 export const commandImportScreenshot = async (
   gameId: number,

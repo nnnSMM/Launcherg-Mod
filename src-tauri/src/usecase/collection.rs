@@ -32,8 +32,9 @@ use crate::{
         file::{
             artwork::repair::{pending_images, ImageRepair, PendingGameImages},
             artwork::GameRegistration,
-            ensure_screenshot_thumbnail, get_icon_path, get_screenshot_thumbnail_path,
-            get_thumbnail_path, import_screenshot_copy, is_internet_shortcut, CollectionImageDirs,
+            ensure_screenshot_thumbnail, get_icon_path, get_screenshot_file_path,
+            get_screenshot_thumbnail_path, get_thumbnail_path, import_screenshot_copy,
+            is_internet_shortcut, publish_screenshot_thumbnail, CollectionImageDirs,
         },
         repository::collection::{
             CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
@@ -806,22 +807,6 @@ struct GameMutationCoordinator {
 }
 
 impl GameMutationCoordinator {
-    async fn acquire(&self, target: GameMutationTarget) -> OwnedMutexGuard<()> {
-        let target_lock = {
-            let mut locks = self.locks.lock().await;
-            locks.retain(|_, candidate| candidate.strong_count() > 0);
-            match locks.get(&target).and_then(Weak::upgrade) {
-                Some(existing) => existing,
-                None => {
-                    let created = Arc::new(Mutex::new(()));
-                    locks.insert(target, Arc::downgrade(&created));
-                    created
-                }
-            }
-        };
-        target_lock.lock_owned().await
-    }
-
     async fn acquire_games(
         &self,
         game_ids: impl IntoIterator<Item = i32>,
@@ -829,9 +814,27 @@ impl GameMutationCoordinator {
         let mut targets: Vec<_> = game_ids.into_iter().map(GameMutationTarget::Game).collect();
         targets.sort();
         targets.dedup();
-        let mut guards = Vec::with_capacity(targets.len());
-        for target in targets {
-            guards.push(self.acquire(target).await);
+        // Sweep the registry once for the batch, then wait in sorted order outside it.
+        let target_locks = {
+            let mut locks = self.locks.lock().await;
+            locks.retain(|_, candidate| candidate.strong_count() > 0);
+            targets
+                .into_iter()
+                .map(|target| {
+                    locks
+                        .get(&target)
+                        .and_then(Weak::upgrade)
+                        .unwrap_or_else(|| {
+                            let created = Arc::new(Mutex::new(()));
+                            locks.insert(target, Arc::downgrade(&created));
+                            created
+                        })
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut guards = Vec::with_capacity(target_locks.len());
+        for lock in target_locks {
+            guards.push(lock.lock_owned().await);
         }
         guards
     }
@@ -3078,39 +3081,38 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         game_id: i32,
     ) -> anyhow::Result<Vec<Screenshot>> {
-        let _game_guards = self.acquire_game_mutations([game_id]).await?;
+        let guards = self.acquire_game_mutations([game_id]).await?;
         let screenshots = self
             .repositories
             .screenshot_repository()
             .get_by_game_id(&Id::new(game_id))
             .await?;
 
-        let root_dir = self.save_root_dir.clone();
-        let game_dir = std::path::Path::new(&root_dir)
-            .join("game-memos")
-            .join(game_id.to_string());
-        Ok(screenshots
-            .into_iter()
-            .map(|mut s| {
-                let relative_filename = s.filename.clone();
-                s.filename = game_dir
-                    .join(&relative_filename)
+        drop(guards);
+        Ok(self.screenshot_paths(screenshots))
+    }
+
+    fn screenshot_paths(&self, mut screenshots: Vec<Screenshot>) -> Vec<Screenshot> {
+        // Both paths are deterministic. Only the visible images may need a cache repair.
+        for shot in &mut screenshots {
+            let filename = &shot.filename;
+            shot.thumbnail_filename = Some(
+                get_screenshot_thumbnail_path(&self.save_root_dir, shot.game_id, filename)
                     .to_string_lossy()
-                    .to_string();
-                s.thumbnail_filename =
-                    match ensure_screenshot_thumbnail(&root_dir, s.game_id, &relative_filename) {
-                        Ok(path) => path,
-                        Err(e) => {
-                            eprintln!(
-                                "[get_game_screenshots] ensure_screenshot_thumbnail failed: {}",
-                                e
-                            );
-                            None
-                        }
-                    };
-                s
-            })
-            .collect())
+                    .into_owned(),
+            );
+            shot.filename = get_screenshot_file_path(&self.save_root_dir, shot.game_id, filename)
+                .to_string_lossy()
+                .into_owned();
+        }
+        screenshots
+    }
+
+    pub async fn get_screenshot_game_names(&self) -> anyhow::Result<Vec<(i32, String, String)>> {
+        self.repositories
+            .screenshot_repository()
+            .get_game_names()
+            .await
     }
 
     pub async fn get_all_screenshots(
@@ -3121,56 +3123,46 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     }
 
     async fn get_all_screenshots_with_locks(&self) -> anyhow::Result<Vec<Screenshot>> {
-        let initial = self.repositories.screenshot_repository().get_all().await?;
-        let mut locked_ids = initial
-            .iter()
-            .map(|screenshot| screenshot.game_id)
-            .collect::<HashSet<_>>();
-        let (_game_guards, screenshots) = loop {
+        let repository = self.repositories.screenshot_repository();
+        let mut locked_ids: HashSet<_> = repository.get_game_ids().await?.into_iter().collect();
+        loop {
             let guards = self
                 .acquire_game_mutations(locked_ids.iter().copied())
                 .await?;
-            // IDs may have been deleted, replaced, or added while the sorted locks were being
-            // acquired. Re-read and widen the lock set before creating thumbnail side effects.
-            let screenshots = self.repositories.screenshot_repository().get_all().await?;
-            let refreshed_ids = screenshots
-                .iter()
-                .map(|screenshot| screenshot.game_id)
-                .collect::<HashSet<_>>();
-            if refreshed_ids.is_subset(&locked_ids) {
-                break (guards, screenshots);
-            }
+            // A game may have been added or replaced while acquiring the locks.
+            let screenshots = repository.get_all().await?;
             drop(guards);
-            locked_ids.extend(refreshed_ids);
+            let previous_count = locked_ids.len();
+            locked_ids.extend(screenshots.iter().map(|shot| shot.game_id));
+            if previous_count == locked_ids.len() {
+                return Ok(self.screenshot_paths(screenshots));
+            }
+        }
+    }
+
+    pub async fn repair_screenshot_thumbnail(
+        &self,
+        game_id: i32,
+        screenshot_id: i32,
+    ) -> anyhow::Result<Option<String>> {
+        let guards = self.acquire_game_mutations([game_id]).await?;
+        let shot = self
+            .repositories
+            .screenshot_repository()
+            .get_by_id(screenshot_id)
+            .await?;
+        let Some(shot) = shot.filter(|shot| shot.game_id == game_id) else {
+            return Ok(None);
         };
-
-        let root_dir = self.save_root_dir.clone();
-
-        Ok(screenshots
-            .into_iter()
-            .map(|mut s| {
-                let relative_filename = s.filename.clone();
-                let game_dir = std::path::Path::new(&root_dir)
-                    .join("game-memos")
-                    .join(s.game_id.to_string());
-                s.filename = game_dir
-                    .join(&relative_filename)
-                    .to_string_lossy()
-                    .to_string();
-                s.thumbnail_filename =
-                    match ensure_screenshot_thumbnail(&root_dir, s.game_id, &relative_filename) {
-                        Ok(path) => path,
-                        Err(e) => {
-                            eprintln!(
-                                "[get_all_screenshots] ensure_screenshot_thumbnail failed: {}",
-                                e
-                            );
-                            None
-                        }
-                    };
-                s
+        let root = self.save_root_dir.clone();
+        let (_, result) =
+            run_bounded_blocking_thumbnail_task(self.thumbnail_size_slots.clone(), move || {
+                // If the caller closes the window, the worker must still serialize with deletion.
+                let _guards = guards;
+                ensure_screenshot_thumbnail(&root, game_id, &shot.filename)
             })
-            .collect())
+            .await?;
+        result
     }
 
     pub async fn import_screenshot(
@@ -3201,55 +3193,34 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             imported.remove_created_files();
             return Err(error);
         }
-        let _ = handle.emit("collection-element-updated", game_id);
+        let _ = handle.emit("screenshots-updated", game_id);
         Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub async fn register_screenshot_file(
-        &self,
-        handle: &Arc<AppHandle>,
-        game_id: i32,
-        file_path: String,
-    ) -> anyhow::Result<String> {
-        self.ensure_recovery_ready()?;
-        let _game_guards = self.acquire_game_mutations([game_id]).await?;
-        self.register_screenshot_file_unchecked(handle, game_id, file_path)
-            .await
     }
 
     pub(crate) async fn register_screenshot_file_unchecked(
         &self,
         handle: &Arc<AppHandle>,
         game_id: i32,
-        file_path: String,
-    ) -> anyhow::Result<String> {
-        let path = std::path::Path::new(&file_path);
-        if !path.exists() {
-            return Err(anyhow::anyhow!("File not found"));
-        }
-
-        let filename = path
-            .file_name()
-            .ok_or(anyhow::anyhow!("Invalid filename"))?
-            .to_string_lossy()
-            .to_string();
-
-        if let Err(e) = ensure_screenshot_thumbnail(&self.save_root_dir, game_id, &filename) {
-            eprintln!(
-                "[register_screenshot_file] ensure_screenshot_thumbnail failed: {}",
-                e
-            );
-        }
-
+        filename: &str,
+        thumbnail: Option<Vec<u8>>,
+    ) -> anyhow::Result<Option<String>> {
+        let preview = thumbnail.and_then(|jpeg| {
+            let path = get_screenshot_thumbnail_path(&self.save_root_dir, game_id, filename);
+            match publish_screenshot_thumbnail(&path, &jpeg) {
+                Ok(()) => Some(path.to_string_lossy().into_owned()),
+                Err(error) => {
+                    log::warn!("Failed to publish screenshot preview: {error}");
+                    None
+                }
+            }
+        });
         self.repositories
             .screenshot_repository()
-            .insert(&Id::new(game_id), &filename)
+            .insert(&Id::new(game_id), filename)
             .await?;
 
-        let _ = handle.emit("collection-element-updated", game_id);
-
-        Ok(filename)
+        let _ = handle.emit("screenshots-updated", game_id);
+        Ok(preview)
     }
 
     pub async fn delete_screenshot(
@@ -3355,7 +3326,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         }
 
         // Emit notification
-        let _ = _handle.emit("collection-element-updated", game_id);
+        let _ = _handle.emit("screenshots-updated", game_id);
 
         Ok(())
     }
@@ -4056,7 +4027,7 @@ mod staged_removal_tests {
             let active = active.clone();
             let max_active = max_active.clone();
             tasks.push(tokio::spawn(async move {
-                let _guard = coordinator.acquire(GameMutationTarget::Game(1)).await;
+                let _guard = coordinator.acquire_games([1]).await;
                 let current = active.fetch_add(1, Ordering::SeqCst) + 1;
                 max_active.fetch_max(current, Ordering::SeqCst);
                 tokio::task::yield_now().await;
@@ -4337,11 +4308,9 @@ mod staged_removal_tests {
         let watcher = Arc::new(crate::usecase::screenshot_watcher::ScreenshotWatcher::new(
             Arc::clone(&repositories),
         ));
+        let directory = TempDir::new("screenshot-reread");
         let use_case = CollectionUseCase::new(
-            TempDir::new("screenshot-reread")
-                .0
-                .to_string_lossy()
-                .to_string(),
+            directory.0.to_string_lossy().to_string(),
             repositories,
             Arc::new(PauseManager::new()),
             watcher,
@@ -4393,6 +4362,48 @@ mod staged_removal_tests {
             .unwrap();
         drop(finalize_guard);
         assert!(all_read.await.unwrap().unwrap().is_empty());
+
+        let root = directory.0.to_str().unwrap();
+        let original = get_screenshot_file_path(root, 10, "old.png");
+        let thumbnail = get_screenshot_thumbnail_path(root, 10, "old.png");
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        image::RgbaImage::new(1280, 720).save(&original).unwrap();
+        query("INSERT INTO screenshots (id, game_id, filename) VALUES (3, 10, 'old.png')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let game = use_case.get_game_screenshots_with_lock(10).await.unwrap();
+        let all = use_case.get_all_screenshots_with_locks().await.unwrap();
+        for rows in [game, all] {
+            assert_eq!(rows[0].filename, original.to_string_lossy());
+            assert_eq!(rows[0].thumbnail_filename.as_deref(), thumbnail.to_str());
+        }
+        assert!(!thumbnail.exists());
+        assert_eq!(
+            use_case.repair_screenshot_thumbnail(11, 3).await.unwrap(),
+            None
+        );
+        assert!(!thumbnail.exists());
+        let repaired = use_case.repair_screenshot_thumbnail(10, 3).await.unwrap();
+        assert_eq!(repaired.as_deref(), thumbnail.to_str());
+        assert_eq!(image::image_dimensions(&thumbnail).unwrap(), (640, 360));
+        assert_eq!(image::image_dimensions(&original).unwrap(), (1280, 720));
+
+        let guard = use_case.acquire_game_mutations([10]).await.unwrap();
+        let repair = {
+            let use_case = use_case.clone();
+            tokio::spawn(async move { use_case.repair_screenshot_thumbnail(10, 3).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!repair.is_finished());
+        fs::remove_file(&thumbnail).unwrap();
+        query("DELETE FROM screenshots WHERE id = 3")
+            .execute(&pool)
+            .await
+            .unwrap();
+        drop(guard);
+        assert_eq!(repair.await.unwrap().unwrap(), None);
+        assert!(!thumbnail.exists());
     }
 
     #[tokio::test]
