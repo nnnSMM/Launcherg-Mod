@@ -1,9 +1,12 @@
 import { get } from "svelte/store";
 import { createWorkColors, WORK_COLOR } from "./workPalette";
 import { tick } from "svelte";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PlayPopover from "./PlayPopover.svelte";
 import SettingPopover from "./SettingPopover.svelte";
+
+beforeEach(() => { vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const options = () => [...document.querySelectorAll("button")];
 
@@ -26,7 +29,7 @@ it("起動メニューの先頭は現在のユーザーで、管理者として�
 });
 
 it("登録内容の変更先を一つにまとめ、起動先があるときだけフォルダーを開ける", async () => {
-  const menu = new SettingPopover({ target: document.body, props: { canOpenFolder: false } });
+  const menu = new SettingPopover({ target: document.body, props: { gameId: 12, canOpenFolder: false } });
   const events: string[] = [];
   menu.$on("selectChange", () => events.push("change"));
   menu.$on("selectDelete", () => events.push("delete"));
@@ -51,7 +54,7 @@ it("登録内容の変更先を一つにまとめ、起動先があるときだ�
 it("作品ごとに色を保存し、表紙の解析後も指定色を維持して自動に戻せる", async () => {
   const colors = createWorkColors();
   colors.select(801);
-  const menu = new SettingPopover({ target: document.body, context: new Map([[WORK_COLOR, colors]]) });
+  const menu = new SettingPopover({ target: document.body, props: { gameId: 12 }, context: new Map([[WORK_COLOR, colors]]) });
   try {
     options().find(b => b.textContent?.includes("テーマカラー"))!.click();
     await tick();
@@ -83,7 +86,7 @@ it("作品ごとに色を保存し、表紙の解析後も指定色を維持し�
 it("スポイトは表示位置を元画像の座標に変換し、透明部分と移動だけでは保存しない", async () => {
   const colors = createWorkColors();
   colors.select(803);
-  const menu = new SettingPopover({ target: document.body, context: new Map([[WORK_COLOR, colors]]) });
+  const menu = new SettingPopover({ target: document.body, props: { gameId: 12 }, context: new Map([[WORK_COLOR, colors]]) });
   const proto = HTMLDialogElement.prototype;
   const original = Object.getOwnPropertyDescriptor(proto, "showModal");
   Object.defineProperty(proto, "showModal", { configurable: true, value: vi.fn() });
@@ -138,6 +141,26 @@ it("スポイトは表示位置を元画像の座標に変換し、透明部分�
     else Reflect.deleteProperty(proto, "showModal");
     canvas.mockRestore();
     colors.save(null);
+    menu.$destroy();
+  }
+});
+
+it("歯車の一覧ではDiscordの詳細を隠し、戻ると連携ボタンにフォーカスする", async () => {
+  const menu = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+  try {
+    const entry = () => options().find(b => b.textContent?.includes("Discord連携"));
+    expect(options().some(b => b.textContent?.includes("匿名で共有"))).toBe(false);
+    entry()!.click();
+    await tick();
+    const detail = document.querySelector<HTMLElement>('[role="group"][aria-label="Discord連携"]')!;
+    expect(detail.style.width).toBe("");
+    expect(detail.style.height).toBe("");
+    expect(options().some(b => b.textContent?.includes("ライブラリから削除"))).toBe(false);
+    document.querySelector<HTMLButtonElement>('[aria-label="その他の操作に戻る"]')!.click();
+    await tick();
+    expect(options().some(b => b.textContent?.includes("匿名で共有"))).toBe(false);
+    expect(document.activeElement).toBe(entry());
+  } finally {
     menu.$destroy();
   }
 });

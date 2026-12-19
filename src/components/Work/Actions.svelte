@@ -225,14 +225,15 @@
         class:items-center={sticky}
         class:gap-2={sticky}
       >
-        <APopover focusOptions let:close centered>
+        <APopover focusOptions let:close centered placement="more-space">
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
             iconClass="h-6 w-6"
             ariaLabel="その他の操作"
             slot="button"
           />
-          <SettingPopover
+          {#key id}
+          <SettingPopover gameId={id}
             canOpenFolder={!!(element.exePath || element.lnkPath)}
             on:close={() => close(null)}
             on:selectChange={() => (isOpenImportManually = true)}
@@ -244,6 +245,7 @@
             on:selectOtherInfomation={() => (isOpenOtherInformation = true)}
             on:selectShortcut={setAsShortcutGame}
           />
+          {/key}
         </APopover>
         {#if sticky}
           <ButtonCancel

@@ -17,6 +17,7 @@ import {
 } from "@/lib/command";
 import { showErrorToast } from "@/lib/toast";
 import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
+import { readCompanionThumbnail } from "@/lib/companionThumbnail";
 import { useChunk } from "@/lib/chunk";
 import {
   parseRemoteMessage,
@@ -48,13 +49,20 @@ const createSkyWay = () => {
     dataStream?: { write: (data: string | ArrayBuffer) => void };
     imageSendQueue: Promise<void>;
     sentImagePathSet: Set<string>;
-    libraryThumbnailPathSet: Set<string>;
+    libraryThumbnails: Map<string, string>;
   };
 
   let activeConnection: Connection | null = null;
   let connectionPromise: Promise<Connection> | null = null;
   let pendingConnection: Connection | null = null;
   const { createChunks } = useChunk();
+
+  const thumbnailChunks = async (path: string, owner: Connection) => {
+    const icon = owner.libraryThumbnails.get(path);
+    if (icon === undefined) throw new Error("ライブラリにない画像です");
+    const blob = await readCompanionThumbnail(path, icon);
+    return createChunks(path, async () => new Uint8Array(await blob.arrayBuffer()), blob.type);
+  };
 
   const sendImagesAsChunks = async (
     imagePaths: string[],
@@ -74,7 +82,7 @@ const createSkyWay = () => {
       try {
         const [{ chunkId, mimeType, totalChunkLength }, chunks] =
           await (options.memoGameId === undefined
-            ? createChunks(path)
+            ? thumbnailChunks(path, owner)
             : createChunks(path, () => readManagedMemoImage(options.memoGameId!, path)));
         if (!isActiveConnection(owner)) return;
         const message: ImageMetadataMessage = {
@@ -91,6 +99,9 @@ const createSkyWay = () => {
         }
         await wait(16);
       } catch (error) {
+        if (options.memoGameId === undefined) {
+          sendMessage({ type: "thumbnail_unavailable", path }, owner);
+        }
         reportError("skyway.image.send", error);
       }
     }
@@ -172,7 +183,7 @@ const createSkyWay = () => {
     lastPlayAt: element.lastPlayAt,
     installed: !!(element.exePath || element.lnkPath),
     liked: !!element.likeAt,
-    thumbnailPath: element.thumbnail && element.thumbnail.trim() !== "" ? element.thumbnail.trim() : null,
+    thumbnailPath: element.thumbnail?.trim() || element.icon?.trim() || null,
     thumbnailWidth: element.thumbnailWidth,
     thumbnailHeight: element.thumbnailHeight,
   });
@@ -180,13 +191,13 @@ const createSkyWay = () => {
   const createLibraryResponseMessage =
     async (owner: Connection): Promise<LibraryResponseMessage> => {
       await sidebarCollectionElements.refetch();
-      const games = sidebarCollectionElements.value().map(toRemoteGameSummary);
+      const elements = sidebarCollectionElements.value();
+      const games = elements.map(toRemoteGameSummary);
       if (isActiveConnection(owner)) {
-        owner.libraryThumbnailPathSet = new Set(
-          games
-            .map((game) => game.thumbnailPath)
-            .filter((path): path is string => !!path),
-        );
+        owner.libraryThumbnails.clear();
+        games.forEach((game, index) => {
+          if (game.thumbnailPath) owner.libraryThumbnails.set(game.thumbnailPath, elements[index].icon?.trim() ?? "");
+        });
       }
       return {
         type: "library_response",
@@ -199,7 +210,7 @@ const createSkyWay = () => {
     owner: Connection,
   ) => {
     const thumbnailPaths = paths.filter((path) =>
-      owner.libraryThumbnailPathSet.has(path),
+      owner.libraryThumbnails.has(path),
     );
     await queueImagesAsChunks(
       thumbnailPaths,
@@ -238,7 +249,7 @@ const createSkyWay = () => {
     connection.abortController.abort();
     connection.authToken = undefined;
     connection.sentImagePathSet.clear();
-    connection.libraryThumbnailPathSet.clear();
+    connection.libraryThumbnails.clear();
     connection.cleanupRegistry.dispose();
     if (pendingConnection === connection) {
       pendingConnection = null;
@@ -520,7 +531,7 @@ const createSkyWay = () => {
       abortController: new AbortController(),
       imageSendQueue: Promise.resolve(),
       sentImagePathSet: new Set(),
-      libraryThumbnailPathSet: new Set(),
+      libraryThumbnails: new Map(),
     };
     activeConnection = connection;
     pendingConnection = connection;
@@ -603,7 +614,7 @@ const createSkyWay = () => {
     cleanup();
     const { invoke } = await import("@tauri-apps/api/core");
     const { listen } = await import("@tauri-apps/api/event");
-    const connection: Connection = {cleanupRegistry:createCleanupRegistry(), abortController:new AbortController(), imageSendQueue:Promise.resolve(), sentImagePathSet:new Set(), libraryThumbnailPathSet:new Set()};
+    const connection: Connection = {cleanupRegistry:createCleanupRegistry(), abortController:new AbortController(), imageSendQueue:Promise.resolve(), sentImagePathSet:new Set(), libraryThumbnails:new Map()};
     activeConnection = connection;
     let token = "";
     try {
@@ -630,6 +641,8 @@ const createSkyWay = () => {
         sendQueue = sendQueue.then(async () => { if(isActiveConnection(connection)) await invoke("send_lan_companion", {packet, token}); }).catch(error => reportError("lan.send", error));
       }};
       if(workId !== undefined) params.set("gameId", String(workId));
+      else params.set("mode", "library");
+      if (document.documentElement.dataset.theme === "light") params.set("theme", "light");
       if(seiyaUrl) params.set("seiyaUrl", seiyaUrl);
       parsed.hash = '/companion?' + params;
       return parsed.toString();

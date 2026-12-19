@@ -110,6 +110,7 @@ describe("MobileCompanion connection and drafts", () => {
   });
   afterEach(() => {
     if (!destroyed) component?.$destroy();
+    vi.unstubAllGlobals();
     restoreScroll();
     vi.useRealTimers();
     window.history.replaceState(null, "", "/");
@@ -119,6 +120,109 @@ describe("MobileCompanion connection and drafts", () => {
     await flush();
     await receive({ type: "library_response", games: [game(1), game(2)] });
   };
+
+  const stubImageUrls = () => {
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = vi.fn(() => "blob:cover");
+      static revokeObjectURL = vi.fn();
+    });
+  };
+
+  it("表紙は同時に6枚まで要求し、受信時に一覧と開いている詳細を更新する", async () => {
+    stubImageUrls();
+    await mount();
+    const games = Array.from({ length: 8 }, (_, i) => ({
+      ...game(i + 1), thumbnailPath: `cover${i}.png`,
+    }));
+    const requests = () => write.mock.calls.map(([data]) => JSON.parse(data))
+      .filter(message => message.type === "thumbnail_request").flatMap(message => message.paths);
+    await receive({ type: "library_response", games });
+    expect(requests()).toEqual(games.slice(0, 6).map(g => g.thumbnailPath));
+    await select(1);
+    await receive({ type: "image_metadata", key: 1, path: "cover0.png", mimeType: "image/webp", totalChunkLength: 2 });
+    onData.emit(new Uint8Array([1, 1, 7]).buffer);
+    await tick();
+    expect(document.querySelector(".detail-thumb img")).toBeNull();
+    onData.emit(new Uint8Array([1, 0, 8]).buffer);
+    await tick();
+    expect(document.querySelector(".game-thumb img")?.getAttribute("src")).toBe("blob:cover");
+    expect(document.querySelector(".detail-panel img")?.getAttribute("src")).toBe("blob:cover");
+    document.querySelector<HTMLButtonElement>(".back-button")!.click();
+    await tick();
+    expect(requests()).toEqual(games.slice(0, 7).map(g => g.thumbnailPath));
+    await receive({ type: "thumbnail_unavailable", path: "cover1.png" });
+    expect(requests()).toEqual(games.map(g => g.thumbnailPath));
+  });
+
+  it("PCで修復中の表紙は次の周期で再取得し、成功済みの表紙は再要求しない", async () => {
+    stubImageUrls();
+    await mount();
+    await receive({ type: "library_response", games: [
+      { ...game(1), thumbnailPath: "a.png" }, { ...game(2), thumbnailPath: "b.png" },
+    ] });
+    await receive({ type: "thumbnail_unavailable", path: "a.png" });
+    await receive({ type: "image_metadata", key: 1, path: "b.png", mimeType: "image/webp", totalChunkLength: 1 });
+    onData.emit(new Uint8Array([1, 0, 8]).buffer);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(write.mock.calls.map(([data]) => JSON.parse(data))
+      .filter(message => message.type === "thumbnail_request").map(message => message.paths))
+      .toEqual([["a.png", "b.png"], ["a.png"]]);
+  });
+
+  it("表紙の受信では詳細のスクロール位置を保ち、別作品を開くと先頭に戻す", async () => {
+    stubImageUrls();
+    await mount();
+    await receive({ type: "library_response", games: [{ ...game(1), thumbnailPath: "a.png" }, game(2)] });
+    await select(1);
+    await tick();
+    const detail = document.querySelector<HTMLElement>(".detail-content")!;
+    detail.scrollTop = 180;
+    await receive({ type: "image_metadata", key: 1, path: "a.png", mimeType: "image/webp", totalChunkLength: 1 });
+    onData.emit(new Uint8Array([1, 0, 8]).buffer);
+    await tick();
+    expect(detail.scrollTop).toBe(180);
+    document.querySelector<HTMLButtonElement>(".bottom-nav button")!.click();
+    await tick();
+    await select(2);
+    await tick();
+    expect(detail.scrollTop).toBe(0);
+  });
+
+  it("PCの配色で開始し、スマホで選んだ配色とリスト表示を同じ接続先で復元する", async () => {
+    window.history.replaceState(null, "", "/?roomId=test-room&authToken=test-token&theme=light");
+    await mount();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    document.querySelector<HTMLButtonElement>('[aria-label="ダークモードに切り替え"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="リストで表示"]')!.click();
+    await tick();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    component.$destroy();
+    await mount();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.querySelector(".game-card-list.list")).toBeTruthy();
+    document.querySelector<HTMLButtonElement>('[aria-label="ライトモードに切り替え"]')!.click();
+    await tick();
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("最近のプレイを表示し、並べ替えやお気に入りの絞り込みを一覧に適用する", async () => {
+    await mount();
+    await receive({ type: "library_response", games: [
+      { ...game(1), lastPlayAt: "2026-10-01", liked: true },
+      { ...game(2), totalPlayTimeSeconds: 1800 },
+    ] });
+    expect(document.querySelector(".recent-game .game-title")?.textContent).toBe("Game 1");
+    const sort = document.querySelector<HTMLSelectElement>(".sort select")!;
+    sort.value = "time";
+    sort.dispatchEvent(new Event("change"));
+    await tick();
+    expect(document.querySelector(".game-card .game-title")?.textContent).toBe("Game 2");
+    document.querySelector<HTMLButtonElement>('.library-actions [aria-label="お気に入り"]')!.click();
+    await tick();
+    expect(document.querySelector(".recent-section")).toBeNull();
+    expect(document.querySelectorAll(".game-card")).toHaveLength(1);
+    expect(document.querySelector(".game-card .game-title")?.textContent).toBe("Game 1");
+  });
 
   it("検索結果が空のときは検索と絞り込みをまとめて解除できる", async () => {
     await mount();
@@ -143,6 +247,22 @@ describe("MobileCompanion connection and drafts", () => {
     expect(filters[0].getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelectorAll(".game-card")).toHaveLength(2);
     expect(document.activeElement).toBe(document.querySelector(".library-toolbar h2"));
+  });
+
+  it("下部のアイコンに操作名を付け、プレイ中の操作バーをスクロール領域の外に表示する", async () => {
+    await mount();
+    const nav = document.querySelector(".bottom-nav")!;
+    expect([...nav.querySelectorAll("button")].map(button => button.getAttribute("aria-label")))
+      .toEqual(["一覧", "操作", "接続"]);
+    await track(1);
+    const bar = document.querySelector<HTMLButtonElement>(".now-playing-bar")!;
+    expect(bar.closest(".content")).toBeNull();
+    expect(bar.nextElementSibling).toBe(nav);
+    expect(bar.textContent).toContain("Game 1");
+    bar.click();
+    await tick();
+    expect(document.querySelector(".now-playing-bar")).toBeNull();
+    expect(nav.querySelector('[aria-label="操作"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("0本の同期完了を読み込み中と区別し、操作タブから待機画面を開ける", async () => {

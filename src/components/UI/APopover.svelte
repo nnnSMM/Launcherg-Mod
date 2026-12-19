@@ -8,7 +8,7 @@
   export let isRelativeRoot = true;
   export let panelClass = "";
   export let centered = false;
-  export let placement: "auto" | "top" | "bottom" = "auto";
+  export let placement: "auto" | "top" | "bottom" | "more-space" = "auto";
 
   export let open = false;
   let root: HTMLDivElement | null = null;
@@ -32,7 +32,7 @@
 
   $: buttonAnchor?.querySelector("button")?.setAttribute("aria-expanded", String(open));
 
-  const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, button:enabled") ?? []);
+  const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, select:enabled, button:enabled") ?? []);
   const close = (_?: unknown) => {
     if (focusOptions && panelElement?.contains(document.activeElement)) {
       const trigger = buttonAnchor?.querySelector("button");
@@ -53,9 +53,11 @@
     const margin = 8;
     const below = window.innerHeight - rect.bottom - gap - margin;
     const above = rect.top - gap - margin;
-    const useTop = placement === "top"
-      ? above >= panelElement.scrollHeight || above >= below
-      : below < panelElement.scrollHeight && above > below;
+    const useTop = placement === "more-space"
+      ? above > below
+      : placement === "top"
+        ? above >= panelElement.scrollHeight || above >= below
+        : below < panelElement.scrollHeight && above > below;
     const available = Math.min(window.innerHeight - margin * 2, Math.max(0, useTop ? above : below));
     const height = Math.min(panelElement.offsetHeight, available);
     const desiredTop = useTop ? rect.top - height - gap : rect.bottom + gap;
@@ -95,7 +97,7 @@
     } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === controls.length - 1)) {
       if (event.shiftKey) event.preventDefault();
       close();
-    } else if (event.key !== "Tab" && !(event.target instanceof HTMLInputElement) && controls.length) {
+    } else if (event.key !== "Tab" && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) && controls.length) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       const next = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1

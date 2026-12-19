@@ -80,6 +80,27 @@ describe("APopover", () => {
     } finally { select.$destroy(); }
   });
 
+  it("keeps the panel above a low trigger when its content shrinks", async () => {
+    component = new APopoverTestHelper({ target: document.body, props: { placement: "more-space" } });
+    const trigger = document.querySelector<HTMLButtonElement>("#trigger-btn")!;
+    const top = window.innerHeight - 180;
+    trigger.parentElement!.getBoundingClientRect = () => new DOMRect(200, top, 32, 32);
+    trigger.click();
+    await tick();
+    const panel = document.querySelector<HTMLElement>(".glass-menu-surface")!;
+    let height = 220;
+    Object.defineProperties(panel, {
+      scrollHeight: { get: () => height },
+      offsetHeight: { get: () => height },
+    });
+    for (height of [220, 100]) {
+      window.dispatchEvent(new Event("resize"));
+      await tick();
+      await tick();
+      expect(panel.style.top).toBe(`${top - height - 8}px`);
+    }
+  });
+
   it("renders the glass menu surface when opened", async () => {
     const target = document.body;
     component = new APopoverTestHelper({

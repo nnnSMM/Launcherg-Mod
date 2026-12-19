@@ -272,28 +272,62 @@ impl DmmExecutableLaunch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DmmMembership {
+    Unmatched,
+    Registered,
+    Ambiguous,
+}
+
+fn membership(executable: &Path, entries: &[Installation]) -> DmmMembership {
+    let count = entries.iter().filter_map(|entry| existing_directory(&entry.detail.path))
+        .filter(|directory| executable.starts_with(directory)).take(2).count();
+    match count {
+        0 => DmmMembership::Unmatched,
+        1 => DmmMembership::Registered,
+        _ => DmmMembership::Ambiguous,
+    }
+}
+
+pub(crate) fn dmm_membership(executable: &Path) -> DmmMembership {
+    membership(executable, &DmmInstallations::read_current().0)
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("STORE_SHORTCUT_REQUIRED")]
 pub(crate) struct StoreShortcutRequired;
 
+#[cfg(test)]
 pub(crate) fn resolve_dmm_executable_launch(
     path: &Path,
 ) -> anyhow::Result<Option<DmmExecutableLaunch>> {
-    if !is_dmm_executable_path(path) {
-        return Ok(None);
+    inspect_dmm_executable(path, false).0
+}
+
+pub(crate) fn inspect_dmm_executable(
+    path: &Path,
+    classify: bool,
+) -> (anyhow::Result<Option<DmmExecutableLaunch>>, DmmMembership) {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+        return (Ok(None), DmmMembership::Unmatched);
     }
     let installations = DmmInstallations::read_current();
     if installations.0.is_empty() {
-        return Ok(None);
+        return (Ok(None), DmmMembership::Unmatched);
     }
-    let Some(executable) = canonical_dmm_executable(path) else {
-        return Ok(None);
+    let Ok(executable) = path.canonicalize() else {
+        return (Ok(None), DmmMembership::Unmatched);
     };
-    resolve_installed_dmm_executable(
+    let membership = if classify { membership(&executable, &installations.0) } else { DmmMembership::Unmatched };
+    if !is_dmm_executable_path(path) || super::file::steamapps_ancestor(&executable).is_some() {
+        return (Ok(None), membership);
+    }
+    let launch = resolve_installed_dmm_executable(
         &executable,
         &installations.0,
         super::dmm_player::shortcut_folders,
-    )
+    );
+    (launch, membership)
 }
 
 fn is_dmm_executable_path(path: &Path) -> bool {

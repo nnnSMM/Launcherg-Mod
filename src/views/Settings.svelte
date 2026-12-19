@@ -473,10 +473,10 @@
   }
   h1 { font-size: 20px; font-weight: 650; line-height: 1.5; letter-spacing: -.025em; }
   .shortcut-settings-fields h2 {
-    margin-top: 30px;
-    padding-bottom: 12px;
     font-size: 16px;
     font-weight: 650;
+    margin-top: 30px;
+    padding-bottom: 12px;
     border-bottom: 1px solid var(--color-border-primary);
   }
   .setting {

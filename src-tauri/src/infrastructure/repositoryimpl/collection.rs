@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Local};
-use sqlx::{query, query_as, QueryBuilder, Row};
+use sqlx::{query, query_as, query::Query, sqlite::SqliteArguments, QueryBuilder, Row, Sqlite};
 
 use super::{models::collection::CollectionElementTable, repository::RepositoryImpl};
 use crate::domain::{
@@ -11,6 +11,87 @@ use crate::domain::{
     },
     Id,
 };
+
+pub(crate) const DISCORD_ENABLED: &str = "discord_presence_enabled";
+// An older "true" only authorized anonymous automatic sharing.
+const DISCORD_AUTO_SHARE: &str = "auto_share";
+pub(crate) const DISCORD_GUARD: &str = "discord_presence_run_guard";
+
+fn registration_upsert(new: &NewCollectionElement) -> Query<'_, Sqlite, SqliteArguments<'_>> {
+    query("INSERT INTO collection_elements (id, gamename, exe_path, lnk_path, install_at)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET gamename = excluded.gamename,
+           exe_path = excluded.exe_path, lnk_path = excluded.lnk_path, install_at = excluded.install_at, updated_at = ?")
+        .bind(new.id.value).bind(&new.gamename).bind(&new.exe_path).bind(&new.lnk_path)
+        .bind(new.install_at.map(|v| v.naive_utc())).bind(Local::now().naive_utc())
+}
+
+impl RepositoryImpl<CollectionElement> {
+    pub(crate) async fn discord_run_settings(&self) -> anyhow::Result<(bool, Option<String>)> {
+        let records: Vec<(String, Option<String>)> = query_as(
+            "SELECT key, value FROM app_settings WHERE key IN (?, ?)",
+        )
+        .bind(DISCORD_ENABLED)
+        .bind(DISCORD_GUARD)
+        .fetch_all(&*self.pool.0)
+        .await?;
+        let mut enabled = false;
+        let mut guard = None;
+        for (key, value) in records {
+            if key == DISCORD_ENABLED {
+                enabled = value.as_deref() == Some(DISCORD_AUTO_SHARE);
+            } else {
+                guard = Some(value.unwrap_or_default());
+            }
+        }
+        Ok((enabled, guard))
+    }
+
+    pub(crate) async fn save_discord_enabled(&self, enabled: bool, guard: Option<&str>) -> anyhow::Result<()> {
+        let mut tx = self.pool.0.begin().await?;
+        query("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .bind(DISCORD_ENABLED).bind(if enabled { DISCORD_AUTO_SHARE } else { "false" }).execute(&mut tx).await?;
+        if let Some(guard) = guard {
+            query("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+                .bind(DISCORD_GUARD).bind(guard).execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn remove_discord_guard(&self, guard: &str) -> anyhow::Result<()> {
+        query("DELETE FROM app_settings WHERE key = ? AND coalesce(value, '') = ?")
+            .bind(DISCORD_GUARD).bind(guard).execute(&*self.pool.0).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn discord_game_settings(
+        &self,
+        id: i32,
+    ) -> anyhow::Result<Option<(String, Option<String>, Option<String>, Option<String>)>> {
+        Ok(query_as(
+            "SELECT e.gamename, s.mode, s.approved_title, c.thumbnail_url FROM collection_elements e
+             LEFT JOIN all_game_caches c ON c.id = e.id
+             LEFT JOIN discord_presence_game_settings s ON s.collection_element_id = e.id
+             WHERE e.id = ? AND NOT EXISTS (
+               SELECT 1 FROM collection_element_replacement_operations r
+               WHERE r.state = 'pending' AND (r.current_id = e.id OR r.target_id = e.id)
+             )",
+        ).bind(id).fetch_optional(&*self.pool.0).await?)
+    }
+
+    pub(crate) async fn save_discord_game(&self, id: i32, mode: Option<&str>, title: Option<&str>) -> anyhow::Result<()> {
+        if let Some(mode) = mode {
+            query("INSERT INTO discord_presence_game_settings (collection_element_id, mode, approved_title)
+                   VALUES (?, ?, ?) ON CONFLICT(collection_element_id) DO UPDATE
+                   SET mode = excluded.mode, approved_title = excluded.approved_title")
+                .bind(id).bind(mode).bind(title).execute(&*self.pool.0).await?;
+        } else {
+            query("DELETE FROM discord_presence_game_settings WHERE collection_element_id = ?")
+                .bind(id).execute(&*self.pool.0).await?;
+        }
+        Ok(())
+    }
+}
 
 #[async_trait]
 impl CollectionRepository for RepositoryImpl<CollectionElement> {
@@ -142,20 +223,19 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         ))
     }
     async fn upsert_collection_element(&self, new: &NewCollectionElement) -> anyhow::Result<()> {
-        let pool = self.pool.0.clone();
-        let _ = query("insert into collection_elements (id, gamename, exe_path, lnk_path, install_at) values (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET gamename = ?, exe_path = ?, lnk_path = ?, install_at = ?, updated_at = ?")
-            .bind(new.id.value)
-            .bind(new.gamename.clone())
-            .bind(new.exe_path.clone())
-            .bind(new.lnk_path.clone())
-            .bind(new.install_at.map(|v| v.naive_utc()))
-            .bind(new.gamename.clone())
-            .bind(new.exe_path.clone())
-            .bind(new.lnk_path.clone())
-            .bind(new.install_at.map(|v| v.naive_utc()))
-            .bind(Local::now().naive_utc())
-            .execute(&*pool)
-            .await?;
+        registration_upsert(new).execute(&*self.pool.0).await?;
+        Ok(())
+    }
+
+    async fn restore_collection_element_registration(&self, previous: &NewCollectionElement, discord_approval: Option<&str>) -> anyhow::Result<()> {
+        let mut tx = self.pool.0.begin().await?;
+        registration_upsert(previous).execute(&mut tx).await?;
+        if let Some(title) = discord_approval.filter(|title| *title == previous.gamename) {
+            query("INSERT INTO discord_presence_game_settings (collection_element_id, mode, approved_title)
+                   VALUES (?, 'share', ?) ON CONFLICT (collection_element_id) DO NOTHING")
+                .bind(previous.id.value).bind(title).execute(&mut tx).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
     async fn upsert_collection_element_thumbnail_size(
@@ -1113,19 +1193,6 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             anyhow::bail!("Unknown replacement operation state {state}");
         }
 
-        if current_id.value != target_id.value {
-            query("DELETE FROM screenshots WHERE game_id = ?")
-                .bind(current_id.value)
-                .execute(&mut transaction)
-                .await?;
-            let result = query("DELETE FROM collection_elements WHERE id = ?")
-                .bind(current_id.value)
-                .execute(&mut transaction)
-                .await?;
-            if result.rows_affected() != 1 {
-                anyhow::bail!("Replacement source collection element is missing");
-            }
-        }
         if let Some(deletion_operation_id) = deletion_operation_id {
             let result = query(
                 "UPDATE deletion_operations
@@ -1149,6 +1216,19 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
         .await?;
         if result.rows_affected() != 1 {
             anyhow::bail!("Replacement operation is missing or already committed");
+        }
+        if current_id.value != target_id.value {
+            query("DELETE FROM screenshots WHERE game_id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+            let result = query("DELETE FROM collection_elements WHERE id = ?")
+                .bind(current_id.value)
+                .execute(&mut transaction)
+                .await?;
+            if result.rows_affected() != 1 {
+                anyhow::bail!("Replacement source collection element is missing");
+            }
         }
         query(
             "INSERT INTO collection_element_replacement_outcomes

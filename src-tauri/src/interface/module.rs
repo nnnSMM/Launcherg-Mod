@@ -14,6 +14,7 @@ use crate::{
         all_game_cache::AllGameCacheUseCase, collection::CollectionUseCase,
         explored_cache::ExploredCacheUseCase, file::FileUseCase, pause_manager::PauseManager,
         process::ProcessUseCase,
+        discord_presence::DiscordPresence,
     },
 };
 
@@ -25,6 +26,7 @@ pub struct Modules {
     all_game_cache_use_case: AllGameCacheUseCase<Repositories>,
     process_use_case: ProcessUseCase<Windows>,
     pause_manager: PauseManager,
+    pub(crate) discord_presence: Arc<DiscordPresence>,
 }
 pub trait ModulesExt {
     type Repositories: RepositoriesExt;
@@ -92,6 +94,9 @@ impl Modules {
             Arc::new(screenshot_watcher.clone()),
         );
         collection_use_case.initialize_persistence_recovery().await;
+        let discord_presence = DiscordPresence::new(
+            handle.clone(), &repositories, collection_use_case.clone(), pause_manager.clone(),
+        ).await;
 
         Ok(Self {
             collection_use_case,
@@ -101,6 +106,7 @@ impl Modules {
             file_use_case,
             process_use_case,
             pause_manager,
+            discord_presence,
         })
     }
 }

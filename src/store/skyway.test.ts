@@ -10,9 +10,10 @@ const mocks = vi.hoisted(() => ({
   createMobileCompanionUrl: vi.fn(() => "https://companion.test/"),
   getRoomId: vi.fn(() => "room-id"),
   createChunks: vi.fn(),
+  readThumbnail: vi.fn(),
   readMemoImage: vi.fn(),
   sidebarRefetch: vi.fn(),
-  sidebarValue: vi.fn(() => []),
+  sidebarValue: vi.fn((): { thumbnail: string; icon: string }[] => []),
   invoke: vi.fn(),
   listen: vi.fn(),
 }));
@@ -55,6 +56,7 @@ vi.mock("@/lib/errors", () => ({
 vi.mock("@/lib/chunk", () => ({
   useChunk: () => ({ createChunks: mocks.createChunks }),
 }));
+vi.mock("@/lib/companionThumbnail", () => ({ readCompanionThumbnail: mocks.readThumbnail }));
 
 vi.mock("@/store/sidebarCollectionElements", () => ({
   sidebarCollectionElements: {
@@ -131,13 +133,38 @@ const createConnectionFixture = (publications: any[] = []) => {
 };
 
 describe("skyWay connection ownership", () => {
+  it("LANでは一覧の表紙だけを変換し、画像がない場合もスマホに応答する", async () => {
+    mocks.invoke.mockResolvedValue({ url: "http://192.168.1.3/companion.html#/companion?lanToken=test" });
+    mocks.listen.mockResolvedValue(vi.fn());
+    mocks.sidebarValue.mockReturnValueOnce([{ thumbnail: "cover.png", icon: "icon.png" }]);
+    mocks.readThumbnail.mockRejectedValueOnce(new Error("missing"));
+    const { skyWay } = await import("./skyway");
+    document.documentElement.dataset.theme = "light";
+    try {
+      const url = new URL(await skyWay.connectLan());
+      expect(new URLSearchParams(url.hash.split("?")[1]).get("theme")).toBe("light");
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
+    const receive = (data: unknown) => mocks.listen.mock.calls[0][1]({ payload: { token: "test", data: JSON.stringify(data) } });
+    receive({ type: "library_request" });
+    await vi.waitFor(() => expect(mocks.sidebarValue).toHaveBeenCalled());
+    receive({ type: "thumbnail_request", paths: ["private.png", "cover.png"] });
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("send_lan_companion", {
+      token: "test", packet: { text: JSON.stringify({ type: "thumbnail_unavailable", path: "cover.png" }) },
+    }));
+    expect(mocks.readThumbnail).toHaveBeenCalledOnce();
+    expect(mocks.readThumbnail).toHaveBeenCalledWith("cover.png", "icon.png");
+    skyWay.cleanup();
+  });
+
   it("LAN接続は外部認証を呼ばず、停止後や古いQRからの操作を受け付けない", async () => {
     const callbacks: ((event:{payload:{token:string,data:string}})=>void)[]=[];
     const unlisten=vi.fn();
     mocks.listen.mockImplementation(async (_name,callback)=>{callbacks.push(callback);return unlisten;});
     mocks.invoke.mockImplementation(async name=>name === "start_lan_companion" ? {url:"http://192.168.1.3:4567/companion.html#/companion?lanToken=new-secret"} : undefined);
     const {skyWay}=await import("./skyway");
-    await expect(skyWay.connectLan()).resolves.toContain("lanToken=new-secret");
+    await expect(skyWay.connectLan()).resolves.toContain("lanToken=new-secret&mode=library");
     expect(mocks.httpFetch).not.toHaveBeenCalled();
     mocks.invoke.mockClear();
     callbacks[0]({payload:{token:"old-secret",data:JSON.stringify({type:"library_request"})}});

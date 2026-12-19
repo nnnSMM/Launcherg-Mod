@@ -85,6 +85,9 @@ pub trait CollectionRepository {
         id: &Id<CollectionElement>,
     ) -> Result<Option<ReplacementPreviousState>>;
     async fn upsert_collection_element(&self, new_elements: &NewCollectionElement) -> Result<()>;
+    async fn restore_collection_element_registration(
+        &self, previous: &NewCollectionElement, discord_approval: Option<&str>,
+    ) -> Result<()>;
     async fn upsert_collection_element_thumbnail_size(
         &self,
         id: &Id<CollectionElement>,

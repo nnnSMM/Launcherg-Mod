@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DiscordSettings from "@/components/DiscordSettings.svelte";
+  import { discordPresence } from "@/store/discordPresence";
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
@@ -44,12 +46,24 @@
   $: { $location; isOpenImportPanel = false; }
   const regions = {
     left: ["home", "sidebar", "back", "forward"],
-    right: ["add", "theme", "companion", "big-picture"],
+    right: ["add", "discord", "theme", "companion", "big-picture"],
   } as const;
   type TitlebarAction = typeof regions[keyof typeof regions][number];
 
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
+  const presence = !isDemoBuild && variant === "main" ? discordPresence : null;
+  let discordOpen = false;
+  $: { $location; discordOpen = false; }
+  $: discord = $presence?.status;
+  $: discordProblem = $presence?.loadFailed || discord?.saveFailed || discord?.recovery ||
+    discord?.connection === "clearUnconfirmed" || (discord?.enabled &&
+      ["disconnected", "rejected", "settingsUnavailable"].includes(discord.connection));
+  $: discordOn = discord?.available && discord.enabled && !discordProblem;
+  $: discordConnected = discordOn && discord?.connection === "connected";
+  $: discordTooltip = discordProblem ? "Discord連携の状態を確認" : !discord ? "Discord連携"
+    : !discord.available ? "Discord連携は利用できません" : discordConnected ? "Discordに接続済み"
+    : discordOn ? "Discord連携はオンです" : "Discord連携はオフです";
   const navLabels = {
     back: "\u623b\u308b",
     forward: "\u9032\u3080",
@@ -87,7 +101,7 @@
       arrow: false,
       delay: [320, 50],
       onShow() {
-        if (node.matches('[data-standard-add][aria-expanded="true"]')) return false;
+        if (node.matches(':is([data-standard-add], [data-discord])[aria-expanded="true"]')) return false;
       },
       offset: [0, 6],
     } satisfies Partial<TippyOption>);
@@ -228,7 +242,7 @@
     return titlebarElement?.querySelector<HTMLElement>('[data-update-badge]');
   }
   function actionLabel(action: TitlebarAction, themeTooltip: string) {
-    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeTooltip })[action];
+    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, discord: "Discord連携", companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeTooltip })[action];
   }
   const actionIcons = {
     back: "back", forward: "back", companion: "controller", "big-picture": "expand",
@@ -281,6 +295,16 @@
                 </button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
+            {:else if action === "discord"}
+              {#if !isDemoBuild}
+                <APopover bind:open={discordOpen} focusOptions centered panelClass="discord-panel">
+                  <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
+                    aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip} class="bar-button">
+                    <span class="i-iconoir-discord" aria-hidden="true"></span>
+                  </button>
+                  <DiscordSettings />
+                </APopover>
+              {/if}
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else}
@@ -379,6 +403,8 @@
   .bar-button:disabled { opacity: .32; }
   .bar-button:enabled:hover { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-tertiary)); }
   .bar-button:enabled:active { background: rgb(var(--color-bg-button-hover)); }
+  .bar-button .i-iconoir-discord { font-size: 20px; }
+  .bar-button[data-discord][aria-expanded="true"] { color: var(--highlight); background: var(--selection); }
   .reverse :global(svg) { transform: scaleX(-1); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
@@ -426,7 +452,7 @@
     .main-bar .bar-content { padding-right: 102px; }
   }
   @media(max-width:570px) {
-    .main-bar .bar-center { width: calc(100% - 108px); }
+    .main-bar .bar-center { width: calc(100% - 141px); }
     .main-bar .titlebar-right { position: absolute; top: 41px; right: 0; height: 46px; padding: 0 9px 0 0; }
     .main-bar .titlebar-right :global(.relative:has([data-standard-add])) { position: fixed; right: 110px; top: 7px; }
   }

@@ -1,9 +1,48 @@
 <script lang="ts">
   import OptionButton from "@/components/UI/OptionButton.svelte";
   import { WORK_COLOR, type createWorkColors } from "./workPalette";
-  import { createEventDispatcher, getContext, tick } from "svelte";
+  import { createEventDispatcher, getContext, onMount, tick } from "svelte";
+
+
+  import Button from "@/components/UI/Button.svelte";
+  import { commandDiscordWorkSettings, commandSetDiscordWorkMode, type DiscordMode, type DiscordWorkSettings } from "@/lib/command";
+  import { getFriendlyErrorMessage } from "@/lib/errors";
 
   export let canOpenFolder = true;
+  export let gameId: number;
+
+  let discord: DiscordWorkSettings | undefined;
+  const modeLabels: Record<DiscordMode, string> = { auto: "自動", anonymous: "匿名", off: "送信なし" };
+  let saving = false;
+  let disposed = false;
+  let errorMessage = "";
+  const isPublicDemo = __PUBLIC_DEMO_BUILD__;
+
+  async function loadDiscord() {
+    try {
+      const view = await commandDiscordWorkSettings(gameId);
+      if (!disposed) discord = view;
+    } catch {
+      if (!disposed) errorMessage = "作品の共有設定を読み込めませんでした。メニューを開き直してください。";
+    }
+  }
+
+  async function saveDiscord(mode: DiscordMode) {
+    if (!discord || saving || (mode === discord.mode && !discord.failedMode)) return;
+    saving = true;
+    errorMessage = "";
+    try { await commandSetDiscordWorkMode(discord.token, mode); }
+    catch (error) {
+      if (!disposed) errorMessage = getFriendlyErrorMessage(error, "作品の共有設定を保存できませんでした");
+    }
+    if (!disposed) await loadDiscord();
+    saving = false;
+  }
+
+  onMount(() => {
+    if (!isPublicDemo) void loadDiscord();
+    return () => { disposed = true; };
+  });
 
   const dispatcher = createEventDispatcher<{
     selectChange: {};
@@ -138,6 +177,15 @@
     ["スカイ", "#309BE5"], ["ブルー", "#4873EA"], ["インディゴ", "#7063DB"],
     ["バイオレット", "#A160D4"], ["ピンク", "#D657A3"], ["スレート", "#788597"],
   ];
+  let sharing = false;
+  let discordNavigation: HTMLButtonElement;
+
+  async function toggleSharing() {
+    sharing = !sharing;
+    await tick();
+    discordNavigation?.focus();
+  }
+
   let editing = false;
   let failed = false;
   let navigation: HTMLButtonElement;
@@ -232,8 +280,36 @@
     </footer>
     {#if failed}<p role="alert">色を保存できませんでした。</p>{/if}
   </div>
+{:else if sharing}
+  <div class="sharing" role="group" aria-label="Discord連携">
+    <header>
+      <button type="button" bind:this={discordNavigation} on:click={toggleSharing} aria-label="その他の操作に戻る">
+        <span class="i-material-symbols-chevron-left-rounded text-lg"></span>
+      </button>
+      <strong>Discord連携</strong>
+    </header>
+    <div class="space-y-1">
+      <fieldset aria-busy={saving} disabled={!discord || saving} aria-label="このゲームの共有方法">
+        <OptionButton text="作品名と表紙を共有" showIcon selected={discord?.mode === "auto"} on:click={() => void saveDiscord("auto")} />
+        <OptionButton text="匿名で共有" showIcon selected={discord?.mode === "anonymous"} on:click={() => void saveDiscord("anonymous")} />
+        <OptionButton text="送信しない" showIcon selected={discord?.mode === "off"} on:click={() => void saveDiscord("off")} />
+      </fieldset>
+      {#if discord && !discord.enabled}
+        <p class="text-body2">画面上部のDiscordアイコンから連携をオンにすると反映されます。</p>
+      {:else if discord?.mode === "auto" && !discord.canShare}
+        <p class="text-body2">この作品名はDiscordに表示できません。</p>
+      {:else if discord?.mode === "anonymous"}
+        <p class="text-body2">「ゲームをプレイ中」とだけ表示します。</p>
+      {/if}
+      {#if discord?.failedMode}
+        <p role="status" class="text-body2">設定の保存に失敗したため送信は停止しています。</p>
+        <Button text="保存を再試行" disabled={saving} on:click={() => { if (discord?.failedMode) void saveDiscord(discord.failedMode); }} />
+      {/if}
+      {#if errorMessage}<p role="alert" class="text-body2">{errorMessage}</p>{/if}
+    </div>
+  </div>
 {:else}
-<div class="p-1.5" role="group" aria-label="その他の操作">
+<div class="p-1.5" class:compact={!isPublicDemo} role="group" aria-label="その他の操作">
   <OptionButton
     text="ショートカットに設定"
     icon="i-material-symbols-keyboard-outline-rounded"
@@ -268,6 +344,14 @@
       <span class="i-material-symbols-chevron-right-rounded"></span>
     </button>
   {/if}
+  {#if !isPublicDemo}
+    <button type="button" class="color-row" bind:this={discordNavigation} on:click={toggleSharing}>
+      <span class="i-material-symbols-share-outline text-lg"></span>
+      Discord連携
+      <small>{discord?.failedMode ? "保存失敗" : !discord ? "" : !discord.enabled ? "オフ" : modeLabels[discord.mode]}</small>
+      <span class="i-material-symbols-chevron-right-rounded"></span>
+    </button>
+  {/if}
   <OptionButton
     text="その他の情報"
     icon="i-material-symbols-info-outline-rounded"
@@ -290,7 +374,10 @@
 {/if}
 
 <style>
-  .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
+  .sharing { width: min(260px, calc(100vw - 18px)); padding: 6px 10px 12px; overflow-wrap: anywhere; }
+  .sharing fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+  .sharing p { padding: 0 8px; color: rgb(var(--color-text-secondary)); }
+  .sharing, .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
   .editor { width: 260px; padding: 8px 10px 12px; }
   header, footer, button, label, .dot { display: flex; align-items: center; }
   button, label { border-radius: 7px; min-height: 32px; justify-content: center; cursor: pointer; }
@@ -299,6 +386,9 @@
   button:enabled:hover, label:hover { background: rgb(var(--color-bg-tertiary)); }
   button:focus-visible, label:focus-within { outline: 2px solid rgb(var(--color-text-link)); }
   .color-row { width: 100%; min-height: 36px; gap: 10px; padding: 7px 10px; }
+  @media (pointer: fine), (pointer: none) {
+    .compact > :global(button) { min-height: 30px; padding-block: 4px; }
+  }
   small, .reset { margin-left: auto; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
   .reset { padding: 0 8px; }
   .reset:enabled { color: rgb(var(--color-text-link)); }

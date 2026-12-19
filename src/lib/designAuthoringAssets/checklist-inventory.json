@@ -6,6 +6,12 @@
     ]
   },
   {
+    "path": "src/components/DiscordSettings.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
     "path": "src/components/Home/ArrowButton.svelte",
     "areas": [
       "library"
@@ -520,6 +526,7 @@
       "bulk",
       "host-shell",
       "library",
+      "shell",
       "shortcuts",
       "stats"
     ]

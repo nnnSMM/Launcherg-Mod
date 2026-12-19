@@ -34,6 +34,21 @@ describe("PlayHeatmap daily play time refresh", () => {
     document.body.replaceChildren();
   });
 
+  it("今日と履歴の表示日を文字で示し、短い記録を0分と区別する", () => {
+    const today = formatLocalDateKey(new Date());
+    const component = new PlayHeatmap({ target: document.body, props: {
+      isTotalHeatmap: true, selectedDate: today, onPickDate: vi.fn(),
+      totalPlayTimes: [{ collectionElementId: 1, playDate: today, playTimeSeconds: 15 }],
+    } });
+    try {
+      const cell = document.querySelector('[role="gridcell"][aria-current="date"]');
+      expect(cell?.getAttribute("aria-selected")).toBe("true");
+      expect(cell?.getAttribute("aria-label")).toContain("今日");
+      expect(document.querySelector(".day-info")?.textContent).toMatch(/履歴を表示中.*1分未満/);
+      expect(cell?.closest(".heatmap-month")?.querySelector(".month-time")?.textContent).toBe("1分未満");
+    } finally { component.$destroy(); }
+  });
+
   it("日別記録ではタブ移動先を1つに保ち、矢印で日・週を移動できる", async () => {
     const component = new PlayHeatmap({target: document.body, props: {isTotalHeatmap: true}});
     const entries = () => [...document.querySelectorAll<HTMLElement>('[role="gridcell"][tabindex="0"]')];
