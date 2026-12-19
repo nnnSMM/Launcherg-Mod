@@ -26,17 +26,6 @@ fn registration_upsert(new: &NewCollectionElement) -> Query<'_, Sqlite, SqliteAr
 }
 
 impl RepositoryImpl<CollectionElement> {
-    pub(crate) async fn discord_icon_url(&self, digest: &[u8]) -> anyhow::Result<Option<String>> {
-        Ok(sqlx::query_scalar("SELECT url FROM discord_icon_cache WHERE digest = ?")
-            .bind(digest).fetch_optional(&*self.pool.0).await?)
-    }
-
-    pub(crate) async fn cache_discord_icon(&self, digest: &[u8], url: &str) -> anyhow::Result<()> {
-        query("INSERT INTO discord_icon_cache (digest, url) VALUES (?, ?) ON CONFLICT(digest) DO UPDATE SET url = excluded.url")
-            .bind(digest).bind(url).execute(&*self.pool.0).await?;
-        Ok(())
-    }
-
     pub(crate) async fn discord_run_settings(&self) -> anyhow::Result<(bool, Option<String>)> {
         let records: Vec<(String, Option<String>)> = query_as(
             "SELECT key, value FROM app_settings WHERE key IN (?, ?)",

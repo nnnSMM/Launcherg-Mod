@@ -1722,7 +1722,7 @@ pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules:
     ensure_discord_settings_window(&window)?;
     if enabled {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-        let message = "プレイ中の作品名と経過時間をDiscordに表示し、登録アイコンをCatboxに自動で公開します。Steam・DMMや今後追加するゲーム、変更後のアイコンも対象です。ゲームごとの匿名・非公開設定は優先されます。\n\n公開する権利があり、未成年にも見せられる内容に限ってください。画像はURLを知る人なら誰でも閲覧でき、共有を停止しても削除されません。";
+        let message = "プレイ中の作品名と経過時間をDiscordに表示します。Steam・DMMや今後追加するゲームも対象です。\n\n表紙の取得にはエロゲー批評空間の作品IDをVNDBに送信し、取得した表紙のURLをDiscordに渡します。PC内の画像は送信しません。\n\n公開したくないゲームは、作品ページの歯車から「匿名で共有」または「送信しない」を選べます。どちらもVNDBには問い合わせません。";
         let (accepted, answer) = tokio::sync::oneshot::channel();
         window.dialog().message(message).parent(&window).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
             .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })

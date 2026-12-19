@@ -27,7 +27,7 @@ use super::{
     },
 };
 
-mod icon;
+mod vndb;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const FRESHNESS: Duration = Duration::from_secs(2);
@@ -97,7 +97,7 @@ pub(crate) struct WorkView {
 }
 
 struct WorkSettings {
-    icon: Option<String>,
+    cover: Option<String>,
     title: String,
     mode: Mode,
 }
@@ -252,7 +252,8 @@ impl DiscordPresence {
             admission: tokio::sync::Mutex::new(()),
             changes: watch::channel(()).0,
         });
-        tauri::async_runtime::spawn(service.clone().run(discord_ipc::connect));
+        let covers = vndb::Lookup::new(vndb::resolve);
+        tauri::async_runtime::spawn(service.clone().run(covers, discord_ipc::connect));
         service
     }
 
@@ -400,7 +401,7 @@ impl DiscordPresence {
             anyhow::anyhow!("作品の登録を確定してから設定を開き直してください")
         })?;
         Ok(WorkSettings {
-            icon: None,
+            cover: None,
             mode: Mode::from_db(mode.as_deref(), approved_title.as_deref(), &title)?,
             title,
         })
@@ -575,7 +576,7 @@ enum Payload {
     Named {
         owner: TrackingOwner,
         title: String,
-        icon: Option<String>,
+        cover: Option<String>,
         time: PlayTime,
     },
 }
@@ -611,7 +612,7 @@ impl Payload {
                 json!({ "type": 0, "details": title, "state": elapsed })
             }
         };
-        if let Self::Named { icon: Some(url), .. } = self {
+        if let Self::Named { cover: Some(url), .. } = self {
             value["assets"] = json!({ "large_image": url });
         } else if let Some(asset) = COMMON_ASSET.filter(|asset| {
             !asset.is_empty()
@@ -650,7 +651,7 @@ fn payload(selected: PresenceSelection, work: &WorkSettings, now: Instant) -> Op
             Some(Payload::Named {
                 owner: selected.owner,
                 title: work.title.clone(),
-                icon: work.icon.clone(),
+                cover: work.cover.clone(),
                 time,
             })
         }
@@ -865,8 +866,8 @@ impl DiscordPresence {
     }
 
     // Only reached after Discord has acknowledged a named activity. Recheck
-    // the same grant after disk/DB work and immediately before each HTTP call.
-    fn icon_allowed(&self, stamp: PrivacyStamp) -> bool {
+    // the same grant before each HTTP call and before using the response.
+    fn cover_allowed(&self, stamp: PrivacyStamp) -> bool {
         if self.application_id.is_none() || self.collection.ensure_recovery_ready().is_err() {
             return false;
         }
@@ -888,6 +889,7 @@ impl DiscordPresence {
 
     async fn run<S>(
         self: Arc<Self>,
+        mut cover_lookup: vndb::Lookup,
         connect: impl Fn() -> Result<discord_ipc::Connection<S>, discord_ipc::Error>,
     ) where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -897,7 +899,6 @@ impl DiscordPresence {
             tracking: self.tracker.presence_changes(),
         };
         let mut wire = Wire::default();
-        let mut icon_lookup = icon::Lookup::default();
         let mut connection = None;
         let mut cache = None;
         let mut retry = 0;
@@ -933,7 +934,7 @@ impl DiscordPresence {
                 wire.clear.deadline(now);
             }
             let evaluation = self.evaluate(&cache);
-            icon_lookup.retain(evaluation.desired.as_ref().map(|d| d.stamp));
+            cover_lookup.retain(evaluation.desired.as_ref().map(|d| d.stamp));
             if let Some((key, expires)) = evaluation.load.filter(|_| wire.clear.since.is_none()) {
                 // No polling. Failed reads stay suppressed until the key changes
                 // or the user explicitly retries. A privacy change can interrupt a read.
@@ -1093,9 +1094,9 @@ impl DiscordPresence {
                 let result = tokio::select! { biased;
                     _ = wake.wait(earliest([ticket, Some(expires), wire.ack_expires, close_by])) => continue,
                     frame = connected.idle() => frame,
-                    url = icon_lookup.finish(), if wire.ack.as_ref() == Some(&next) => {
+                    url = cover_lookup.finish(), if wire.ack.as_ref() == Some(&next) => {
                         if let Some(work) = cache.as_mut().and_then(|loaded| loaded.work.as_mut()) {
-                            work.icon = url;
+                            work.cover = url;
                         }
                         continue;
                     }
@@ -1150,7 +1151,7 @@ impl DiscordPresence {
             };
             match result {
                 Some(Ok(())) => {
-                    icon_lookup.start(&self, authorized.stamp, &next);
+                    cover_lookup.start(&self, authorized.stamp, &next);
                     wire.ack = Some(next);
                     wire.ack_expires = Some(authorized.expires);
                     wire.next_update = Some(Instant::now() + UPDATE_INTERVAL);
@@ -1162,10 +1163,10 @@ impl DiscordPresence {
                     // If Discord refused an external image, clear and retry
                     // the previously accepted common artwork once.
                     let error = if matches!(error, discord_ipc::Error::Rejected | discord_ipc::Error::Permanent)
-                        && matches!(next, Payload::Named { icon: Some(_), .. })
+                        && matches!(next, Payload::Named { cover: Some(_), .. })
                     {
                         if let Some(work) = cache.as_mut().and_then(|loaded| loaded.work.as_mut()) {
-                            work.icon = None;
+                            work.cover = None;
                         }
                         discord_ipc::Error::Rejected
                     } else {

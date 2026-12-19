@@ -84,7 +84,7 @@ describe("Settings lifecycle", () => {
     const { component } = await openDiscord(false);
     expect(document.body.textContent).toContain("利用不可");
     expect(document.body.textContent).toContain("LAUNCHERG_DISCORD_APPLICATION_ID");
-    expect(document.body.textContent).not.toContain("Catbox");
+    expect(document.body.textContent).not.toContain("VNDB");
     expect(findButton("有効にする")).toBeUndefined();
     findButton("ショートカット")!.click();
     await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
@@ -117,8 +117,8 @@ describe("Settings lifecycle", () => {
     const component = new Settings({ target: document.body });
     findButton("Discord連携")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("送信停止・解除未確認"));
-    expect(document.body.textContent).toContain("Catbox");
-    expect(document.body.textContent).toContain("アップロード済みの画像は削除されません");
+    expect(document.body.textContent).toContain("作品IDでVNDBから取得");
+    expect(document.body.textContent).toContain("PC内の画像は送信しません");
     const off = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("共有をオフのままにする"));
     expect(off).toBeDefined();
     off?.click();
@@ -137,11 +137,11 @@ describe("Settings lifecycle", () => {
     const popover = new SettingPopover({ target: document.body, props: { gameId: 12 } });
     findButton("Discord連携")!.click();
     const active = (text: string) => expect(findButton(text)?.getAttribute("aria-pressed")).toBe("true");
-    await vi.waitFor(() => active("作品名とアイコンを共有"));
+    await vi.waitFor(() => active("作品名と表紙を共有"));
     findButton("匿名で共有")!.click();
     await vi.waitFor(() => active("匿名で共有"));
-    findButton("作品名とアイコンを共有")!.click();
-    await vi.waitFor(() => active("作品名とアイコンを共有"));
+    findButton("作品名と表紙を共有")!.click();
+    await vi.waitFor(() => active("作品名と表紙を共有"));
     expect(mocks.invoke.mock.calls.filter(([name]) => name === "discord_presence_set_game")).toEqual([
       ["discord_presence_set_game", { token, mode: "anonymous" }],
       ["discord_presence_set_game", { token, mode: "auto" }],

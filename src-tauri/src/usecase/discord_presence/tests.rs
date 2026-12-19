@@ -79,7 +79,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                 }),
                             };
                             let work = WorkSettings {
-                                icon: Some("https://files.catbox.moe/abc123.png".into()),
+                                cover: Some("https://t.vndb.org/cv/04/75904.jpg".into()),
                                 title: title.to_owned(),
                                 mode,
                             };
@@ -96,7 +96,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                 let activity = actual.as_ref().unwrap().activity();
                                 assert_eq!(
                                     activity["assets"],
-                                    json!({"large_image": "https://files.catbox.moe/abc123.png"})
+                                    json!({"large_image": "https://t.vndb.org/cv/04/75904.jpg"})
                                 );
                                 assert_eq!(activity["timestamps"]["start"], 123);
                                 assert_eq!(
@@ -104,7 +104,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                     Some(Payload::Named {
                                         owner,
                                         title: title.to_owned(),
-                                        icon: work.icon.clone(),
+                                        cover: work.cover.clone(),
                                         time: PlayTime::Running(123)
                                     })
                                 );
@@ -119,7 +119,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                         |key| ["type", "details", "assets"].contains(&key.as_str())
                                     ));
                                 assert_eq!(activity["details"], "ゲームをプレイ中");
-                                assert!(!activity.to_string().contains("catbox"));
+                                assert!(!activity.to_string().contains("vndb.org"));
                             }
                         }
                     }
@@ -311,7 +311,8 @@ async fn wait_for_idle_after_ack(pipe: &mut DuplexStream) {
 async fn worker_stays_off_then_clears_exactly_once_when_the_cached_observation_expires() {
     let (_root, service) = fixture().await;
     let (pipes, mut server) = mpsc::unbounded_channel();
-    let worker = tokio::spawn(service.clone().run(move || {
+    let covers = vndb::Lookup::new(|_, _| Box::pin(async { None }));
+    let worker = tokio::spawn(service.clone().run(covers, move || {
         let (client, peer) = tokio::io::duplex(4096);
         pipes.send(peer).unwrap();
         Ok(discord_ipc::Connection::new(client))
@@ -378,7 +379,8 @@ async fn coalesced_privacy_change_clears_the_old_ack_before_republishing_identic
     let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
     observe(&service.tracker, owner, process, Instant::now());
     let (pipes, mut server) = mpsc::unbounded_channel();
-    let worker = tokio::spawn(service.clone().run(move || {
+    let covers = vndb::Lookup::new(|_, _| Box::pin(async { None }));
+    let worker = tokio::spawn(service.clone().run(covers, move || {
         let (client, peer) = tokio::io::duplex(4096);
         pipes.send(peer).unwrap();
         Ok(discord_ipc::Connection::new(client))
@@ -429,7 +431,7 @@ async fn authorization_of_b_checks_a_privacy_revision_under_the_same_boundary() 
     observe(&service.tracker, a, process, Instant::now());
     let a_key = service.evaluate(&None).load.unwrap().0;
     let settings = || WorkSettings {
-        icon: None,
+        cover: None,
         title: "test game".into(),
         mode: Mode::Auto,
     };
@@ -694,7 +696,7 @@ async fn discord_guard_crash_child() {
 }
 
 #[tokio::test]
-async fn icon_grant_expires_when_game_or_registration_changes() {
+async fn cover_grant_expires_when_game_or_registration_changes() {
     let (_root, service) = fixture().await;
     service.set_enabled(true, 0, false).await.unwrap();
     let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
@@ -702,14 +704,14 @@ async fn icon_grant_expires_when_game_or_registration_changes() {
     let key = service.evaluate(&None).load.unwrap().0;
     let cache = Some(LoadedWork { key, work: Some(service.read_work(1).await.unwrap()) });
     let stamp = service.evaluate(&cache).desired.unwrap().stamp;
-    assert!(service.icon_allowed(stamp));
-    let mut lookup = icon::Lookup::default();
+    assert!(service.cover_allowed(stamp));
+    let mut lookup = vndb::Lookup::new(|_, _| panic!("anonymous mode must not query VNDB"));
     lookup.start(&service, stamp, &Payload::Anonymous);
     assert!(time::timeout(Duration::from_millis(20), lookup.finish()).await.is_err());
     let change = service.tracker.changing_presence_registration(&[1]);
-    assert!(!service.icon_allowed(stamp));
+    assert!(!service.cover_allowed(stamp));
     drop(change);
-    assert!(!service.icon_allowed(stamp));
+    assert!(!service.cover_allowed(stamp));
 }
 
 #[tokio::test]
@@ -757,4 +759,50 @@ async fn global_consent_covers_new_games_without_a_per_game_dialog() {
             Mode::Off => assert_eq!(desired, None),
         }
     }
+}
+
+#[tokio::test]
+async fn acknowledged_activity_is_updated_with_vndb_cover_without_changing_the_game() {
+    const COVER: &str = "https://t.vndb.org/cv/04/75904.jpg";
+    let (_root, service) = fixture().await;
+    service.set_enabled(true, 0, false).await.unwrap();
+    let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
+    observe(&service.tracker, owner, process, Instant::now());
+    let (pipes, mut server) = mpsc::unbounded_channel();
+    let covers = vndb::Lookup::new(|service, stamp| {
+        assert_eq!(stamp.owner.game_id(), 1);
+        assert!(service.cover_allowed(stamp));
+        Box::pin(async { Some(COVER.to_owned()) })
+    });
+    let worker = tokio::spawn(service.clone().run(covers, move || {
+        let (client, peer) = tokio::io::duplex(4096);
+        pipes.send(peer).unwrap();
+        Ok(discord_ipc::Connection::new(client))
+    }));
+    let mut pipe = time::timeout(Duration::from_secs(3), server.recv()).await.unwrap().unwrap();
+    read_request(&mut pipe, 0).await;
+    reply(&mut pipe, json!({"cmd":"DISPATCH", "evt":"READY"})).await;
+    let first = read_request(&mut pipe, 1).await;
+    let mut expected = first["args"]["activity"].clone();
+    assert_eq!(expected["details"], "作品 A");
+    assert_ne!(expected["assets"]["large_image"], COVER);
+    acknowledge(&mut pipe, &first).await;
+    wait_for_idle_after_ack(&mut pipe).await;
+    time::pause();
+    for _ in 0..UPDATE_INTERVAL.as_secs() {
+        observe(&service.tracker, owner, process, Instant::now());
+        tokio::task::yield_now().await;
+        time::advance(Duration::from_secs(1)).await;
+    }
+    let updated = read_request(&mut pipe, 1).await;
+    time::resume();
+    expected["assets"] = json!({"large_image": COVER});
+    assert_eq!(updated["args"]["activity"], expected);
+    acknowledge(&mut pipe, &updated).await;
+    wait_for_idle_after_ack(&mut pipe).await;
+    service.begin_shutdown();
+    let clear = read_request(&mut pipe, 1).await;
+    acknowledge(&mut pipe, &clear).await;
+    service.finish_shutdown().await;
+    worker.await.unwrap();
 }

@@ -2653,14 +2653,6 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
-    pub(super) async fn discord_icon_png(&self, game_id: i32) -> Option<Vec<u8>> {
-        let root = self.save_root_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let path = CollectionImageDirs::prepare(Path::new(&root)).icon(&Id::new(game_id));
-            crate::domain::file::artwork::discord_icon_png(Path::new(&path))
-        }).await.ok().flatten()
-    }
-
     pub async fn update_collection_element_icon(
         &self,
         handle: &Arc<AppHandle>,

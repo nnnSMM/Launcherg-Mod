@@ -290,7 +290,7 @@
     </header>
     <div class="space-y-1">
       <fieldset disabled={!discord || saving} aria-label="このゲームの共有方法">
-        <OptionButton text="作品名とアイコンを共有" showIcon selected={discord?.mode === "auto"} on:click={() => void saveDiscord("auto")} />
+        <OptionButton text="作品名と表紙を共有" showIcon selected={discord?.mode === "auto"} on:click={() => void saveDiscord("auto")} />
         <OptionButton text="匿名で共有" showIcon selected={discord?.mode === "anonymous"} on:click={() => void saveDiscord("anonymous")} />
         <OptionButton text="送信しない" showIcon selected={discord?.mode === "off"} on:click={() => void saveDiscord("off")} />
       </fieldset>
