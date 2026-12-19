@@ -84,7 +84,7 @@ describe("Settings lifecycle", () => {
     const { component } = await openDiscord(false);
     expect(document.body.textContent).toContain("利用不可");
     expect(document.body.textContent).toContain("LAUNCHERG_DISCORD_APPLICATION_ID");
-    expect(document.body.textContent).not.toContain("VNDB");
+    expect(document.body.textContent).not.toContain("登録済みの表紙URL");
     expect(findButton("有効にする")).toBeUndefined();
     findButton("ショートカット")!.click();
     await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
@@ -117,7 +117,8 @@ describe("Settings lifecycle", () => {
     const component = new Settings({ target: document.body });
     findButton("Discord連携")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("送信停止・解除未確認"));
-    expect(document.body.textContent).toContain("作品IDでVNDBから取得");
+    expect(document.body.textContent).toContain("登録済みの表紙URL");
+    expect(document.body.textContent).toContain("表紙の内容は自動判定されません");
     expect(document.body.textContent).toContain("PC内の画像は送信しません");
     const off = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("共有をオフのままにする"));
     expect(off).toBeDefined();

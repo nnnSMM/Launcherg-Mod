@@ -79,7 +79,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                 }),
                             };
                             let work = WorkSettings {
-                                cover: Some("https://t.vndb.org/cv/04/75904.jpg".into()),
+                                cover: Some("https://www.suruga-ya.jp/database/pics/game/123.jpg".into()),
                                 title: title.to_owned(),
                                 mode,
                             };
@@ -96,7 +96,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                 let activity = actual.as_ref().unwrap().activity();
                                 assert_eq!(
                                     activity["assets"],
-                                    json!({"large_image": "https://t.vndb.org/cv/04/75904.jpg"})
+                                    json!({"large_image": "https://www.suruga-ya.jp/database/pics/game/123.jpg"})
                                 );
                                 assert_eq!(activity["timestamps"]["start"], 123);
                                 assert_eq!(
@@ -119,7 +119,7 @@ fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
                                         |key| ["type", "details", "assets"].contains(&key.as_str())
                                     ));
                                 assert_eq!(activity["details"], "ゲームをプレイ中");
-                                assert!(!activity.to_string().contains("vndb.org"));
+                                assert!(!activity.to_string().contains("suruga-ya.jp"));
                             }
                         }
                     }
@@ -311,8 +311,7 @@ async fn wait_for_idle_after_ack(pipe: &mut DuplexStream) {
 async fn worker_stays_off_then_clears_exactly_once_when_the_cached_observation_expires() {
     let (_root, service) = fixture().await;
     let (pipes, mut server) = mpsc::unbounded_channel();
-    let covers = vndb::Lookup::new(|_, _| Box::pin(async { None }));
-    let worker = tokio::spawn(service.clone().run(covers, move || {
+    let worker = tokio::spawn(service.clone().run(move || {
         let (client, peer) = tokio::io::duplex(4096);
         pipes.send(peer).unwrap();
         Ok(discord_ipc::Connection::new(client))
@@ -379,8 +378,7 @@ async fn coalesced_privacy_change_clears_the_old_ack_before_republishing_identic
     let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
     observe(&service.tracker, owner, process, Instant::now());
     let (pipes, mut server) = mpsc::unbounded_channel();
-    let covers = vndb::Lookup::new(|_, _| Box::pin(async { None }));
-    let worker = tokio::spawn(service.clone().run(covers, move || {
+    let worker = tokio::spawn(service.clone().run(move || {
         let (client, peer) = tokio::io::duplex(4096);
         pipes.send(peer).unwrap();
         Ok(discord_ipc::Connection::new(client))
@@ -696,7 +694,7 @@ async fn discord_guard_crash_child() {
 }
 
 #[tokio::test]
-async fn cover_grant_expires_when_game_or_registration_changes() {
+async fn privacy_grant_expires_when_game_or_registration_changes() {
     let (_root, service) = fixture().await;
     service.set_enabled(true, 0, false).await.unwrap();
     let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
@@ -704,14 +702,11 @@ async fn cover_grant_expires_when_game_or_registration_changes() {
     let key = service.evaluate(&None).load.unwrap().0;
     let cache = Some(LoadedWork { key, work: Some(service.read_work(1).await.unwrap()) });
     let stamp = service.evaluate(&cache).desired.unwrap().stamp;
-    assert!(service.cover_allowed(stamp));
-    let mut lookup = vndb::Lookup::new(|_, _| panic!("anonymous mode must not query VNDB"));
-    lookup.start(&service, stamp, &Payload::Anonymous);
-    assert!(time::timeout(Duration::from_millis(20), lookup.finish()).await.is_err());
+    assert!(service.privacy_valid(stamp));
     let change = service.tracker.changing_presence_registration(&[1]);
-    assert!(!service.cover_allowed(stamp));
+    assert!(!service.privacy_valid(stamp));
     drop(change);
-    assert!(!service.cover_allowed(stamp));
+    assert!(!service.privacy_valid(stamp));
 }
 
 #[tokio::test]
@@ -761,44 +756,88 @@ async fn global_consent_covers_new_games_without_a_per_game_dialog() {
     }
 }
 
+#[test]
+fn only_known_catalog_image_formats_can_reach_discord() {
+    for url in [
+        "https://pics.dmm.co.jp/digital/pcgame/abc_1/abc_1pl.jpg",
+        "https://pics.dmm.co.jp/mono/game/abc/abcpl.jpg",
+        "https://doujin-assets.dmm.co.jp/digital/game/game_1/game_1pr.jpg",
+        "https://img.dlsite.jp/modpub/images2/work/professional/VJ001000/VJ000001_img_main.jpg",
+        "https://img.dlsite.jp/modpub/images2/work/doujin/RJ001000/RJ000001_img_main.jpg",
+        "https://www.suruga-ya.jp/database/pics/game/123.jpg",
+    ] {
+        assert!(catalog_cover_url(url), "{url}");
+    }
+    for url in [
+        "",
+        "file:///C:/cover.jpg",
+        "http://www.suruga-ya.jp/database/pics/game/123.jpg",
+        "https://www.suruga-ya.jp.example/database/pics/game/123.jpg",
+        "https://www.suruga-ya.jp/database/pics/game/123.jpg?token=private",
+        "https://www.suruga-ya.jp/database/pics/game/../private.jpg",
+        "https://pics.dmm.co.jp/mono/game/abc/otherpl.jpg",
+        "https://pics.dmm.co.jp/digital/pcgame/abc/abcpl%2f.jpg",
+        "https://img.dlsite.jp/modpub/images2/work/doujin/RJ001000/a#b_img_main.jpg",
+    ] {
+        assert!(!catalog_cover_url(url), "{url}");
+    }
+}
+
 #[tokio::test]
-async fn acknowledged_activity_is_updated_with_vndb_cover_without_changing_the_game() {
-    const COVER: &str = "https://t.vndb.org/cv/04/75904.jpg";
+async fn first_activity_uses_the_matching_catalog_url_and_falls_back_on_rejection() {
+    const COVER: &str = "https://www.suruga-ya.jp/database/pics/game/123.jpg";
     let (_root, service) = fixture().await;
+    assert!(service.read_work(1).await.unwrap().cover.is_none());
+    let db = &*service.repository.pool.0;
+    sqlx::query("INSERT INTO all_game_caches (id, gamename, thumbnail_url) VALUES (2, 'Other', ?), (1, 'Game', 'https://example.org/a.jpg')")
+        .bind(COVER).execute(db).await.unwrap();
+    assert!(service.read_work(1).await.unwrap().cover.is_none());
+    sqlx::query("UPDATE all_game_caches SET thumbnail_url = ? WHERE id = 1")
+        .bind(COVER)
+        .execute(db)
+        .await
+        .unwrap();
     service.set_enabled(true, 0, false).await.unwrap();
     let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
     observe(&service.tracker, owner, process, Instant::now());
     let (pipes, mut server) = mpsc::unbounded_channel();
-    let covers = vndb::Lookup::new(|service, stamp| {
-        assert_eq!(stamp.owner.game_id(), 1);
-        assert!(service.cover_allowed(stamp));
-        Box::pin(async { Some(COVER.to_owned()) })
-    });
-    let worker = tokio::spawn(service.clone().run(covers, move || {
+    let worker = tokio::spawn(service.clone().run(move || {
         let (client, peer) = tokio::io::duplex(4096);
         pipes.send(peer).unwrap();
         Ok(discord_ipc::Connection::new(client))
     }));
-    let mut pipe = time::timeout(Duration::from_secs(3), server.recv()).await.unwrap().unwrap();
+    let mut pipe = time::timeout(Duration::from_secs(3), server.recv())
+        .await
+        .unwrap()
+        .unwrap();
     read_request(&mut pipe, 0).await;
     reply(&mut pipe, json!({"cmd":"DISPATCH", "evt":"READY"})).await;
     let first = read_request(&mut pipe, 1).await;
-    let mut expected = first["args"]["activity"].clone();
-    assert_eq!(expected["details"], "作品 A");
-    assert_ne!(expected["assets"]["large_image"], COVER);
-    acknowledge(&mut pipe, &first).await;
-    wait_for_idle_after_ack(&mut pipe).await;
-    time::pause();
-    for _ in 0..UPDATE_INTERVAL.as_secs() {
-        observe(&service.tracker, owner, process, Instant::now());
-        tokio::task::yield_now().await;
-        time::advance(Duration::from_secs(1)).await;
-    }
-    let updated = read_request(&mut pipe, 1).await;
-    time::resume();
-    expected["assets"] = json!({"large_image": COVER});
-    assert_eq!(updated["args"]["activity"], expected);
-    acknowledge(&mut pipe, &updated).await;
+    assert_eq!(first["args"]["activity"]["details"], "作品 A");
+    assert_eq!(first["args"]["activity"]["assets"]["large_image"], COVER);
+    reply(
+        &mut pipe,
+        json!({"cmd":"SET_ACTIVITY","nonce":first["nonce"],"evt":"ERROR","data":{"code":1000}}),
+    )
+    .await;
+
+    let mut pipe = time::timeout(Duration::from_secs(3), server.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    observe(&service.tracker, owner, process, Instant::now());
+    read_request(&mut pipe, 0).await;
+    reply(&mut pipe, json!({"cmd":"DISPATCH", "evt":"READY"})).await;
+    let clear = read_request(&mut pipe, 1).await;
+    assert!(clear["args"]["activity"].is_null());
+    acknowledge(&mut pipe, &clear).await;
+    let fallback = read_request(&mut pipe, 1).await;
+    assert_eq!(fallback["args"]["activity"]["details"], "作品 A");
+    assert_eq!(
+        fallback["args"]["activity"]["assets"],
+        Payload::Anonymous.activity()["assets"]
+    );
+    acknowledge(&mut pipe, &fallback).await;
     wait_for_idle_after_ack(&mut pipe).await;
     service.begin_shutdown();
     let clear = read_request(&mut pipe, 1).await;

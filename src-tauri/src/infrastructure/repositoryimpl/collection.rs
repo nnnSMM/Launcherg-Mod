@@ -64,9 +64,13 @@ impl RepositoryImpl<CollectionElement> {
         Ok(())
     }
 
-    pub(crate) async fn discord_game_settings(&self, id: i32) -> anyhow::Result<Option<(String, Option<String>, Option<String>)>> {
+    pub(crate) async fn discord_game_settings(
+        &self,
+        id: i32,
+    ) -> anyhow::Result<Option<(String, Option<String>, Option<String>, Option<String>)>> {
         Ok(query_as(
-            "SELECT e.gamename, s.mode, s.approved_title FROM collection_elements e
+            "SELECT e.gamename, s.mode, s.approved_title, c.thumbnail_url FROM collection_elements e
+             LEFT JOIN all_game_caches c ON c.id = e.id
              LEFT JOIN discord_presence_game_settings s ON s.collection_element_id = e.id
              WHERE e.id = ? AND NOT EXISTS (
                SELECT 1 FROM collection_element_replacement_operations r
