@@ -22,7 +22,7 @@ use tokio::time::{Duration, Instant};
 use super::error::UseCaseError;
 use super::game_tracker::{
     launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
-    probe_registered_process, probe_registered_process_for_owner, LATE_DISCOVERY_LIMIT, ProcessSearchConfig,
+    probe_registered_process, probe_registered_process_for_owner, LATE_DISCOVERY_LIMIT, ProcessLaunch, ProcessSearchConfig,
 };
 use super::pause_manager::{PauseManager, PresenceRegistrationGuard, TrackingOwner, TrackingPhase, UncertainRegistration};
 use crate::{
@@ -30,9 +30,10 @@ use crate::{
     domain::{
         collection::{CollectionElement, NewCollectionElement, NewCollectionElementDetail},
         file::{
-            ensure_screenshot_thumbnail, import_screenshot_copy, get_icon_path, get_lnk_metadatas,
-            get_screenshot_thumbnail_path, get_thumbnail_path, is_internet_shortcut, save_icon_to_png,
-            save_thumbnail_from_candidates,
+            artwork::repair::{pending_images, ImageRepair, PendingGameImages},
+            artwork::GameRegistration,
+            ensure_screenshot_thumbnail, get_icon_path, get_screenshot_thumbnail_path,
+            get_thumbnail_path, import_screenshot_copy, is_internet_shortcut, CollectionImageDirs,
         },
         repository::collection::{
             CollectionRepository, DailyPlayTime, GameScreenshotCache, PlayTimeUpdate,
@@ -954,6 +955,18 @@ fn replacement_owner_is_unexpired(replacement: &ActiveReplacement, now: Instant)
 const THUMBNAIL_SIZE_CONCURRENCY: usize = 4;
 const SCREENSHOT_DELETE_CONCURRENCY: usize = 4;
 
+async fn run_collection_registration_steps(
+    persist: impl Future<Output = anyhow::Result<()>>,
+    save_images: impl Future<Output = anyhow::Result<bool>>,
+    update_thumbnail_size: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    persist.await?;
+    if save_images.await? {
+        update_thumbnail_size.await?;
+    }
+    Ok(())
+}
+
 async fn run_thumbnail_size_backfill<Query, QueryFuture, Backfill, BackfillFuture>(
     lock: &Mutex<()>,
     query_missing_ids: Query,
@@ -1424,9 +1437,10 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         handle: &Arc<AppHandle>,
         current_id: i32,
-        new_element: &NewCollectionElement,
+        registration: &GameRegistration,
         thumbnail_urls: Vec<String>,
     ) -> anyhow::Result<String> {
+        let new_element = &registration.element;
         self.ensure_recovery_ready()?;
         let operation_id = uuid::Uuid::new_v4().to_string();
         self.reserve_replacement(&operation_id, current_id, new_element.id.value)
@@ -1514,23 +1528,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
 
-            let prepare_result = async {
-                self.repositories
-                    .collection_repository()
-                    .upsert_collection_element(new_element)
-                    .await?;
-                self.save_element_icon_unchecked(handle, new_element)
-                    .await?;
-                self.save_element_thumbnail_from_candidates_unchecked(
-                    handle,
-                    &new_element.id,
-                    thumbnail_urls,
-                )
-                .await?;
-                self.upsert_collection_element_thumbnail_size_unchecked(handle, &new_element.id)
-                    .await
-            }
-            .await;
+            let prepare_result = self
+                .register_game_unchecked(handle, registration, thumbnail_urls)
+                .await;
 
             if let Err(prepare_error) = prepare_result {
                 let rollback_result = self
@@ -2261,6 +2261,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         drop(owner_guard);
         drop(game_guards);
+        crate::interface::logic::prepare_pause_overlay((*handle).clone());
         self.launch_reserved(handle, element, element_id, owner, false).await
     }
 
@@ -2356,26 +2357,17 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 launch_game(&handle, &element, &this.pause_manager, owner).await
             });
             use futures::FutureExt;
-            match launch.catch_unwind().await {
-                Ok(Ok(LaunchResult::Local(launch))) => {
+            let result = launch.catch_unwind().await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります"))
+            });
+            let launch = match result {
+                Ok(LaunchResult::Local(launch)) => {
                     this.pause_manager.set_phase(owner, TrackingPhase::Discovering);
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Ok(()));
-                    let tracking = std::panic::AssertUnwindSafe(async {
-                        if let Some((tree, started_at, already_running)) =
-                            monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
-                        {
-                            if already_running {
-                                focus_tracking_game(&this.pause_manager, element_id);
-                            }
-                            monitor.monitor_process(tree, started_at).await;
-                        }
-                    });
-                    if tracking.catch_unwind().await.is_err() {
-                        monitor.handle_tracking_failure();
-                    }
+                    launch
                 }
-                Ok(Ok(launch)) => {
+                Ok(launch) => {
                     if let LaunchResult::UntrackedStore(code) = launch {
                         let _ = handle.emit("game-launch-notice", (element_id, code));
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
@@ -2389,9 +2381,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     }
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Ok(()));
+                    return;
                 }
-                Ok(Err(error)) => {
-                    if error.to_string() == "LAUNCH_RESULT_UNCERTAIN" {
+                Err(error) => {
+                    let pending = this.pause_manager.pending_dmm_discovery(owner);
+                    if let Some((_, until)) = &pending {
+                        this.pause_manager.mark_uncertain(owner, *until);
+                    } else if error.to_string().starts_with("LAUNCH_RESULT_UNCERTAIN") {
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
                     } else if confirmed_retry && (this.pause_manager.dmm_launch_scope(owner).is_some()
                         || error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
@@ -2402,12 +2398,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     }
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Err(error));
+                    let Some((path, until)) = pending else { return };
+                    ProcessLaunch::ResumeDmm { path, until }
                 }
-                Err(_) => {
-                    this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
-                    let _ = handle.emit("tracking-state-changed", ());
-                    let _ = accepted.send(Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります")));
+            };
+            let tracking = std::panic::AssertUnwindSafe(async {
+                if let Some((tree, started_at, already_running)) =
+                    monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
+                {
+                    if already_running {
+                        focus_tracking_game(&this.pause_manager, element_id);
+                    }
+                    monitor.monitor_process(tree, started_at).await;
                 }
+            });
+            if tracking.catch_unwind().await.is_err() {
+                monitor.handle_tracking_failure();
             }
         }).await?
     }
@@ -2435,6 +2441,25 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             .await?;
         Ok(())
     }
+
+    pub(crate) async fn register_game_unchecked(
+        &self,
+        handle: &Arc<AppHandle>,
+        registration: &GameRegistration,
+        urls: Vec<String>,
+    ) -> anyhow::Result<()> {
+        let dirs = CollectionImageDirs::new(handle);
+        run_collection_registration_steps(
+            self.upsert_collection_element_unchecked(&registration.element),
+            registration.save_images(handle, &dirs, urls),
+            self.upsert_collection_element_thumbnail_size_unchecked(
+                handle,
+                &registration.element.id,
+            ),
+        )
+        .await
+    }
+
     pub async fn upsert_collection_element_thumbnail_size(
         &self,
         handle: &Arc<AppHandle>,
@@ -2537,14 +2562,32 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
-    pub(crate) async fn upsert_collection_elements_unchecked(
+    pub(crate) async fn register_scanned_games_unchecked(
         &self,
-        source: &[NewCollectionElement],
+        handle: &Arc<AppHandle>,
+        games: &[GameRegistration],
+        mut urls: HashMap<i32, String>,
     ) -> anyhow::Result<()> {
-        for element in source {
-            self.upsert_collection_element_unchecked(element).await?;
+        let dirs = CollectionImageDirs::new(handle);
+        let mut tasks = Vec::with_capacity(games.len());
+        for game in games {
+            let candidates = urls.remove(&game.element.id.value).into_iter().collect();
+            tasks.push(game.save_images(handle, &dirs, candidates));
         }
-        Ok(())
+        let results = super::file::settle_bounded_in_order(tasks, THUMBNAIL_SIZE_CONCURRENCY).await;
+        // Settle all writers before releasing the batch's per-game mutation guards.
+        let mut thumbnails = Vec::new();
+        for (game, result) in games.iter().zip(results) {
+            if result? {
+                thumbnails.push(game.element.id.clone());
+            }
+        }
+        for game in games {
+            self.upsert_collection_element_unchecked(&game.element)
+                .await?;
+        }
+        self.concurrency_upsert_collection_element_thumbnail_size_unchecked(handle, thumbnails)
+            .await
     }
 
     pub async fn get_element_by_element_id(
@@ -2620,109 +2663,6 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
         let save_icon_path = get_icon_path(handle, id);
         fs::copy(path, save_icon_path)?;
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub async fn save_element_icon(
-        &self,
-        handle: &Arc<AppHandle>,
-        element: &NewCollectionElement,
-    ) -> anyhow::Result<()> {
-        let _game_guards = self.acquire_game_mutations([element.id.value]).await?;
-        self.save_element_icon_unchecked(handle, element).await
-    }
-
-    pub(crate) async fn save_element_icon_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        element: &NewCollectionElement,
-    ) -> anyhow::Result<()> {
-        let id = &element.id;
-        let icon_path;
-        if let Some(lnk_path) = element.lnk_path.clone() {
-            let metadatas = get_lnk_metadatas(vec![lnk_path.as_str()])?;
-            let metadata = metadatas
-                .get(lnk_path.as_str())
-                .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-            if metadata.icon.to_lowercase().ends_with("ico") {
-                icon_path = metadata.icon.clone();
-            } else {
-                icon_path = metadata.path.clone();
-            }
-        } else if let Some(exe_path) = element.exe_path.clone() {
-            icon_path = exe_path;
-        } else {
-            eprintln!("lnk_path and exe_path are None");
-            return Ok(());
-        }
-        save_icon_to_png(handle, &icon_path, id)?.await?
-    }
-
-    pub async fn save_element_thumbnail_from_candidates(
-        &self,
-        handle: &Arc<AppHandle>,
-        id: &Id<CollectionElement>,
-        src_urls: Vec<String>,
-    ) -> anyhow::Result<()> {
-        let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        self.save_element_thumbnail_from_candidates_unchecked(handle, id, src_urls)
-            .await
-    }
-
-    pub(crate) async fn save_element_thumbnail_from_candidates_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        id: &Id<CollectionElement>,
-        src_urls: Vec<String>,
-    ) -> anyhow::Result<()> {
-        save_thumbnail_from_candidates(handle, id, src_urls).await?
-    }
-
-    #[allow(dead_code)]
-    pub async fn concurrency_save_thumbnails_from_candidates(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, false)
-            .await
-    }
-
-    pub(crate) async fn concurrency_save_thumbnails_from_candidates_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_save_thumbnails_from_candidates_with_mode(handle, args, true)
-            .await
-    }
-
-    async fn concurrency_save_thumbnails_from_candidates_with_mode(
-        &self,
-        handle: &Arc<AppHandle>,
-        args: Vec<(Id<CollectionElement>, Vec<String>)>,
-        unchecked: bool,
-    ) -> anyhow::Result<()> {
-        use futures::StreamExt as _;
-
-        futures::stream::iter(args.into_iter())
-            .map(|(id, urls)| async move {
-                if unchecked {
-                    self.save_element_thumbnail_from_candidates_unchecked(handle, &id, urls)
-                        .await
-                } else {
-                    self.save_element_thumbnail_from_candidates(handle, &id, urls)
-                        .await
-                }
-            })
-            .buffered(50)
-            .for_each(|v| async move {
-                if let Err(e) = v {
-                    eprintln!("[concurrency_save_thumbnails_from_candidates] {}", e)
-                }
-            })
-            .await;
         Ok(())
     }
 
@@ -2964,6 +2904,69 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let _ = handle.emit("recent-games-changed", ());
 
         Ok(applied_seconds)
+    }
+
+    pub(crate) async fn pending_game_images(&self) -> anyhow::Result<Vec<PendingGameImages>> {
+        self.ensure_recovery_ready()?;
+        let ids = self
+            .repositories
+            .collection_repository()
+            .get_registered_game_ids()
+            .await?;
+        let root = PathBuf::from(&self.save_root_dir);
+        Ok(tokio::task::spawn_blocking(move || pending_images(&root, ids)).await?)
+    }
+
+    pub(crate) async fn repair_game_images<F, Fut>(
+        &self,
+        id: i32,
+        urls: Vec<String>,
+        sidecar: F,
+    ) -> anyhow::Result<bool>
+    where
+        F: FnOnce(String, String) -> Fut,
+        Fut: Future<Output = anyhow::Result<()>>,
+    {
+        self.ensure_recovery_ready()?;
+        let id = Id::new(id);
+        let Some(before) = self.get_collection_element_registration(&id).await? else {
+            return Ok(false);
+        };
+        let repair = ImageRepair::fetch(
+            PathBuf::from(&self.save_root_dir),
+            before.clone(),
+            urls,
+            sidecar,
+        )
+        .await?;
+
+        // Do not hold a launch/deletion lock during extraction or network I/O.
+        let _guards = self.acquire_game_mutations([id.value]).await?;
+        let Some(current) = self.get_collection_element_registration(&id).await? else {
+            return Ok(false);
+        };
+        if current.exe_path != before.exe_path || current.lnk_path != before.lnk_path {
+            return Ok(false);
+        }
+        let result = tokio::task::spawn_blocking(move || {
+            let thumbnail = repair.thumbnail.clone();
+            repair
+                .publish()
+                .map(|changed| changed.then(|| image::image_dimensions(thumbnail)))
+        })
+        .await??;
+        let Some(dimensions) = result else {
+            return Ok(false);
+        };
+        if let Some((width, height)) = checked_thumbnail_dimensions(dimensions) {
+            self.repositories
+                .collection_repository()
+                .upsert_collection_element_thumbnail_size(&id, width, height)
+                .await?;
+        } else {
+            self.touch_element_unchecked(&id).await?;
+        }
+        Ok(true)
     }
 
     pub async fn get_all_elements(
@@ -3630,6 +3633,40 @@ mod thumbnail_size_backfill_tests {
     };
     use tokio::sync::Notify;
 
+    #[tokio::test]
+    async fn registration_skips_size_only_when_no_thumbnail_was_saved() {
+        run_collection_registration_steps(async { Ok(()) }, async { Ok(false) }, async {
+            panic!("no thumbnail to measure")
+        })
+        .await
+        .unwrap();
+        let error =
+            run_collection_registration_steps(async { Ok(()) }, async { Ok(true) }, async {
+                anyhow::bail!("size database error")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "size database error");
+    }
+
+    #[tokio::test]
+    async fn registration_propagates_required_local_write_failures_for_rollback() {
+        let database_error = run_collection_registration_steps(
+            async { anyhow::bail!("database error") },
+            async { panic!("must persist before writing images") },
+            async { panic!("must persist before writing dimensions") },
+        )
+        .await;
+        assert!(database_error.is_err());
+        let icon_error = run_collection_registration_steps(
+            async { Ok(()) },
+            async { anyhow::bail!("icon write failed") },
+            async { panic!("registration will be rolled back") },
+        )
+        .await;
+        assert!(icon_error.is_err());
+    }
+
     struct BlockingGate {
         is_open: StdMutex<bool>,
         changed: Condvar,
@@ -4073,6 +4110,111 @@ mod staged_removal_tests {
             .unwrap()
             .unwrap();
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn startup_image_repair_preserves_game_data_and_discards_stale_outputs() {
+        use crate::infrastructure::repositoryimpl::{driver::Db, repository::Repositories};
+        use sqlx::{query, query_as, sqlite::SqlitePoolOptions};
+
+        let root = TempDir::new("startup-repair");
+        let dirs = CollectionImageDirs::prepare(&root.0);
+        let exe = root.0.join("game.exe");
+        fs::write(&exe, b"no embedded icon").unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        query(
+            "CREATE TABLE collection_elements (
+                id INTEGER PRIMARY KEY, gamename TEXT, exe_path TEXT, lnk_path TEXT,
+                install_at DATETIME, thumbnail_width INTEGER, thumbnail_height INTEGER,
+                total_play_time_seconds INTEGER, play_status INTEGER, created_at TEXT
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for id in 1..=3 {
+            query(
+                "INSERT INTO collection_elements VALUES
+                    (?, '作品', ?, NULL, NULL, 1, 1, 3600, 2, '2024-01-01')",
+            )
+            .bind(id)
+            .bind(exe.to_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let repositories = Arc::new(Repositories::new(Db(Arc::new(pool.clone()))));
+        let watcher =
+            crate::usecase::screenshot_watcher::ScreenshotWatcher::new(repositories.clone());
+        let collection = CollectionUseCase::new(
+            root.0.to_string_lossy().into_owned(),
+            repositories,
+            Arc::new(PauseManager::new()),
+            Arc::new(watcher),
+        );
+        collection
+            .game_mutation_context
+            .recovery_gate
+            .ready
+            .store(true, Ordering::Release);
+        assert_eq!(collection.pending_game_images().await.unwrap().len(), 3);
+        for id in 1..=3 {
+            let repair = collection.repair_game_images(id, vec![], |_, dest| async {
+                // A real edit or deletion must not be blocked by extraction.
+                let _guard = collection.acquire_game_mutations([id]).await?;
+                if id == 2 {
+                    query("DELETE FROM collection_elements WHERE id = 2")
+                        .execute(&pool)
+                        .await?;
+                } else if id == 3 {
+                    query("UPDATE collection_elements SET exe_path = 'other.exe' WHERE id = 3")
+                        .execute(&pool)
+                        .await?;
+                }
+                image::RgbaImage::from_pixel(32, 32, image::Rgba([1, 2, 3, 255])).save(dest)?;
+                Ok(())
+            });
+            let changed = tokio::time::timeout(Duration::from_secs(5), repair)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(changed, id == 1);
+            for path in [dirs.icon(&Id::new(id)), dirs.thumbnail(&Id::new(id))] {
+                assert_eq!(Path::new(&path).exists(), id == 1);
+            }
+        }
+        let row: (String, String, i32, i32, String, i32, i32) = query_as(
+            "SELECT gamename, exe_path, total_play_time_seconds, play_status,
+                    created_at, thumbnail_width, thumbnail_height
+               FROM collection_elements WHERE id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                "作品".into(),
+                exe.to_string_lossy().into_owned(),
+                3600,
+                2,
+                "2024-01-01".into(),
+                32,
+                32
+            )
+        );
+        for path in [dirs.icon(&Id::new(1)), dirs.thumbnail(&Id::new(1))] {
+            assert_eq!(
+                fs::read_dir(Path::new(&path).parent().unwrap())
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
     }
 
     #[tokio::test]

@@ -1,70 +1,74 @@
-import { createWritable } from "@/lib/utils";
-import { commandGetTrackingState, commandPlayGame } from "@/lib/command";
+import { commandGetTrackingState, commandPlayGame, type TrackingSession } from "@/lib/command";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { reportError, trackingNotice } from "@/lib/errors";
 import { showInfoToast } from "@/lib/toast";
-import { writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { trackingState } from "@/store/trackingState";
 
-export const [startProcessMap, getStartProcessMap] = createWritable<{
-  [key: string]: number;
-}>({});
+const pendingStarts = writable(new Map<number, Promise<void>>());
+let refreshAfterPlay: (() => Promise<void>) | undefined;
+const isStarting = ({ phase }: TrackingSession) => phase === "launching" || phase === "discovering";
 
-/** 起動要求をゲーム単位で共有し、IPCの二重実行を防ぐ。 */
-export const startingGameIds = writable<Set<number>>(new Set());
+// 起動要求の受付後も、本体の検出を待つ間だけ同じ作品のPlayを止める。
+export const startingGameIds = derived([pendingStarts, trackingState], ([pending, state]) => {
+  const ids = new Set(pending.keys());
+  for (const session of state?.sessions ?? []) {
+    if (isStarting(session)) ids.add(session.gameId);
+  }
+  return ids;
+});
 
-const pendingStarts = new Map<number, Promise<void>>();
+export const startProcessMap = derived(trackingState, (state) => {
+  const processes: Record<number, number> = {};
+  for (const session of state?.sessions ?? []) {
+    if (session.phase === "tracking" && session.processId !== null) {
+      processes[session.gameId] = session.processId;
+    }
+  }
+  return processes;
+});
 
 export const launchGame = (
   gameId: number,
   isRunAsAdmin: boolean,
 ): Promise<void> => {
-  const pending = pendingStarts.get(gameId);
-  if (pending) {
-    return pending;
-  }
+  const pending = get(pendingStarts);
+  const existing = pending.get(gameId);
+  if (existing) return existing;
 
-  startingGameIds.update((ids) => {
-    const next = new Set(ids);
-    next.add(gameId);
-    return next;
-  });
-
-  const request = (async () => {
-    try {
-      await commandPlayGame(gameId, isRunAsAdmin);
-    } finally {
-      pendingStarts.delete(gameId);
-      startingGameIds.update((ids) => {
-        const next = new Set(ids);
-        next.delete(gameId);
-        return next;
-      });
-    }
-  })();
-
-  pendingStarts.set(gameId, request);
+  // 受付結果が状態通知より先に届いても、待機表示を途切れさせない。
+  const request = commandPlayGame(gameId, isRunAsAdmin)
+    .finally(refreshAfterPlay)
+    .finally(() => {
+      pending.delete(gameId);
+      pendingStarts.set(pending);
+    });
+  pending.set(gameId, request);
+  pendingStarts.set(pending);
   return request;
 };
 
 export const listenForTrackingState = () => {
   let disposed = false;
   let revision = -1;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   const unlisteners: UnlistenFn[] = [];
 
   const refresh = async () => {
+    if (disposed) return;
     try {
       const state = await commandGetTrackingState();
       if (disposed || state.revision <= revision) return;
       revision = state.revision;
       trackingState.set(state);
-      startProcessMap.set(Object.fromEntries(state.sessions.flatMap((session) =>
-        session.phase === "tracking" && session.processId !== null
-          ? [[session.gameId, session.processId]]
-          : [],
-      )));
     } catch (error) {
       if (!disposed) reportError("tracking.state", error);
+    } finally {
+      // 最後の通知が欠けてもPlayを無期限にロックしない。
+      clearTimeout(recoveryTimer);
+      if (!disposed && get(trackingState)?.sessions.some(isStarting)) {
+        recoveryTimer = setTimeout(refresh, 5000);
+      }
     }
   };
 
@@ -74,6 +78,7 @@ export const listenForTrackingState = () => {
     else unlisteners.push(unsubscribe);
   };
 
+  refreshAfterPlay = refresh;
   void Promise.all([
     add(listen("tracking-state-changed", refresh)),
     add(listen<[number, string]>("game-launch-notice", ({ payload: [id, code] }) => {
@@ -86,6 +91,8 @@ export const listenForTrackingState = () => {
 
   return () => {
     disposed = true;
+    clearTimeout(recoveryTimer);
+    if (refreshAfterPlay === refresh) refreshAfterPlay = undefined;
     unlisteners.forEach((unsubscribe) => unsubscribe());
   };
 };

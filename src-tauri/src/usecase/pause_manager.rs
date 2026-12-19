@@ -580,9 +580,12 @@ impl PauseManager {
                 && session.phase == TrackingPhase::LaunchUncertain
                 && !session.confirming_retry
                 && !session.changing_registration
+                // For an EXE resolved through the official DMM shortcut, Play rechecks
+                // the original game before and after consent. Keep the full deadline
+                // for recovery of a missing registration and for all other launches.
                 && session
                     .retry_after
-                    .is_some_and(|after| Instant::now() >= after)
+                    .is_some_and(|after| session.dmm_launch_scope.is_some() || Instant::now() >= after)
         })?;
         session.confirming_retry = true;
         Some(RetryConfirmation {
@@ -612,7 +615,8 @@ impl PauseManager {
         let session = state.sessions.get_mut(&owner.0)?;
         session.owner = next;
         session.phase = TrackingPhase::Launching;
-        session.retry_after = None;
+        // Retain the old deadline while preparing the retry. A failed handoff
+        // must not stop discovery of a game launched by the original request.
         session.confirming_retry = false;
         session.probe = Arc::new(tokio::sync::Notify::new());
         session.presence_origin = PresenceOrigin::Unresolved;
@@ -621,6 +625,22 @@ impl PauseManager {
         state.presence_owner = Some(next);
         state.presence_changed();
         Some(next)
+    }
+
+    pub(crate) fn pending_dmm_discovery(
+        &self,
+        owner: TrackingOwner,
+    ) -> Option<(std::path::PathBuf, Instant)> {
+        let state = lock(&self.state);
+        let session = state.sessions.get(&owner.0)?;
+        let until = session.retry_after?;
+        if session.owner != owner
+            || session.phase != TrackingPhase::Launching
+            || Instant::now() >= until
+        {
+            return None;
+        }
+        Some((session.dmm_launch_scope.as_ref()?.executable.clone(), until))
     }
 
     pub(crate) fn begin_uncertain_registration(
@@ -986,7 +1006,33 @@ mod uncertain_launch_tests {
     use std::time::Duration;
 
     #[test]
-    fn dmm_scope_stays_with_the_uncertain_request_across_retry() {
+    fn verified_dmm_retry_keeps_searching_and_a_late_game_wins_over_consent() {
+        let registry = PauseManager::new();
+        let owner = registry.begin_tracking(42).unwrap().0;
+        let scope = DmmLaunchScope {
+            install_dir: "C:/Games/Example".into(),
+            executable: "C:/Games/Example/Game.exe".into(),
+            product_id: "synthetic".into(),
+            game_type: "GMAIN".into(),
+        };
+        assert!(registry.remember_dmm_launch_scope(owner, &scope));
+        registry.set_phase(owner, TrackingPhase::Discovering);
+        assert!(registry.begin_retry_confirmation(owner).is_none());
+        registry.mark_uncertain(owner, Instant::now() + Duration::from_secs(750));
+        assert!(!registry.uncertainty_expired(owner));
+        let consent = registry.begin_retry_confirmation(owner).unwrap();
+        assert!(registry.begin_retry_confirmation(owner).is_none());
+        assert!(registry.can_discover(owner));
+        let game = ProcessKey {
+            pid: 20,
+            created_at: 200,
+        };
+        assert!(registry.claim_process(owner, game));
+        assert!(registry.reserve_retry(&consent).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dmm_scope_stays_with_the_uncertain_request_across_retry() {
         let registry = PauseManager::new();
         let original = registry.begin_tracking(42).unwrap().0;
         let scope = DmmLaunchScope {
@@ -996,9 +1042,18 @@ mod uncertain_launch_tests {
             game_type: "GMAIN".into(),
         };
         assert!(registry.remember_dmm_launch_scope(original, &scope));
-        registry.mark_uncertain(original, Instant::now());
+        assert!(registry.pending_dmm_discovery(original).is_none());
+        let deadline = Instant::now() + Duration::from_secs(750);
+        registry.mark_uncertain(original, deadline);
         let consent = registry.begin_retry_confirmation(original).unwrap();
         let replacement = registry.reserve_retry(&consent).unwrap();
+        assert!(registry.pending_dmm_discovery(original).is_none());
+        assert_eq!(
+            registry.pending_dmm_discovery(replacement),
+            Some((scope.executable.clone(), deadline))
+        );
+        tokio::time::advance(Duration::from_secs(750)).await;
+        assert!(registry.pending_dmm_discovery(replacement).is_none());
         assert_eq!(registry.dmm_launch_scope(replacement), Some(scope.clone()));
         assert!(registry.dmm_launch_scope(original).is_none());
         assert!(!registry.remember_dmm_launch_scope(original, &scope));

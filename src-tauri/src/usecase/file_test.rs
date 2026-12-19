@@ -95,6 +95,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn broken_shortcuts_do_not_cancel_other_registrations_or_lose_their_paths() {
+        let folder = std::env::temp_dir().join(format!("launcherg-scan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let files =
+            ["alpha.exe", "beta.URL", "broken.lnk", "broken.url"].map(|name| folder.join(name));
+        for file in &files {
+            std::fs::write(file, b"invalid").unwrap();
+        }
+        std::fs::write(&files[1], "[InternetShortcut]\nURL=https://example.com").unwrap();
+        let paths = files
+            .each_ref()
+            .map(|path| path.to_string_lossy().into_owned());
+        let usecase = FileUseCase::new(Arc::new(DummyExplorers));
+        let result = usecase
+            .filter_files_to_collection_elements(
+                paths.to_vec(),
+                vec![
+                    AllGameCacheOne::new(1, "alpha".into()),
+                    AllGameCacheOne::new(2, "beta".into()),
+                    AllGameCacheOne::new(3, "broken".into()),
+                ],
+                Arc::new(|_| Ok(())),
+                Arc::new(Mutex::new(|| Ok(()))),
+                |_| async { Ok(((), Default::default())) },
+            )
+            .await;
+        for file in files {
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::remove_dir(folder).unwrap();
+        let (games, scanned, _) = result.unwrap();
+        assert_eq!(games.len(), 2);
+        assert_eq!(scanned, paths[..2]);
+        assert!(games
+            .iter()
+            .any(|game| game.element.id.value == 1
+                && game.element.exe_path.as_ref() == Some(&paths[0])));
+        assert!(games
+            .iter()
+            .any(|game| game.element.id.value == 2
+                && game.element.lnk_path.as_ref() == Some(&paths[1])));
+    }
+
+    #[tokio::test]
     async fn concurrency_get_path_game_map_keeps_matching_results_and_progress() {
         let usecase = FileUseCase::new(Arc::new(DummyExplorers));
         let games = Arc::new(vec![

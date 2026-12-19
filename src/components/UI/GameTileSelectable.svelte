@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus as PSConst } from "@/lib/types";
-  import { createEventDispatcher } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { theme } from "@/store/theme";
   export let sectioned = false;
@@ -29,8 +29,6 @@
 
   const textColorNormalBase = "#374151";
   const textColorSelected = "#1f2937";
-
-  const dispatch = createEventDispatcher<{ toggle: void }>();
 
   $: actualTileWidth = targetImageWidth + tilePadding * 2;
 
@@ -79,6 +77,9 @@
     isSelected && previewTargetPlayStatus !== undefined
       ? previewTargetPlayStatus
       : game.playStatus;
+  $: originalLabel = playStatusLabel[game.playStatus] ?? "不明";
+  $: targetLabel = playStatusLabel[displayPlayStatus] ?? "不明";
+  $: changed = originalLabel !== targetLabel;
   $: currentStatusInfo = playStatusInfo[displayPlayStatus] || {
     label: "不明",
     icon: "i-material-symbols-help-outline-rounded",
@@ -150,7 +151,9 @@
     {visibleTileRingStyle}
   "
   aria-pressed={isSelected}
-  on:click={() => dispatch("toggle")}
+  data-game-id={game.id}
+  title={game.gamename + "\n現在の状態: " + originalLabel + (changed ? "\n変更先: " + targetLabel : "")}
+  on:click
   {disabled}
   on:mouseenter={() => (isHovered = true)}
   on:mouseleave={() => (isHovered = false)}
@@ -173,7 +176,7 @@
     {:else}
       <img
         src={thumbnailSrc}
-        alt={game.gamename}
+        alt=""
         class="w-full h-full object-cover"
         on:error={handleImageError}
         loading="lazy"
@@ -201,8 +204,8 @@
     >
       {game.gamename}
     </p>
-    <p class="text-xs text-opacity-90" style="color: {textFillColorForLabel};">
-      {currentStatusInfo.label}
+    <p class="text-xs truncate" style="color: {textFillColorForLabel};">
+      {originalLabel}{#if changed}<span aria-hidden="true"> → </span><span class="sr-only">から変更先 </span><strong>{targetLabel}</strong>{/if}
     </p>
   </div>
 </button>

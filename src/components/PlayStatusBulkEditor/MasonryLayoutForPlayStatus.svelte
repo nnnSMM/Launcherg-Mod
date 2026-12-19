@@ -55,7 +55,7 @@
           ? previewTargetPlayStatus
           : undefined}
         {disabled}
-        on:toggle={() => onToggleSelection(element.id)}
+        on:click={() => onToggleSelection(element.id)}
         itemHeight={height}
         targetImageWidth={imgDisplayWidth}
         imageDisplayHeight={imgDisplayHeight}

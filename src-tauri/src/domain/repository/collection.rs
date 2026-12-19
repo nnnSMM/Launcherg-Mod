@@ -71,6 +71,7 @@ pub struct ReplacementPreviousState {
 #[async_trait]
 pub trait CollectionRepository {
     async fn get_all_elements(&self) -> Result<Vec<CollectionElement>>;
+    async fn get_registered_game_ids(&self) -> Result<Vec<Id<CollectionElement>>>;
     async fn get_element_by_element_id(
         &self,
         id: &Id<CollectionElement>,

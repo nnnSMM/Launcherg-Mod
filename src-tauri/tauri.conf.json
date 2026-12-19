@@ -54,18 +54,6 @@
         "minHeight": 576,
         "decorations": false,
         "visible": false
-      },
-      {
-        "label": "overlay",
-        "fullscreen": true,
-        "resizable": false,
-        "title": "Overlay",
-        "transparent": true,
-        "alwaysOnTop": true,
-        "decorations": false,
-        "skipTaskbar": true,
-        "visible": false,
-        "url": "/#/overlay"
       }
     ],
     "security": {

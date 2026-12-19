@@ -1,3 +1,5 @@
+import { historyView, showLibraryAnalysis } from "@/store/pageSession";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -104,6 +106,8 @@ const element = (id: number) =>
 
 describe("Stats daily play time loading", () => {
   beforeEach(() => {
+    historyView.set({year:0, day:"", lifetime:true});
+    showLibraryAnalysis.set(false);
     mocks.loadElements.mockResolvedValue([]);
     mocks.refetchElements.mockResolvedValue([]);
     mocks.listener = null;
@@ -122,6 +126,22 @@ describe("Stats daily play time loading", () => {
     document.body.innerHTML = "";
     mocks.elementsStore.reset();
     vi.clearAllMocks();
+  });
+
+  it("日別データの待機中は取得済みの集計を残し、カレンダーと履歴の領域を確保する", async () => {
+    let finish!: (rows: unknown[]) => void;
+    mocks.getAllDailyPlayTimes.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { default: Stats } = await import("./Stats.svelte");
+    mocks.elementsStore.emit([element(1)]);
+    const component = new Stats({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".pending-calendar")).not.toBeNull());
+      expect(document.querySelector("#stats-summary")?.textContent).toContain("1本");
+      expect(document.querySelector(".pending-records")?.textContent).toContain("プレイ履歴");
+      finish([]);
+      await vi.waitFor(() => expect(document.querySelector(".pending-calendar")).toBeNull());
+      expect(document.querySelector(".pending-records")).toBeNull();
+    } finally { component.$destroy(); }
   });
 
   it("loads all daily rows once per collection snapshot instead of once per game", async () => {
@@ -200,6 +220,91 @@ describe("Stats daily play time loading", () => {
       expect(document.body.textContent).not.toContain("累計時間");
     });
     component.$destroy();
+  });
+
+  it("履歴と分析を切り替えても同日・欠損日の登録順、旧中断状態、連続日数を保つ", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue(["2024-03-01", "2024-02-28", "2024-02-29", "2024-03-04"]
+      .map(playDate => ({ collectionElementId: 1, playDate, playTimeSeconds: 60 })));
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit(["invalid", "2024-01-01", null, "2024-01-01", "1960-01-01"].map((date, index) =>
+      ({ ...element(index + 1), playStatus: index, registeredAt: date, lastPlayAt: date })));
+    await vi.waitFor(() => expect(document.querySelector("#stats-summary")?.textContent).toContain("直近 1日"));
+    expect(document.querySelector("#stats-summary")?.textContent).toContain("3日");
+    expect(document.querySelector(".stats-added-row")).toBeNull();
+    showLibraryAnalysis.set(true);
+    await tick();
+    expect([...document.querySelectorAll(".stats-added-row")].map(row => row.getAttribute("title")))
+      .toEqual(["Game 2", "Game 4", "Game 1", "Game 3", "Game 5"]);
+    expect(document.querySelector(".stats-status-row:last-child")?.textContent).toMatch(/中断\s*2本/);
+    component.$set({ sectioned: true });
+    await tick();
+    expect(document.querySelector('[aria-label^="最終プレイ:"]')?.getAttribute("title")).toBe("Game 2");
+    component.$destroy();
+  });
+
+  it("カレンダーの選択と前後の移動、年ごとの時間順を履歴に反映する", async () => {
+    mocks.getAllDailyPlayTimes.mockResolvedValue([
+      { collectionElementId: 1, playDate: "2023-05-01", playTimeSeconds: 120 },
+      { collectionElementId: 1, playDate: "2024-05-06", playTimeSeconds: 300 },
+      { collectionElementId: 1, playDate: "2024-05-06", playTimeSeconds: 600 },
+      { collectionElementId: 2, playDate: "2024-06-05", playTimeSeconds: 360 },
+    ]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([element(1), element(2)]);
+    const active = () => document.querySelector(".session time")?.getAttribute("datetime");
+    const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
+    try {
+      await vi.waitFor(() => expect(active()).toBe("2024-06-05"));
+      expect(button(".ranking .game strong").textContent).toBe("Game 2");
+      button(".ranking button[aria-pressed=false]").click();
+      button(".heatmap-cell.active").click();
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      expect(button(".ranking .game strong").textContent).toBe("Game 1");
+      expect(button(".session .day").textContent).toContain("15分");
+      expect(document.querySelectorAll(".session .game")).toHaveLength(1);
+      button('[aria-label="次の記録日"]').click();
+      await tick();
+      expect(active()).toBe("2024-06-05");
+      button(".heatmap-cell.active").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      button(".report-switch button:last-child").click();
+      await tick();
+      expect(document.querySelector("#stats-patterns")).not.toBeNull();
+      button(".report-switch button").click();
+      await tick();
+      expect(active()).toBe("2024-05-06");
+      const year = document.querySelector<HTMLSelectElement>('select[aria-label="表示期間"]')!;
+      year.selectedIndex = Array.from(year.options).findIndex(option => option.textContent === "2023年");
+      year.dispatchEvent(new Event("change"));
+      await tick();
+      expect(active()).toBe("2023-05-01");
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledOnce();
+    } finally {
+      component.$destroy();
+    }
+  });
+
+  it("通常表示でも日別記録の取得失敗を0分と区別し、全体統計を残したまま再試行できる", async () => {
+    mocks.getAllDailyPlayTimes.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    const { default: Stats } = await import("./Stats.svelte");
+    const component = new Stats({ target: document.body });
+    mocks.elementsStore.emit([{ ...element(1), totalPlayTimeSeconds: 600 }]);
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".stats-notice--warning button")).not.toBeNull());
+      const metrics = () => Array.from(document.querySelectorAll("#stats-summary dd"), el => el.textContent);
+      expect(metrics().slice(1, 4)).toEqual(["10分", "—", "—"]);
+      expect(document.querySelector(".ranking .game")?.textContent).toContain("Game 1");
+      document.querySelector<HTMLButtonElement>(".stats-notice--warning button")!.click();
+      await vi.waitFor(() => expect(metrics().slice(1, 4)).toEqual(["10分", "0分", "0日"]));
+      expect(mocks.getAllDailyPlayTimes).toHaveBeenCalledTimes(2);
+      expect(document.querySelector(".stats-notice--warning")).toBeNull();
+    } finally {
+      component.$destroy();
+    }
   });
 
   it("Folioは日別記録の失敗を表示して再取得でき、全体統計も残す", async () => {

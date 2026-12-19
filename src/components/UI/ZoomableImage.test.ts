@@ -70,6 +70,26 @@ describe("ZoomableImage preload ownership", () => {
     globalThis.Image = OriginalImage;
   });
 
+  it("centers toolbar zoom on the visible image and restores the fit scale", async () => {
+    const component = new ZoomableImage({ target: document.body, props: { src: "cover.png" } });
+    try {
+      await loadDisplayedImage(800, 400);
+      const image = document.querySelector("img")!;
+      const fit = image.style.transform;
+      component.zoomBy(1.5);
+      await tick();
+      expect(image.style.transform).toContain("translate(-200px, 0px) scale(1.5)");
+      component.resetZoom();
+      await tick();
+      expect(image.style.transform).toBe(fit);
+      component.zoomBy(0.8);
+      await tick();
+      expect(image.style.transform).toBe(fit);
+    } finally {
+      component.$destroy();
+    }
+  });
+
   it("keeps at most one pending preload while sources change rapidly", async () => {
     const component = new ZoomableImage({
       target: document.body,

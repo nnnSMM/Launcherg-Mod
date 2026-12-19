@@ -120,6 +120,55 @@ describe("MobileCompanion connection and drafts", () => {
     await receive({ type: "library_response", games: [game(1), game(2)] });
   };
 
+  it("検索結果が空のときは検索と絞り込みをまとめて解除できる", async () => {
+    await mount();
+    const input = document.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "missing";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const toggle = document.querySelector<HTMLButtonElement>(".filter-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await tick();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const filters = document.querySelectorAll<HTMLButtonElement>(".filter-strip button");
+    filters[4].click();
+    await tick();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".current-filter")?.textContent).toContain(filters[4].textContent?.trim());
+    expect(document.querySelectorAll(".game-card")).toHaveLength(0);
+    document.querySelector<HTMLButtonElement>(".clear-filters")!.click();
+    await tick();
+    expect(input.value).toBe("");
+    expect(filters[0].getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelectorAll(".game-card")).toHaveLength(2);
+    expect(document.activeElement).toBe(document.querySelector(".library-toolbar h2"));
+  });
+
+  it("0本の同期完了を読み込み中と区別し、操作タブから待機画面を開ける", async () => {
+    await mount();
+    await receive({ type: "library_response", games: [] });
+    expect(document.querySelector(".library-view .empty-state")?.textContent).toContain("ゲームがありません");
+    expect(document.querySelector(".clear-filters")).toBeNull();
+    document.querySelectorAll<HTMLButtonElement>(".bottom-nav button")[1].click();
+    await tick();
+    expect(document.querySelector(".controller-content:not(.hidden) .controller-waiting")?.textContent)
+      .toContain("起動中のゲームを待っています");
+  });
+
+  it("PC未接続の操作タブから接続画面に移れる", async () => {
+    await mount();
+    room.onMemberLeft.emit({ member: { id: "pc" } });
+    await flush();
+    document.querySelectorAll<HTMLButtonElement>(".bottom-nav button")[1].click();
+    await tick();
+    const button = document.querySelector<HTMLButtonElement>(".controller-waiting button")!;
+    expect(button.textContent).toContain("接続画面を開く");
+    button.click();
+    await tick();
+    expect(document.querySelector(".connect-content:not(.hidden) .connect-card.offline")).not.toBeNull();
+  });
+
   it("LAN HTTPでは外部認証なしで接続し、メモを保存できる", async () => {
     class LanEvents {
       onopen: (()=>void) | null = null;
@@ -149,48 +198,10 @@ describe("MobileCompanion connection and drafts", () => {
     } finally { random.mockRestore(); vi.unstubAllGlobals(); }
   });
 
-  it("PCからスマホ用デザインを受け取り、切替と解除を反映する", async () => {
+  it("旧PCから送信されたスタイルを適用しない", async () => {
     await mount();
     await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:red}"});
-    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".mobile-shell");
     await receive({type:"design_surface", companionCss:".game-card{color:blue}"});
-    expect(document.getElementById("launcherg-ai-surface")?.textContent).toContain(".game-card");
-    await receive({type:"design_surface", companionCss:null});
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
-    room.onMemberLeft.emit({ member: { id: "pc" } });
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-  });
-
-  it("スマホで説明だけのデザインを受け取り、標準復帰と切断で解除する", async () => {
-    await mount();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{color:red}'});
-    expect(document.getElementById('launcherg-design-tooltip')?.textContent).toContain('.tippy-box');
-    document.getElementById('launcherg-ai-surface-recovery')!.shadowRoot!.querySelector('button')!.click();
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{color:blue}'});
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-    room.onMemberLeft.emit({ member: { id: "pc" } });
-    expect(document.getElementById('launcherg-design-tooltip')).toBeNull();
-  });
-
-  it("スマホで危険なCSSを受け取っても適用しない", async () => {
-    await mount();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    await receive({type:"design_surface", companionCss:'.mobile-shell{background:url(https://bad.test)}'});
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"design_surface", companionCss:null, tooltipCss:'.tippy-box{background:url(https://bad.test)}'});
-    expect(document.getElementById("launcherg-design-tooltip")).toBeNull();
-    expect(document.getElementById("launcherg-ai-surface-recovery")).toBeNull();
-  });
-
-  it("スマホで標準表示へ戻すと、同じ接続の遅延応答では再適用しない", async () => {
-    await mount();
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:green}"});
-    document.getElementById("launcherg-ai-surface-recovery")!.shadowRoot!.querySelector("button")!.click();
-    expect(document.getElementById("launcherg-ai-surface")).toBeNull();
-    await receive({type:"library_response", games:[game(1)], companionCss:".mobile-shell{color:green}"});
-    await receive({type:"design_surface", companionCss:".mobile-shell{color:red}"});
     expect(document.getElementById("launcherg-ai-surface")).toBeNull();
   });
 
@@ -219,12 +230,14 @@ describe("MobileCompanion connection and drafts", () => {
     await edit("sent text");
     const request = await save();
     expect(document.body.textContent).toContain("メモを同期中です");
+    expect(document.querySelector(".detail-panel .detail-memo-editor button")?.textContent).toContain("同期中…");
     expect(document.body.textContent).not.toContain("メモを同期しました");
     await receive({ type: "memo_ack", gameId: 1, requestId: "other", ok: true });
     expect(document.body.textContent).toContain("メモを同期中です");
     await edit("new draft");
     await receive({ type: "memo_ack", gameId: 1, requestId: request.requestId, ok: true });
     expect(document.body.textContent).toContain("その後の編集は未同期です");
+    expect(document.querySelector(".detail-panel .detail-memo-editor button")?.textContent).toContain("メモを同期");
     await receive({ type: "memo", gameId: 1, text: "sent text" });
     expect(draftText()).toBe("new draft");
     const secondRequest = await save();

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   playGame: vi.fn(),
   getTrackingState: vi.fn(),
   listen: vi.fn(),
+  showInfoToast: vi.fn(),
 }));
 
 vi.mock("@/lib/command", () => ({
@@ -13,8 +14,10 @@ vi.mock("@/lib/command", () => ({
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@/lib/toast", () => ({ showInfoToast: mocks.showInfoToast }));
 
 import type { TrackingState } from "@/lib/command";
+import { trackingState } from "./trackingState";
 import {
   launchGame,
   listenForTrackingState,
@@ -25,12 +28,10 @@ import {
 describe("launchGame", () => {
   beforeEach(() => {
     mocks.playGame.mockReset();
-    startProcessMap.set({});
-    startingGameIds.set(new Set());
   });
 
   afterEach(() => {
-    startingGameIds.set(new Set());
+    trackingState.set(null);
   });
 
   it("同じゲームの起動要求を1つのIPCにまとめる", async () => {
@@ -59,6 +60,57 @@ describe("launchGame", () => {
 
     await expect(launchGame(8, false)).rejects.toBe(error);
     expect(get(startingGameIds)).toEqual(new Set());
+  });
+
+  it("起動受付後も本体を探している作品だけ待ち、確認付き再試行と前面表示を妨げない", async () => {
+    mocks.playGame.mockResolvedValue(undefined);
+    const request = launchGame(7, false);
+    const snapshot: TrackingState = {
+      revision: 1, isTracking: true, isPaused: false, activeGameId: null, activeProcessId: null,
+      sessions: [
+        { gameId: 7, sessionId: "a", phase: "discovering", processId: null, isPaused: false },
+        { gameId: 8, sessionId: "b", phase: "launching", processId: null, isPaused: false },
+        { gameId: 9, sessionId: "c", phase: "tracking", processId: 123, isPaused: true },
+      ],
+    };
+    trackingState.set(snapshot);
+    await request;
+    expect(get(startingGameIds)).toEqual(new Set([7, 8]));
+    expect(get(startProcessMap)).toEqual({ 9: 123 });
+    const [a, b, c] = snapshot.sessions;
+    trackingState.set({
+      ...snapshot, revision: 2,
+      sessions: [{ ...a, phase: "launchUncertain" }, { ...b, phase: "tracking", processId: 456 }, { ...c, phase: "finishing" }],
+    });
+    expect(get(startingGameIds)).toEqual(new Set());
+    expect(get(startProcessMap)).toEqual({ 8: 456 });
+  });
+
+  it("起動受付が状態通知より先でも、Playを一瞬有効にしない", async () => {
+    const idle: TrackingState = {
+      revision: 0, isTracking: false, isPaused: false,
+      activeGameId: null, activeProcessId: null, sessions: [],
+    };
+    mocks.listen.mockResolvedValue(vi.fn());
+    mocks.getTrackingState.mockResolvedValueOnce(idle).mockResolvedValue({
+      ...idle, revision: 1, isTracking: true,
+      sessions: [{ gameId: 7, sessionId: "a", phase: "discovering", processId: null, isPaused: false }],
+    } satisfies TrackingState);
+    mocks.playGame.mockResolvedValue(undefined);
+    const dispose = listenForTrackingState();
+    const busy: boolean[] = [];
+    const stop = startingGameIds.subscribe((ids) => busy.push(ids.has(7)));
+    try {
+      await vi.waitFor(() => expect(get(trackingState)).toBe(idle));
+      const request = launchGame(7, false);
+      const firstBusy = busy.indexOf(true);
+      await request;
+      expect(firstBusy).toBeGreaterThanOrEqual(0);
+      expect(busy.slice(firstBusy)).not.toContain(false);
+    } finally {
+      stop();
+      dispose();
+    }
   });
 });
 
@@ -94,4 +146,63 @@ it("購読後に取得し、新しい応答のあとに届く古い応答と同�
   await vi.waitFor(() => expect(get(startProcessMap)).toEqual({}));
   dispose();
   expect(unsub).toHaveBeenCalledTimes(2);
+});
+
+it("本体検出の通知が途切れても待機を解消し、再試行可能になったら再取得を止める", async () => {
+  vi.useFakeTimers();
+  mocks.listen.mockResolvedValue(vi.fn());
+  const session = { gameId: 7, sessionId: "a", processId: null, isPaused: false };
+  const state = { activeGameId: null, activeProcessId: null, isPaused: false };
+  mocks.getTrackingState.mockReset()
+    .mockResolvedValueOnce({
+      ...state, revision: 1, isTracking: true, sessions: [{ ...session, phase: "discovering" }],
+    } satisfies TrackingState)
+    .mockResolvedValue({
+      ...state, revision: 2, isTracking: false, sessions: [{ ...session, phase: "launchUncertain" }],
+    } satisfies TrackingState);
+  const dispose = listenForTrackingState();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get(startingGameIds).has(7)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(get(startingGameIds).has(7)).toBe(false);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(mocks.getTrackingState).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+    vi.useRealTimers();
+    trackingState.set(null);
+  }
+});
+
+it("ゲーム追加時にも既存の通知で公式ショートカットを案内する", async () => {
+  let notify: ((event: { payload: [number, string] }) => void) | undefined;
+  mocks.showInfoToast.mockClear();
+  mocks.listen.mockImplementation(async (
+    name: string,
+    callback: (event: { payload: [number, string] }) => void,
+  ) => {
+    if (name === "game-launch-notice") notify = callback;
+    return vi.fn();
+  });
+  mocks.getTrackingState.mockResolvedValue({
+    revision: 0,
+    isTracking: false,
+    isPaused: false,
+    activeGameId: null,
+    activeProcessId: null,
+    sessions: [],
+  } satisfies TrackingState);
+  const previousLaunchRequests = mocks.playGame.mock.calls.length;
+  const dispose = listenForTrackingState();
+  try {
+    await vi.waitFor(() => expect(notify).toBeDefined());
+    notify?.({ payload: [7, "STORE_SHORTCUT_REQUIRED"] });
+    expect(mocks.showInfoToast).toHaveBeenCalledWith(
+      expect.stringContaining("ショートカットを作成してからPlay"),
+    );
+    expect(mocks.playGame).toHaveBeenCalledTimes(previousLaunchRequests);
+  } finally {
+    dispose();
+  }
 });

@@ -108,6 +108,8 @@ export default defineConfig(async () => ({
   resolve: {
     preserveSymlinks: true,
     alias: {
+      // Only the public entry in src/main.ts needs the lightweight landing page.
+      "./App.svelte": fileURLToPath(new URL("./src/mock/Pages.svelte", import.meta.url)),
       "@/store/works": fileURLToPath(new URL("./src/mock/works.ts", import.meta.url)),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
       "@tauri-apps/api/app": fileURLToPath(new URL("./src/mock/tauri-app.ts", import.meta.url)),

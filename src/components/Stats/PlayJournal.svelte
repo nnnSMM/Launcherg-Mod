@@ -52,7 +52,7 @@
   {#if error}<div class="journal-notice" role="alert"><p>{error}</p><button disabled={busy} on:click={() => dispatch("retry")}>再読み込み</button></div>{/if}
   <div class="journal-monthbar">
     <div class="journal-month-switch"><button aria-label="前の月" on:click={() => changeMonth(-1)}><span class="i-material-symbols-chevron-left-rounded" /></button><h2 aria-live="polite">{monthLabel}</h2><button aria-label="次の月" on:click={() => changeMonth(1)}><span class="i-material-symbols-chevron-right-rounded" /></button></div>
-    <div class="journal-date-tools"><button on:click={() => goToMonth(today)}>今月</button>{#if latest}<button on:click={() => goToMonth(latest)}>最後の記録へ</button>{/if}</div>
+    <div class="journal-date-tools"><button on:click={() => goToMonth(today)}>今月</button>{#if latest}<button on:click={() => latest && goToMonth(latest)}>最後の記録へ</button>{/if}</div>
   </div>
   <div class="journal-desk">
     <div class="journal-calendar" role="group" aria-label={monthLabel + "のカレンダー"}>

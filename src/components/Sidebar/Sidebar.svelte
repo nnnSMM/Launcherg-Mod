@@ -11,6 +11,7 @@
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import DesktopNavigation from "./DesktopNavigation.svelte";
 
+  export let desktop = false;
   export let catalogOnly = false;
   export let rightAligned = false;
   export let redesigned = false;
@@ -45,7 +46,8 @@
   );
   const getElementOptions = () => get(elementOptions);
 
-  const { filtered } = useFilter(query, elementOptions, getElementOptions);
+  // A key press after typing must reach the current results.
+  const { filtered } = useFilter(query, elementOptions, getElementOptions, desktop ? 0 : undefined);
 
   const playStatusAttributes = derived(
     currentAttributes,
@@ -75,7 +77,7 @@
   );
 
   import { localStorageWritable } from "@/lib/utils";
-  const sidebarWidth = localStorageWritable("sidebar-width", 320);
+  const sidebarWidth = localStorageWritable("sidebar-width", desktop ? 254 : 320);
 
   let isResizing = false;
 
@@ -104,6 +106,7 @@
 <div
   bind:this={sidebarElement}
   class="library-sidebar h-full min-h-0 relative border-solid border-border-primary flex-shrink-0 overflow-hidden transition-colors duration-300 {isWorkDetail ? 'bg-transparent border-border-primary backdrop-blur-none' : 'bg-bg-secondary'}"
+  class:narrow={desktop && $sidebarWidth <= 224}
   class:border-r-1px={$showSidebar}
   style="width: {$showSidebar ? `${$sidebarWidth}px` : '0px'};"
 >
@@ -113,6 +116,13 @@
       <div
         class="min-h-0 min-w-0 w-full flex-1 grid grid-rows-[min-content_min-content_1fr]"
       >
+        {#if desktop}
+          <div class="index-heading">
+            <span>{shownCount < totalCount ? "絞り込み結果" : "ゲーム一覧"}</span>
+            <span class="count">{$loading && !totalCount ? "—" : shownCount}</span>
+          </div>
+          <div></div>
+        {:else}
         <div class="min-w-0 w-full">
           <SubHeader {totalCount} {shownCount} />
         </div>
@@ -126,8 +136,10 @@
             on:toggleAttributeEnabled={(e) => toggleAttribute(e.detail.key)}
           />
         </div>
+        {/if}
         <div class="mt-1 min-h-0 min-w-0 w-full">
           <CollectionElements
+            {desktop}
             collectionElement={$shown}
             loading={$loading}
             error={$error}
@@ -140,7 +152,7 @@
           />
         </div>
       </div>
-      {#if redesigned && !catalogOnly}<DesktopNavigation tools compact />{/if}
+      {#if redesigned && !catalogOnly}<DesktopNavigation tools compact={!desktop} />{/if}
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div
         class="catalog-resize absolute top-0 w-1.5 h-full cursor-col-resize hover:bg-accent-primary/50 transition-colors z-50 -mr-[1px]"
@@ -151,3 +163,24 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .index-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 22px 0;
+    color: rgb(var(--color-text-tertiary));
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .count {
+    padding: 1px 7px;
+    min-width: 24px;
+    border-radius: 6px;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    background: rgb(var(--color-bg-tertiary));
+  }
+</style>

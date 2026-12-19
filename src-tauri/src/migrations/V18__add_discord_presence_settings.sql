@@ -1,4 +1,15 @@
-CREATE TABLE discord_presence_game_settings (
+-- Development builds used V17 for Discord before main assigned it to the cache index.
+-- Early installations may have an incomplete V1 schema.
+CREATE TABLE IF NOT EXISTS all_game_caches (
+    id INTEGER PRIMARY KEY,
+    gamename TEXT NOT NULL,
+    thumbnail_url TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_all_game_caches_created_at ON all_game_caches(created_at);
+
+CREATE TABLE IF NOT EXISTS discord_presence_game_settings (
     collection_element_id INTEGER PRIMARY KEY REFERENCES collection_elements(id) ON DELETE CASCADE,
     mode TEXT NOT NULL CHECK (mode IN ('share', 'anonymous', 'off')),
     approved_title TEXT,
@@ -7,7 +18,7 @@ CREATE TABLE discord_presence_game_settings (
 );
 
 -- A pending replacement can temporarily upsert the target and then restore it.
-CREATE TRIGGER discord_presence_registration_changed
+CREATE TRIGGER IF NOT EXISTS discord_presence_registration_changed
 AFTER UPDATE OF gamename, exe_path, lnk_path ON collection_elements
 WHEN (OLD.gamename IS NOT NEW.gamename OR OLD.exe_path IS NOT NEW.exe_path OR OLD.lnk_path IS NOT NEW.lnk_path)
  AND NOT EXISTS (SELECT 1 FROM collection_element_replacement_operations
@@ -17,7 +28,7 @@ BEGIN
 END;
 
 -- Finalization changes the journal state before deleting the source in the same transaction.
-CREATE TRIGGER discord_presence_replacement_committed
+CREATE TRIGGER IF NOT EXISTS discord_presence_replacement_committed
 AFTER UPDATE OF state ON collection_element_replacement_operations
 WHEN OLD.state = 'pending' AND NEW.state = 'committed'
 BEGIN

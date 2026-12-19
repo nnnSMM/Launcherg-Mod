@@ -30,7 +30,7 @@ vi.mock("@tauri-apps/plugin-http", () => ({
   fetch: mocks.httpFetch,
 }));
 
-vi.mock("../store/memo", () => ({
+vi.mock("../store/memoState", () => ({
   memo: { update: vi.fn() },
 }));
 
@@ -183,25 +183,7 @@ describe("skyWay connection ownership", () => {
     vi.restoreAllMocks();
   });
 
-  it("接続後のデザイン変更とDefaultへの復帰をスマホへ送る", async () => {
-    const fixture = createConnectionFixture();
-    mocks.contextCreate.mockResolvedValue(fixture.context);
-    mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
-    mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
-    const {skyWay} = await import("./skyway");
-    const {customDesign} = await import("./customDesign");
-    const {exampleDesignPack} = await import("@/lib/designPack");
-    await skyWay.connect();
-    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}",tooltip:".tippy-box{color:blue}"}});
-    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}",tooltipCss:".tippy-box{color:blue}"}));
-    customDesign.apply({...exampleDesignPack, surfaces:{companion:".mobile-shell{color:red}",tooltip:".tippy-box{color:green}"}});
-    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:red}",tooltipCss:".tippy-box{color:green}"}));
-    customDesign.useDefault();
-    expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:null,tooltipCss:null}));
-    skyWay.cleanup();
-  });
-
-  it("作品一覧の取得に依存せず、スマホの購読成立時にデザインを送る", async () => {
+  it("スマホの購読時にデザインを送信しない", async () => {
     const remoteStream = {contentType:"data", onData:createEvent<unknown>()};
     const publisher = {id:"phone", subscribe:vi.fn().mockResolvedValue(undefined)};
     const fixture = createConnectionFixture([{id:"remote", contentType:"data", publisher}]);
@@ -210,12 +192,9 @@ describe("skyWay connection ownership", () => {
     mocks.roomFindOrCreate.mockResolvedValue(fixture.room);
     mocks.createDataStream.mockResolvedValue(fixture.localDataStream);
     const {skyWay} = await import("./skyway");
-    const {customDesign} = await import("./customDesign");
-    const {exampleDesignPack} = await import("@/lib/designPack");
-    customDesign.apply({...exampleDesignPack,surfaces:{companion:".mobile-shell{color:green}"}});
     await skyWay.connect();
-    await vi.waitFor(() => expect(fixture.localDataStream.write).toHaveBeenCalledWith(JSON.stringify({type:"design_surface", companionCss:".mobile-shell{color:green}",tooltipCss:null})));
-    customDesign.useDefault();
+    await vi.waitFor(() => expect(publisher.subscribe).toHaveBeenCalled());
+    expect(fixture.localDataStream.write).not.toHaveBeenCalledWith(expect.stringContaining("design_surface"));
     skyWay.cleanup();
   });
 

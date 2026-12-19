@@ -323,4 +323,6 @@
     z-index: 20;
     pointer-events: none;
   }
+  :global(html[data-theme="light"]) .ghost-tab { background-color: rgb(var(--color-bg-secondary)); }
+  :global(html[data-theme="light"]) .drop-indicator { background-color: var(--highlight); }
 </style>

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   initializeTabs: vi.fn(),
   syncSelectedToLocation: vi.fn(),
   initializeAllGameCache: vi.fn(),
+  repairGameImages: vi.fn(),
   ensureRegisteredStories: vi.fn(),
   registerCollectionElementDetails: vi.fn(),
   initializeAppUpdate: vi.fn(),
@@ -45,6 +46,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
+vi.mock("@/router/route", async () => {
+  const { default: Route } = await import("./test/LaunchModeLayout.svelte");
+  return { routes: { "/": Route, "*": Route } };
+});
+vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
   routeLoaded: vi.fn(),
@@ -63,6 +70,10 @@ vi.mock("@/store/theme", () => ({
 
 vi.mock("@/lib/scrapeAllGame", () => ({
   initializeAllGameCache: mocks.initializeAllGameCache,
+}));
+
+vi.mock("@/lib/repairGameImages", () => ({
+  repairGameImagesForStartup: mocks.repairGameImages,
 }));
 
 vi.mock("@/store/works", () => ({
@@ -135,6 +146,7 @@ describe("App window initialization", () => {
       expect(mocks.getLaunchRequest).not.toHaveBeenCalled();
       expect(mocks.syncSelectedToLocation).not.toHaveBeenCalled();
       expect(mocks.initializeAllGameCache).not.toHaveBeenCalled();
+      expect(mocks.repairGameImages).not.toHaveBeenCalled();
       expect(mocks.ensureRegisteredStories).not.toHaveBeenCalled();
       expect(mocks.registerCollectionElementDetails).not.toHaveBeenCalled();
 
@@ -143,7 +155,7 @@ describe("App window initialization", () => {
     15_000,
   );
 
-  it("main window starts update initialization only once", async () => {
+  it("main window starts update initialization and image repair only once", async () => {
     mocks.windowLabel = "main";
     (window as Window & { __TAURI_INTERNALS__?: unknown })
       .__TAURI_INTERNALS__ = {};
@@ -152,6 +164,7 @@ describe("App window initialization", () => {
 
     await vi.waitFor(() => {
       expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();
+      expect(mocks.repairGameImages).toHaveBeenCalledOnce();
     });
     await Promise.resolve();
     expect(mocks.initializeAppUpdate).toHaveBeenCalledOnce();

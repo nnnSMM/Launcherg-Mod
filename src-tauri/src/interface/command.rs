@@ -8,12 +8,12 @@ use super::{
 };
 use crate::{
     domain::{
-        collection::NewCollectionElement,
         distance::find_nearest,
+        dmm_shortcut::{DmmInstallations, StoreShortcutRequired},
         file::{
-            get_exe_path_from_lnk, get_file_created_at_sync, get_icon_path, get_lnk_metadatas,
-            get_thumbnail_candidate_urls, get_thumbnail_path, is_internet_shortcut, normalize,
-            replace_game_image_atomically,
+            artwork::repair::PendingGameImages, artwork::GameRegistration, get_exe_path_from_lnk,
+            get_icon_path, get_thumbnail_path, is_internet_shortcut, normalize,
+            replace_game_image_atomically, save_exe_file_png, CollectionImageDirs,
         },
         repository::collection::{
             DailyPlayTime as DomainDailyPlayTime, GameScreenshotCache as DomainGameScreenshotCache,
@@ -398,30 +398,68 @@ fn register_screenshot_window_ack(
     });
 }
 
-async fn run_collection_registration_steps<Persist, Icon, Thumbnail, ThumbnailSize>(
-    persist: Persist,
-    save_icon: Icon,
-    save_thumbnail: Thumbnail,
-    update_thumbnail_size: ThumbnailSize,
-) -> anyhow::Result<()>
-where
-    Persist: Future<Output = anyhow::Result<()>>,
-    Icon: Future<Output = anyhow::Result<()>>,
-    Thumbnail: Future<Output = anyhow::Result<()>>,
-    ThumbnailSize: Future<Output = anyhow::Result<()>>,
-{
-    persist.await?;
-    save_icon.await?;
-
-    if let Err(error) = save_thumbnail.await {
-        log::warn!(
-            "[upsert_collection_element] thumbnail fetch failed; registration kept: {error:#}"
-        );
-        return Ok(());
+async fn prepare_game_registration(
+    modules: &Modules,
+    game: AllGameCacheOne,
+    exe: Option<String>,
+    lnk: Option<String>,
+) -> anyhow::Result<(GameRegistration, Vec<String>)> {
+    let id = game.id;
+    let registration = tauri::async_runtime::spawn_blocking(move || {
+        GameRegistration::from_paths(id, game.gamename, exe, lnk)
+    })
+    .await??;
+    let mut urls = vec![game.thumbnail_url];
+    if let Ok(Some(cached)) = modules.all_game_cache_use_case().get(id).await {
+        urls.push(cached.thumbnail_url);
     }
-    update_thumbnail_size.await?;
+    Ok((registration, urls))
+}
 
-    Ok(())
+async fn notify_missing_dmm_shortcuts(
+    handle: &AppHandle,
+    modules: &Modules,
+    added: &[GameRegistration],
+    dmm_installations: Option<DmmInstallations>,
+) {
+    let executables: Vec<_> = added
+        .iter()
+        .filter_map(|registration| {
+            let game = &registration.element;
+            let path = game.exe_path.as_ref()?;
+            std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                .then(|| (game.id.value, path.clone()))
+        })
+        .collect();
+    if executables.is_empty() {
+        return;
+    }
+
+    let missing = tauri::async_runtime::spawn_blocking(move || {
+        let dmm_installations = dmm_installations.unwrap_or_else(DmmInstallations::read_current);
+        executables
+            .into_iter()
+            .filter(|(_, path)| {
+                dmm_installations.registration_needs_shortcut(std::path::Path::new(path))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    for (id, path) in missing {
+        let current = modules
+            .collection_use_case()
+            .get_collection_element_registration(&Id::new(id))
+            .await
+            .ok()
+            .flatten();
+        if current.as_ref().and_then(|game| game.exe_path.as_deref()) == Some(path.as_str()) {
+            let _ = handle.emit("game-launch-notice", (id, StoreShortcutRequired.to_string()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -504,87 +542,6 @@ mod tests {
             || Ok(crate::usecase::pause_manager::ProcessKey { pid: 100, created_at: 1 }),
             || panic!("input must not be sent after tracking ends"),
         ).is_err());
-    }
-
-    #[tokio::test]
-    async fn missing_remote_thumbnail_does_not_fail_collection_registration() {
-        let persisted = Arc::new(AtomicBool::new(false));
-        let icon_saved = Arc::new(AtomicBool::new(false));
-        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
-
-        let result = run_collection_registration_steps(
-            {
-                let persisted = persisted.clone();
-                async move {
-                    persisted.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-            {
-                let icon_saved = icon_saved.clone();
-                async move {
-                    icon_saved.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-            async { Err(anyhow::anyhow!("thumbnail request returned 404 Not Found")) },
-            {
-                let thumbnail_size_checked = thumbnail_size_checked.clone();
-                async move {
-                    thumbnail_size_checked.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-        )
-        .await;
-
-        assert!(result.is_ok());
-        assert!(persisted.load(Ordering::SeqCst));
-        assert!(icon_saved.load(Ordering::SeqCst));
-        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn icon_failure_still_fails_collection_registration_before_optional_artwork() {
-        let thumbnail_attempted = Arc::new(AtomicBool::new(false));
-        let thumbnail_size_checked = Arc::new(AtomicBool::new(false));
-
-        let result = run_collection_registration_steps(
-            async { Ok(()) },
-            async { Err(anyhow::anyhow!("icon write failed")) },
-            {
-                let thumbnail_attempted = thumbnail_attempted.clone();
-                async move {
-                    thumbnail_attempted.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-            {
-                let thumbnail_size_checked = thumbnail_size_checked.clone();
-                async move {
-                    thumbnail_size_checked.store(true, Ordering::SeqCst);
-                    Ok(())
-                }
-            },
-        )
-        .await;
-
-        assert!(result.is_err());
-        assert!(!thumbnail_attempted.load(Ordering::SeqCst));
-        assert!(!thumbnail_size_checked.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn thumbnail_size_failure_remains_a_registration_failure() {
-        let result = run_collection_registration_steps(
-            async { Ok(()) },
-            async { Ok(()) },
-            async { Ok(()) },
-            async { Err(anyhow::anyhow!("thumbnail size database write failed")) },
-        )
-        .await;
-
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1305,10 +1262,15 @@ pub async fn launch_shortcut_game(
         .await
     {
         if let Ok(game_id) = game_id_str.parse::<i32>() {
-            modules
+            let launch = modules
                 .collection_use_case()
-                .play_game_and_track(handle.into(), game_id)
-                .await?;
+                .play_game_and_track(handle.clone().into(), game_id)
+                .await;
+            if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
+                super::shortcut::show_store_shortcut_required(&handle);
+                return Ok(());
+            }
+            launch?;
         }
     }
     Ok(())
@@ -1379,15 +1341,16 @@ pub async fn create_elements_in_pc(
         .get_all_game_cache()
         .await?;
 
-    let store_dirs = tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories)
-        .await.map_err(anyhow::Error::from)?;
-    let (new_elements, _game_guards) = modules
+    let (store_dirs, dmm_installations) =
+        tauri::async_runtime::spawn_blocking(crate::domain::file::store_import_directories_with_dmm)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let (new_elements, scanned_files, game_guards) = modules
         .file_use_case()
         .filter_files_to_collection_elements(
-            &handle,
-            explore_files.clone(),
+            explore_files,
             all_game_cache,
-            emit_progress,
+            emit_progress.clone(),
             process_each_game_file_callback,
             |candidates| async {
                 let collection = modules.collection_use_case();
@@ -1420,50 +1383,35 @@ pub async fn create_elements_in_pc(
         )
         .await?;
 
-    let new_elements_game_caches = modules
-        .all_game_cache_use_case()
-        .get_by_ids(new_elements.iter().map(|v| v.id.value).collect())
-        .await?;
-    let new_element_ids = new_elements
-        .iter()
-        .map(|element| element.id.clone())
-        .collect::<Vec<Id<_>>>();
+    let mut thumbnail_urls = std::collections::HashMap::new();
+    for games in new_elements.chunks(900) {
+        let ids = games.iter().map(|game| game.element.id.value).collect();
+        let cached = modules.all_game_cache_use_case().get_by_ids(ids).await?;
+        thumbnail_urls.extend(cached.into_iter().map(|game| (game.id, game.thumbnail_url)));
+    }
     modules
         .collection_use_case()
-        .concurrency_save_thumbnails_from_candidates_unchecked(
-            &handle,
-            new_elements_game_caches
-                .into_iter()
-                .map(|v| {
-                    let urls = new_elements
-                        .iter()
-                        .find(|element| element.id.value == v.id)
-                        .map(|element| {
-                            get_thumbnail_candidate_urls(element, v.thumbnail_url.clone())
-                        })
-                        .unwrap_or_else(|| vec![v.thumbnail_url.clone()]);
-                    (Id::new(v.id), urls)
-                })
-                .collect(),
-        )
+        .register_scanned_games_unchecked(&handle, &new_elements, thumbnail_urls)
         .await?;
-
-    modules
-        .collection_use_case()
-        .upsert_collection_elements_unchecked(&new_elements)
-        .await?;
-
-    modules
-        .collection_use_case()
-        .concurrency_upsert_collection_element_thumbnail_size_unchecked(&handle, new_element_ids)
-        .await?;
+    let _ = emit_progress("アイコンとサムネイルの処理が完了しました。".to_owned());
 
     modules
         .explored_cache_use_case()
-        .add_cache(explore_files)
+        .add_cache(scanned_files)
         .await?;
 
-    Ok(new_elements.into_iter().map(|v| v.gamename).collect())
+    drop(game_guards);
+    notify_missing_dmm_shortcuts(
+        &handle,
+        modules.inner(),
+        &new_elements,
+        Some(dmm_installations),
+    )
+    .await;
+    Ok(new_elements
+        .into_iter()
+        .map(|game| game.element.gamename)
+        .collect())
 }
 
 #[tauri::command]
@@ -1518,47 +1466,11 @@ pub async fn upsert_collection_element(
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
 ) -> Result<bool, CommandError> {
-    if let Some(path) = &exe_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-    if let Some(path) = &lnk_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-
-    let install_at;
-    if let Some(path) = exe_path.clone() {
-        install_at = get_file_created_at_sync(&path);
-    } else if let Some(path) = lnk_path.clone() {
-        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
-        let metadata = metadatas
-            .get(path.as_str())
-            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-
-        install_at = get_file_created_at_sync(&metadata.path);
-    } else {
-        install_at = None;
-    }
-    let thumbnail_url = game_cache.thumbnail_url;
-    let new_element = NewCollectionElement::new(
-        Id::new(game_cache.id),
-        game_cache.gamename,
-        exe_path,
-        lnk_path,
-        install_at,
-    );
-    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
+    let (registration, thumbnail_urls) =
+        prepare_game_registration(modules.inner(), game_cache, exe_path, lnk_path).await?;
+    let new_element = &registration.element;
     let handle = Arc::new(handle);
-    let _game_guards = modules
+    let game_guards = modules
         .collection_use_case()
         .acquire_game_mutations([new_element.id.value])
         .await?;
@@ -1576,25 +1488,10 @@ pub async fn upsert_collection_element(
     let thumbnail_existed =
         std::path::Path::new(&get_thumbnail_path(&handle, &new_element.id)).exists();
 
-    let upsert_result = run_collection_registration_steps(
-        modules
-            .collection_use_case()
-            .upsert_collection_element_unchecked(&new_element),
-        modules
-            .collection_use_case()
-            .save_element_icon_unchecked(&handle, &new_element),
-        modules
-            .collection_use_case()
-            .save_element_thumbnail_from_candidates_unchecked(
-                &handle,
-                &new_element.id,
-                thumbnail_urls,
-            ),
-        modules
-            .collection_use_case()
-            .upsert_collection_element_thumbnail_size_unchecked(&handle, &new_element.id),
-    )
-    .await;
+    let upsert_result = modules
+        .collection_use_case()
+        .register_game_unchecked(&handle, &registration, thumbnail_urls)
+        .await;
 
     if let Err(upsert_error) = upsert_result {
         if let Err(rollback_error) = modules
@@ -1616,6 +1513,16 @@ pub async fn upsert_collection_element(
         return Err(CommandError::Anyhow(upsert_error));
     }
 
+    drop(game_guards);
+    if previous.as_ref().and_then(|game| game.exe_path.as_ref()) != new_element.exe_path.as_ref() {
+        notify_missing_dmm_shortcuts(
+            &handle,
+            modules.inner(),
+            std::slice::from_ref(&registration),
+            None,
+        )
+        .await;
+    }
     Ok(created)
 }
 
@@ -1628,49 +1535,14 @@ pub async fn prepare_collection_element_replacement(
     lnk_path: Option<String>,
     game_cache: AllGameCacheOne,
 ) -> Result<String, CommandError> {
-    if let Some(path) = &exe_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-    if let Some(path) = &lnk_path {
-        if !std::path::Path::new(path).is_file() {
-            return Err(CommandError::Anyhow(anyhow::anyhow!(
-                "指定されたパスはファイルではありません: {}",
-                path
-            )));
-        }
-    }
-
-    let install_at = if let Some(path) = exe_path.clone() {
-        get_file_created_at_sync(&path)
-    } else if let Some(path) = lnk_path.clone() {
-        let metadatas = get_lnk_metadatas(vec![path.as_str()])?;
-        let metadata = metadatas
-            .get(path.as_str())
-            .ok_or(anyhow::anyhow!("metadata cannot get"))?;
-        get_file_created_at_sync(&metadata.path)
-    } else {
-        None
-    };
-    let thumbnail_url = game_cache.thumbnail_url;
-    let new_element = NewCollectionElement::new(
-        Id::new(game_cache.id),
-        game_cache.gamename,
-        exe_path,
-        lnk_path,
-        install_at,
-    );
-    let thumbnail_urls = get_thumbnail_candidate_urls(&new_element, thumbnail_url);
+    let (registration, thumbnail_urls) =
+        prepare_game_registration(modules.inner(), game_cache, exe_path, lnk_path).await?;
     Ok(modules
         .collection_use_case()
         .prepare_collection_element_replacement(
             &Arc::new(handle),
             current_id,
-            &new_element,
+            &registration,
             thumbnail_urls,
         )
         .await?)
@@ -1763,14 +1635,23 @@ pub async fn get_store_import_dirs() -> Result<Vec<String>, CommandError> {
 #[tauri::command]
 pub async fn play_game(
     handle: AppHandle,
+    window: WebviewWindow,
     modules: State<'_, Arc<Modules>>,
     element_id: i32,
     _is_admin: Option<bool>,
 ) -> Result<(), CommandError> {
-    Ok(modules
+    let launch = modules
         .collection_use_case()
-        .play_game_and_track(handle.into(), element_id)
-        .await?)
+        .play_game_and_track(handle.clone().into(), element_id)
+        .await;
+    if window.label() == "tray_menu"
+        && launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>())
+    {
+        super::shortcut::show_store_shortcut_required(&handle);
+        return Ok(());
+    }
+    launch?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1896,7 +1777,7 @@ pub async fn get_collection_element(
         .collection_use_case()
         .get_element_by_element_id(&Id::new(collection_element_id))
         .await
-        .map(|v| CollectionElement::from_domain(&Arc::new(handle), v))
+        .map(|v| CollectionElement::from_domain(&CollectionImageDirs::new(&handle), v))
     {
         Ok(v) => Ok(v),
         Err(e) => {
@@ -1951,17 +1832,51 @@ pub async fn create_element_details(
 }
 
 #[tauri::command]
+pub async fn get_pending_game_images(
+    modules: State<'_, Arc<Modules>>,
+) -> Result<Vec<PendingGameImages>, CommandError> {
+    Ok(modules.collection_use_case().pending_game_images().await?)
+}
+
+#[tauri::command]
+pub async fn repair_game_images(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    id: i32,
+    thumbnail_url: Option<String>,
+) -> Result<bool, CommandError> {
+    let mut urls: Vec<_> = thumbnail_url.into_iter().collect();
+    if let Ok(Some(cached)) = modules.all_game_cache_use_case().get(id).await {
+        urls.push(cached.thumbnail_url);
+    }
+    let handle = Arc::new(handle);
+    let image_handle = &handle;
+    let changed = modules
+        .collection_use_case()
+        .repair_game_images(id, urls, |exe, dest| async move {
+            save_exe_file_png(image_handle, &exe, &dest)?.await?
+        })
+        .await?;
+    if changed {
+        let _ = handle.emit("recent-games-changed", ());
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
 pub async fn get_all_elements(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<Vec<CollectionElement>, CommandError> {
-    let handle = &Arc::new(handle);
-    Ok(modules
+    let handle = Arc::new(handle);
+    let elements = modules
         .collection_use_case()
-        .get_all_elements(handle)
-        .await?
+        .get_all_elements(&handle)
+        .await?;
+    let dirs = CollectionImageDirs::new(&handle);
+    Ok(elements
         .into_iter()
-        .map(|v| CollectionElement::from_domain(handle, v))
+        .map(|v| CollectionElement::from_domain(&dirs, v))
         .collect())
 }
 

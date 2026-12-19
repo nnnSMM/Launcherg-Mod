@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { hasContext, onDestroy, onMount, setContext } from "svelte";
+  import { theme } from "@/store/theme";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_PALETTE, channels, WORK_COLOR, createWorkColors } from "./workPalette";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import WorkLoading from "./WorkLoading.svelte";
   import Hero from "@/components/Work/Hero.svelte";
   import GlassInfo from "@/components/Work/GlassInfo.svelte";
   import {
@@ -20,6 +24,17 @@
   export let element: CollectionElement;
   export let scrollY: number = 0;
   const isDemoBuild = import.meta.env.BASE_URL === "./";
+
+  // A palette belongs to this detail view only. Embedded designs own their colors.
+  // undefined is still measuring, null shows the default theme when the cover is unavailable or skipped.
+  const colors = createWorkColors();
+  const palette = colors.palette;
+  const themeable = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT);
+  if (themeable) {
+    setContext(WORK_PALETTE, palette);
+    setContext(WORK_COLOR, colors);
+  }
+  $: if (themeable) colors.select(element.id);
 
   let actualRenderedH = 0;
   let heroHeight = 0;
@@ -76,7 +91,7 @@
     },
   });
 
-  $: if (bgImage) {
+  $: if (bgImage && !sectioned) {
     actualRenderedH = 0;
     loadedImage = null;
     imageLoader.load(bgImage);
@@ -205,8 +220,9 @@
   $: glassTopY = heroHeight - defaultNegativeMargin - effectiveOffset;
 
   onMount(() => {
+    if (!containerEl) return;
     resizeObserver = new ResizeObserver(() => renderScheduler.request());
-    if (containerEl) resizeObserver.observe(containerEl);
+    resizeObserver.observe(containerEl);
     renderScheduler.request();
   });
 
@@ -240,7 +256,17 @@
     <GlassInfo {work} {element} />
   </div>
 {:else if sectioned}
-  <div class="session-work w-full min-w-0">
+  {#if $palette === undefined}
+    <WorkLoading params={{ id: String(element.id) }} onSkip={() => palette.set(null)} />
+  {/if}
+  <div
+    style:display={$palette === undefined ? "none" : undefined}
+    class="session-work w-full min-w-0"
+    class:work-tinted={!!$palette}
+    style:--work-tint={$palette?.tint}
+    style:--work-action={$palette?.action}
+    style:--work-ink={$palette && channels($palette[$theme])}
+  >
     <Hero {element} sessioned />
     <GlassInfo {work} {element} journal={presentation === "folio"} />
   </div>

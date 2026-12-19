@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { push } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
+  import GameArtwork from "@/components/Home/GameArtwork.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import PlayHeatmap from "@/components/Work/PlayHeatmap.svelte";
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import { commandGetAllCollectionElementDailyPlayTimes } from "@/lib/command";
   import {
+    addDays,
     buildPlayHeatmap,
     formatLocalDateKey,
     parseLocalDateKey,
@@ -27,9 +30,14 @@
   import { reportError } from "@/lib/errors";
   export let sectioned = false;
   export let journal = false;
+  import PlayHistory from "@/components/Stats/PlayHistory.svelte";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { showLibraryAnalysis } from "@/store/pageSession";
   import PlayJournal from "@/components/Stats/PlayJournal.svelte";
   import { theme } from "@/store/theme";
 
+  const nativeView = getContext(NATIVE_PRESENTATION_CONTEXT);
+  $: standard = !sectioned && !journal && !nativeView;
   let statsRoot: HTMLDivElement;
   function revealSection(id: string) {
     const section = statsRoot.querySelector<HTMLElement>(`#${id}`);
@@ -41,18 +49,6 @@
     label: string;
     value: string;
     caption: string;
-    icon: string;
-    toneClass: string;
-  };
-
-  type StatusStat = {
-    status: PlayStatusType;
-    label: string;
-    icon: string;
-    count: number;
-    percent: number;
-    barClass: string;
-    softClass: string;
   };
 
   type BarStat = {
@@ -72,38 +68,21 @@
     ? $theme === "light" ? { r: 24, g: 99, b: 79 } : { r: 151, g: 224, b: 201 }
     : { r: 72, g: 122, b: 249 };
   const now = new Date();
-  const statusOrder: PlayStatusType[] = [
-    PlayStatus.Unplayed,
-    PlayStatus.Playing,
-    PlayStatus.Cleared,
-    PlayStatus.Interrupted,
+  const statuses = [
+    { status: PlayStatus.Unplayed, barClass: "bg-ui-tertiary", softClass: "bg-ui-tertiary/12 text-text-tertiary" },
+    { status: PlayStatus.Playing, barClass: "bg-accent-primary", softClass: "bg-accent-primary/12 text-accent-primary" },
+    { status: PlayStatus.Cleared, barClass: "bg-accent-success", softClass: "bg-accent-success/12 text-accent-success" },
+    { status: PlayStatus.Interrupted, barClass: "bg-accent-warning", softClass: "bg-accent-warning/12 text-accent-warning" },
   ];
 
-  const statusStyles: Record<
-    PlayStatusType,
-    { barClass: string; softClass: string }
-  > = {
-    [PlayStatus.Unplayed]: {
-      barClass: "bg-ui-tertiary",
-      softClass: "bg-ui-tertiary/12 text-text-tertiary",
-    },
-    [PlayStatus.Playing]: {
-      barClass: "bg-accent-primary",
-      softClass: "bg-accent-primary/12 text-accent-primary",
-    },
-    [PlayStatus.Cleared]: {
-      barClass: "bg-accent-success",
-      softClass: "bg-accent-success/12 text-accent-success",
-    },
-    [PlayStatus.Interrupted]: {
-      barClass: "bg-accent-warning",
-      softClass: "bg-accent-warning/12 text-accent-warning",
-    },
-    [PlayStatus.LegacyShelved]: {
-      barClass: "bg-accent-warning",
-      softClass: "bg-accent-warning/12 text-accent-warning",
-    },
-  };
+  function countStatuses(games: CollectionElement[]) {
+    const counts = new Map<PlayStatusType, number>();
+    for (const { playStatus } of games) {
+      const status = playStatus === PlayStatus.LegacyShelved ? PlayStatus.Interrupted : playStatus;
+      counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return counts;
+  }
 
   const weekdayLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -122,14 +101,19 @@
     return Number.isNaN(date.getTime()) ? null : date;
   };
 
-  const sortByNullableDateDesc = (
-    a: string | null | undefined,
-    b: string | null | undefined,
-  ) => {
-    return (
-      (parseDateTime(b)?.getTime() ?? 0) - (parseDateTime(a)?.getTime() ?? 0)
-    );
-  };
+  function lastPlayed(games: CollectionElement[]) {
+    let latest: CollectionElement | undefined;
+    let newest = -Infinity;
+    for (const game of games) {
+      if (!game.lastPlayAt) continue;
+      const time = parseDateTime(game.lastPlayAt)?.getTime() ?? 0;
+      if (time > newest) {
+        latest = game;
+        newest = time;
+      }
+    }
+    return latest;
+  }
 
   const createPercent = (value: number, max: number) =>
     max > 0 ? Math.round((value / max) * 100) : 0;
@@ -146,22 +130,14 @@
       : dateKey;
   };
 
-  const addDays = (date: Date, days: number) => {
-    const next = new Date(date);
-    next.setDate(next.getDate() + days);
-    return next;
-  };
-
   const calculateStreakStats = (
     rows: CollectionElementDailyPlayTime[],
   ): StreakStats => {
-    const activeDates = Array.from(
-      new Set(
-        rows
-          .filter((row) => row.playTimeSeconds > 0)
-          .map((row) => row.playDate.slice(0, 10)),
-      ),
-    ).sort();
+    const dates = new Set<string>();
+    for (const row of rows) {
+      if (row.playTimeSeconds > 0) dates.add(row.playDate.slice(0, 10));
+    }
+    const activeDates = [...dates].sort();
 
     let longest = 0;
     let currentRun = 0;
@@ -183,7 +159,7 @@
     let recent = 0;
     if (latestDate) {
       let cursor = parseLocalDateKey(latestDate);
-      while (cursor && activeDates.includes(formatLocalDateKey(cursor))) {
+      while (cursor && dates.has(formatLocalDateKey(cursor))) {
         recent += 1;
         cursor = addDays(cursor, -1);
       }
@@ -192,23 +168,29 @@
     return { longest, recent, latestDate };
   };
 
-  const buildWeekdayStats = (
-    rows: CollectionElementDailyPlayTime[],
-  ): BarStat[] => {
+  const summarizeDailyTimes = (rows: CollectionElementDailyPlayTime[]) => {
     const totals = new Array(7).fill(0) as number[];
-    for (const row of rows) {
-      const date = parseLocalDateKey(row.playDate);
-      if (!date || row.playTimeSeconds <= 0) continue;
-      totals[date.getDay()] += row.playTimeSeconds;
+    let thisYearSeconds = 0;
+    let thisMonthSeconds = 0;
+    for (const { playDate, playTimeSeconds } of rows) {
+      const date = parseLocalDateKey(playDate);
+      if (!date) continue;
+      if (date.getFullYear() === now.getFullYear()) {
+        thisYearSeconds += playTimeSeconds;
+        if (date.getMonth() === now.getMonth()) thisMonthSeconds += playTimeSeconds;
+      }
+      if (playTimeSeconds <= 0) continue;
+      totals[date.getDay()] += playTimeSeconds;
     }
 
     const max = Math.max(...totals, 0);
-    return weekdayLabels.map((label, index) => ({
+    const weekdayStats = weekdayLabels.map((label, index) => ({
       label,
       value: totals[index],
       valueText: formatPlayTime(totals[index]),
       percent: createPercent(totals[index], max),
     }));
+    return { thisMonthSeconds, thisYearSeconds, weekdayStats };
   };
 
   const buildBucketStats = (labels: string[], limit = 6): BarStat[] => {
@@ -237,15 +219,6 @@
     }
     return `${Math.floor(year / 10) * 10}年代`;
   };
-
-  const sumDailyPlayTimes = (
-    rows: CollectionElementDailyPlayTime[],
-    predicate: (date: Date) => boolean,
-  ) =>
-    rows.reduce((total, row) => {
-      const date = parseLocalDateKey(row.playDate);
-      return date && predicate(date) ? total + row.playTimeSeconds : total;
-    }, 0);
 
   const loadDailyStats = async (elements: CollectionElement[]) => {
     const requestId = ++dailyStatsRequestId;
@@ -316,6 +289,7 @@
 
   $: elements = $sidebarCollectionElements;
   $: isInitialLoading = elements.length === 0 && $loading;
+  $: waitingForHistory = isInitialLoading || isDailyStatsLoading;
   $: totalGames = elements.length;
   $: totalPlaySeconds = elements.reduce(
     (total, element) => total + Math.max(0, element.totalPlayTimeSeconds ?? 0),
@@ -326,104 +300,74 @@
   $: brandCount = new Set(
     elements.map((element) => element.brandname).filter(Boolean),
   ).size;
-  $: clearCount = elements.filter(
-    (element) => element.playStatus === PlayStatus.Cleared,
-  ).length;
-  $: clearRate = totalGames > 0 ? Math.round((clearCount / totalGames) * 100) : 0;
-  $: thisMonthSeconds = sumDailyPlayTimes(
-    totalPlayTimes,
-    (date) =>
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth(),
-  );
-  $: thisYearSeconds = sumDailyPlayTimes(
-    totalPlayTimes,
-    (date) => date.getFullYear() === now.getFullYear(),
-  );
+  $: statusCounts = countStatuses(elements);
+  $: clearCount = statusCounts.get(PlayStatus.Cleared) ?? 0;
+  $: clearRate = createPercent(clearCount, totalGames);
+  $: ({ thisMonthSeconds, thisYearSeconds, weekdayStats } = summarizeDailyTimes(totalPlayTimes));
   $: heatmapSummary = buildPlayHeatmap(totalPlayTimes, now);
   $: streakStats = calculateStreakStats(totalPlayTimes);
-  $: topPlayedGames = [...elements]
-    .filter((element) => element.totalPlayTimeSeconds > 0)
+  $: topPlayedGames = [...playedGames]
     .sort((a, b) => b.totalPlayTimeSeconds - a.totalPlayTimeSeconds)
     .slice(0, 6);
-  $: recentlyRegistered = [...elements]
-    .sort((a, b) => sortByNullableDateDesc(a.registeredAt, b.registeredAt))
-    .slice(0, 5);
-  $: latestPlayed = [...elements]
-    .filter((element) => element.lastPlayAt)
-    .sort((a, b) => sortByNullableDateDesc(a.lastPlayAt, b.lastPlayAt))[0];
-  $: statusStats = statusOrder.map((status): StatusStat => {
-    const count = elements.filter((element) =>
-      status === PlayStatus.Interrupted
-        ? element.playStatus === PlayStatus.Interrupted ||
-          element.playStatus === PlayStatus.LegacyShelved
-        : element.playStatus === status,
-    ).length;
+  $: latestPlayed = standard ? undefined : lastPlayed(elements);
+  $: analysisElements = !standard || $showLibraryAnalysis ? elements : [];
+  $: registrations = analysisElements.map(game => ({ game, date: parseDateTime(game.registeredAt) }));
+  $: recentlyRegistered = [...registrations]
+    .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0))
+    .slice(0, 5).map(({ game }) => game);
+  $: statusStats = statuses.map(({ status, barClass, softClass }) => {
+    const count = statusCounts.get(status) ?? 0;
     return {
       status,
       label: playStatusLabel[status],
       icon: playStatusIcon[status],
       count,
-      percent: totalGames > 0 ? Math.round((count / totalGames) * 100) : 0,
-      ...statusStyles[status],
+      percent: createPercent(count, totalGames),
+      barClass,
+      softClass,
     };
   });
-  $: weekdayStats = buildWeekdayStats(totalPlayTimes);
   $: activeWeekday = [...weekdayStats].sort((a, b) => b.value - a.value)[0];
   $: registeredYearStats = buildBucketStats(
-    elements.map((element) => {
-      const date = parseDateTime(element.registeredAt);
-      return date ? `${date.getFullYear()}年` : "登録年不明";
-    }),
+    registrations.map(({ date }) => date ? `${date.getFullYear()}年` : "登録年不明"),
   );
-  $: releaseDecadeStats = buildBucketStats(elements.map(getReleaseDecadeLabel));
+  $: releaseDecadeStats = buildBucketStats(analysisElements.map(getReleaseDecadeLabel));
+  $: dailyPlaceholder = isDailyStatsLoading ? "読み込み中…" : hasDailyStatsError ? "日別記録を取得できません" : "";
   $: overviewCards = [
     {
       label: "登録",
       value: `${totalGames}本`,
       caption: `${playedGames.length}本プレイ済み`,
-      icon: "i-material-symbols-video-library-outline-rounded",
-      toneClass: "text-accent-primary bg-accent-primary/12",
     },
     {
       label: "総プレイ",
       value: formatPlayTime(totalPlaySeconds),
-      caption: `今年 ${formatPlayTime(thisYearSeconds)}`,
-      icon: "i-material-symbols-hourglass-outline-rounded",
-      toneClass: "text-accent-warning bg-accent-warning/12",
+      caption: dailyPlaceholder ? "" : `今年 ${formatPlayTime(thisYearSeconds)}`,
     },
     {
       label: "今月",
-      value: formatPlayTime(thisMonthSeconds),
-      caption: `過去1年 ${heatmapSummary.activeDays}日`,
-      icon: "i-material-symbols-calendar-today-rounded",
-      toneClass: "text-accent-success bg-accent-success/12",
+      value: dailyPlaceholder ? "—" : formatPlayTime(thisMonthSeconds),
+      caption: dailyPlaceholder || `過去1年 ${heatmapSummary.activeDays}日`,
     },
     {
       label: "最長連続",
-      value: `${streakStats.longest}日`,
-      caption: `直近 ${streakStats.recent}日 / ${formatDateLabel(streakStats.latestDate)}`,
-      icon: "i-material-symbols-whatshot-rounded",
-      toneClass: "text-accent-error bg-accent-error/12",
+      value: dailyPlaceholder ? "—" : `${streakStats.longest}日`,
+      caption: dailyPlaceholder ? "" : `直近 ${streakStats.recent}日 / ${formatDateLabel(streakStats.latestDate)}`,
     },
     {
       label: "クリア率",
       value: `${clearRate}%`,
       caption: `${clearCount}/${totalGames}本`,
-      icon: "i-material-symbols-check-circle-outline-rounded",
-      toneClass: "text-accent-success bg-accent-success/12",
     },
     {
       label: "お気に入り",
       value: `${favoriteCount}本`,
       caption: `${brandCount}ブランド`,
-      icon: "i-material-symbols-favorite-rounded",
-      toneClass: "text-accent-error bg-accent-error/12",
     },
   ] satisfies OverviewCard[];
 </script>
 
-<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary" class:folio-records={journal}>
+<div bind:this={statsRoot} class="stats-page h-full overflow-y-auto text-text-primary" class:folio-records={journal} class:library-stats={standard}>
   {#if journal}
     <PlayJournal {elements} rows={dailyPlayTimes} busy={isDailyStatsLoading || isInitialLoading} error={$collectionError ?? (hasDailyStatsError ? "日別の記録を読み込めませんでした。" : "")} on:retry={() => $collectionError ? retryCollection() : void loadDailyStats(elements)} />
   {/if}
@@ -431,26 +375,26 @@
     <summary hidden={!journal}>ライブラリ全体の傾向</summary>
   <div class="stats-shell mx-auto max-w-[1440px] space-y-7 p-4 md:p-6 lg:p-8">
     <header class="flex flex-wrap items-end justify-between gap-5">
-      <div class="min-w-0">
-        {#if !sectioned}<div class="mb-2 flex items-center gap-2 text-caption font-semibold tracking-[0.08em] text-accent-primary">
-          <div class="i-material-symbols-bar-chart-rounded h-4 w-4 text-accent-primary" />
-          <span>ライブラリ統計</span>
-        </div>{/if}
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 class="text-h1 font-bold tracking-tight text-text-primary">{sectioned ? "プレイ記録" : "統計"}</h1>
-          <p class="text-body2 text-text-tertiary">プレイの積み重ねとライブラリの傾向</p>
+      <h1 class="text-2xl font-bold text-text-primary">
+        {#if standard}<LibraryIcon name="history" size={22} />{/if}
+        プレイ記録
+      </h1>
+      {#if standard && (totalGames || isInitialLoading)}
+        <div class="report-switch" role="group" aria-label="表示する記録">
+          <button type="button" disabled={isInitialLoading} aria-pressed={!$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(false)}>プレイ履歴</button>
+          <button type="button" disabled={isInitialLoading} aria-pressed={$showLibraryAnalysis} on:click={() => showLibraryAnalysis.set(true)}>ライブラリ分析</button>
         </div>
-      </div>
-      {#if latestPlayed}
+      {:else if latestPlayed}
         <button
           type="button"
+          title={latestPlayed.gamename}
           aria-label={`最終プレイ: ${latestPlayed.gamename}`}
-          class="stats-panel stats-panel--interactive group flex max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
+          class="stats-panel stats-panel--interactive group flex min-w-0 max-w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
           on:click={() =>
-            push(workPath(latestPlayed.id, latestPlayed.gamename))}
+            latestPlayed && push(workPath(latestPlayed.id, latestPlayed.gamename))}
         >
-          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-primary/12 text-accent-primary transition-transform group-hover:scale-105">
-            <div class="i-material-symbols-history-rounded h-5 w-5" />
+          <div class="h-13 w-18 shrink-0 overflow-hidden rounded-md">
+            <GameArtwork game={latestPlayed} />
           </div>
           <div class="min-w-0">
             <div class="text-[11px] font-semibold tracking-[0.06em] text-accent-primary">
@@ -476,9 +420,9 @@
         <button on:click={() => revealSection("stats-library")}>作品別の記録</button>
       </nav>
     {/if}
-    <div class="stats-body space-y-7">
+    <div class="stats-body space-y-7" aria-busy={waitingForHistory}>
 
-    {#if isInitialLoading}
+    {#if isInitialLoading && !standard}
       <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         {#each Array(6) as _}
           <div class="stats-panel rounded-xl p-4">
@@ -488,7 +432,7 @@
           </div>
         {/each}
       </div>
-    {:else if $collectionError && totalGames === 0}
+    {:else if !isInitialLoading && $collectionError && totalGames === 0}
       <div class="stats-notice stats-notice--error rounded-xl p-8 text-center" role="alert">
         <div class="i-material-symbols-error-outline-rounded mx-auto mb-3 h-10 w-10 text-accent-error" />
         <div class="text-h3 font-bold">統計データを読み込めませんでした</div>
@@ -502,7 +446,7 @@
           {$loading ? "読み込み中…" : "再読み込み"}
         </button>
       </div>
-    {:else if totalGames === 0}
+    {:else if !isInitialLoading && totalGames === 0}
       <div class="stats-panel rounded-xl p-8 text-center">
         <div class="mx-auto mb-3 h-10 w-10 rounded-lg bg-accent-primary/12 p-2 text-accent-primary">
           <div class="i-material-symbols-bar-chart-rounded h-6 w-6" />
@@ -513,7 +457,7 @@
         </div>
       </div>
     {:else}
-      {#if $collectionError}
+      {#if $collectionError && !isInitialLoading}
         <div class="stats-notice stats-notice--error mb-4 flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-body2 text-accent-error" role="alert">
           <span>{$collectionError}</span>
           <button
@@ -530,35 +474,28 @@
         class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="主要指標"
       >
-        {#if sectioned}
-          <dl class="session-stats-summary">
-            {#each overviewCards as card (card.label)}
-              <div><dt>{card.label}</dt><dd>{card.value}</dd><p>{card.caption}</p></div>
-            {/each}
-          </dl>
-        {:else}{#each overviewCards as card (card.label)}
-          <div class="stats-panel stats-overview-card group relative flex min-h-[124px] flex-col overflow-hidden rounded-xl p-4">
-            <div class="pointer-events-none absolute inset-x-4 top-0 h-px bg-accent-primary/35 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-            <div class="mb-4 flex items-center justify-between gap-3">
-              <div class="text-caption font-semibold tracking-[0.06em] text-text-tertiary">
-                {card.label}
-              </div>
-              <div class="flex h-9 w-9 items-center justify-center rounded-lg {card.toneClass} transition-transform duration-300 group-hover:scale-105">
-                <div class="{card.icon} h-5 w-5" />
-              </div>
+        <dl class:session-stats-summary={sectioned} class:totals={!sectioned}>
+          {#each overviewCards as card (card.label)}
+            <div>
+              <dt>{card.label}</dt>
+              {#if isInitialLoading}
+                <dd><Skeleton width="56%" height="1.3em" /></dd>
+                <div class="py-1"><Skeleton width="76%" height="10px" /></div>
+              {:else}
+                <dd>{card.value}</dd><p>{card.caption}</p>
+              {/if}
             </div>
-            <div class="mt-auto truncate text-h2 font-bold tracking-tight text-text-primary" title={card.value}>
-              {card.value}
-            </div>
-            <div class="mt-1 truncate text-caption text-text-tertiary" title={card.caption}>
-              {card.caption}
-            </div>
-          </div>
-        {/each}{/if}
+          {/each}
+        </dl>
       </section>
 
+      {#if !standard || !$showLibraryAnalysis || hasDailyStatsError}
       <section id="stats-activity" tabindex="-1" aria-label="日別の記録">
-      {#if isDailyStatsLoading}
+      {#if standard && waitingForHistory}
+        <div role="status" aria-label="プレイ記録を読み込み中">
+          <PlayHeatmap isTotalHeatmap pending />
+        </div>
+      {:else if isDailyStatsLoading}
         <section class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-4 flex items-center gap-3">
             <Skeleton width="32px" height="32px" />
@@ -569,7 +506,7 @@
           </div>
           <Skeleton width="100%" height="9rem" />
         </section>
-      {:else}
+      {:else if !standard}
         <PlayHeatmap
           isTotalHeatmap={true}
           {totalPlayTimes}
@@ -580,11 +517,35 @@
       {/if}
 
       {#if hasDailyStatsError}
-        <div class="stats-notice stats-notice--warning rounded-xl px-4 py-3 text-body2 text-text-secondary">
-          日別プレイ記録の一部を読み込めませんでした。登録数、プレイ状態、累計時間の統計は表示しています。
+        <div class="stats-notice stats-notice--warning flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-body2 text-text-secondary" role="alert">
+          <span>日別の記録を読み込めませんでした。総プレイ時間とプレイ状態は引き続き確認できます。</span>
+          <button type="button" class="rounded border border-border-primary px-3 py-1 hover:bg-bg-tertiary"
+            on:click={() => void loadDailyStats(elements)}>日別の記録を再読み込み</button>
         </div>
       {/if}
+      {#if standard && !$showLibraryAnalysis && !waitingForHistory}
+        <PlayHistory {elements} rows={dailyPlayTimes} totals={totalPlayTimes} topPlayed={topPlayedGames} unavailable={hasDailyStatsError} />
+      {/if}
       </section>
+      {/if}
+      {#if standard && (isInitialLoading || (!$showLibraryAnalysis && isDailyStatsLoading))}
+        <div class="pending-records" class:analysis={$showLibraryAnalysis} aria-hidden="true">
+          {#each $showLibraryAnalysis ? ["プレイ状態", "曜日別のプレイ時間"] : ["プレイ履歴", "よく遊んだゲーム"] as label, index}
+            <div>
+              <h2>{label}</h2>
+              {#each Array(4) as _}
+                <div class="flex items-center gap-3 py-2">
+                  {#if !$showLibraryAnalysis}
+                    <Skeleton width={index ? "40px" : "76px"} height={index ? "40px" : "50px"} />
+                  {/if}
+                  <div class="flex-1"><Skeleton width="65%" height="13px" /></div>
+                  <Skeleton width="48px" height="12px" />
+                </div>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {:else if !standard || $showLibraryAnalysis}
       <section id="stats-patterns" tabindex="-1" class="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
@@ -596,6 +557,13 @@
             </div>
             <div class="i-material-symbols-checklist h-6 w-6 text-accent-primary" />
           </div>
+          {#if standard}
+            <div class="status-bar" aria-hidden="true">
+              {#each statusStats as stat}
+                {#if stat.count}<span class={stat.barClass} style:flex-grow={stat.count}></span>{/if}
+              {/each}
+            </div>
+          {/if}
           <div class="space-y-4">
             {#each statusStats as stat (stat.status)}
               <div class="stats-status-row rounded-lg px-2 py-2 transition-colors hover:bg-bg-primary/45">
@@ -627,9 +595,9 @@
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
-                <h2 class="text-h3 font-bold tracking-tight">曜日リズム</h2>
+                <h2 class="text-h3 font-bold tracking-tight">{standard ? "曜日別のプレイ時間" : "曜日リズム"}</h2>
                 <div class="mt-1 text-caption text-text-tertiary">
-                一番長い曜日: {activeWeekday?.value ? `${activeWeekday.label}曜` : "記録なし"}
+                {dailyPlaceholder || (activeWeekday?.value ? `最も長く遊んだ曜日は${activeWeekday.label}曜日` : "記録なし")}
               </div>
             </div>
             <div class="i-material-symbols-calendar-month-outline-rounded h-6 w-6 text-accent-primary" />
@@ -648,7 +616,7 @@
                   />
                 </div>
                 <div class="text-right text-caption text-text-tertiary">
-                  {stat.valueText}
+                  {dailyPlaceholder ? "—" : stat.valueText}
                 </div>
               </div>
             {/each}
@@ -657,6 +625,7 @@
       </section>
 
       <section id="stats-library" tabindex="-1" class="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
+        {#if !standard}
         <div class="stats-panel rounded-xl p-5 md:p-6">
           <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -676,6 +645,7 @@
               {#each topPlayedGames as game, index (game.id)}
                 <button
                   type="button"
+                  title={game.gamename}
                   class="stats-game-row stats-panel--interactive group grid w-full grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-bg-primary/60 p-2.5 text-left transition-colors sm:grid-cols-[2rem_3.25rem_minmax(0,1fr)_auto]"
                   on:click={() => push(workPath(game.id, game.gamename))}
                 >
@@ -687,7 +657,7 @@
                       src={game.thumbnail
                         ? `${convertFileSrc(game.thumbnail)}?v=${game.updatedAt}`
                         : "/images/dummy_thumbnail.svg"}
-                      alt={game.gamename}
+                      alt=""
                       class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       loading="lazy"
                       on:error={(e) => {
@@ -720,7 +690,8 @@
           {/if}
         </div>
 
-        <div class="space-y-4">
+        {/if}
+        <div class="year-groups space-y-4">
           <div class="stats-panel rounded-xl p-5 md:p-6">
             <div class="mb-5 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -806,13 +777,15 @@
             </div>
             <div class="i-material-symbols-storefront-outline h-6 w-6 text-accent-primary" />
           </div>
-          <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+          <div class="added-games grid gap-2 md:grid-cols-2 xl:grid-cols-5">
             {#each recentlyRegistered as game (game.id)}
               <button
                 type="button"
+                title={game.gamename}
                 class="stats-added-row stats-panel--interactive group flex min-w-0 items-center justify-between gap-3 rounded-lg bg-bg-primary/60 px-3 py-2.5 text-left"
                   on:click={() => push(workPath(game.id, game.gamename))}
               >
+                {#if standard}<div class="added-cover"><GameArtwork {game} /></div>{/if}
                 <div class="min-w-0">
                   <div class="truncate text-sm font-semibold text-text-primary">
                     {game.gamename}
@@ -828,6 +801,7 @@
           </div>
         </section>
       {/if}
+      {/if}
     {/if}
     </div>
   </div>
@@ -835,6 +809,12 @@
 </div>
 
 <style>
+  .pending-records { display: grid; grid-template-columns: var(--history-columns, 1.12fr 1fr); gap: var(--report-gap); }
+  .pending-records:not(.analysis) > div { padding: 16px var(--report-gap); background: var(--detail-surface); border: 1px solid var(--detail-edge); border-radius: 10px; }
+  .pending-records h2 { font-size: 17px; font-weight: 650; margin-bottom: 14px; }
+  .status-bar { display: flex; gap: 3px; height: 12px; border-radius: 4px; overflow: hidden; margin: 0 0 16px; }
+  .added-cover { width: 100%; aspect-ratio: 1.6; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+  .stats-page { font-variant-numeric: tabular-nums; }
   .stats-page.folio-records{background:rgb(var(--color-bg-primary))}
   .folio-records .stats-shell{min-height:0}
   .folio-records .session-stats-navigation{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:20px;border-bottom:1px solid var(--color-border-primary)}
@@ -857,7 +837,28 @@
   .folio-records .stats-game-row:hover,.folio-records .stats-added-row:hover{background:rgba(var(--folio-record-ink),.05)}
   .folio-records .stats-added-row{border-radius:0;border:0;border-top:1px solid var(--color-border-primary);padding:14px 8px;background:transparent}
   @media(max-width:700px){.folio-records .stats-panel{padding:18px}.folio-records .stats-game-row{grid-template-columns:20px 60px minmax(0,1fr) auto;gap:8px}.folio-records .stats-game-art{width:60px;height:48px}.folio-records .session-stats-summary>div{padding:10px}}
-  .stats-page {
+  .totals {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 20px;
+    padding: 22px 0;
+    border-block: 1px solid var(--color-border-primary);
+  }
+  .totals > div { padding-inline: clamp(10px, 1.3vw, 22px); }
+  .totals > div + div { border-left: 1px solid var(--color-border-primary); }
+  .totals dt { color: rgb(var(--color-text-secondary)); font-size: 13px; }
+  .totals dd { font-size: clamp(18px, 1.55vw, 26px); font-weight: 650; margin: 6px 0 3px; line-height: 1.3; overflow-wrap: anywhere; }
+  .totals p { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+  @media (max-width: 1220px) {
+    .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .totals > div:nth-child(3n+1) { border-left: 0; }
+  }
+  @media (max-width: 580px) {
+    .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .totals > div:nth-child(n) { border: 0; }
+  }
+  .stats-page:not(.library-stats) {
     background:
       radial-gradient(
         circle at 12% 0%,
@@ -870,6 +871,8 @@
         rgb(var(--color-bg-primary)) 55%
       );
   }
+
+  .stats-page.library-stats { background: rgb(var(--color-bg-primary)); }
 
   .stats-shell {
     min-height: 100%;

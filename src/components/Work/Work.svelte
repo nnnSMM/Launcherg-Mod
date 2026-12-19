@@ -1,7 +1,7 @@
 <script lang="ts">
   import WorkLayout from "@/components/Work/WorkLayout.svelte";
   import type { Work } from "@/lib/types";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "@/lib/types";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -42,9 +42,6 @@
     });
   });
 
-  onMount(() => {
-    // Background is handled by store registration above
-  });
   let scrollY = 0;
 
   const simplebar = (node: HTMLElement) => {
@@ -58,7 +55,7 @@
       scrollY = scrollElement?.scrollTop ?? 0;
     };
 
-    scrollElement?.addEventListener("scroll", handleScroll);
+    if (!sectioned) scrollElement?.addEventListener("scroll", handleScroll);
 
     return {
       destroy() {

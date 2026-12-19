@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
+  import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { MOBILE_COMPANION_CLIENT_VERSION } from "@/lib/mobileCompanionUrl";
   import { saveImageToCache, getAllCachedImages } from "@/lib/imageCache";
@@ -27,7 +29,6 @@
   import { withRequestTimeout } from "@/lib/requestTimeout";
   import { createCleanupRegistry } from "@/lib/asyncCleanup";
   import { releaseOwnedWakeLock } from "@/lib/wakeLock";
-  import { applySurfaceStyles, applyTooltipStyles, clearSurfaceStyles } from "@/lib/designSurfaceStyles";
 
   type ConnectionState =
     | "idle"
@@ -61,7 +62,6 @@
     | MemoAckMessage
     | ImageMetadataMessage
     | LibraryResponseMessage
-    | { type: "design_surface"; companionCss: string | null; tooltipCss?: string | null }
     | ScreenshotResultMessage
     | ControlStatusMessage
     | {
@@ -74,7 +74,6 @@
     games: RemoteGameSummary[];
     syncedAt: string;
   };
-  let companionRecovery = false;
 
   type PendingImage = {
     path: string;
@@ -148,6 +147,15 @@
   let memoText = "";
   let searchText = "";
   let libraryFilter: LibraryFilter = "all";
+  let filtersOpen = false;
+  let filterButton: HTMLButtonElement;
+
+  function selectFilter(value: LibraryFilter) {
+    libraryFilter = value;
+    filtersOpen = false;
+    filterButton.focus({ preventScroll: true });
+  }
+  let libraryHeading: HTMLHeadingElement;
   let isSendingScreenshot = false;
   let isPaused = false;
   let isTogglingPause = false;
@@ -372,9 +380,11 @@
       ? "PCのスマホ連携QRから開いてください"
       : connectionState === "error"
         ? connectionErrorText || "接続に失敗しました"
-        : connectionState === "connecting" || connectionState === "connected"
-          ? "PCのライブラリを読み込んでいます"
-          : "同期済みのゲームがありません";
+        : connectionState === "connected" && didReceiveLibrary
+          ? "PCのライブラリにゲームがありません"
+          : connectionState === "connecting" || connectionState === "connected"
+            ? "PCのライブラリを読み込んでいます"
+            : "同期済みのゲームがありません";
   $: normalizedSearch = searchText.trim().toLowerCase();
   $: filteredGames = games.filter((game) => {
     const matchesSearch =
@@ -471,13 +481,8 @@
       case "library_response":
         return (
           Array.isArray(value.games) &&
-          value.games.every((game) => isRemoteGameSummary(game)) &&
-          (value.companionCss === undefined || value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
-          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192)
+          value.games.every((game) => isRemoteGameSummary(game))
         );
-      case "design_surface":
-        return (value.companionCss === null || typeof value.companionCss === "string" && value.companionCss.length <= 8192) &&
-          (value.tooltipCss === undefined || value.tooltipCss === null || typeof value.tooltipCss === "string" && value.tooltipCss.length <= 8192);
       case "image_metadata":
         return (
           typeof value.path === "string" &&
@@ -627,9 +632,6 @@
 
   const disconnect = (connection: Connection, text = "PC接続が切れました") => {
     if (!isCurrentConnection(connection)) return;
-    clearSurfaceStyles("companion");
-    applyTooltipStyles(null);
-    companionRecovery = false;
     currentConnection = null;
     dataStream = undefined;
     connectionState = "offline";
@@ -809,18 +811,20 @@
   };
 
   const openController = () => {
+    activeView = "controller";
     const target = activeGame ?? selectedGame ?? playingGames[0] ?? games[0];
     if (!target) return;
 
-    activeView = "controller";
     didSelectGameManually = false;
     if (selectedGameId !== target.id) loadGameMemo(target.id);
     requestControlStatus();
   };
 
-  const openFilteredLibrary = (filter: LibraryFilter) => {
-    libraryFilter = filter;
-    activeView = "library";
+  const clearLibraryFilters = () => {
+    searchText = "";
+    libraryFilter = "all";
+    filtersOpen = false;
+    libraryHeading.focus();
   };
 
   const formatPlayTime = (seconds: number) => {
@@ -876,16 +880,6 @@
   };
 
   const handlePcMessage = (message: PcMessage) => {
-    if (message.type === "design_surface" || message.type === "library_response" && (message.companionCss !== undefined || message.tooltipCss !== undefined)) {
-      if (!companionRecovery) {
-        try {
-          applyTooltipStyles(message.tooltipCss);
-          applySurfaceStyles("companion", message.companionCss, () => { companionRecovery = true; applyTooltipStyles(null); }, !!message.tooltipCss);
-        }
-        catch (error) { console.warn("Invalid companion design", error); clearSurfaceStyles("companion"); applyTooltipStyles(null); }
-      }
-      if (message.type === "design_surface") return;
-    }
     if (message.type === "library_response") {
       applyLibrary(message.games);
       return;
@@ -1210,11 +1204,11 @@
     const appEl = document.querySelector("#app") as HTMLElement | null;
     if (htmlEl) {
       htmlEl.style.height = "100dvh";
-      htmlEl.style.backgroundColor = "#151515";
+      htmlEl.style.backgroundColor = "var(--companion-base)";
     }
     if (bodyEl) {
       bodyEl.style.height = "100dvh";
-      bodyEl.style.backgroundColor = "#151515";
+      bodyEl.style.backgroundColor = "var(--companion-base)";
     }
     if (appEl) {
       appEl.style.overflow = "hidden";
@@ -1257,8 +1251,6 @@
   });
 
   onDestroy(() => {
-    clearSurfaceStyles("companion");
-    applyTooltipStyles(null);
     if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;
@@ -1295,10 +1287,7 @@
 
 <main class="mobile-shell">
   <header class="topbar">
-    <div class="min-w-0">
-      <div class="eyebrow">Launcherg</div>
-      <h1>スマホ連携</h1>
-    </div>
+    <h1><BrandMark />スマホ連携</h1>
     <div
       class:connected={connectionState === "connected"}
       class:offline={connectionState === "offline"}
@@ -1315,28 +1304,41 @@
     <section class="library-view">
       <div class="library-toolbar">
         <div>
-          <div class="eyebrow">ライブラリ</div>
-          <h2>ゲーム一覧</h2>
+          <h2 bind:this={libraryHeading} tabindex="-1">ゲーム一覧</h2>
         </div>
-        <div class="subtle">{filteredGames.length} / {games.length} 本</div>
+        <div class="subtle" role="status">{filteredGames.length} / {games.length} 本</div>
       </div>
 
+      <div class="library-search">
       <label class="search-shell">
-        <span class="i-material-symbols:search-rounded text-[20px]" />
+        <LibraryIcon name="search" size={20} />
         <input
           bind:value={searchText}
           type="search"
+          aria-label="タイトル・ブランドで検索"
           placeholder="タイトル・ブランドで検索"
           class="search-input"
         />
       </label>
 
-      <div class="filter-strip" aria-label="絞り込み">
+      <button class="filter-toggle" bind:this={filterButton} type="button" aria-controls="mobile-filters"
+        aria-label={"絞り込み、現在は" + filterLabels[libraryFilter]} aria-expanded={filtersOpen} class:filtered={libraryFilter !== "all"}
+        on:click={() => filtersOpen = !filtersOpen}>
+        <LibraryIcon name="filter" size={20} />
+      </button>
+      </div>
+      {#if libraryFilter !== "all" && !filtersOpen}
+        <button type="button" class="current-filter" on:click={() => selectFilter("all")} aria-label={filterLabels[libraryFilter] + "を解除"}>
+          {filterLabels[libraryFilter]}<LibraryIcon name="close" size={16} />
+        </button>
+      {/if}
+      <div class="filter-strip" id="mobile-filters" aria-label="絞り込み" hidden={!filtersOpen}>
         {#each libraryFilters as filter}
           <button
             type="button"
             class:active={libraryFilter === filter}
-            on:click={() => (libraryFilter = filter)}
+            aria-pressed={libraryFilter === filter}
+            on:click={() => selectFilter(filter)}
           >
             {filterLabels[filter]}
           </button>
@@ -1347,7 +1349,12 @@
         {#if games.length === 0}
           <div class="empty-state">{libraryEmptyText}</div>
         {:else if filteredGames.length === 0}
-          <div class="empty-state">該当するゲームがありません</div>
+          <div class="empty-state">
+            <span>該当するゲームがありません</span>
+            <button type="button" class="clear-filters" on:click={clearLibraryFilters}>
+              検索と絞り込みをクリア
+            </button>
+          </div>
         {:else}
           {#each filteredGames as game (game.id)}
             {@const thumbnailUrl = gameThumbnailUrl(game)}
@@ -1433,6 +1440,7 @@
           </div>
           <div class="detail-memo-editor">
             <textarea
+              aria-label="ゲームのメモ"
               value={memoText}
               on:input={editMemo}
               placeholder="メモを入力"
@@ -1442,7 +1450,7 @@
               disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
-              メモを同期
+              {pendingMemo?.gameId === selectedGameId ? "同期中…" : "メモを同期"}
             </button>
           </div>
         </section>
@@ -1570,6 +1578,7 @@
           </div>
           <div class="detail-memo-editor" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
             <textarea
+              aria-label="ゲームのメモ"
               value={memoText}
               on:input={editMemo}
               placeholder="メモを入力"
@@ -1580,7 +1589,7 @@
               disabled={connectionState !== "connected" || selectedGameId === null || isSyncingMemo}
               on:click={syncMemo}
             >
-              メモを同期
+              {pendingMemo?.gameId === selectedGameId ? "同期中…" : "メモを同期"}
             </button>
           </div>
         </section>
@@ -1589,11 +1598,16 @@
     {:else}
       <section class="empty-state controller-waiting">
         <span class="i-material-symbols:gamepad-outline-rounded text-[34px]" />
-        <strong>起動中のゲームを待っています</strong>
-        <small>PC側でLauncherg-Modからゲームを起動すると、自動でコントローラーに接続します。</small>
         {#if connectionState === "connected"}
+          <strong>起動中のゲームを待っています</strong>
+          <small>PC側でLauncherg-Modからゲームを起動すると、自動でコントローラーに接続します。</small>
           <button type="button" class="secondary-full-action" on:click={requestControlStatus}>
             状態を更新
+          </button>
+        {:else}
+          <strong>{statusText}</strong>
+          <button type="button" class="secondary-full-action" on:click={() => (activeView = "connect")}>
+            接続画面を開く
           </button>
         {/if}
       </section>
@@ -1605,6 +1619,7 @@
     <button
       type="button"
       class:active={activeView === "library" || activeView === "detail"}
+      aria-pressed={activeView === "library" || activeView === "detail"}
       on:click={() => (activeView = "library")}
     >
       <span class="i-material-symbols:format-list-bulleted-rounded text-[22px]" />
@@ -1613,6 +1628,7 @@
     <button
       type="button"
       class:active={activeView === "controller"}
+      aria-pressed={activeView === "controller"}
       on:click={openController}
     >
       <span class="i-material-symbols:sports-esports-outline-rounded text-[22px]" />
@@ -1621,6 +1637,7 @@
     <button
       type="button"
       class:active={activeView === "connect"}
+      aria-pressed={activeView === "connect"}
       on:click={() => (activeView = "connect")}
     >
       <span class="i-material-symbols:wifi-tethering-rounded text-[22px]" />
@@ -1630,6 +1647,33 @@
 </main>
 
 <style>
+  :global(html:has(.mobile-shell)) { --companion-base: #13151a; }
+  .mobile-shell {
+    color-scheme: dark;
+    --surface: #1b1e24;
+    --ink: 244 246 250;
+    --muted: #aeb8cc;
+    --field: #101217;
+    --accent: 154 192 255;
+    --selected: #21304c;
+    --warning: #fbd38d;
+    --error: #feb2b2;
+  }
+  @media (prefers-color-scheme: light) {
+    :global(html:has(.mobile-shell)) { --companion-base: #f7f8fb; }
+    .mobile-shell {
+      color-scheme: light;
+      --surface: #fff;
+      --ink: 26 32 45;
+      --muted: #56657e;
+      --field: white;
+      --accent: 32 82 180;
+      --selected: #e4edff;
+      --warning: #844306;
+      --error: #b21e35;
+    }
+    .mobile-shell .connect-copy { color: var(--muted); }
+  }
   :global(body), :global(html) {
     overscroll-behavior-y: none;
     overflow: hidden;
@@ -1646,40 +1690,42 @@
     right: 0;
     bottom: 0;
     height: 100%;
-    background: #151515;
-    color: white;
+    background: var(--companion-base);
+    color: rgb(var(--ink));
     display: flex;
     flex-direction: column;
     overflow: hidden;
     overscroll-behavior-y: none;
     max-width: 620px;
     margin: 0 auto;
-    padding-bottom: 72px;
+    --nav-height: 72px;
+    --nav-space: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--nav-space);
+    overflow-wrap: anywhere;
     box-sizing: border-box;
   }
 
   @media (display-mode: standalone) {
     .mobile-shell {
-      padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px) * 0.3);
+      --nav-height: 56px;
     }
   }
 
   .topbar {
-    min-height: 44px;
+    min-height: 56px;
     padding: calc(4px + env(safe-area-inset-top, 0px)) 16px 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    border-bottom: 1px solid rgb(255 255 255 / 0.1);
-    background: #191919;
+    border-bottom: 1px solid rgb(var(--ink) / 0.1);
+    background: var(--surface);
   }
 
-  .eyebrow,
   .subtle {
     font-size: 11px;
     font-weight: 600;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
   }
 
   h1,
@@ -1690,6 +1736,7 @@
 
   h1 {
     margin-top: 1px;
+    white-space: nowrap;
     font-size: 18px;
     line-height: 1.15;
   }
@@ -1699,32 +1746,33 @@
   }
 
   .status-pill {
+    min-width: 0;
     max-width: 158px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border: 1px solid rgb(255 255 255 / 0.14);
+    border: 1px solid rgb(var(--ink) / 0.14);
     border-radius: 999px;
     padding: 5px 8px;
-    color: rgb(255 255 255 / 0.72);
-    background: rgb(255 255 255 / 0.06);
+    color: rgb(var(--ink) / 0.72);
+    background: rgb(var(--ink) / 0.06);
     font-size: 11px;
     font-weight: 700;
   }
 
   .status-pill.connected {
-    border-color: rgb(94 201 142 / 0.55);
-    color: #9ae6b4;
+    border-color: rgb(var(--accent) / 0.55);
+    color: rgb(var(--accent));
   }
 
   .status-pill.offline {
     border-color: rgb(245 158 11 / 0.5);
-    color: #fbd38d;
+    color: var(--warning);
   }
 
   .status-pill.error {
     border-color: rgb(252 129 129 / 0.45);
-    color: #feb2b2;
+    color: var(--error);
   }
 
   .content {
@@ -1734,6 +1782,7 @@
     overflow-x: hidden;
     padding: 14px 14px 24px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 14px;
   }
@@ -1745,42 +1794,38 @@
   }
 
   .section,
-  .library-view,
-  .detail-panel,
-  .controller-panel,
   .empty-state,
   .toast-line {
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
+    background: rgb(var(--ink) / 0.045);
   }
 
-  .section,
-  .library-view,
-  .detail-panel,
-  .controller-panel {
+  .section {
     padding: 14px;
   }
 
   .section-head,
   .library-head {
     display: flex;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
 
   .section-head button,
+  .clear-filters,
   .back-button {
+    min-height: 44px;
+    min-width: 44px;
     border: 0;
     background: transparent;
-    color: #9ae6b4;
+    color: rgb(var(--accent));
     font-size: 13px;
     font-weight: 800;
   }
 
   .back-button {
-    height: 36px;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -1800,7 +1845,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: rgb(255 255 255 / 0.5);
+    color: var(--muted);
     font-size: 12px;
     font-weight: 600;
   }
@@ -1809,17 +1854,17 @@
     height: 42px;
     min-width: 0;
     flex: 1;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: white;
+    background: var(--field);
+    color: rgb(var(--ink));
     padding: 0 12px;
     outline: none;
     font-size: 14px;
   }
 
   .search-input::placeholder {
-    color: rgb(255 255 255 / 0.35);
+    color: var(--muted);
   }
 
   .filter-strip {
@@ -1832,10 +1877,10 @@
   .filter-strip button {
     min-height: 36px;
     min-width: 0;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.05);
-    color: rgb(255 255 255 / 0.68);
+    background: rgb(var(--ink) / 0.05);
+    color: rgb(var(--ink) / 0.68);
     padding: 0 8px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1845,9 +1890,9 @@
   }
 
   .filter-strip button.active {
-    border-color: rgb(94 201 142 / 0.55);
-    background: rgb(94 201 142 / 0.16);
-    color: #b7f3cb;
+    border-color: rgb(var(--accent) / 0.55);
+    background: rgb(var(--accent) / 0.16);
+    color: rgb(var(--accent));
   }
 
   .library-toolbar {
@@ -1857,16 +1902,25 @@
     gap: 12px;
   }
 
+  .library-search { display: flex; margin-top: 14px; align-items: stretch; gap: 8px; }
+  .filter-strip[hidden] { display: none; }
+  .filter-toggle, .current-filter {
+    display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 46px; border-radius: 8px;
+    background: var(--field); border: 1px solid rgb(var(--ink) / .13); color: rgb(var(--ink) / .8);
+  }
+  .current-filter { margin-top: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  .filter-toggle[aria-expanded=true], .filter-toggle.filtered, .current-filter { color: rgb(var(--accent)); background: var(--selected); }
+  .search-shell:focus-within { border-color: rgb(var(--accent)); }
   .search-shell {
+    flex: 1; min-width: 0;
     min-height: 46px;
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: rgb(255 255 255 / 0.45);
+    background: var(--field);
+    color: var(--muted);
     padding: 0 12px;
   }
 
@@ -1879,53 +1933,16 @@
     padding: 0;
   }
 
-  .game-card-list {
-    display: grid;
-    gap: 10px;
-    margin-top: 12px;
-  }
-
-  .compact-list {
-    margin-top: 12px;
-  }
-
+  .game-card-list { display: grid; gap: 0; margin-top: 8px; }
   .game-card {
-    min-width: 0;
-    width: 100%;
-    display: flex;
-    align-items: stretch;
-    gap: 12px;
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
-    color: white;
-    padding: 10px;
-    text-align: left;
-    overflow: hidden;
+    min-width: 0; width: 100%; display: flex; align-items: center; gap: 14px;
+    border: 0; border-bottom: 1px solid rgb(var(--ink) / 0.1); border-radius: 0;
+    background: transparent; color: rgb(var(--ink)); padding: 12px 0; text-align: left; overflow: hidden;
   }
-
-  .game-card.compact-card {
-    min-height: 106px;
-  }
-
-
   .game-thumb {
-    position: relative;
-    flex: 0 0 96px;
-    width: 96px;
-    aspect-ratio: 16 / 10;
-    align-self: stretch;
-    min-height: 92px;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border-radius: 7px;
-    background:
-      linear-gradient(135deg, rgb(94 201 142 / 0.18), transparent),
-      rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.34);
+    position: relative; flex: 0 0 88px; width: 88px; height: 74px; display: grid;
+    place-items: center; overflow: hidden; border-radius: 8px; background: rgb(var(--ink) / 0.08); color: var(--muted);
   }
-
   .game-thumb :global(img) {
     width: 100% !important;
     height: 100% !important;
@@ -1959,10 +1976,6 @@
     line-height: 1.35;
   }
 
-  .game-card .game-meta {
-    white-space: normal;
-  }
-
   .meta-chips {
     display: flex;
     flex-wrap: wrap;
@@ -1970,18 +1983,8 @@
     margin-top: 8px;
   }
 
-  .meta-chips span {
-    min-height: 22px;
-    display: inline-flex;
-    align-items: center;
-    border-radius: 999px;
-    background: rgb(255 255 255 / 0.075);
-    color: rgb(255 255 255 / 0.62);
-    padding: 0 8px;
-    font-size: 11px;
-    font-weight: 800;
-  }
-
+  .meta-chips span { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .meta-chips span + span::before { content: "·"; margin-right: 5px; }
   .detail-title,
   .controller-game {
     margin-top: 10px;
@@ -1993,7 +1996,7 @@
   .detail-brand,
   .controller-status {
     margin-top: 6px;
-    color: rgb(255 255 255 / 0.5);
+    color: var(--muted);
     font-size: 13px;
     font-weight: 700;
   }
@@ -2009,6 +2012,13 @@
     min-width: 0;
   }
 
+  .controller-game {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
   .controller-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -2019,11 +2029,14 @@
   .reconnect-small-button {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
     gap: 4px;
-    border: 1px solid rgb(255 255 255 / 0.15);
+    border: 1px solid rgb(var(--ink) / 0.15);
     border-radius: 4px;
-    background: rgb(255 255 255 / 0.05);
-    color: rgb(255 255 255 / 0.7);
+    background: rgb(var(--ink) / 0.05);
+    color: rgb(var(--ink) / 0.7);
     padding: 3px 8px;
     font-size: 11px;
     font-weight: 800;
@@ -2033,7 +2046,7 @@
   .detail-kicker,
   .controller-kicker {
     margin-top: 8px;
-    color: #9ae6b4;
+    color: rgb(var(--accent));
     font-size: 12px;
     font-weight: 900;
   }
@@ -2047,12 +2060,12 @@
     justify-content: center;
     align-items: center;
     overflow: hidden;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
     background:
-      linear-gradient(135deg, rgb(94 201 142 / 0.16), transparent),
-      rgb(255 255 255 / 0.055);
-    color: rgb(255 255 255 / 0.32);
+      linear-gradient(135deg, rgb(var(--accent) / 0.16), transparent),
+      rgb(var(--ink) / 0.055);
+    color: var(--muted);
   }
 
   .detail-thumb.has-image {
@@ -2070,7 +2083,7 @@
   .detail-stats div {
     min-height: 66px;
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.055);
+    background: rgb(var(--ink) / 0.055);
     padding: 10px;
   }
 
@@ -2086,7 +2099,7 @@
 
   .detail-stats small {
     margin-top: 7px;
-    color: rgb(255 255 255 / 0.45);
+    color: var(--muted);
     font-size: 11px;
     font-weight: 700;
   }
@@ -2100,29 +2113,29 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border: 1px solid rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(var(--ink) / 0.12);
     border-radius: 8px;
     font-size: 14px;
     font-weight: 900;
   }
 
   .primary-action {
-    background: #5ec98e;
-    color: #101410;
+    background: #2e61ce;
+    color: white;
   }
 
   .secondary-action,
   .textless-button,
   .secondary-full-action {
-    background: rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.9);
+    background: rgb(var(--ink) / 0.06);
+    color: rgb(var(--ink) / 0.9);
   }
 
   .secondary-action.paused-action,
   .pause-button.paused-action {
     border-color: rgb(245 158 11 / 0.5);
     background: rgb(245 158 11 / 0.18);
-    color: #fbd38d;
+    color: var(--warning);
   }
 
   .textless-button {
@@ -2136,15 +2149,7 @@
     margin-top: 12px;
   }
 
-  .memo-preview {
-    box-sizing: border-box;
-    margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 8px;
-    background: rgb(0 0 0 / 0.16);
-    padding: 12px;
-  }
-
+  .memo-preview { margin-top: 18px; }
   .detail-memo-editor {
     display: grid;
     gap: 10px;
@@ -2156,10 +2161,10 @@
     min-height: 120px;
     width: 100%;
     resize: vertical;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(0 0 0 / 0.22);
-    color: white;
+    background: var(--field);
+    color: rgb(var(--ink));
     padding: 12px;
     outline: none;
     font-size: 14px;
@@ -2167,7 +2172,7 @@
   }
 
   .detail-memo-editor textarea::placeholder {
-    color: rgb(255 255 255 / 0.36);
+    color: var(--muted);
   }
 
   .detail-memo-editor button {
@@ -2175,7 +2180,7 @@
     border: 0;
     border-radius: 8px;
     background: white;
-    color: #151515;
+    color: #13151a;
     font-weight: 900;
   }
 
@@ -2190,14 +2195,14 @@
     align-items: center;
     gap: 12px;
     margin-top: 14px;
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(var(--ink) / 0.1);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.045);
+    background: rgb(var(--ink) / 0.045);
     padding: 12px;
   }
 
   .connect-card.connected {
-    border-color: rgb(94 201 142 / 0.45);
+    border-color: rgb(var(--accent) / 0.45);
   }
 
   .connect-card.offline {
@@ -2220,14 +2225,14 @@
 
   .connect-card div > span {
     margin-top: 4px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 12px;
     font-weight: 700;
   }
 
   .connect-copy {
     margin-top: 12px;
-    color: rgb(255 255 255 / 0.62);
+    color: rgb(var(--ink) / 0.62);
     font-size: 13px;
     line-height: 1.65;
   }
@@ -2235,8 +2240,7 @@
   .controller-panel {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
   }
 
   .pause-button {
@@ -2247,10 +2251,10 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    border: 1px solid rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(var(--ink) / 0.12);
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.9);
+    background: rgb(var(--ink) / 0.06);
+    color: rgb(var(--ink) / 0.9);
     font-size: 18px;
     font-weight: 950;
   }
@@ -2265,8 +2269,8 @@
     gap: 4px;
     border: 0;
     border-radius: 8px;
-    background: #5ec98e;
-    color: #101410;
+    background: #2e61ce;
+    color: white;
     font-size: 16px;
     font-weight: 950;
   }
@@ -2279,12 +2283,12 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    border: 1px solid rgb(94 201 142 / 0.4);
+    border: 1px solid rgb(var(--accent) / 0.4);
     border-radius: 8px;
-    background: rgb(31 44 37 / 0.96);
-    color: white;
+    background: var(--selected);
+    color: rgb(var(--ink));
     padding: 10px 12px;
-    box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
+    box-shadow: 0 12px 28px rgb(12 24 52 / 0.16);
   }
 
   .now-playing-copy {
@@ -2308,7 +2312,7 @@
 
   .now-playing-copy small {
     margin-top: 4px;
-    color: #b7f3cb;
+    color: rgb(var(--accent));
     font-size: 11px;
     font-weight: 800;
   }
@@ -2318,7 +2322,7 @@
     display: grid;
     place-items: center;
     gap: 8px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 13px;
     font-weight: 700;
     text-align: center;
@@ -2326,7 +2330,7 @@
   }
 
   .controller-waiting {
-    min-height: calc(100vh - 180px);
+    flex: 1 0 auto;
     align-content: center;
   }
 
@@ -2336,14 +2340,14 @@
   }
 
   .controller-waiting strong {
-    color: rgb(255 255 255 / 0.84);
+    color: rgb(var(--ink) / 0.84);
     font-size: 17px;
     font-weight: 900;
   }
 
   .controller-waiting small {
     max-width: 280px;
-    color: rgb(255 255 255 / 0.52);
+    color: var(--muted);
     font-size: 12px;
     line-height: 1.6;
   }
@@ -2354,7 +2358,7 @@
 
   .toast-line {
     padding: 10px 12px;
-    color: rgb(255 255 255 / 0.72);
+    color: rgb(var(--ink) / 0.72);
     font-size: 13px;
     font-weight: 700;
   }
@@ -2366,19 +2370,13 @@
     right: 0;
     z-index: 100;
     width: 100%;
-    height: 72px;
+    height: var(--nav-space);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-sizing: border-box;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid rgb(255 255 255 / 0.1);
-    background: rgb(25 25 25 / 0.96);
-    backdrop-filter: blur(14px);
-  }
-
-  @media (display-mode: standalone) {
-    .bottom-nav {
-      height: calc(56px + env(safe-area-inset-bottom, 0px) * 0.3);
-      padding-bottom: calc(env(safe-area-inset-bottom, 0px) * 0.3);
-    }
+    border-top: 1px solid rgb(var(--ink) / 0.1);
+    background: var(--surface);
   }
 
   .bottom-nav button {
@@ -2389,13 +2387,13 @@
     gap: 4px;
     border: 0;
     background: transparent;
-    color: rgb(255 255 255 / 0.54);
+    color: var(--muted);
     font-size: 11px;
     font-weight: 800;
   }
 
   .bottom-nav button.active {
-    color: #9ae6b4;
+    color: rgb(var(--accent));
   }
 
   button:disabled {
@@ -2407,6 +2405,19 @@
     transform: translateY(1px);
   }
 
+  .mobile-shell { font: 15px/1.5 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-variant-numeric: tabular-nums; }
+  .topbar h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; }
+  .topbar :global(svg) { color: rgb(var(--accent)); font-size: 20px; }
+  .library-toolbar h2 { font-size: 21px; font-weight: 650; }
+  .library-view, .detail-panel, .connect-view { min-width: 0; }
+  .mobile-shell .filter-strip button { font-size: 13px; font-weight: 600; border-radius: 8px; min-height: 40px; }
+  .mobile-shell .game-title { font-weight: 600; font-size: 15px; }
+  .detail-memo-editor textarea, .search-shell .search-input { font-size: 16px; }
+  .detail-memo-editor textarea { background: var(--surface); }
+  .detail-memo-editor button { background: #e5edff; color: #1c355c; font-weight: 650; }
+  .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: rgb(var(--accent)); }
+  .mobile-shell button:focus-visible { outline: 2px solid rgb(var(--accent)) !important; outline-offset: -2px; }
+  .mobile-shell .bottom-nav button { font-weight: 600; font-size: 12px; }
   .hidden {
     display: none !important;
   }

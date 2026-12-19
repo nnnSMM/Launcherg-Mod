@@ -96,7 +96,7 @@
         ariaLabel={labels.search}
       />
     </div>
-    <APopover panelClass="right-0" let:close>
+    <APopover focusOptions panelClass="right-0" let:close>
       <ButtonBase
         appendClass="h-8 w-8 flex items-center justify-center !bg-transparent !border-border-primary !border-opacity-100 hover:!border-border-button-hover hover:!bg-white/10"
         tooltip={{

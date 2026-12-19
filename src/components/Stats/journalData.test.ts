@@ -29,4 +29,12 @@ describe("月ごとのプレイ記録", () => {
     expect(latestJournalDate(games,rows)).toEqual(new Date(2024,1,1));
     expect(latestJournalDate(games,[])).toBeNull();
   });
+  it("最新行が先頭でも不正な末日や時刻付きの行を除き、同時間は作品IDの順に並べる", () => {
+    const rows = [row(2,"2024-02-29",2), row(1,"2024-02-29T00:00:00",30), row(2,"2024-02-30",40),
+      row(1,"2024-02-29",3), row(2,"2024-02-29",1), row(1,"2024-02-01",20)];
+    expect(latestJournalDate(games, rows)).toEqual(new Date(2024,1,29));
+    const month = buildJournalMonth(games, rows, new Date(2024,1,1));
+    expect(month.days[28].games.map(game => game.element.id)).toEqual([1,2]);
+    expect(month.seconds).toBe(26);
+  });
 });

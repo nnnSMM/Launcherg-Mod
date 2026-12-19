@@ -29,12 +29,13 @@ export const getErrorDetail = (error: unknown): string => {
 };
 
 const trackingNotices: ReadonlyMap<string, string> = new Map([
-  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーでショートカットを作成し、パス再設定から選択してください。"],
+  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーで対象作品のショートカットを作成してからPlayしてください。自動で見つからない場合は、パス再設定から選択してください。"],
   ["STORE_LAUNCHER_UNAVAILABLE", "公式ランチャーのインストールと起動状態を確認してください。"],
   ["STORE_LAUNCH_FAILED", "公式ショートカットを開けませんでした。ランチャーの状態を確認してください。"],
-  ["STORE_GAME_NOT_DETECTED", "ゲーム本体の起動確認待ちです。公式ランチャーの状態を確認してください。"],
-  ["DMM_GAME_NOT_DETECTED", "ゲーム本体の起動確認待ちです。紹介ページが表示された場合は DMM GAMES PLAYER でショートカットを再作成してください。"],
-  ["LAUNCH_RESULT_UNCERTAIN", "ゲーム本体の起動確認待ちです。前回の起動要求が残っている可能性があります。"],
+  ["STORE_GAME_NOT_DETECTED", "ゲーム本体を確認できませんでした。公式ランチャーの状態を確認してください。"],
+  ["DMM_PLAYER_WAITING", "ゲーム本体の起動を待っています。DMM GAMES PLAYER の更新や認証が終わってもゲームが開かない場合は、もう一度Playしてください。"],
+  ["DMM_GAME_NOT_DETECTED", "ゲーム本体を確認できず計測していません。紹介ページが表示された場合は DMM GAMES PLAYER でショートカットを再作成してください。"],
+  ["LAUNCH_RESULT_UNCERTAIN", "起動結果を確認できません。前回の起動要求が残っている可能性があります。"],
   ["LAUNCH_SCOPE_UNAVAILABLE", "前回の起動先を確認できません。公式ランチャーを確認してください。元のパスが使えない場合は、時間を置いて別のパスを設定してください。"],
   ["LAUNCH_CANDIDATE_AMBIGUOUS", "起動中のゲーム本体を一意に確認できません。関連するゲームウィンドウを確認してください。"],
   ["GAME_REGISTRATION_BUSY", "ゲームの起動・計測・保存が終わってから変更してください。"],

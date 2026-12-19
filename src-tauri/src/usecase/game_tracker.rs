@@ -937,6 +937,10 @@ pub enum ProcessLaunch {
         previous: std::collections::HashSet<ProcessKey>,
         exact_body: bool,
     },
+    ResumeDmm {
+        path: PathBuf,
+        until: Instant,
+    },
     Search {
         path: String,
         launched_at: u64,
@@ -960,6 +964,30 @@ impl Default for ProcessSearchConfig {
             search_timeout: Duration::from_secs(180),
             search_interval: Duration::from_secs(2),
             system_folders: vec!["c:\\windows"],
+        }
+    }
+}
+
+impl ProcessSearchConfig {
+    fn discovery_notice(
+        &self,
+        launch: &ProcessLaunch,
+        registered_dmm: bool,
+    ) -> (Duration, &'static str) {
+        match launch {
+            ProcessLaunch::VerifiedExecutable {
+                exact_body: true, ..
+            } if registered_dmm => {
+                // The Player can restart for an update without forwarding the launch request.
+                (
+                    self.search_timeout.min(Duration::from_secs(30)),
+                    "DMM_PLAYER_WAITING",
+                )
+            }
+            ProcessLaunch::VerifiedExecutable {
+                exact_body: true, ..
+            } => (self.search_timeout, "DMM_GAME_NOT_DETECTED"),
+            _ => (self.search_timeout, "STORE_GAME_NOT_DETECTED"),
         }
     }
 }
@@ -1009,11 +1037,9 @@ fn store_launcher_notice(path: &Path) -> Option<&'static str> {
 pub fn registered_launch_path(element: &CollectionElement) -> anyhow::Result<&str> {
     match (&element.exe_path, &element.lnk_path) {
         (Some(p), _) | (None, Some(p)) => Ok(p),
-        (None, None) => {
-            return Err(anyhow::anyhow!(
-                "実行ファイルまたはショートカットが見つかりません"
-            ))
-        }
+        (None, None) => Err(anyhow::anyhow!(
+            "実行ファイルまたはショートカットが見つかりません"
+        )),
     }
 }
 
@@ -1141,10 +1167,11 @@ pub async fn launch_game(
         let classify = pause_manager.resolve_presence_origin();
         let (dmm, steam, origin) = tokio::task::spawn_blocking(move || {
             let (dmm, membership) = inspect_dmm_executable(&candidate, classify);
+            let dmm_found = matches!(dmm, Ok(Some(_)));
             let steam = resolve_steam_launch(&candidate);
             let origin = if classify {
-                executable_origin(&candidate, membership, dmm.is_some(), steam.is_some())
-            } else if dmm.is_some() || steam.is_some() {
+                executable_origin(&candidate, membership, dmm_found, steam.is_some())
+            } else if dmm_found || steam.is_some() {
                 PresenceOrigin::Store
             } else {
                 PresenceOrigin::Unresolved
@@ -1153,7 +1180,7 @@ pub async fn launch_game(
         })
         .await?;
         pause_manager.set_presence_origin(owner, origin);
-        let (dmm, steam) = match (dmm, steam) {
+        let (dmm, steam) = match (dmm?, steam) {
             (Some(_), Some(_)) => (None, None),
             unambiguous => unambiguous,
         };
@@ -1474,6 +1501,7 @@ pub(super) async fn probe_registered_process_for_owner(
             let path = PathBuf::from(path);
             (dmm, origin) = tokio::task::spawn_blocking(move || {
                 let (launch, membership) = inspect_dmm_executable(&path, classify);
+                let launch = launch.ok().flatten();
                 let origin = if classify {
                     executable_origin(&path, membership, launch.is_some(), false)
                 } else if launch.is_some() { PresenceOrigin::Store } else { PresenceOrigin::Unresolved };
@@ -1609,7 +1637,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     ) -> Option<(ProcessTree, Instant, bool)> {
         let search_start = Instant::now();
         let mut uncertain = false;
-        let retry_after = search_start + config.search_timeout + LATE_DISCOVERY_LIMIT;
+        let mut discovery_end = search_start + config.search_timeout + LATE_DISCOVERY_LIMIT;
+        let (notice_after, notice) = config.discovery_notice(
+            &launch,
+            self.pause_manager
+                .dmm_launch_scope(self.tracking_owner)
+                .is_some(),
+        );
         let mut requested = false;
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
@@ -1650,7 +1684,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     return Some((tree, launched.started_at, false));
                 }
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 let _ = self.handle.emit("tracking-state-changed", ());
                 return None;
             }
@@ -1660,6 +1694,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 exact_body,
             } => {
                 verified = Some((path, previous, exact_body));
+                (None, None, None)
+            }
+            ProcessLaunch::ResumeDmm { path, until } => {
+                // The first request already checked that no matching body was running.
+                // Resume its exact-path and window checks without repeating the notice.
+                uncertain = true;
+                discovery_end = until;
+                verified = Some((path, Default::default(), true));
                 (None, None, None)
             }
             ProcessLaunch::Search { path, launched_at } => {
@@ -1689,24 +1731,18 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             let elapsed = search_start.elapsed();
             if self.pause_manager.is_shutting_down() {
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 return None;
             }
-            if Instant::now() >= retry_after {
-                return None;
-            }
-            if !uncertain && elapsed >= config.search_timeout {
+            if !uncertain && elapsed >= notice_after {
                 uncertain = true;
                 self.pause_manager
-                    .mark_uncertain(self.tracking_owner, retry_after);
+                    .mark_uncertain(self.tracking_owner, discovery_end);
                 let _ = self.handle.emit("tracking-state-changed", ());
-                let exact_body = verified.as_ref().is_some_and(|(_, _, exact_body)| *exact_body);
-                let notice = if exact_body {
-                    "DMM_GAME_NOT_DETECTED"
-                } else {
-                    "STORE_GAME_NOT_DETECTED"
-                };
                 let _ = self.handle.emit("game-launch-notice", (self.element_id, notice));
+            }
+            if Instant::now() >= discovery_end {
+                return None;
             }
 
             if let Ok(snapshot) = shared_snapshot(requested).await {
@@ -2206,7 +2242,9 @@ mod tests {
         let game = resolve_explicit_dmm_shortcut(&contents)
             .and_then(|target| target.executable)
             .expect("resolve the main EXE for this local case");
-        let launch = resolve_dmm_executable_launch(&game).expect("discover the verified launch route from the EXE");
+        let launch = resolve_dmm_executable_launch(&game)
+            .expect("resolve the registered executable")
+            .expect("discover the verified launch route from the EXE");
         let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare)
             .await
             .expect("verify the official player")
@@ -2554,7 +2592,8 @@ mod tests {
     fn simultaneous_sessions_sum_their_own_active_seconds() {
         let time = Instant::now();
         let wall = Local::now();
-        let cases: &[(&[(u64, u64, Option<(u64, u64)>)], &[i32])] = &[
+        type SessionInterval = (u64, u64, Option<(u64, u64)>);
+        let cases: &[(&[SessionInterval], &[i32])] = &[
             (
                 &[(0, 40, None), (10, 30, None), (20, 40, None)],
                 &[40, 20, 20],
@@ -2614,6 +2653,28 @@ mod tests {
         update.seconds = 3;
         assert!(persist_pending_play_time(&root, 42, &VecDeque::from([update])).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_verified_dmm_exe_launches_offer_early_recovery() {
+        let config = ProcessSearchConfig::default();
+        let launch = |exact_body| ProcessLaunch::VerifiedExecutable {
+            path: "C:/Games/Example/Game.exe".into(),
+            previous: Default::default(),
+            exact_body,
+        };
+        assert_eq!(
+            config.discovery_notice(&launch(true), true),
+            (Duration::from_secs(30), "DMM_PLAYER_WAITING")
+        );
+        assert_eq!(
+            config.discovery_notice(&launch(true), false),
+            (config.search_timeout, "DMM_GAME_NOT_DETECTED")
+        );
+        assert_eq!(
+            config.discovery_notice(&launch(false), false),
+            (config.search_timeout, "STORE_GAME_NOT_DETECTED")
+        );
     }
 
     #[test]

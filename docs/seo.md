@@ -1,6 +1,6 @@
 # SEO Notes
 
-updated: 2026-05-22
+updated: 2026-12-15
 
 ## 方針
 
@@ -29,7 +29,7 @@ Launcherg-Mod の公開ページは、検索順位を操作するためではな
 
 ## GitHub repository About
 
-- Description: `VN・ノベルゲームのプレイ時間記録とスクリーンショット管理ができるWindows向けランチャー`
+- Description: `ノベルゲームをまとめて管理できるWindows向けランチャー。プレイ時間を自動で記録し、作品ごとにメモとスクリーンショットを残せます。`
 - Website: `https://nnnsmm.github.io/Launcherg-Mod/`
 - Topics: `visual-novel`, `galgame`, `gaming`, `launcher`, `game-launcher`, `tauri`, `svelte`, `rust`, `typescript`, `windows`, `sqlite`, `playtime-tracker`, `screenshot-manager`
 

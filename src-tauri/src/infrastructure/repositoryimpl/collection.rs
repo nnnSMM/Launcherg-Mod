@@ -89,6 +89,14 @@ impl RepositoryImpl<CollectionElement> {
 
 #[async_trait]
 impl CollectionRepository for RepositoryImpl<CollectionElement> {
+    async fn get_registered_game_ids(&self) -> anyhow::Result<Vec<Id<CollectionElement>>> {
+        // A game can still be waiting for its first successful detail lookup.
+        let ids = sqlx::query_scalar("SELECT id FROM collection_elements ORDER BY id")
+            .fetch_all(&*self.pool.0)
+            .await?;
+        Ok(ids.into_iter().map(Id::new).collect())
+    }
+
     async fn get_all_elements(&self) -> anyhow::Result<Vec<CollectionElement>> {
         let pool = self.pool.0.clone();
         let records = query_as::<_, CollectionElementTable>(

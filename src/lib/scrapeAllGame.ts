@@ -7,6 +7,8 @@ import { withRequestTimeout } from "@/lib/requestTimeout";
 import type { AllGameCacheOne } from "@/lib/types";
 import { fetch } from "@tauri-apps/plugin-http";
 import { reportError } from "@/lib/errors";
+import { systemStatus } from "@/store/systemStatus";
+import { readLocalStorageJson, writeLocalStorageJson } from "@/lib/utils";
 
 const STEP = 5000;
 const MAX_SCRAPE_COUNT = 20;
@@ -36,18 +38,14 @@ export const scrapeAllGameCacheOnes = async (ids: number[]) => {
   return idGameNamePairs;
 };
 
-export const scrapeAllGame = async (idCursor = 0) => {
+export const scrapeAllGame = async (idCursor = 0, verifyEmpty = false) => {
   const idGameNamePairs: AllGameCacheOne[] = [];
   for (let i = 0; i < MAX_SCRAPE_COUNT; i++) {
     const query = `${ALL_GAME_CACHE_BASE_QUERY} WHERE id >= ${idCursor} AND id < ${idCursor + STEP
       } AND model = 'PC';`;
-    const rows = await scrapeSql(query, 3);
-    if (!rows.length) {
-      console.log(
-        `end within ${i + 1} loop. games.length: ${idGameNamePairs.length}`
-      );
-      break;
-    }
+    const headers = verifyEmpty && i === 0 ? ["id", "gamename", "thumbnail_url"] : undefined;
+    const rows = await scrapeSql(query, 3, headers);
+    if (!rows.length) break;
     idGameNamePairs.push(
       ...rows.map((v) => ({ id: +v[0], gamename: v[1], thumbnailUrl: v[2] }))
     );
@@ -57,8 +55,6 @@ export const scrapeAllGame = async (idCursor = 0) => {
 
   return idGameNamePairs;
 };
-
-import { systemStatus } from "@/store/systemStatus";
 
 const readCacheStatus = async () => {
   try {
@@ -85,81 +81,72 @@ const readCacheStatus = async () => {
   }
 };
 
+const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+const CHECK_KEY = "launcherg:game-cache-checked";
+type CheckedCache = { id: number; updatedAt: number; checkedAt: number };
+
+const updateExistingCache = async ({ id, date }: { id: number; date: Date }) => {
+  const now = Date.now();
+  const updatedAt = date.getTime();
+  if (!Number.isFinite(updatedAt) || now - updatedAt <= CHECK_INTERVAL) return;
+
+  // A successful empty delta does not change MAX(created_at). Match the exact
+  // database snapshot so a restore or clock change cannot suppress a new check.
+  const checked = readLocalStorageJson<CheckedCache | null>(CHECK_KEY, null);
+  if (checked?.id === id && checked.updatedAt === updatedAt &&
+      Number.isFinite(checked.checkedAt) && checked.checkedAt <= now &&
+      now - checked.checkedAt <= CHECK_INTERVAL) return;
+
+  const games = await scrapeAllGame(id + 1, true);
+  if (games.length) {
+    await commandUpdateAllGameCache(games);
+  } else {
+    writeLocalStorageJson(CHECK_KEY, { id, updatedAt, checkedAt: now });
+  }
+};
+
 export const initializeAllGameCache = async () => {
+  const cacheStatus = await readCacheStatus();
+  if (!cacheStatus.ok) {
+    reportError("startup.allGameCache.status", cacheStatus.error);
+    return;
+  }
+  // Only an empty database needs visible initialization. An existing catalog
+  // remains usable while we check for new games.
+  if (cacheStatus.value) return updateExistingCache(cacheStatus.value);
+
   systemStatus.set({
     isInitializing: true,
-    title: "ゲームデータベースを確認しています",
-    message: "ゲームデータベースの状態を確認しています...",
-    detail: "確認が完了するまで、アプリケーションの操作を制限しています。",
+    title: "ゲームデータベースを初期化しています",
+    message: "ゲームデータベースを初期化しています（初回のみ数分かかります）...",
+    detail: "",
   });
   try {
-    let objValue: AllGameCacheOne[] = [];
-    const cacheStatus = await readCacheStatus();
-    if (!cacheStatus.ok) {
-      reportError("startup.allGameCache.status", cacheStatus.error);
-      return;
-    }
-
-    const lastUpdated = cacheStatus.value;
-    if (lastUpdated) {
-      const now = new Date();
-      if (
-        now.getTime() - lastUpdated.date.getTime() >
-        1000 * 60 * 60 * 24 * 1
-      ) {
-        systemStatus.update((s) => ({
-          ...s,
-          title: "ゲーム情報を同期しています",
-          message: "不足しているゲーム情報を取得しています...",
-          detail: "同期が完了するまで、アプリケーションの操作を制限しています。",
-        }));
-        objValue = await scrapeAllGame(lastUpdated.id + 1);
-      }
-    } else {
-      systemStatus.update((s) => ({
-        ...s,
-        title: "ゲームデータベースを初期化しています",
-        message: "ゲームデータベースを初期化しています（初回のみ数分かかります）...",
-        detail:
-          "ゲームデータベースの準備が完了するまで、アプリケーションの操作を制限しています。",
-      }));
-      const initValue = await withRequestTimeout<AllGameCacheOne[]>(
-        async (signal) => {
-          const response = await fetch(
-            "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
-            { method: "GET", signal },
-          );
-          return (await response.json()) as AllGameCacheOne[];
-        },
-      );
-      const maxId = initValue.reduce(
-        (acc, cur) => (acc > cur.id ? acc : cur.id),
-        0
-      );
-      systemStatus.update((s) => ({
-        ...s,
-        title: "ゲーム情報を同期しています",
-        message: "最新のゲーム情報を同期しています...",
-        detail: "同期が完了するまで、アプリケーションの操作を制限しています。",
-      }));
-      objValue = [...initValue, ...(await scrapeAllGame(maxId + 1))];
-    }
-
-    if (objValue.length > 0) {
+    const initValue = await withRequestTimeout<AllGameCacheOne[]>(
+      async (signal) => {
+        const response = await fetch(
+          "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/script/all_games.json",
+          { method: "GET", signal },
+        );
+        return (await response.json()) as AllGameCacheOne[];
+      },
+    );
+    const maxId = initValue.reduce((max, game) => Math.max(max, game.id), 0);
+    systemStatus.update((s) => ({
+      ...s,
+      title: "ゲーム情報を同期しています",
+      message: "最新のゲーム情報を同期しています...",
+    }));
+    const games = [...initValue, ...(await scrapeAllGame(maxId + 1))];
+    if (games.length) {
       systemStatus.update((s) => ({
         ...s,
         title: "データベースを更新しています",
         message: "データベースを更新しています...",
-        detail: "更新が完了するまで、アプリケーションの操作を制限しています。",
       }));
-      await commandUpdateAllGameCache(objValue);
+      await commandUpdateAllGameCache(games);
     }
   } finally {
-    systemStatus.set({
-      isInitializing: false,
-      title: "",
-      message: "",
-      detail: "",
-    });
+    systemStatus.set({ isInitializing: false, title: "", message: "", detail: "" });
   }
 };

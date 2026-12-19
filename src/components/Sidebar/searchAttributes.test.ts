@@ -55,6 +55,20 @@ describe('searchAttributes storage', () => {
         expect(result.find((attribute) => attribute.key === ATTRIBUTES.LIKE)?.enabled).toBe(true);
     });
 
+    it('keeps both exclusive groups independent and persists the canonical order', () => {
+        const { attributes, toggleEnable } = searchAttributes();
+        const enabled = () => get(attributes).filter(attr => attr.enabled).map(attr => attr.key);
+        toggleEnable("like");
+        toggleEnable("unplayed");
+        toggleEnable("nukige");
+        toggleEnable("cleared");
+        toggleEnable("not_nukige");
+        expect(enabled()).toEqual(["cleared", "not_nukige", "like"]);
+        toggleEnable("cleared");
+        expect(enabled()).toEqual(["not_nukige", "like"]);
+        expect(JSON.parse(localStorage.getItem("search-attributes")!)).toEqual(get(attributes));
+    });
+
     it('resets malformed localStorage without throwing', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         localStorage.setItem('search-attributes', '{ invalid json');

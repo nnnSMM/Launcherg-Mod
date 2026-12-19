@@ -34,12 +34,12 @@
     {disabled}
     on:click={() => dispather("play", { isAdmin: undefined })}
   />
-  <APopover let:open let:close>
+  <APopover focusOptions let:open let:close>
     <ButtonBase
       appendClass={`flex items-center justify-center rounded-l-0 ${menuClass}`}
       ariaLabel="起動方法を選択"
       tooltip={{
-        content: "このゲームの設定",
+        content: "起動方法を選択",
         placement: "bottom",
         theme: "default",
         delay: 1000,

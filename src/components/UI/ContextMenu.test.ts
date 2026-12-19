@@ -49,6 +49,27 @@ describe("ContextMenu", () => {
     menu.querySelector("button")!.click();expect(select).toHaveBeenCalledOnce();
     component.$destroy();component=undefined;expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
+  it("表示後に候補へフォーカスし、矢印とEscで移動・復帰、外側のクリックで閉じる", async () => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    component = new ContextMenuComponent({ target: document.body, props: {
+      x: 10, y: 10, options: ["一", "二"].map(label => ({ label, onSelect: vi.fn() })),
+    } });
+    const close = vi.fn();
+    component.$on("close", close);
+    const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    const items = document.querySelectorAll('[role="menuitem"]');
+    await vi.waitFor(() => expect(document.activeElement).toBe(items[0]));
+    key("ArrowUp");
+    expect(document.activeElement).toBe(items[1]);
+    key("Escape");
+    expect(document.activeElement).toBe(opener);
+    expect(close).toHaveBeenCalledOnce();
+    opener.addEventListener("click", event => event.stopPropagation());
+    opener.click();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
   it("右下端ではメニュー全体を画面内へ移し、リサイズにも追従する", async () => {
     component = new ContextMenuComponent({target:document.body,props:{x:1000,y:750,options:[{label:"選ぶ",onSelect:vi.fn()}]}});
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;

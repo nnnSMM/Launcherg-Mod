@@ -30,6 +30,14 @@
     ]
   },
   {
+    "path": "src/components/Home/GameArtwork.svelte",
+    "areas": [
+      "library",
+      "shortcuts",
+      "stats"
+    ]
+  },
+  {
     "path": "src/components/Home/ImportDropFiles.svelte",
     "areas": [
       "host-shell"
@@ -48,6 +56,25 @@
     ]
   },
   {
+    "path": "src/components/Home/LaunchButton.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/LibraryShelf.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/LibraryToolbar.svelte",
+    "areas": [
+      "bulk",
+      "library"
+    ]
+  },
+  {
     "path": "src/components/Home/OrbitList.svelte",
     "areas": [
       "library"
@@ -55,6 +82,12 @@
   },
   {
     "path": "src/components/Home/OrbitStage.svelte",
+    "areas": [
+      "library"
+    ]
+  },
+  {
+    "path": "src/components/Home/RecentGames.svelte",
     "areas": [
       "library"
     ]
@@ -75,6 +108,24 @@
     "path": "src/components/Home/SessionPlayer.svelte",
     "areas": [
       "library"
+    ]
+  },
+  {
+    "path": "src/components/Landing/PlayWeek.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
+    "path": "src/components/Landing/ScreenPreview.svelte",
+    "areas": [
+      "public-site"
+    ]
+  },
+  {
+    "path": "src/components/Landing/ScreenTour.svelte",
+    "areas": [
+      "public-site"
     ]
   },
   {
@@ -122,12 +173,19 @@
   {
     "path": "src/components/Sidebar/DesktopNavigation.svelte",
     "areas": [
+      "host-shell",
       "library",
       "shell"
     ]
   },
   {
     "path": "src/components/Sidebar/ImportAutomatically.svelte",
+    "areas": [
+      "shell"
+    ]
+  },
+  {
+    "path": "src/components/Sidebar/ImportFolderGroup.svelte",
     "areas": [
       "shell"
     ]
@@ -161,7 +219,8 @@
   {
     "path": "src/components/Sidebar/SearchInput.svelte",
     "areas": [
-      "library"
+      "library",
+      "shell"
     ]
   },
   {
@@ -173,6 +232,7 @@
   {
     "path": "src/components/Sidebar/SortPopover.svelte",
     "areas": [
+      "bulk",
       "library"
     ]
   },
@@ -180,6 +240,12 @@
     "path": "src/components/Sidebar/SubHeader.svelte",
     "areas": [
       "library"
+    ]
+  },
+  {
+    "path": "src/components/Stats/PlayHistory.svelte",
+    "areas": [
+      "stats"
     ]
   },
   {
@@ -215,10 +281,22 @@
   {
     "path": "src/components/UI/APopover.svelte",
     "areas": [
+      "bulk",
       "library",
       "shell",
       "shortcuts",
       "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/BrandMark.svelte",
+    "areas": [
+      "big-picture",
+      "companion",
+      "public-site",
+      "screenshot-window",
+      "shell",
+      "tray"
     ]
   },
   {
@@ -279,19 +357,19 @@
   {
     "path": "src/components/UI/DesignStudioFrame.svelte",
     "areas": [
-      "host-shell"
+      "design"
     ]
   },
   {
     "path": "src/components/UI/ExtensionAccess.svelte",
     "areas": [
-      "shell"
+      "design"
     ]
   },
   {
     "path": "src/components/UI/ExtensionWorkspace.svelte",
     "areas": [
-      "host-shell"
+      "design"
     ]
   },
   {
@@ -309,13 +387,7 @@
   {
     "path": "src/components/UI/GeneratedTitlebar.svelte",
     "areas": [
-      "shell"
-    ]
-  },
-  {
-    "path": "src/components/UI/IconButton.svelte",
-    "areas": [
-      "bulk"
+      "design"
     ]
   },
   {
@@ -339,6 +411,25 @@
       "host-shell",
       "shell",
       "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/UI/LibraryIcon.svelte",
+    "areas": [
+      "bulk",
+      "companion",
+      "host-memo",
+      "host-shell",
+      "library",
+      "overlay",
+      "public-site",
+      "screenshot-window",
+      "shell",
+      "shortcuts",
+      "stats",
+      "work-images",
+      "work-overview",
+      "work-records"
     ]
   },
   {
@@ -376,8 +467,8 @@
   {
     "path": "src/components/UI/OptionButton.svelte",
     "areas": [
+      "bulk",
       "library",
-      "shell",
       "work-overview"
     ]
   },
@@ -580,6 +671,12 @@
     "path": "src/layouts/Layout.svelte",
     "areas": [
       "host-shell"
+    ]
+  },
+  {
+    "path": "src/mock/Pages.svelte",
+    "areas": [
+      "public-site"
     ]
   },
   {

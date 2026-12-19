@@ -40,7 +40,7 @@
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
   $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
-  $: isLaunching = $startingGameIds.has(id) || session?.phase === "launching" || session?.phase === "discovering";
+  $: isLaunching = $startingGameIds.has(id);
   $: stickyImageSrc = element?.icon
     ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
     : element?.thumbnail
@@ -178,11 +178,11 @@
       >
         {#if isInstalled}
           <PlayButton
-            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "起動中") : "Play"}
-            icon="i-material-symbols-power-rounded"
+            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
+            icon={session?.phase === "tracking" ? "i-material-symbols-power-rounded" : "i-material-symbols-play-arrow-rounded"}
             variant="success"
             wrapperClass="shrink-0"
-            buttonClass="!h-9 min-w-24 justify-center px-3"
+            buttonClass="!h-9 !min-w-34 justify-center px-3"
             menuClass="h-9 w-9"
             disabled={isLaunching}
             on:play={handlePlayClick}
@@ -225,7 +225,7 @@
         class:items-center={sticky}
         class:gap-2={sticky}
       >
-        <APopover let:close panelClass="right-0">
+        <APopover focusOptions let:close centered>
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
             iconClass="h-6 w-6"
@@ -234,6 +234,7 @@
           />
           {#key id}
           <SettingPopover gameId={id}
+            canOpenFolder={!!(element.exePath || element.lnkPath)}
             on:close={() => close(null)}
             on:selectChange={() => (isOpenImportManually = true)}
             on:selectDelete={() => (isOpenDelete = true)}
@@ -269,6 +270,7 @@
   </div>
 
   <ImportManually
+    editing
     bind:isOpen={isOpenImportManually}
     idInput={`${id}`}
     path={element.exePath ?? element.lnkPath}

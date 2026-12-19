@@ -33,6 +33,14 @@ describe("shouldStickActionBar", () => {
     ).toBe(false);
   });
 
+  it("ignores the zero-size position while the cover palette is pending", () => {
+    expect(
+      shouldStickActionBar(
+        createObservation({ isIntersecting: false, targetTop: 0, targetBottom: 0 }),
+      ),
+    ).toBe(false);
+  });
+
   it("does not show the compact bar while the action position is below the viewport", () => {
     expect(
       shouldStickActionBar(

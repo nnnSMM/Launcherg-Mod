@@ -241,6 +241,12 @@ export const commandGetAllElements = async () => {
   return await invoke<CollectionElement[]>("get_all_elements", {});
 };
 
+export const commandGetPendingGameImages = () =>
+  invoke<{ id: number; thumbnail: boolean }[]>("get_pending_game_images");
+
+export const commandRepairGameImages = (id: number, thumbnailUrl?: string) =>
+  invoke<boolean>("repair_game_images", { id, thumbnailUrl });
+
 export const commandUpdateElementLike = async (id: number, isLike: boolean) => {
   return await invoke<void>("update_element_like", { id, isLike });
 };

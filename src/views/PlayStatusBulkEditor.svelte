@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { derived, writable } from "svelte/store";
+  import { derived, get, readable, writable } from "svelte/store";
   import type {
     CollectionElement,
     PlayStatus as PlayStatusType,
@@ -15,11 +15,13 @@
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
   import { showInfoToast, showErrorToast } from "@/lib/toast";
   import Button from "@/components/UI/Button.svelte";
-  import IconButton from "@/components/UI/IconButton.svelte";
+  import LibraryToolbar from "@/components/Home/LibraryToolbar.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import VirtualScroller from "@/components/UI/VirtualScroller.svelte";
   import MasonryLayoutForPlayStatus from "@/components/PlayStatusBulkEditor/MasonryLayoutForPlayStatus.svelte";
+  import { usePlayStatusVirtualScrollerMasonry } from "@/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry";
   import GameListLayout from "@/components/PlayStatusBulkEditor/GameListLayout.svelte";
+  import { dragSelection } from "@/components/PlayStatusBulkEditor/dragSelection";
   import { localStorageWritable } from "@/lib/utils";
   import { backgroundState } from "@/store/background";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -28,26 +30,18 @@
   import {
     currentSortOrder,
     currentAttributes,
+    clearLibraryFilters,
     toggleAttribute,
   } from "@/store/viewSettings";
-  import { matchesAttribute } from "@/components/Sidebar/searchAttributes";
-  import { sort as sortElementsOriginal } from "@/components/Sidebar/sort";
-  import {
-    collectionElementsToOptions as convertElementsToOptionsForFilter,
-    type Option as FilterOption,
-  } from "@/lib/filter";
-  import { useFilter as useTextQueryFilter } from "@/lib/filter";
+  import { search } from "@/components/Sidebar/search";
+  import { collectionElementsToOptions, useFilter } from "@/lib/filter";
 
   import { selectAll, deselectAll, toggleAll } from "@/lib/selection";
-  import { theme } from "@/store/theme";
   export let sectioned = false;
   export let journal = false;
   let controlsOpen = window.innerWidth >= 850;
 
-  const noControlBorderClass =
-    "!border-transparent !border-opacity-0 hover:!border-transparent hover:!border-opacity-0";
-
-  let allGamesFromApi = writable<CollectionElement[]>([]);
+  const allGamesFromApi = writable<CollectionElement[]>([]);
   const selectedGameIdsStore = bulkEditorSelection;
   let targetPlayStatusStore = localStorageWritable<PlayStatusType>(
     "bulkEditorTargetPlayStatus",
@@ -70,7 +64,24 @@
     "masonry",
   );
 
-  let lastClickedGameId: number | null = null;
+  const tileOptions = { minItemWidth: 216, itemGap: 12, titleAreaHeight: 70, placeholderAspectRatio: 3 / 4, tileInternalPadding: 8 };
+  const previewWidth = writable(0);
+  const previewHeight = writable(0);
+  // 既に絞り込み済みの先頭だけを使い、読み込み中に全作品を再配置しない。
+  function previewGames() {
+    const games: CollectionElement[] = [];
+    for (const group of get(sidebarCollectionElements.shown)) {
+      games.push(...group.elements.slice(0, 16 - games.length));
+      if (games.length === 16) break;
+    }
+    return games;
+  }
+  $: initialLoad = isLoading && !$allGamesFromApi.length;
+  const preview = writable<CollectionElement[]>([]);
+  $: preview.set(initialLoad && $viewModeStore === "masonry" ? previewGames() : []);
+  const { visibleLayouts } = usePlayStatusVirtualScrollerMasonry(
+    preview, () => {}, previewWidth, readable(0), previewHeight, tileOptions,
+  );
 
   const loadGames = async () => {
     if (isLoading && loadRequestId > 0) return;
@@ -115,124 +126,34 @@
     };
   });
 
-  const textFilterOptionsForThisPage = derived(
-    allGamesFromApi,
-    ($allGames): FilterOption<number>[] =>
-      convertElementsToOptionsForFilter($allGames),
-  );
-
-  const { filtered: textFilteredGameIdOptions } = useTextQueryFilter<number>(
-    textQueryStore,
-    textFilterOptionsForThisPage,
-    () => convertElementsToOptionsForFilter($allGamesFromApi),
-  );
-
-  const processedDisplayGames = derived<
-    [
-      typeof allGamesFromApi,
-      typeof textFilteredGameIdOptions,
-      typeof currentAttributes,
-      typeof currentSortOrder,
-    ],
-    CollectionElement[]
-  >(
-    [
-      allGamesFromApi,
-      textFilteredGameIdOptions,
-      currentAttributes,
-      currentSortOrder,
-    ],
-    ([$allGames, $textFilteredIdOpts, $attributeFilters, $sortOrder], set) => {
-      let filteredByText = $allGames;
-      if ($textFilteredIdOpts.length !== $allGames.length) {
-        const textFilteredIdSet = new Set(
-          $textFilteredIdOpts.map((opt) => opt.value),
-        );
-        filteredByText = $allGames.filter((game) =>
-          textFilteredIdSet.has(game.id),
-        );
-      }
-
-      const activeAttributeFilters = $attributeFilters.filter(
-        (attr) => attr.enabled,
-      );
-      let filteredByAttributes = filteredByText;
-      if (activeAttributeFilters.length > 0) {
-        const activeAttributeKeys = activeAttributeFilters.map(
-          (attribute) => attribute.key,
-        );
-        filteredByAttributes = filteredByText.filter((game) =>
-          activeAttributeKeys.every((key) => matchesAttribute(game, key)),
-        );
-      }
-
-      const sortedGroupedGames = sortElementsOriginal(
-        filteredByAttributes,
-        $sortOrder,
-      );
-      const sortedFlatGames = sortedGroupedGames.flatMap(
-        (group) => group.elements,
-      );
-
-      set(sortedFlatGames);
+  const options = derived(allGamesFromApi, collectionElementsToOptions);
+  const { filtered } = useFilter(textQueryStore, options, () => get(options), 0);
+  const processedDisplayGames = derived(
+    [allGamesFromApi, filtered, currentAttributes, currentSortOrder],
+    ([games, matches, attributes, order]) => {
+      const subset = matches.length === games.length ? null : matches;
+      return search(subset, attributes, order, games).flatMap(group => group.elements);
     },
   );
 
-  const displayGamesWithPreview = derived<
-    [
-      typeof processedDisplayGames,
-      typeof selectedGameIdsStore,
-      typeof targetPlayStatusStore,
-    ],
-    CollectionElement[]
-  >(
-    [processedDisplayGames, selectedGameIdsStore, targetPlayStatusStore],
-    ([$processedGames, $selectedIds, $targetPlayStatus], set) => {
-      const games = ($processedGames as CollectionElement[]).map(
-        (game: CollectionElement) => {
-          if ($selectedIds.has(game.id)) {
-            return { ...game, playStatus: $targetPlayStatus };
-          }
-          return game;
-        },
-      );
-      set(games);
-    },
-  );
-
+  let footerWidth = 0;
+  const paintGames = (games: { id: number }[], select: boolean) => {
+    if (isSaving) return;
+    const apply = select ? selectAll : deselectAll;
+    selectedGameIdsStore.update(ids => apply(games, ids));
+  };
   const toggleGameSelection = (gameId: number) => {
     if (isSaving) return;
-    selectedGameIdsStore.update((currentSet) => {
-      const newSet = new Set(currentSet);
-      if (newSet.has(gameId)) {
-        newSet.delete(gameId);
-      } else {
-        newSet.add(gameId);
-      }
-      return newSet;
-    });
+    selectedGameIdsStore.update(ids => toggleAll([{ id: gameId }], ids));
   };
 
-  const handleSelectAll = () => {
+  const changeVisibleSelection = (apply: typeof selectAll) => () => {
     if (isSaving) return;
-    selectedGameIdsStore.update((currentSet) =>
-      selectAll($processedDisplayGames, currentSet),
-    );
+    selectedGameIdsStore.update(ids => apply($processedDisplayGames, ids));
   };
-
-  const handleDeselectAll = () => {
-    if (isSaving) return;
-    selectedGameIdsStore.update((currentSet) =>
-      deselectAll($processedDisplayGames, currentSet),
-    );
-  };
-
-  const handleToggleAll = () => {
-    if (isSaving) return;
-    selectedGameIdsStore.update((currentSet) =>
-      toggleAll($processedDisplayGames, currentSet),
-    );
-  };
+  const handleSelectAll = changeVisibleSelection(selectAll);
+  const handleDeselectAll = changeVisibleSelection(deselectAll);
+  const handleToggleAll = changeVisibleSelection(toggleAll);
 
   const handleTargetPlayStatusChange = (newStatus: PlayStatusType) => {
     if (isSaving) return;
@@ -260,7 +181,7 @@
           await commandUpdateElementPlayStatus(gameId, targetPlayStatus);
           successCount++;
           if (isDisposed) return;
-          selectedGameIdsStore.update(ids => new Set([...ids].filter(id => id !== gameId)));
+          selectedGameIdsStore.update(ids => deselectAll([{ id: gameId }], ids));
           saveProgress = successCount;
           allGamesFromApi.update((games) => games.map((game) =>
             game.id === gameId ? { ...game, playStatus: targetPlayStatus } : game,
@@ -308,46 +229,30 @@
     label: string;
     value: PlayStatusType;
     icon?: string;
-    activeStyleClasses: string; // 選択時のスタイル (ホバー含む)
-    inactiveStyleClasses: string; // 非選択時のスタイル (ホバー含む)
   }[] = [
     {
       label: "未プレイ",
       value: PlayStatus.Unplayed,
       icon: "i-material-symbols-play-circle-outline-rounded",
-      activeStyleClasses:
-        "bg-gray-400 !hover:bg-gray-300 border-gray-400",
-      inactiveStyleClasses:
-        "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary",
     },
     {
       label: "プレイ中",
       value: PlayStatus.Playing,
       icon: "i-material-symbols-pause-circle-outline-rounded",
-      activeStyleClasses:
-        "bg-blue-500 !hover:bg-blue-400 border-blue-500",
-      inactiveStyleClasses:
-        "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary",
     },
     {
       label: "クリア済み",
       value: PlayStatus.Cleared,
       icon: "i-material-symbols-check-circle-outline-rounded",
-      activeStyleClasses:
-        "bg-green-700 !hover:bg-green-600 border-green-700",
-      inactiveStyleClasses:
-        "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary",
     },
     {
       label: "中断",
       value: PlayStatus.Interrupted,
       icon: "i-material-symbols-stop-circle-outline-rounded",
-      activeStyleClasses:
-        "bg-amber-600 !hover:bg-amber-500 border-amber-600",
-      inactiveStyleClasses:
-        "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary",
     },
   ];
+  $: visibleIds = new Set($processedDisplayGames.map(game => game.id));
+  $: hiddenCount = [...$selectedGameIdsStore].filter(id => !visibleIds.has(id)).length;
 </script>
 
 <div class="bulk-editor p-4 md:p-6 h-full flex flex-col gap-4" class:session-bulk={sectioned} class:folio-bulk={journal}>
@@ -388,130 +293,56 @@
       </div>
     </div>
   {:else}
-  <div
-    class="flex flex-wrap items-center justify-between gap-4 p-3 md:p-4 rounded-lg bg-bg-secondary sticky top-0 z-10 shadow"
-  >
-    <div class="flex flex-col gap-4">
-      <!-- 表示の絞り込み -->
-      <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-        <div
-          class="text-body text-text-secondary font-medium whitespace-nowrap min-w-[5rem]"
-        >
-          表示の絞り込み:
-        </div>
-        <div class="flex gap-2 flex-wrap">
-          {#each playStatusOptions as option (option.value)}
-            {@const filterKey = playStatusFilterKey[option.value]}
-            {@const isActive = $currentAttributes.find(
-              (a) => a.key === filterKey,
-            )?.enabled}
-            <Button
-              text={option.label}
-              leftIcon={option.icon}
-              variant="normal"
-              disabled={isControlDisabled}
-              on:click={() => toggleAttribute(filterKey)}
-              appendClass={`px-3 py-1 text-sm ${isActive ? "bg-bg-tertiary border-border-button-hover text-text-secondary font-bold" : "text-text-secondary bg-bg-button hover:bg-bg-button-hover border-border-primary"}`}
-            />
-          {/each}
-        </div>
-      </div>
-      <!-- 目標の状態設定 -->
-      <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-        <div
-          class="text-body text-text-secondary font-medium whitespace-nowrap min-w-[5rem]"
-        >
-          目標の状態:
-        </div>
-        <div class="flex gap-2 flex-wrap">
-          {#each playStatusOptions as option (option.value)}
-            <Button
-              text={option.label}
-              leftIcon={option.icon}
-              variant={"normal"}
-              disabled={isControlDisabled}
-              on:click={() => handleTargetPlayStatusChange(option.value)}
-              appendClass={`px-3 py-1 text-sm ${$targetPlayStatusStore === option.value ? `${option.activeStyleClasses} ${$theme === "light" ? "text-gray-900" : "text-white"}` : option.inactiveStyleClasses}`}
-            />
-          {/each}
-        </div>
+    <div class="bulk-controls">
+      <LibraryToolbar title="プレイ状態の一括編集" count={initialLoad ? null : $processedDisplayGames.length}
+        disabled={isControlDisabled} list={$viewModeStore === "list"}
+        on:view={event => viewModeStore.set(event.detail ? "list" : "masonry")} />
+      <div class="selection-actions">
+        <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleSelectAll} aria-label="表示中のすべてを選択">すべて選択</button>
+        <button disabled={isControlDisabled || hiddenCount === $selectedGameIdsStore.size} on:click={handleDeselectAll} aria-label="表示中の選択をすべて解除">選択を解除</button>
+        <button disabled={isControlDisabled || !$processedDisplayGames.length} on:click={handleToggleAll} aria-label="表示中の選択状態を反転">選択を反転</button>
+        {#if footerWidth > 500}<span>ドラッグで選択・解除</span>{/if}
       </div>
     </div>
-    <div class="flex items-center gap-2">
-      <!-- 選択操作ボタン -->
-      <IconButton
-        icon="i-material-symbols-done-all-rounded"
-        ariaLabel="表示中のすべてを選択"
-        disabled={isControlDisabled}
-        on:click={handleSelectAll}
-        tooltip={{ content: "表示中のすべてを選択" }}
-        appendClass={`!text-accent-accent hover:!bg-bg-button-hover ${noControlBorderClass}`}
-      />
-      <IconButton
-        icon="i-material-symbols-remove-done-rounded"
-        ariaLabel="表示中の選択をすべて解除"
-        disabled={isControlDisabled}
-        on:click={handleDeselectAll}
-        tooltip={{ content: "表示中の選択をすべて解除" }}
-        appendClass={`!text-accent-error hover:!bg-bg-button-hover ${noControlBorderClass}`}
-      />
-      <IconButton
-        icon="i-material-symbols-flip-to-back-outline-rounded"
-        ariaLabel="表示中の選択状態を反転"
-        disabled={isControlDisabled}
-        on:click={handleToggleAll}
-        tooltip={{ content: "表示中の選択状態を反転" }}
-        appendClass={`!text-accent-warning hover:!bg-bg-button-hover ${noControlBorderClass}`}
-      />
-      <!-- セパレーター -->
-      <div class="w-px h-6 bg-border-primary mx-1"></div>
-      <!-- 表示モード切替 -->
-      <IconButton
-        icon="i-material-symbols-view-module-outline-rounded"
-        ariaLabel="タイル表示"
-        disabled={isControlDisabled}
-        on:click={() => viewModeStore.set("masonry")}
-        tooltip={{ content: "タイル表示" }}
-        appendClass={`${$viewModeStore === "masonry" ? "!bg-bg-button-hover" : ""} ${noControlBorderClass}`}
-      />
-      <IconButton
-        icon="i-material-symbols-view-list-outline-rounded"
-        ariaLabel="リスト表示"
-        disabled={isControlDisabled}
-        on:click={() => viewModeStore.set("list")}
-        tooltip={{ content: "リスト表示" }}
-        appendClass={`${$viewModeStore === "list" ? "!bg-bg-button-hover" : ""} ${noControlBorderClass}`}
-      />
-      <Button
-        text={isSaving
-          ? `更新中 (${saveProgress}/${saveTotal})`
-          : `選択中 (${$selectedGameIdsStore.size}) を設定`}
-        leftIcon="i-material-symbols-library-add-check-outline-rounded"
-        variant="accent"
-        disabled={$selectedGameIdsStore.size === 0 || isControlDisabled}
-        on:click={handleBulkUpdate}
-        appendClass={`px-3 py-1 text-sm whitespace-nowrap ${noControlBorderClass}`}
-      />
-    </div>
-  </div>
   {/if}
   <div class="bulk-results flex-1 min-h-0 flex flex-col">
-  {#if isLoading && $allGamesFromApi.length === 0}
+  {#if initialLoad}
     <div
-      class="flex-1 overflow-hidden p-4"
+      class="pending-games flex-1 overflow-hidden"
       role="status"
       aria-label="ゲーム一覧を読み込み中"
     >
       <span class="sr-only">読み込み中...</span>
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
-        {#each Array(12) as _}
-          <div class="rounded-lg border border-border-primary bg-bg-secondary p-2">
-            <Skeleton width="100%" height="13rem" />
-            <Skeleton width="82%" height="1rem" className="mt-3" />
-            <Skeleton width="48%" height="0.75rem" className="mt-2" />
+      {#if $viewModeStore === "list"}
+        <div class="p-2 md:p-4" aria-hidden="true">
+          {#each Array(12) as _}
+            <div class="flex items-center gap-3 mb-1.5 rounded-lg border border-transparent bg-bg-secondary p-3">
+              <Skeleton width="40px" height="40px" />
+              <div class="flex-1">
+                <Skeleton width="min(60%, 18rem)" height="13px" />
+                <Skeleton width="min(36%, 5rem)" height="10px" className="mt-2" />
+              </div>
+              <Skeleton width="20px" height="20px" className="rounded-full" />
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="h-full" class:p-4={sectioned} class:p-1={!sectioned} aria-hidden="true">
+          <div class="pending-tiles relative h-full" class:measured={$preview.length > 0}
+            bind:clientWidth={$previewWidth} bind:clientHeight={$previewHeight}>
+            {#each $preview.length ? $visibleLayouts : Array(16) as cell}
+              <div class="rounded-[10px] bg-bg-secondary p-2" class:absolute={!!cell}
+                style={cell ? `left:${cell.left}px;top:${cell.top}px;width:${cell.width}px` : undefined}>
+                <div class="w-full aspect-[8/5]" style:height={cell ? cell.imgDisplayHeight + "px" : undefined}><Skeleton height="100%" /></div>
+                <div class="h-[54px] px-2 pt-3">
+                  <Skeleton width="82%" height="12px" />
+                  <Skeleton width="34%" height="10px" className="mt-2" />
+                </div>
+              </div>
+            {/each}
           </div>
-        {/each}
-      </div>
+        </div>
+      {/if}
     </div>
   {:else if loadError && $allGamesFromApi.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center px-6 text-center" role="alert">
@@ -529,8 +360,12 @@
     <div class="flex-1 flex items-center justify-center text-lg text-text-secondary">
       登録されているゲームがありません。
     </div>
-  {:else if sectioned && $processedDisplayGames.length === 0}
-    <div class="session-bulk-empty"><h2>条件に合う作品がありません</h2><p>検索語や表示する状態を変更してください。非表示の作品の選択は保持されています。</p></div>
+  {:else if $processedDisplayGames.length === 0}
+    <div class="session-bulk-empty" role="status">
+      <h2>条件に一致するゲームがありません</h2>
+      {#if hiddenCount}<p>非表示の{hiddenCount}件は選択したままです。</p>{/if}
+      <Button text="すべてのゲームを表示" variant="normal" appendClass="mt-4 mx-auto" disabled={isSaving} on:click={clearLibraryFilters} />
+    </div>
   {:else}
     {#if loadError}
       <div class="flex items-center justify-between gap-3 rounded-lg border border-accent-error/50 bg-accent-error/10 px-4 py-3 text-body2 text-accent-error" role="alert">
@@ -543,18 +378,18 @@
         />
       </div>
     {/if}
-    <div class="flex-1 min-h-0 overflow-hidden">
+    <div class="flex-1 min-h-0 overflow-hidden select-none" use:dragSelection={paintGames}>
       {#if $viewModeStore === "masonry"}
         <VirtualScroller
-          className="p-4"
+          className={sectioned ? "p-4" : "p-1"}
           let:setVirtualHeight
           let:contentsWidth
           let:contentsScrollY
           let:containerHeight
           let:contentsScrollTo
         >
-          <MasonryLayoutForPlayStatus {sectioned}
-            elementsStore={displayGamesWithPreview}
+          <MasonryLayoutForPlayStatus sectioned
+            elementsStore={processedDisplayGames}
             selectedIdsStore={selectedGameIdsStore}
             previewTargetPlayStatus={$targetPlayStatusStore}
             onToggleSelection={toggleGameSelection}
@@ -563,16 +398,12 @@
             {contentsScrollY}
             {contentsWidth}
             {containerHeight}
-            minItemWidth={216}
-            itemGap={12}
-            titleAreaHeight={70}
-            placeholderAspectRatio={3 / 4}
-            tileInternalPadding={8}
+            {...tileOptions}
           />
         </VirtualScroller>
       {:else if $viewModeStore === "list"}
-        <GameListLayout {sectioned}
-          elementsStore={displayGamesWithPreview}
+        <GameListLayout sectioned
+          elementsStore={processedDisplayGames}
           selectedIdsStore={selectedGameIdsStore}
           previewTargetPlayStatus={$targetPlayStatusStore}
           onToggleSelection={toggleGameSelection}
@@ -588,10 +419,88 @@
       <div aria-live="polite"><strong>{$selectedGameIdsStore.size}作品を選択</strong><span>変更先: {playStatusOptions.find(option => option.value === $targetPlayStatusStore)?.label}</span></div>
       <button class="session-bulk-apply" disabled={$selectedGameIdsStore.size === 0 || isControlDisabled} on:click={handleBulkUpdate}>{isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `選択した${$selectedGameIdsStore.size}作品に適用`}</button>
     </footer>
+  {:else}
+    <footer class="bulk-apply" bind:clientWidth={footerWidth}>
+      <span aria-live="polite">選択中 ({$selectedGameIdsStore.size})
+        {#if hiddenCount > 0}
+          <small>うち非表示 {hiddenCount}件</small>
+          <button disabled={isControlDisabled} on:click={() => selectedGameIdsStore.set(new Set())}>全選択を解除</button>
+        {/if}
+      </span>
+      {#if footerWidth >= 782}
+        <div class="target-choices" role="group" aria-label="変更先">
+          {#each playStatusOptions as option}
+            <button disabled={isControlDisabled} type="button" aria-pressed={option.value === $targetPlayStatusStore}
+              on:click={() => handleTargetPlayStatusChange(option.value)}>
+              <span aria-hidden="true" class={option.icon}></span>{option.label}
+            </button>
+          {/each}
+        </div>
+      {:else}
+      <label>変更先
+        <select bind:value={$targetPlayStatusStore} disabled={isControlDisabled}>
+          {#each playStatusOptions as option}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </label>
+      {/if}
+      <button class="apply" disabled={!$selectedGameIdsStore.size || isControlDisabled} on:click={handleBulkUpdate}>
+        {isSaving ? `更新中 (${saveProgress}/${saveTotal})` : `${$selectedGameIdsStore.size}件に適用`}
+      </button>
+    </footer>
   {/if}
 </div>
 
 <style>
+  .bulk-editor:not(.session-bulk) { padding: clamp(16px, 2.3vw, 42px); padding-bottom: 16px; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile) { border-radius: 10px; box-shadow: none; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile:not([aria-pressed=true])) { border-color: transparent !important; background: rgb(var(--color-bg-secondary)) !important; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile:not([aria-pressed=true]):hover) { border-color: var(--color-border-primary) !important; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile > div:last-child) { text-align: left; padding-inline: 8px; }
+  .bulk-editor:not(.session-bulk) :global(.bulk-game-tile .truncate) { font-size: 13px; color: rgb(var(--color-text-primary)) !important; font-weight: 600; }
+  .bulk-controls { max-height: 38%; overflow-y: auto; flex-shrink: 0; }
+  .pending-games { scrollbar-gutter: stable; }
+  .pending-tiles:not(.measured) { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(216px, 100%), 1fr)); align-content: start; }
+  .selection-actions,.bulk-apply,.bulk-apply label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+  .selection-actions button,.bulk-apply select,.bulk-apply button {
+    min-height: 34px;
+    padding: 0 12px;
+    background: rgb(var(--color-bg-secondary));
+    color: rgb(var(--color-text-secondary));
+    border: 1px solid var(--color-border-primary);
+    border-radius: 7px;
+    font-weight: 550;
+  }
+  .selection-actions button:disabled { opacity: .5; }
+  .selection-actions > span { margin-left: auto; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .target-choices { display: flex; gap: 2px; background: rgb(var(--color-bg-secondary)); border-radius: 9px; padding: 3px; }
+  .target-choices button { display: flex; gap: 6px; align-items: center; border: 0; min-height: 32px; border-radius: 6px; }
+  .target-choices button span { width: 16px; height: 16px; }
+  .bulk-apply .target-choices button[aria-pressed="true"] { color: var(--highlight); background: var(--selection); }
+  .selection-actions button:enabled:hover,.bulk-apply button:hover { background: rgb(var(--color-bg-tertiary)); }
+  .bulk-apply { border-top: 1px solid var(--color-border-primary); padding-top: 14px; gap: 12px; }
+  .bulk-apply > span { margin-right: auto; font-weight: 650; }
+  .bulk-apply small { font-size: 12px; color: rgb(var(--color-text-tertiary)); }
+  .bulk-apply .apply { color: white; background: var(--action); min-width: 110px; }
+  .bulk-apply .apply:enabled:hover { background: var(--action-hover); }
+  .bulk-apply button:disabled { background: rgb(var(--color-bg-tertiary)); color: rgb(var(--color-text-tertiary)); }
+  .session-bulk-empty { margin: auto; text-align: center; font-size: 14px; overflow: auto; }
+  .session-bulk-empty h2 { font-size: 17px; font-weight: 600; }
+  .session-bulk-empty p { margin-top: 8px; color: rgb(var(--color-text-secondary)); }
+  .bulk-results :global(.bulk-game-tile[aria-pressed=true]),.bulk-results :global(.bulk-game-row[aria-pressed=true]) {
+    background: var(--selection) !important; border-color: var(--highlight) !important;
+  }
+  .bulk-results :global(.bulk-game-tile[aria-pressed=true] .image-container::before) {
+    content: "✓"; position: absolute; top: 6px; left: 6px; width: 25px; height: 25px;
+    display:grid; place-items:center; background:var(--action); color:white; border:2px solid white; border-radius:50%;
+  }
+  @media(max-width:560px) {
+    .bulk-apply { gap: 6px; }
+    .bulk-apply > span { width: 100%; }
+    .bulk-apply .apply { margin-left: auto; min-width: 86px; }
+    .selection-actions button { padding: 0 8px; }
+  }
   .folio-bulk{display:grid;grid-template: auto auto minmax(0,1fr) auto / minmax(0,1fr) 236px;gap:20px 28px;padding:28px 32px 0;max-width:1600px;margin:auto;min-width:0;background:rgb(var(--color-bg-primary))}
   .folio-bulk-heading{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px}.folio-bulk-heading h1{font-size:26px;letter-spacing:-.04em;font-weight:600}.folio-bulk-heading p{font-size:12px;color:rgb(var(--color-text-tertiary));margin-top:8px}.folio-bulk-heading>span{font-size:12px;color:rgb(var(--color-text-tertiary));white-space:nowrap}
   .folio-bulk-controls{grid-column:2;grid-row:2/4;min-height:0;overflow-y:auto;padding:20px;background:rgb(var(--color-bg-secondary));border:1px solid var(--color-border-primary);border-radius:8px}.folio-bulk-controls legend{font-size:12px;font-weight:600;margin-bottom:14px}.folio-state-choices,.folio-state-filters{display:grid;gap:6px}.folio-bulk button{cursor:pointer;background:transparent;color:inherit;font:inherit;border-radius:5px;transition:background .15s}.folio-bulk button:disabled{opacity:.5;cursor:default}.folio-bulk button:focus-visible,.folio-bulk input:focus-visible{outline:2px solid rgb(var(--color-accent-accent));outline-offset:2px}.folio-bulk button:hover:not(:disabled){background:rgb(var(--color-bg-tertiary))}

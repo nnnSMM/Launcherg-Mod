@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as placement from "./masonryPlacement";
+import { writable } from "svelte/store";
+import { usePlayStatusVirtualScrollerMasonry } from "@/components/PlayStatusBulkEditor/usePlayStatusVirtualScrollerMasonry";
 import {
     evaluateGreedy,
     type Layout,
@@ -33,6 +36,57 @@ const createMockElement = (id: number, width: number, height: number): Collectio
 });
 
 describe("virtualScrollerMasonry", () => {
+    it("表紙の縦横比が混在しても一覧と一括編集それぞれの配置を保つ", () => {
+        const rows = [100, 200, 50, 200, 150, 100, 50, 200, 25, 100]
+            .map((height, i) => createMockElement(i + 1, 100, height));
+        const { layout } = calculateLayouts(rows, 700);
+        expect(layout.map(col => col.map(cell => cell.element.id))).toEqual([[1, 6, 7, 9, 10], [2, 4], [3, 5, 8]]);
+        expect(layout[0].map(cell => cell.top)).toEqual([0, 238, 476, 603, 674]);
+
+        const items = writable(rows);
+        const width = writable(700);
+        let height = 0;
+        const { visibleLayouts } = usePlayStatusVirtualScrollerMasonry(
+            items, h => height = h, width, writable(0), writable(1500),
+            { minItemWidth: 216, itemGap: 12, tileInternalPadding: 8, titleAreaHeight: 70 },
+        );
+        let cells: Cell[] = [];
+        const stop = visibleLayouts.subscribe(value => cells = value);
+        expect(height).toBe(1099);
+        const ids = cells.map(c => c.element.id);
+        expect(ids).toEqual([1, 6, 8, 2, 7, 9, 10, 3, 4, 5]);
+        width.set(730);
+        items.set(rows.map(game => ({ ...game, gamename: "更新" })));
+        expect(cells.map(c => c.element.id)).toEqual(ids);
+        expect(cells[0]).toMatchObject({ imgDisplayWidth: 219, element: { gamename: "更新" } });
+        stop();
+    });
+    it("状態だけの変更では配置を再利用し、寸法変更後は新しい高さで選び直す", () => {
+        const choose = vi.spyOn(placement, "chooseColumns");
+        const game = createMockElement(1, 100, 150);
+        const items = writable([game, createMockElement(2, 100, 100)]);
+        const width = writable(700);
+        const { visibleLayouts } = usePlayStatusVirtualScrollerMasonry(
+            items, () => {}, width, writable(0), writable(1500),
+            { minItemWidth: 216, itemGap: 12, tileInternalPadding: 8 },
+        );
+        let cells: Cell[] = [];
+        const stop = visibleLayouts.subscribe(value => cells = value);
+        try {
+            expect(choose).toHaveBeenCalledTimes(1);
+            items.update(([first, second]) => [{ ...first, playStatus: 1 }, second]);
+            expect(cells[0].element.playStatus).toBe(1);
+            width.set(730);
+            expect(choose).toHaveBeenCalledTimes(1);
+            items.update(([, second]) => [game, second]);
+            expect(choose).toHaveBeenCalledTimes(2);
+            items.update(([, second]) => [{ ...game, thumbnailHeight: 120 }, second]);
+            expect(choose).toHaveBeenCalledTimes(3);
+        } finally {
+            stop();
+            choose.mockRestore();
+        }
+    });
     describe("evaluateGreedy", () => {
         it("should return correct height and diff for empty input", () => {
             const base: Layout = [[], []];

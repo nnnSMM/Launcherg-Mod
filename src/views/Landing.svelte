@@ -1,457 +1,385 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Icon from "/icon.png";
+  import BrandMark from "@/components/UI/BrandMark.svelte";
+  import ScreenTour from "@/components/Landing/ScreenTour.svelte";
+  import PlayWeek from "@/components/Landing/PlayWeek.svelte";
+  import { introVideoUrl, repositoryUrl as repo, usageUrl } from "@/lib/projectLinks";
   import { withRequestTimeout } from "@/lib/requestTimeout";
+  import { theme } from "@/store/theme";
 
-  const repo = "https://github.com/nnnSMM/Launcherg-Mod";
-  const usage = `${repo}/blob/main/USAGE.md`;
-  const releaseApi = "https://api.github.com/repos/nnnSMM/Launcherg-Mod/releases/latest";
-  const fallbackDownloadZip =
-    `${repo}/releases/download/20260505/Launcherg-Mod_20260505_x64_ja-JP.zip`;
-  const rawImages = "https://raw.githubusercontent.com/nnnSMM/Launcherg-Mod/main/images";
-  const autoSwitchMs = 2000;
-  const pageTitle =
-    "Launcherg-Mod | VN・ノベルゲームのプレイ時間とスクリーンショット管理";
-  const pageDescription =
-    "Launcherg-Mod は、PC上のノベルゲームを登録して起動し、プレイ時間、スクリーンショット、メモをゲームごとに整理できる Windows アプリです。";
-
-  const features = [
-    {
-      icon: "i-material-symbols:grid-view-rounded",
-      title: "ノベルゲームを一元管理",
-      body: "実行ファイルやショートカットを登録\nライブラリからすぐに起動",
-    },
-    {
-      icon: "i-material-symbols:timer-outline-rounded",
-      title: "プレイ時間を記録",
-      body: "起動したゲームのプレイ時間を\nタイトルごとに記録",
-    },
-    {
-      icon: "i-material-symbols:query-stats-rounded",
-      title: "プレイ傾向を振り返る",
-      body: "プレイ時間や日別の記録を\n統計画面で確認",
-    },
-    {
-      icon: "i-material-symbols:photo-camera-outline-rounded",
-      title: "スクリーンショットを整理",
-      body: "撮影したスクリーンショットを\nプレイ中のゲームに関連付け",
-    },
-    {
-      icon: "i-material-symbols:edit-note-rounded",
-      title: "メモを残す",
-      body: "攻略メモや感想をMarkdownで保存",
-    },
-  ];
-
-  const screenshotGroups = [
-    {
-      title: "ライブラリ",
-      caption: "登録したノベルゲームを一覧で確認できます。",
-      images: [
-        {
-          title: "ライブラリ画面",
-          src: `${rawImages}/main_window_1.png`,
-        },
-      ],
-    },
-    {
-      title: "ゲーム詳細",
-      caption: "起動、メモ、プレイ履歴をゲームごとに管理できます。",
-      images: [
-        {
-          title: "ゲーム詳細画面",
-          src: `${rawImages}/game_details.png`,
-        },
-      ],
-    },
-    {
-      title: "統計",
-      caption: "プレイ時間、プレイ状況、日別のアクティビティをまとめて確認できます。",
-      images: [
-        {
-          title: "統計画面",
-          src: `${rawImages}/stats.png`,
-        },
-      ],
-    },
-    {
-      title: "スクリーンショット",
-      caption: "スクリーンショット一覧と閲覧画面を切り替えて確認できます。",
-      images: [
-        {
-          title: "一覧",
-          src: `${rawImages}/screenshots_tab.png`,
-        },
-        {
-          title: "閲覧",
-          src: `${rawImages}/screenshot_view.png`,
-        },
-      ],
-    },
-  ];
-
+  const latest = `${repo}/releases/latest`;
   const faqItems = [
-    [
-      "対象ゲームは？",
-      "エロゲー批評空間に登録されているノベルゲームを対象にしています。",
-    ],
-    [
-      "データ収集はありますか？",
-      "ユーザーのデータは収集しません。",
-    ],
-    [
-      "詳細な使い方は？",
-      "左の「使い方を見る」から確認できます。",
-    ],
-    [
-      "Launchergとの関係は？",
-      "ryoha000さんのLaunchergをクローンし、独自に改造した派生版です。",
-    ],
+    ["どのゲームを登録できますか？", "「エロゲー批評空間」に登録されているノベルゲームが対象です。一般向けの作品も含まれます。未登録の作品は正しく追加できない場合があります。"],
+    ["ブラウザのデモでは何ができますか？", "サンプルのライブラリで、作品の検索や絞り込み、詳細画面やプレイ記録の閲覧を試せます。PC上のゲームを実際に起動して記録するには、Windows版をお使いください。"],
+    ["プレイ時間はいつ記録されますか？", "Launcherg-Mod からゲームを起動すると計測が始まり、ゲームを終了すると記録されます。離席するときは計測を一時停止できます。"],
+    ["個人情報は収集されますか？", "Launcherg-Mod は、個人情報やキー入力、開いたファイルの情報を収集しません。作品情報の取得や更新の確認などには通信を使います。"],
+    ["オリジナルの Launcherg との関係は？", "ryoha000 さんが開発した Launcherg をベースに、独自の変更を加えた派生版です。"],
   ];
 
-  let groupIndex = 0;
-  let imageIndex = 0;
-  let intervalId: number | null = null;
-  let downloadZip = fallbackDownloadZip;
+  let download = latest;
+  let version = "";
+  let top: HTMLElement;
+  let tour: HTMLElement;
+  let history: HTMLElement;
+  let guide: HTMLElement;
+  let faq: HTMLElement;
 
-  $: activeGroup = screenshotGroups[groupIndex] ?? screenshotGroups[0];
-  $: activeImages = activeGroup.images;
-  $: activeImage = activeImages[imageIndex % activeImages.length] ?? activeImages[0];
-
-  const resetAutoSwitch = (imageCount = activeImages.length) => {
-    imageIndex = 0;
-    if (intervalId !== null) {
-      window.clearInterval(intervalId);
-      intervalId = null;
-    }
-    if (imageCount > 1) {
-      intervalId = window.setInterval(() => {
-        imageIndex = (imageIndex + 1) % imageCount;
-      }, autoSwitchMs);
-    }
-  };
-
-  const selectGroup = (index: number) => {
-    groupIndex = index;
-    resetAutoSwitch(screenshotGroups[index]?.images.length ?? 1);
-  };
-
-  const updateLatestDownloadZip = async () => {
+  async function toggleTheme() {
     try {
-      const release = await withRequestTimeout(async (signal) => {
-        const response = await fetch(releaseApi, {
-          headers: { Accept: "application/vnd.github+json" },
-          signal,
-        });
-        if (!response.ok) {
-          return null;
-        }
-        return (await response.json()) as {
-          assets?: Array<{ name?: string; browser_download_url?: string }>;
-        };
-      });
-      if (!release) {
-        return;
-      }
-      const zipAsset = release.assets?.find(
-        (asset) => asset.name?.endsWith(".zip") && asset.browser_download_url,
-      );
-      if (zipAsset?.browser_download_url) {
-        downloadZip = zipAsset.browser_download_url;
-      }
+      await theme.set($theme === "light" ? "dark" : "light");
     } catch {
-      // Keep the bundled fallback URL when GitHub API is unavailable.
+      // Keep the in-memory theme if browser storage is unavailable.
     }
-  };
+  }
 
+  // GitHub Pages can be deployed before the matching release is published.
   onMount(() => {
-    resetAutoSwitch();
-    void updateLatestDownloadZip();
-    return () => {
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-        intervalId = null;
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const previousViewport = viewport?.content;
+    if (viewport) viewport.content = "width=device-width, initial-scale=1.0, viewport-fit=cover";
+
+    void withRequestTimeout(async (signal) => {
+      const response = await fetch("https://api.github.com/repos/nnnSMM/Launcherg-Mod/releases/latest", { signal });
+      if (!response.ok) return;
+      const release = await response.json();
+      const tag = release.tag_name;
+      if (!/^\d{8}$/.test(tag)) return;
+      const file = `Launcherg_${tag}_x64_ja-JP.msi.zip`;
+      const url = `${repo}/releases/download/${tag}/${file}`;
+      if (release.assets?.some((asset: { browser_download_url: string }) => asset.browser_download_url === url)) {
+        download = url;
+        if (/^v?\d+\.\d+\.\d+$/.test(release.name)) version = "v" + release.name.replace(/^v/, "");
       }
+    }, 6000).catch(() => {
+      // The latest release page also works without the API or a known asset name.
+    });
+    return () => {
+      if (viewport && previousViewport) viewport.content = previousViewport;
     };
   });
+
+  function jump(target: HTMLElement) {
+    // Hashes belong to the demo router.
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  }
 </script>
 
-<svelte:head>
-  <title>{pageTitle}</title>
-  <meta
-    name="description"
-    content={pageDescription}
-  />
-</svelte:head>
-
-<div class="landing h-full overflow-y-auto bg-[#11100e] text-[#f6f0e7]">
-  <header class="sticky top-0 z-30 border-b border-[#3a332d] bg-[#11100e]/95">
-    <div class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-      <a href="#/" class="inline-flex min-w-0 items-center gap-2 text-sm font-bold">
-        <img
-          src={Icon}
-          alt="Launcherg-Mod アイコン"
-          class="h-6 w-6 rounded-[4px] object-contain"
-        />
-        <span>Launcherg-Mod</span>
-      </a>
-      <nav class="flex shrink-0 items-center gap-2 text-sm">
-        <a
-          href="#/demo"
-          class="hidden rounded-md px-3 py-2 text-[#cfc5b8] transition hover:bg-[#24211e] hover:text-[#f6f0e7] sm:inline-flex"
-        >
-          デモを試す
-        </a>
-        <a
-          href={usage}
-          target="_blank"
-          rel="noreferrer"
-          class="hidden rounded-md px-3 py-2 text-[#cfc5b8] transition hover:bg-[#24211e] hover:text-[#f6f0e7] sm:inline-flex"
-        >
-          使い方
-        </a>
-        <a
-          href={repo}
-          target="_blank"
-          rel="noreferrer"
-          class="inline-flex min-h-9 items-center gap-2 rounded-md border border-[#5b5048] px-3 py-2 font-semibold text-[#f6f0e7] transition hover:bg-[#24211e]"
-        >
-          <span class="i-material-symbols:code-rounded h-4 w-4" />
-          GitHub
-        </a>
-      </nav>
+<div class="landing desktop-shell">
+  <header bind:this={top} tabindex="-1">
+    <a class="brand" href="#/"><BrandMark />Launcherg-Mod</a>
+    <nav aria-label="サイトメニュー">
+      <button type="button" on:click={() => jump(tour)}>画面紹介</button>
+      <button type="button" on:click={() => jump(history)}>プレイ記録</button>
+      <button type="button" on:click={() => jump(guide)}>はじめ方</button>
+      <button type="button" on:click={() => jump(faq)}>よくある質問</button>
+    </nav>
+    <div class="utilities">
+      <a class="manual" href={usageUrl} target="_blank" rel="noreferrer">使い方<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      <a href={repo} aria-label="GitHub" target="_blank" rel="noreferrer"><span class="i-iconoir-github" aria-hidden="true" /></a>
+      <button type="button" aria-label={$theme === "light" ? "ダークモードに切り替え" : "ライトモードに切り替え"}
+        on:click={toggleTheme}>
+        <span class={$theme === "light" ? "i-iconoir-half-moon" : "i-iconoir-sun-light"} aria-hidden="true" />
+      </button>
     </div>
   </header>
 
-  <section
-    class="relative overflow-hidden border-b border-[#3a332d] bg-[#151310]"
-    style={`background-image: url("${rawImages}/main_window_1.png"); background-size: cover; background-position: center top;`}
-  >
-    <div class="absolute inset-0 bg-[#11100e]/72" />
-    <div class="absolute inset-x-0 bottom-0 h-28 bg-[#11100e]/88" />
-    <div class="relative mx-auto flex min-h-[68svh] max-w-6xl items-end px-4 py-12 sm:px-6 sm:py-16">
-      <div class="max-w-3xl pb-2">
-        <div class="mb-4 inline-flex items-center rounded-md border border-[#3bb7a9]/40 bg-[#143530]/90 px-3 py-1 text-xs font-semibold text-[#a8eee7]">
-          VN・ノベルゲーム管理アプリ
-        </div>
-        <h1 class="break-words text-5xl font-bold leading-[1.05] text-[#fffaf2] sm:text-6xl">
-          Launcherg-Mod
-        </h1>
-        <p class="mt-5 max-w-2xl text-base leading-8 text-[#e4d8c9] sm:text-lg">
-          散らばりがちなノベルゲームをひとつのライブラリにまとめ、ショートカット起動、プレイ時間の記録、スクリーンショット整理、メモ管理を同じ場所で扱う Windows アプリです。
-        </p>
-        <div class="mt-7 flex flex-col gap-3 sm:flex-row">
-          <a
-            href={downloadZip}
-            target="_blank"
-            rel="noreferrer"
-            download
-            class="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#df6d5b] px-4 py-2 text-sm font-bold text-[#170f0d] transition hover:bg-[#ef8270]"
-          >
-            <span class="i-material-symbols:download-rounded h-5 w-5" />
-            最新版をダウンロード
-          </a>
-          <a
-            href="#/demo"
-            class="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#5b5048] bg-[#161411]/90 px-4 py-2 text-sm font-bold text-[#f6f0e7] transition hover:bg-[#24211e]"
-          >
-            デモを試す
-            <span class="i-material-symbols:chevron-right-rounded h-5 w-5" />
-          </a>
-        </div>
+  <main>
+    <section class="hero">
+      <svg class="lines" aria-hidden="true" viewBox="0 0 1440 640" preserveAspectRatio="none" fill="none">
+        {#each Array(32) as _, i}
+          <path d={`M-10 ${100 + i * 10} C 180 ${136 + i * 16}, 250 ${496 - i * 7}, 650 ${525 + i * 4} S 1180 ${182 + i * 13}, 1450 ${255 - i * 4}`} />
+        {/each}
+      </svg>
+      <h1>ノベルゲームを、<br />ひとつの場所に<span>。</span></h1>
+      <p>ゲームを起動して、プレイ時間を自動記録。<br />メモもスクリーンショットも、作品ごとに。</p>
+      <div class="actions">
+        <a class="download" href={download} target="_blank" rel="noreferrer">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="currentColor" aria-hidden="true">
+            <path d="M0 0h8v8H0zM9 0h8v8H9zM0 9h8v8H0zM9 9h8v8H9z" />
+          </svg>
+          Windows版をダウンロード
+        </a>
+        <a class="demo" href="#/demo">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M3 2.6Q3 1.1 4.4 1.9L13.2 7.2Q14.5 8 13.2 8.8L4.4 14.1Q3 14.9 3 13.4Z" />
+          </svg>
+          デモを試す
+        </a>
       </div>
-    </div>
-  </section>
-
-  <section class="border-b border-[#3a332d] bg-[#11100e]">
-    <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-14">
-      <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div class="max-w-2xl">
-          <p class="mb-2 text-xs font-bold uppercase tracking-[0.22em] text-[#3bb7a9]">
-            機能
-          </p>
-          <h2 class="text-2xl font-bold tracking-tight text-[#fffaf2] sm:text-3xl">
-            できること
-          </h2>
-          <p class="mt-2 text-sm leading-6 text-[#b6aa9c]">
-            ゲームの登録、起動、記録、整理を、日常的に使いやすい形でまとめます。
-          </p>
-        </div>
+      <div class="release">
+        Windows x64 <span>·</span> ZIP形式 <span>·</span>
+        <a href={latest} target="_blank" rel="noreferrer">{version || "リリース情報"}<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
       </div>
+      <a class="video" href={introVideoUrl} target="_blank" rel="noreferrer">
+        <span class="i-material-symbols-play-circle-outline-rounded" aria-hidden="true" />
+        2分で見る使い方（YouTube）
+      </a>
+    </section>
 
-      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {#each features as feature}
-          <article class="group relative overflow-hidden rounded-xl border border-[#3a332d] bg-[#191612] p-4 shadow-[0_16px_50px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:border-[#5b5048] hover:bg-[#211d18]">
-            <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#3bb7a9]/55 to-transparent opacity-0 transition group-hover:opacity-100" />
-            <div class="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[#143530] text-[#a8eee7] ring-1 ring-[#3bb7a9]/20">
-              <span class={`${feature.icon} h-5 w-5`} />
-            </div>
-            <h3 class="font-bold text-[#fffaf2]">{feature.title}</h3>
-            <p class="mt-1.5 whitespace-pre-line text-sm leading-6 text-[#b6aa9c]">{feature.body}</p>
-          </article>
+    <section bind:this={tour} aria-label="画面紹介" tabindex="-1" class="showcase">
+      <ScreenTour />
+    </section>
+    <section bind:this={history} aria-label="プレイ記録の体験" tabindex="-1" class="history">
+      <PlayWeek />
+    </section>
+
+    <section bind:this={guide} aria-labelledby="guide-title" tabindex="-1" class="columns">
+      <div>
+        <h2 id="guide-title">はじめ方</h2>
+        <a class="more" href={usageUrl} target="_blank" rel="noreferrer">使い方を詳しく見る<span class="i-material-symbols-north-east-rounded" aria-hidden="true" /></a>
+      </div>
+      <ol>
+        <li>
+          <h3>Windows版をインストール</h3>
+          <p>
+            {#if download === latest}
+              <a href={latest} target="_blank" rel="noreferrer">最新リリース</a>の Assets から、名前が「.msi.zip」で終わるファイルを選びます。
+            {:else}
+              <a href={download} target="_blank" rel="noreferrer">最新版のZIPファイル</a>をダウンロードします。
+            {/if}
+            ZIPを展開し、中のインストーラー（.msi）を実行してください。
+          </p>
+        </li>
+        <li>
+          <h3>ゲームを登録</h3>
+          <p>ゲームの実行ファイルやショートカットをライブラリにドロップします。「ゲームを追加」からフォルダをまとめて検索することもできます。</p>
+        </li>
+        <li>
+          <h3>ライブラリからプレイ</h3>
+          <p>作品を選んで「プレイ」を押すと、プレイ時間の計測が始まります。次回は「最近のプレイ」からすぐに起動できます。</p>
+        </li>
+      </ol>
+    </section>
+
+    <section bind:this={faq} aria-labelledby="faq-title" tabindex="-1" class="columns">
+      <h2 id="faq-title">よくある質問</h2>
+      <div>
+        {#each faqItems as [question, answer]}
+          <details>
+            <summary>{question}<span aria-hidden="true" /></summary>
+            <p>{answer}</p>
+          </details>
         {/each}
       </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
-  <section class="border-b border-[#3a332d] bg-[#171512]">
-    <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-14">
-      <div class="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div class="max-w-2xl">
-          <p class="mb-2 text-xs font-bold uppercase tracking-[0.22em] text-[#3bb7a9]">
-            画面
-          </p>
-          <h2 class="text-2xl font-bold tracking-tight text-[#fffaf2] sm:text-3xl">
-            主要画面
-          </h2>
-          <p class="mt-2 text-sm leading-6 text-[#b6aa9c]">
-            ライブラリ、ゲーム詳細、スクリーンショット管理を通じて、登録したゲームの状態を確認できます。
-          </p>
-        </div>
-
-        {#if activeImages.length > 1}
-          <div
-            class="flex items-center gap-3 rounded-full border border-[#3a332d] bg-[#11100e]/80 px-3 py-2 text-xs text-[#b6aa9c] shadow-lg shadow-black/10"
-            aria-live="polite"
-          >
-            <span>{autoSwitchMs / 1000}秒ごとに切替</span>
-            <div class="flex gap-1.5" aria-label={`${activeGroup.title} の表示中画像`}>
-              {#each activeImages as image, index}
-                <span
-                  class={`h-2 w-2 rounded-full transition ${index === imageIndex % activeImages.length ? "bg-[#3bb7a9] shadow-[0_0_10px_rgba(59,183,169,0.65)]" : "bg-[#5b5048]"}`}
-                  title={image.title}
-                />
-              {/each}
-            </div>
-            <span class="text-[#8f8377]">{activeImage.title}</span>
-          </div>
-        {/if}
-      </div>
-
-      <div class="grid gap-5 lg:grid-cols-[260px_1fr]">
-        <div class="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
-          {#each screenshotGroups as group, index}
-            <button
-              type="button"
-              on:click={() => selectGroup(index)}
-              class={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3bb7a9] lg:w-full ${
-                groupIndex === index
-                  ? "bg-[#3bb7a9] text-[#08211e] shadow-lg shadow-[#3bb7a9]/15"
-                  : "border border-[#3a332d] bg-[#11100e] text-[#cfc5b8] hover:border-[#5b5048] hover:bg-[#24211e] hover:text-[#f6f0e7]"
-              }`}
-            >
-              <span class="block">{group.title}</span>
-              <span
-                class={`mt-1 block text-xs font-normal leading-5 ${
-                  groupIndex === index ? "text-[#0c3430]" : "text-[#8f8377]"
-                }`}
-              >
-                {group.caption}
-              </span>
-            </button>
-          {/each}
-        </div>
-
-        <figure class="overflow-hidden rounded-2xl border border-[#3a332d] bg-[#11100e] p-3 shadow-2xl shadow-black/25">
-          <div class="overflow-hidden rounded-xl bg-[#0b0a09] ring-1 ring-white/[0.04]">
-            <img
-              src={activeImage.src}
-              alt={`${activeGroup.title} - ${activeImage.title}`}
-              loading="lazy"
-              class="screenshot-image block h-auto w-full object-contain"
-            />
-          </div>
-          <figcaption class="px-1.5 pt-3 text-sm leading-6 text-[#b6aa9c]">
-            {activeGroup.caption}
-          </figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="bg-[#11100e]">
-    <div class="mx-auto grid max-w-6xl gap-4 px-4 py-12 sm:px-6 sm:py-14 lg:grid-cols-[0.95fr_1.05fr]">
-      <div class="relative overflow-hidden rounded-2xl border border-[#8d6b2e]/85 bg-gradient-to-br from-[#211b12] to-[#17120c] p-5 shadow-xl shadow-black/15 sm:p-6">
-        <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d8ad50]/70 to-transparent" />
-        <h2 class="text-2xl font-bold text-[#fffaf2]">最新版をダウンロード</h2>
-        <p class="mt-3 text-sm leading-7 text-[#d5c7b5]">
-          zip ファイルを直接ダウンロードし、展開後にインストーラーを実行してください。
-        </p>
-        <div class="mt-5 flex flex-col gap-3 sm:flex-row">
-          <a
-            href={downloadZip}
-            target="_blank"
-            rel="noreferrer"
-            download
-            class="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#d8ad50] px-4 py-2 text-sm font-bold text-[#171108] shadow-lg shadow-[#d8ad50]/15 transition hover:bg-[#edc164] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d8ad50] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11100e]"
-          >
-            <span class="i-material-symbols:download-rounded h-5 w-5" />
-            ダウンロード
-          </a>
-          <a
-            href={usage}
-            target="_blank"
-            rel="noreferrer"
-            class="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[#5b5048] px-4 py-2 text-sm font-bold text-[#f6f0e7] transition hover:border-[#77695e] hover:bg-[#24211e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3bb7a9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11100e]"
-          >
-            使い方を見る
-            <span class="i-material-symbols:open-in-new-rounded h-4 w-4" />
-          </a>
-        </div>
-      </div>
-
-      <div class="rounded-2xl border border-[#3a332d] bg-[#1a1714] p-5 shadow-xl shadow-black/10 sm:p-6">
-        <h2 class="text-2xl font-bold text-[#fffaf2]">よくある質問</h2>
-        <div class="mt-4 divide-y divide-[#3a332d]">
-          {#each faqItems as [question, answer]}
-            <details class="group py-3">
-              <summary class="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-[#f6f0e7]">
-                {question}
-                <span class="i-material-symbols:chevron-right-rounded h-5 w-5 shrink-0 text-[#8f8377] transition group-open:rotate-90 group-open:text-[#3bb7a9]" />
-              </summary>
-              <p class="mt-2 text-sm leading-6 text-[#b6aa9c]">{answer}</p>
-            </details>
-          {/each}
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <footer class="border-t border-[#3a332d] bg-[#0d0c0b] px-4 py-6 sm:px-6">
-    <div class="mx-auto flex max-w-6xl flex-col gap-3 text-sm text-[#8f8377] sm:flex-row sm:items-center sm:justify-between">
-      <span>Launcherg-Mod</span>
-      <div class="flex flex-wrap gap-4">
-        <a class="hover:text-[#f6f0e7]" href={repo} target="_blank" rel="noreferrer">GitHub</a>
-        <a class="hover:text-[#f6f0e7]" href={usage} target="_blank" rel="noreferrer">使い方</a>
-        <a class="hover:text-[#f6f0e7]" href={downloadZip} target="_blank" rel="noreferrer" download>ダウンロード</a>
-      </div>
-    </div>
+  <footer>
+    <button type="button" class="brand" on:click={() => jump(top)}><BrandMark />Launcherg-Mod</button>
+    <a href="#/demo">デモを試す</a>
+    <a href={latest} target="_blank" rel="noreferrer">最新リリース</a>
+    <a href={repo} target="_blank" rel="noreferrer">GitHub</a>
+    <button type="button" aria-label="先頭に戻る" on:click={() => jump(top)}><span class="i-iconoir-nav-arrow-up" aria-hidden="true" /></button>
   </footer>
 </div>
 
 <style>
-  .screenshot-image {
-    animation: screenshot-fade 240ms ease-out;
+  .landing {
+    --canvas: #0b0f18;
+    --surface: #151c29;
+    --ink: #f4f7ff;
+    --copy: #c1cada;
+    --muted: #98a9c1;
+    --accent: #91baff;
+    --line: #d4e4ff26;
+    --wash: 54, 112, 207;
+    --shadow: #03071180;
+    --gutter: clamp(20px, 5vw, 84px);
+    --content: min(1080px, 100% - 2 * var(--gutter));
+    --space: clamp(60px, 7vw, 100px);
+    height: 100%;
+    overflow: auto;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+    font-weight: 500;
+    line-height: 1.6;
+    -webkit-user-select: text;
+    user-select: text;
+    scroll-behavior: smooth;
+  }
+  :global(html[data-theme="light"]) .landing {
+    --canvas: #f7f9fd;
+    --surface: #fff;
+    --ink: #131d30;
+    --copy: #40516c;
+    --muted: #516380;
+    --accent: #2158b5;
+    --line: #263e661f;
+    --wash: 137, 191, 255;
+    --shadow: #294d8226;
   }
 
-  @keyframes screenshot-fade {
-    from {
-      opacity: 0.72;
-      transform: translateY(2px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  .landing :global(:where(button)) { background-color: transparent; }
+  main > section:not(.hero), footer {
+    width: var(--content);
+    margin: auto;
+    scroll-margin-top: 32px;
   }
+  [tabindex="-1"]:focus { outline: none; }
+  header, nav, .brand, .utilities, .actions, .release, summary, footer { display: flex; align-items: center; }
+  header, footer { color: var(--copy); font-size: 14px; font-weight: 600; }
+  header {
+    position: relative;
+    z-index: 1;
+    width: min(1320px, 100% - 2 * var(--gutter));
+    margin: auto;
+    justify-content: space-between;
+    height: 74px;
+  }
+  a, button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; }
+  header :is(button, a), footer :is(button, a) { min-height: 44px; }
+  :is(button, a, summary) { transition: color .15s, background-color .15s, transform .15s; }
+  :is(button, a, summary):hover { color: var(--accent); }
+  .brand { gap: 8px; font-size: 21px; font-weight: 720; letter-spacing: -.045em; color: var(--ink); }
+  .brand :global(svg) { font-size: 29px; }
+  nav { gap: clamp(20px, 2.6vw, 40px); }
+  .utilities { gap: 2px; margin-right: -10px; }
+  .utilities > :not(.manual), footer button:last-child { width: 44px; border-radius: 50%; font-size: 21px; }
+  .utilities > :not(.manual):hover, footer button:last-child:hover { background: var(--line); }
+  .manual { margin-right: 14px; }
+  .manual::after { content: ""; height: 18px; border-right: 1px solid var(--line); margin-left: 14px; }
 
+  .hero {
+    position: relative;
+    isolation: isolate;
+    overflow: clip visible;
+    text-align: center;
+    padding: clamp(46px, 4.3vw, 76px) var(--gutter) clamp(34px, 3vw, 54px);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset: -74px 0 -610px;
+    background: radial-gradient(ellipse 65% 48% at 50% 52%, rgba(var(--wash), .38), transparent),
+                radial-gradient(ellipse 38% 32% at 0% 35%, rgba(var(--wash), .3), transparent),
+                radial-gradient(ellipse 38% 35% at 100% 34%, rgba(57, 165, 197, .19), transparent);
+  }
+  .lines {
+    position: absolute;
+    z-index: -1;
+    inset: -28px 0 auto;
+    width: 100%;
+    height: 640px;
+    stroke: var(--accent);
+    stroke-width: .9;
+    opacity: .25;
+    mask-image: linear-gradient(90deg, black, #0002 26%, transparent 42% 58%, #0002 74%, black);
+  }
+  h1 br { display: none; }
+  h1 {
+    font-size: clamp(38px, 4.5vw, 72px);
+    font-weight: 750;
+    line-height: 1.22;
+    letter-spacing: -.055em;
+    padding-left: .5em;
+  }
+  h1 span { color: var(--accent); }
+  .hero p { color: var(--copy); font-size: clamp(16px, 1.24vw, 19px); margin: 16px 0 26px; line-height: 1.83; }
+  .actions, .release { justify-content: center; gap: 12px; }
+  .actions a {
+    min-height: 52px;
+    padding: 0 24px;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 700;
+    gap: 11px;
+  }
+  .download { color: #fff; background: #2f65de; box-shadow: inset 0 1px #ffffff42, 0 5px 18px #0c3b9830; }
+  .download:hover { background: #2555c1; color: #fff; }
+  .demo { background: var(--surface); border: 1px solid var(--line); }
+  .actions a:active { transform: scale(.98); }
+  .release { font-size: 13px; color: var(--muted); margin-top: 8px; gap: 9px; }
+  .release a { min-height: 36px; }
+  .showcase { position: relative; }
+  .history, .columns { padding-block: var(--space); }
+  .columns, footer { border-top: 1px solid var(--line); }
+  .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 40px; }
+  h2 { font-size: clamp(30px, 3.2vw, 42px); line-height: 1.4; font-weight: 700; letter-spacing: -.035em; }
+  .video, .more, li a { color: var(--accent); font-weight: 600; }
+  .video { font-size: 14px; min-height: 40px; }
+  .video span { font-size: 20px; }
+  .more { margin-top: 12px; min-height: 40px; }
+  .video:hover, .more:hover, li a:hover { text-decoration: underline; text-underline-offset: 4px; }
+  li { position: relative; padding: 0 0 32px 60px; }
+  li:last-child { padding-bottom: 0; }
+  li::before {
+    content: counter(list-item, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: -3px;
+    color: var(--accent);
+    background: rgba(var(--wash), .14);
+    border-radius: 50%;
+    width: 38px;
+    line-height: 38px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  li:not(:last-child)::after { content: ""; position: absolute; inset: 42px auto 10px 18px; border-left: 1px solid var(--line); }
+  h3, summary { font-weight: 650; font-size: 18px; }
+  li p, details p { margin-top: 8px; line-height: 1.95; color: var(--copy); font-size: 15px; }
+  details { border-bottom: 1px solid var(--line); }
+  details:first-child { border-top: 1px solid var(--line); }
+  details p { margin: 0 24px 20px 0; }
+  summary { list-style: none; cursor: pointer; justify-content: space-between; gap: 18px; min-height: 72px; padding-block: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary span, summary span::after { width: 16px; height: 2px; background: currentColor; border-radius: 2px; flex: none; }
+  summary span::after { content: ""; display: block; transform: rotate(90deg); transition: transform .18s; }
+  details[open] summary span::after { transform: rotate(0); }
+  footer { gap: 26px; padding-block: 30px max(30px, env(safe-area-inset-bottom)); }
+  footer .brand { margin-right: auto; font-size: 18px; }
+  footer button:last-child { border: 1px solid var(--line); }
+
+  @media (max-width: 1060px) {
+    nav { gap: 18px; }
+  }
+  @media (max-width: 900px) {
+    header { flex-wrap: wrap; height: auto; padding-top: 8px; }
+    nav {
+      order: 1;
+      width: 100%;
+      gap: 0;
+      justify-content: space-between;
+      font-size: clamp(12px, 3.4vw, 14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .hero::before { top: -98px; }
+    .columns { grid-template-columns: 1fr; gap: 24px; }
+    .more { margin-top: 2px; }
+  }
+  @media (max-width: 670px) {
+    .brand { font-size: 17px; gap: 5px; }
+    .brand :global(svg) { font-size: 24px; }
+    .manual { margin: 0; font-size: 13px; }
+    .manual::after { display: none; }
+    .hero { padding-block: 32px 28px; }
+    .lines { height: 555px; opacity: .17; }
+    h1 br { display: block; }
+    h1 { font-size: clamp(33px, 9.8vw, 50px); }
+    .hero p { font-size: clamp(12px, 3.55vw, 16px); line-height: 1.85; margin: 16px auto 24px; }
+    .actions { gap: 8px; }
+    .actions a { font-size: 13px; padding-inline: 12px; gap: 7px; min-height: 48px; border-radius: 10px; }
+    .release { font-size: 12px; }
+    li { padding-left: 46px; }
+    li::before { width: 32px; line-height: 32px; }
+    li:not(:last-child)::after { left: 15px; top: 36px; }
+    h3, summary { font-size: 16px; }
+    summary { min-height: 62px; }
+    footer { flex-wrap: wrap; gap: 8px 20px; font-size: 13px; padding-block: 24px; }
+    footer .brand { flex-basis: 70%; justify-content: start; order: -2; }
+    footer button:last-child { order: -1; }
+  }
+  @media (max-width: 375px) {
+    .manual { display: none; }
+    .actions { flex-direction: column; }
+    .actions a { width: 232px; }
+    .hero { padding-block: 28px 22px; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .screenshot-image {
-      animation: none;
-    }
-
-    * {
-      scroll-behavior: auto !important;
-    }
+    .landing { scroll-behavior: auto; }
   }
 </style>

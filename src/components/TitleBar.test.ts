@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 import titleBarSource from "./TitleBar.svelte?raw";
 
-describe("TitleBar bulk edit action", () => {
-  it("keeps the play-status bulk edit action icon-only", () => {
-    expect(titleBarSource).toContain('"play-status": navLabels.bulkEdit');
-    expect(titleBarSource).toContain('"play-status": "i-material-symbols:fact-check-outline-rounded"');
-    expect(titleBarSource).toContain('aria-label={actionLabel(action)}');
-    expect(titleBarSource).toContain('class={`${titlebarIconButtonClass}');
-  });
-
+describe("TitleBar window controls", () => {
   it("does not expose native tooltips on window controls", () => {
     const controls = titleBarSource.match(
       /<!-- window controls -->[\s\S]*?<\/div>\s*<\/div>/,

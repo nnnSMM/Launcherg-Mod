@@ -37,7 +37,7 @@ export const PLAY_STATUS_KEYS: AttributeKey[] = [
   ATTRIBUTES.CLEARED,
   ATTRIBUTES.INTERRUPTED,
 ];
-const NUKIGE_KEYS: AttributeKey[] = [ATTRIBUTES.NUKIGE, ATTRIBUTES.NOT_NUKIGE]; // 抜きゲー関連キーを追加
+const NUKIGE_KEYS: AttributeKey[] = [ATTRIBUTES.NUKIGE, ATTRIBUTES.NOT_NUKIGE];
 
 const EXPECTED_KEYS = Object.values(ATTRIBUTES);
 const INITIAL_ATTRIBUTES: Attribute[] = EXPECTED_KEYS.map((v) => ({
@@ -45,14 +45,7 @@ const INITIAL_ATTRIBUTES: Attribute[] = EXPECTED_KEYS.map((v) => ({
   enabled: false,
 }));
 
-const sortAttributes = (a: Attribute, b: Attribute): number => {
-  const indexOfA = EXPECTED_KEYS.indexOf(a.key);
-  const indexOfB = EXPECTED_KEYS.indexOf(b.key);
-  return indexOfA - indexOfB;
-};
-
-const createInitialAttributes = (): Attribute[] =>
-  [...INITIAL_ATTRIBUTES].sort(sortAttributes);
+const createInitialAttributes = () => INITIAL_ATTRIBUTES.slice();
 
 const isSearchAttribute = (value: unknown): value is Attribute => {
   if (!value || typeof value !== "object") {
@@ -66,11 +59,7 @@ const isSearchAttribute = (value: unknown): value is Attribute => {
 };
 
 export const normalizeSearchAttributes = (value: unknown): Attribute[] => {
-  if (!Array.isArray(value) || value.length !== EXPECTED_KEYS.length) {
-    return createInitialAttributes();
-  }
-
-  if (!value.every(isSearchAttribute)) {
+  if (!Array.isArray(value) || value.length !== EXPECTED_KEYS.length || !value.every(isSearchAttribute)) {
     return createInitialAttributes();
   }
 
@@ -84,7 +73,7 @@ export const normalizeSearchAttributes = (value: unknown): Attribute[] => {
   return EXPECTED_KEYS.map((key) => ({
     key,
     enabled: storedMap.get(key) ?? false,
-  })).sort(sortAttributes);
+  }));
 };
 
 export const searchAttributes = () => {
@@ -98,31 +87,15 @@ export const searchAttributes = () => {
     initialOrStoredAttributes
   );
 
-  const toggleEnable = (keyToToggle: AttributeKey) => {
-    attributes.update((currentAttrs) => {
-      // まず、クリックされた属性の enabled 状態をトグル（反転）するかどうかを決定
-      // すでに有効な同じボタンをクリックした場合は無効に、無効なボタンをクリックした場合は有効にする
-      const currentlyEnabled = currentAttrs.find(attr => attr.key === keyToToggle)?.enabled || false;
-      const newEnabledState = !currentlyEnabled;
-
-      let updatedAttrs = currentAttrs.map(attr => {
-        // プレイ状況の排他制御
-        if (PLAY_STATUS_KEYS.includes(keyToToggle) && PLAY_STATUS_KEYS.includes(attr.key)) {
-          return { ...attr, enabled: attr.key === keyToToggle ? newEnabledState : false };
-        }
-        // 抜きゲー関連の排他制御
-        if (NUKIGE_KEYS.includes(keyToToggle) && NUKIGE_KEYS.includes(attr.key)) {
-          return { ...attr, enabled: attr.key === keyToToggle ? newEnabledState : false };
-        }
-        // それ以外の属性、またはグループ外の属性で、今回トグル対象のキーの場合
-        if (attr.key === keyToToggle) {
-            return { ...attr, enabled: newEnabledState };
-        }
-        // それ以外の属性はそのまま
+  const toggleEnable = (key: AttributeKey) => {
+    const exclusive = [PLAY_STATUS_KEYS, NUKIGE_KEYS].find(group => group.includes(key));
+    attributes.update(current => {
+      const enabled = !current.find(attr => attr.key === key)?.enabled;
+      return current.map(attr => {
+        if (attr.key === key) return { ...attr, enabled };
+        if (exclusive?.includes(attr.key)) return { ...attr, enabled: false };
         return attr;
-      });
-
-      return updatedAttrs.sort(sortAttributes);
+      }).sort((a, b) => EXPECTED_KEYS.indexOf(a.key) - EXPECTED_KEYS.indexOf(b.key));
     });
   };
 
@@ -131,6 +104,9 @@ export const searchAttributes = () => {
       subscribe: attributes.subscribe,
     },
     toggleEnable,
+    clear: () => {
+      if (getAttributes().some(attr => attr.enabled)) attributes.set(createInitialAttributes());
+    },
   };
 };
 

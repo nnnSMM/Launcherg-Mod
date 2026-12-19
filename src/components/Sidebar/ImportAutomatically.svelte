@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Button from "@/components/UI/Button.svelte";
   import Checkbox from "@/components/UI/Checkbox.svelte";
+  import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import Modal from "@/components/UI/Modal.svelte";
   import {
     commandCreateElementsInPc,
@@ -9,9 +9,11 @@
   } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import { createLocalStorageWritable } from "@/lib/utils";
+  import { readLocalStorageJson, writeLocalStorageJson } from "@/lib/utils";
+  import ImportFolderGroup from "./ImportFolderGroup.svelte";
+  import { folderKey, splitFolders, uniqueFolders, type FolderPath } from "./importFolders";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
   import InputPath from "@/components/UI/InputPath.svelte";
@@ -25,63 +27,83 @@
     startAutoImportProgress,
   } from "@/store/autoImportProgress";
 
-  const isDemoBuild = import.meta.env.BASE_URL === "./";
-  const demoRegistrationDisabledMessage =
-    "demo ではゲーム登録はできません。ホームの「フォルダ紐づけを試す」で判定だけ確認できます。";
-  const demoLabels = {
-    title: "フォルダから自動追加",
-  };
+  const isDemoBuild = __PUBLIC_DEMO_BUILD__;
 
   export let isOpen: boolean;
 
-  let inputContainer: HTMLDivElement | null = null;
+  let pathForm: HTMLFormElement | null = null;
   let useCache = true;
 
-  const [paths, getPaths] = createLocalStorageWritable<{ id: number; path: string }[]>(
-    "auto-import-dir-paths",
-    isDemoBuild
-      ? [{ id: 1, path: "C:\\Program Files (x86)\\demo-games" }]
-      : [{ id: Math.floor(Math.random() * 100000), path: "" }],
+  const storageKey = isDemoBuild ? "launcherg-demo-import-folders-v1" : "auto-import-dir-paths";
+  const saved = readLocalStorageJson<FolderPath[] | null>(storageKey, null);
+  const initial = splitFolders(
+    saved ?? [{ id: 0, path: "" }],
+    isDemoBuild ? [] : readLocalStorageJson<string[]>("auto-import-presented-store-paths", []),
   );
+  let paths = initial.manual;
+  let nextId = paths.length;
+  let storeFolders = uniqueFolders(initial.store);
+  let menuFolders = uniqueFolders(initial.menu);
+  let selectedStore = new Set(storeFolders.keys());
+  let selectedMenu = new Set(menuFolders.keys());
+  let edited = false;
+  $: disabled = isDemoBuild || $autoImportProgress.isRunning;
+  $: scanFolders = [...uniqueFolders([
+    ...paths.map(entry => entry.path),
+    ...Array.from(selectedMenu, key => menuFolders.get(key)!),
+    ...Array.from(selectedStore, key => storeFolders.get(key)!),
+  ]).values()];
 
-  const [presentedStorePaths] = createLocalStorageWritable<string[]>(
-    "auto-import-presented-store-paths", [],
-  );
+  function savePaths() {
+    edited = true;
+    const entries = paths.map((entry, id) => ({ ...entry, id }));
+    for (const key of selectedMenu) {
+      entries.push({ id: entries.length, path: menuFolders.get(key)!, source: "menu" });
+    }
+    for (const key of selectedStore) {
+      entries.push({ id: entries.length, path: storeFolders.get(key)!, source: "store" });
+    }
+    writeLocalStorageJson(storageKey, entries);
+  }
 
   const updatePath = (index: number, value: string) => {
-    if (isDemoBuild) return;
-    paths.update((v) => {
-      v[index].path = value;
-      return v;
-    });
+    if (disabled || !paths[index]) return;
+    paths[index] = { id: paths[index].id, path: value, source: "manual" };
+    savePaths();
   };
+
+  const focusPath = async (index: number) => {
+    await tick();
+    if (!isOpen || !pathForm) return;
+    const inputs = pathForm.querySelectorAll("input");
+    const next = inputs[Math.min(index, inputs.length - 1)] ?? pathForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+    next?.focus();
+  };
+
+  $: if (isOpen && pathForm && !isDemoBuild) void focusPath(0);
 
   const removePath = (index: number) => {
-    if (isDemoBuild) return;
-    paths.update((v) => [...v.slice(0, index), ...v.slice(index + 1)]);
+    if (disabled) return;
+    paths = paths.filter((_, i) => i !== index);
+    savePaths();
+    void focusPath(index);
   };
 
-  const addEmptyPath = async () => {
-    if (isDemoBuild) return;
-    if (getPaths().length > 0 && getPaths()[getPaths().length - 1].path === "") {
-      return;
-    }
-    paths.update((v) => {
-      v.push({ id: Date.now(), path: "" });
-      return v;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (inputContainer) {
-      const inputs = inputContainer.getElementsByTagName("input");
-      if (inputs.length > 0) {
-        inputs[inputs.length - 1].focus();
-      }
+  const addEmptyPath = () => {
+    if (disabled) return;
+    const empty = paths.findIndex(entry => !entry.path.trim());
+    if (empty >= 0) {
+      void focusPath(empty);
+    } else {
+      paths = [...paths, { id: nextId++, path: "", source: "manual" }];
+      savePaths();
+      void focusPath(paths.length - 1);
     }
   };
 
   const confirm = async () => {
     if (isDemoBuild) {
-      showInfoToast(demoRegistrationDisabledMessage);
+      showInfoToast("デモで" + scanFolders.length + "件のフォルダーを選択しました。実際のゲーム登録は行いません。");
       isOpen = false;
       return;
     }
@@ -91,6 +113,8 @@
       return;
     }
 
+    const folders = scanFolders;
+    if (!folders.length) return;
     startAutoImportProgress();
     setAutoImportProgressMessage("フォルダを読み取り中");
     isOpen = false;
@@ -120,10 +144,7 @@
         },
       );
 
-      const res = await commandCreateElementsInPc(
-        getPaths().map((v) => v.path),
-        useCache,
-      );
+      const res = await commandCreateElementsInPc(folders, useCache);
       const hasNewElements = res.length > 0;
       const text = hasNewElements
         ? `${res[0]}${res.length === 1 ? "" : ` など${res.length}件`}追加しました`
@@ -169,43 +190,24 @@
   };
 
   onMount(() => {
-    if (isDemoBuild) {
-      return;
-    }
     let mounted = true;
-    void commandGetStoreImportDirs().then((storePaths) => {
+    void commandGetStoreImportDirs().then((found) => {
       if (!mounted) return;
-      const presented = new Set(get(presentedStorePaths));
-      const normalizePath = (value: string) => value.replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
-      const current = new Set(getPaths().map((entry) => normalizePath(entry.path)));
-      const additions = storePaths.flatMap((path) => {
-        const key = normalizePath(path);
-        if (presented.has(key)) return [];
-        presented.add(key);
-        return current.has(key) ? [] : [{ id: Math.floor(Math.random() * 100000), path }];
-      });
-      if (additions.length) paths.update((items) => [...additions, ...items]);
-      presentedStorePaths.set([...presented]);
+      storeFolders = uniqueFolders([...found, ...initial.store]);
     }).catch((error) => reportError("import.auto.storePaths", error));
 
-    void commandGetDefaultImportDirs()
-      .then((defaultPaths) => {
-        paths.update((v) => {
-          const appendPaths = [];
-          for (const defaultPath of defaultPaths) {
-            if (!v.some((item) => item.path === defaultPath)) {
-              appendPaths.push({
-                id: Math.floor(Math.random() * 100000),
-                path: defaultPath,
-              });
-            }
-          }
-          return [...appendPaths, ...v];
-        });
-      })
-      .catch((error) => {
-        reportError("import.auto.defaultPaths", error);
-      });
+    void commandGetDefaultImportDirs().then((found) => {
+      if (!mounted) return;
+      menuFolders = uniqueFolders([...found, ...initial.menu]);
+      // Only a first-time user starts with the Windows shortcuts selected.
+      // Never put a removed folder back, or override edits made during discovery.
+      if (!saved && !edited) selectedMenu = new Set(menuFolders.keys());
+      const legacy = paths.filter(entry => !entry.source && menuFolders.has(folderKey(entry.path)));
+      if (legacy.length) {
+        selectedMenu = new Set([...selectedMenu, ...legacy.map(entry => folderKey(entry.path))]);
+        paths = paths.filter(entry => !legacy.includes(entry));
+      }
+    }).catch((error) => reportError("import.auto.defaultPaths", error));
     return () => { mounted = false; };
   });
 </script>
@@ -218,45 +220,51 @@
   on:cancel={() => {
     isOpen = false;
   }}
-  title={isDemoBuild ? demoLabels.title : "ゲームを自動で追加"}
-  confirmText="自動追加を開始"
+  title="ゲームを自動で追加"
+  confirmText={isDemoBuild ? "選択を確認" : "自動追加を開始"}
   fullmodal
   footerButtonBorderless
-  confirmDisabled={!isDemoBuild && (!$paths.length || !$paths.some((v) => v.path) || $autoImportProgress.isRunning)}
+  confirmDisabled={!scanFolders.length || $autoImportProgress.isRunning}
   on:confirm={confirm}
 >
-  <div class="space-y-8">
+  <div class="folder-import">
     {#if !isDemoBuild && $autoImportProgress.isRunning}
-      <div class="rounded-md border border-border-primary bg-bg-primary/70 p-4">
-        <div class="text-text-primary text-body font-medium">
-          フォルダ読み取りはバックグラウンドで進行中です
-        </div>
-        <div class="mt-1 text-text-tertiary text-body2">
-          この画面を閉じても処理は続きます。
-        </div>
-        <div class="mt-3 text-text-secondary text-body2">
-          {$autoImportProgress.message}
+      <div class="scan-status">
+        <div class="section-heading">
+          <strong>フォルダーを読み取り中</strong>
           {#if $autoImportProgress.total > 0}
-            : {$autoImportProgress.processed}/{$autoImportProgress.total}
+            <span>{$autoImportProgress.processed} / {$autoImportProgress.total}</span>
           {/if}
         </div>
+        {#if $autoImportProgress.total > 0}
+          <progress aria-label="フォルダーの読み取り" max={$autoImportProgress.total}
+            value={$autoImportProgress.processed}></progress>
+        {/if}
+        <p>{$autoImportProgress.message}</p>
+        <p>この画面を閉じても処理は続きます。</p>
       </div>
     {/if}
 
-    <div class="space-y-4">
-      <div class="text-text-primary text-h4 font-medium">
-        自動追加するフォルダ
+    <div>
+      <div class="section-heading">
+        <h4 class="text-h4">自動追加するフォルダー</h4>
+        <span aria-live="polite">指定済み {scanFolders.length}件</span>
       </div>
-      <form class="flex flex-col gap-2" on:submit|preventDefault={addEmptyPath}>
-        {#each $paths as path, i (path.id)}
-          <div class="flex items-end gap-8" bind:this={inputContainer}>
-            <div class="flex-1">
+      {#if isDemoBuild}
+        <p class="demo-note">サンプルのフォルダーで検索や選択を試せます。PCのファイルは読み取りません。</p>
+      {/if}
+      <form bind:this={pathForm} on:submit|preventDefault={addEmptyPath}>
+        {#each paths as path, i (path.id)}
+          <div class="flex items-end gap-2" role="group" aria-label={`フォルダーパス${i + 1}`}>
+            <div class="flex-1 min-w-0">
               <InputPath
                 label=""
+                ariaLabel={`フォルダーパス${i + 1}`}
+                browseButtonLabel={`フォルダー${i + 1}を選択`}
                 placeholder="C:\Program Files (x86)"
                 path={path.path}
                 directory
-                disabled={isDemoBuild || $autoImportProgress.isRunning}
+                {disabled}
                 withFilter={false}
                 browseButtonBorderless
                 on:update={(e) => updatePath(i, e.detail.value)}
@@ -267,43 +275,94 @@
               type="button"
               aria-label={`フォルダーパス${i + 1}を削除`}
               title={`フォルダーパス${i + 1}を削除`}
-              disabled={isDemoBuild || $autoImportProgress.isRunning}
-              class="ml-auto p-2 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+              {disabled}
+              class="remove-path"
             >
-              <div class="w-5 h-5 i-iconoir-cancel color-text-tertiary hover:color-text-primary transition-all" />
+              <LibraryIcon name="close" size={18} />
             </button>
           </div>
         {/each}
-        <Button
-          appendClass="m-auto"
-          leftIcon="i-iconoir-plus"
-          text="フォルダーパスを追加"
+        <button
+          class="add-path"
           type="submit"
-          disabled={isDemoBuild || $autoImportProgress.isRunning}
-          borderless
-          on:click={addEmptyPath}
-        />
+          {disabled}
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          フォルダーを追加
+        </button>
       </form>
     </div>
 
-    <div class="space-y-2">
-      <div class="text-text-primary text-h4 font-medium">オプション</div>
-      <!-- svelte-ignore a11y-label-has-associated-control -->
-      <label
-        class="flex gap-2 {(isDemoBuild || $autoImportProgress.isRunning)
-          ? 'cursor-not-allowed opacity-50'
-          : 'cursor-pointer'}"
-      >
-        <Checkbox bind:value={useCache} disabled={isDemoBuild || $autoImportProgress.isRunning} />
-        <div>
-          <div class="text-text-primary text-body font-medium">
-            以前にスキャン対象だったファイルのみを対象にする
-          </div>
-          <div class="text-text-tertiary text-body2">
-            自動追加を一度実行した環境ではこのオプションで対象を減らせます。オフの場合、指定したフォルダを最初から再走査します。
-          </div>
-        </div>
-      </label>
-    </div>
+    {#if menuFolders.size || storeFolders.size}
+      <div class="candidates">
+        {#if menuFolders.size}
+          <ImportFolderGroup label="スタートメニュー" folders={menuFolders} selected={selectedMenu} disabled={$autoImportProgress.isRunning}
+            on:change={event => { selectedMenu = event.detail; savePaths(); }} />
+        {/if}
+        {#if storeFolders.size}
+          <ImportFolderGroup label="Steam・DMM" folders={storeFolders} selected={selectedStore} disabled={$autoImportProgress.isRunning}
+            on:change={event => { selectedStore = event.detail; savePaths(); }} />
+        {/if}
+      </div>
+    {/if}
+
+    <!-- svelte-ignore a11y-label-has-associated-control -->
+    <label class="skip-scanned" class:disabled>
+      <Checkbox bind:value={useCache} {disabled} />
+      <span>
+        確認済みのファイルをスキップ
+        <small>チェックを外すと、フォルダー内のすべての起動ファイルを再確認します。</small>
+      </span>
+    </label>
   </div>
 </Modal>
+
+<style>
+  .folder-import {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    color: rgb(var(--color-text-primary));
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .candidates { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .demo-note { color: rgb(var(--color-text-secondary)); margin-top: 6px; font-size: 13px; }
+  .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .section-heading > span { color: rgb(var(--color-text-tertiary)); font-size: 12px; }
+  form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  button { display: flex; align-items: center; justify-content: center; border-radius: 7px; background: transparent; }
+  button:disabled, .skip-scanned.disabled { opacity: .55; cursor: not-allowed; }
+  .remove-path { flex: none; width: 34px; height: 38px; color: rgb(var(--color-text-tertiary)); }
+  .remove-path:enabled:hover { color: rgb(var(--color-accent-error)); background: rgba(var(--color-accent-error), .09); }
+  .add-path {
+    align-self: flex-start;
+    min-height: 34px;
+    margin-left: -6px;
+    gap: 6px;
+    padding: 0 8px;
+    color: rgb(var(--color-text-link));
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .add-path:enabled:hover { background: rgba(var(--color-text-link), .1); }
+  .skip-scanned {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    border-top: 1px solid var(--color-border-primary);
+    padding-top: 18px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .skip-scanned :global(input) { flex: none; align-self: flex-start; margin-top: 3px; }
+  .skip-scanned small, .scan-status p { display: block; color: rgb(var(--color-text-tertiary)); margin-top: 3px; font-size: 13px; font-weight: 400; }
+  .scan-status { background: rgb(var(--color-bg-primary)); border-radius: 8px; padding: 12px 14px; overflow-wrap: anywhere; }
+  .scan-status progress { display: block; width: 100%; height: 6px; margin-block: 8px; accent-color: rgb(var(--color-accent-accent)); }
+  @media (max-height: 550px) {
+    .folder-import { gap: 10px; }
+    .skip-scanned { padding-top: 12px; }
+  }
+</style>

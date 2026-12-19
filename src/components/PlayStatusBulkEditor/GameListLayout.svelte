@@ -4,7 +4,7 @@
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import type { Readable, Writable } from "svelte/store";
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
   import GameListItemSelectable from "@/components/PlayStatusBulkEditor/GameListItemSelectable.svelte";
 
   export let sectioned = false;
@@ -95,27 +95,19 @@
     class="list-content-wrapper relative"
     style="height: {totalContentHeight}px;"
   >
-    {#each visibleItems as game (game.id)}
-      {@const itemIndexInFullList = $elementsStore.findIndex(
-        (el) => el.id === game.id,
-      )}
-      {#if itemIndexInFullList !== -1}
-        <div
-          class="list-item-wrapper w-full absolute"
-          style="top: {itemIndexInFullList *
-            itemHeight}px; left: 0; right: 0; height: {itemHeight}px;"
-        >
-          <GameListItemSelectable {sectioned}
-            {game}
-            isSelected={$selectedIdsStore.has(game.id)}
-            previewTargetPlayStatus={$selectedIdsStore.has(game.id)
-              ? previewTargetPlayStatus
-              : undefined}
-            {disabled}
-            on:toggle={() => onToggleSelection(game.id)}
-          />
-        </div>
-      {/if}
+    {#each visibleItems as game, index (game.id)}
+      <div
+        class="list-item-wrapper w-full absolute"
+        style="top: {contentOffsetY + index * itemHeight}px; left: 0; right: 0; height: {itemHeight}px;"
+      >
+        <GameListItemSelectable {sectioned}
+          {game}
+          isSelected={$selectedIdsStore.has(game.id)}
+          {previewTargetPlayStatus}
+          {disabled}
+          on:click={() => onToggleSelection(game.id)}
+        />
+      </div>
     {/each}
   </div>
 </div>

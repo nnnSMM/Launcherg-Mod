@@ -2975,6 +2975,7 @@ dependencies = [
  "local-ip-address",
  "log",
  "notify",
+ "png",
  "rayon",
  "refinery",
  "reqwest 0.11.18",

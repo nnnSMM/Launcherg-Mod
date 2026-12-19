@@ -67,7 +67,26 @@ export default defineConfig(async () => ({
   // https://tauri.studio/v1/api/config#buildconfig.beforedevcommand
   envPrefix: ["VITE_", "TAURI_"],
   build: {
-    rollupOptions: {input: {main: resolve("index.html"), companion: resolve("companion.html")}},
+    rollupOptions: {
+      input: { main: resolve("index.html"), companion: resolve("companion.html") },
+      output: {
+        // Each module request crosses the WebView asset protocol. Keep the main
+        // window's first screen together without loading it in auxiliary windows.
+        manualChunks(id) {
+          if (id.endsWith("/svelte/internal/index.mjs") || id === "\0vite/preload-helper" ||
+            id.endsWith("/src/components/UI/LibraryIcon.svelte") ||
+            id.endsWith("/src/components/UI/BrandMark.svelte") ||
+            id.endsWith("/src/lib/asyncCleanup.ts") || id.endsWith("/src/lib/requestTimeout.ts")) return "runtime";
+          if (id.endsWith("/src/App.svelte")) return "app";
+          if (id.endsWith("/src/lib/tooltip.ts") || id.endsWith("/tippy.js/dist/tippy.esm.js")) return "tooltips";
+          // Rollup assigns shared imports by chunk name. The screenshot window
+          // uses the title bar, so its chunk must sort before desktop.
+          if (id.endsWith("/src/components/TitleBar.svelte")) return "app-titlebar";
+          if (id.endsWith("/src/layouts/Layout.svelte") ||
+            id.endsWith("/src/components/Home/ImportDropFiles.svelte") || id.endsWith("/src/views/Home.svelte")) return "desktop";
+        },
+      },
+    },
     // Tauri supports es2021
     target: process.env.TAURI_PLATFORM == "windows" ? "chrome105" : "safari13",
     // don't minify for debug builds

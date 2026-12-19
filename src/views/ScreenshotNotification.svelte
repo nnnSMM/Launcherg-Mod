@@ -50,7 +50,7 @@
   });
 </script>
 
-<main class="h-full w-full overflow-hidden p-1 font-sans text-white select-none">
+<main class="h-full w-full overflow-hidden p-1 font-sans desktop-shell select-none">
   {#if visible}
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <button
@@ -71,7 +71,7 @@
             }}
           />
         {:else}
-          <div class="preview-placeholder">画像</div>
+          <div class="preview-placeholder"><span class="i-material-symbols-check-rounded text-2xl" aria-hidden="true" /></div>
         {/if}
       </div>
       <div class="min-w-0 flex-1 text-left">
@@ -88,27 +88,34 @@
     height: 100%;
     align-items: center;
     gap: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 6px;
-    background: rgba(19, 22, 28, 0.94);
+    border: 1px solid var(--color-border-primary);
+    border-radius: 10px;
+    background: rgb(var(--color-bg-secondary));
     box-shadow:
-      0 12px 32px rgba(0, 0, 0, 0.42),
+      0 2px 6px rgba(10, 25, 50, 0.2),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
     padding: 7px;
-    color: white;
+    color: rgb(var(--color-text-primary));
     outline: none;
-    backdrop-filter: blur(10px);
+
   }
 
   .preview-frame {
-    width: 92px;
+    width: 84px;
     height: 52px;
     flex: 0 0 auto;
     overflow: hidden;
-    border-radius: 3px;
+    border-radius: 5px;
     background: #05070a;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
+
+  :global(html[data-theme="light"]) .preview-frame {
+    background: var(--selection);
+    box-shadow: inset 0 0 0 1px var(--color-border-primary);
+  }
+
+  :global(html[data-theme="light"]) .preview-placeholder { color: var(--highlight); }
 
   .preview-image {
     width: 100%;
@@ -130,9 +137,7 @@
   }
 
   .caption {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0;

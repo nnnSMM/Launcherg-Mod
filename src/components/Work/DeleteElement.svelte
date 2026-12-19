@@ -7,20 +7,26 @@
   } from "@/lib/command";
   import type { CollectionElement } from "@/lib/types";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { deleteTab, tabs, selected } from "@/store/tabs";
+  import { deleteTab, tabs } from "@/store/tabs";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import { showErrorToast } from "@/lib/toast";
+  import { tick } from "svelte";
 
   export let isOpen: boolean;
   export let element: CollectionElement;
 
   let isDeleting = false;
   let deleteError = "";
+  let confirmation: { id: number; pointerTime: number } | undefined;
+  $: isConfirmingPhysicalDelete = confirmation?.id === element.id;
 
-  const physicalDelete = async () => {
-    if (isDeleting) return;
+  const physicalDelete = async (event: MouseEvent) => {
+    if (isDeleting || confirmation?.id !== element.id) return;
+    // 画面の切り替わりで確定ボタンがポインターの下に来ても、連打では削除しない。
+    if (event.detail > 0 && event.timeStamp - confirmation.pointerTime < 500) return;
     isDeleting = true;
     deleteError = "";
+    const tabId = $tabs.find(tab => tab.type === "works" && tab.workId === element.id)?.id;
     try {
       await commandDeleteCollectionElement(element.id);
       try {
@@ -29,8 +35,9 @@
         reportError("game.delete.refresh", error);
         showErrorToast("ゲームは削除されましたが、一覧の更新に失敗しました。再読み込みしてください。");
       }
-      deleteTab($tabs[$selected].id);
+      if (tabId !== undefined) deleteTab(tabId);
       isOpen = false;
+      confirmation = undefined;
     } catch (error) {
       reportError("game.delete.physical", error);
       deleteError = getFriendlyErrorMessage(error, "ゲームの完全削除に失敗しました");
@@ -52,8 +59,6 @@
         reportError("game.delete.logical.refresh", error);
         showErrorToast("設定は解除されましたが、一覧の更新に失敗しました。再読み込みしてください。");
       }
-      // Do not close tab, just refresh? Or maybe close tab if it's confusing.
-      // If we keep the tab, the refreshed element shows the path-setting state.
       isOpen = false;
     } catch (error) {
       reportError("game.delete.logical", error);
@@ -64,110 +69,134 @@
     }
   };
 
-  let isConfirmingPhysicalDelete = false;
+  let actions: HTMLDivElement;
+  let deleteChoice: HTMLButtonElement;
 
-  const handlePhysicalDeleteClick = () => {
+  const setConfirmation = async (event?: MouseEvent) => {
     if (isDeleting) return;
-    isConfirmingPhysicalDelete = true;
+    deleteError = "";
+    confirmation = event
+      ? { id: element.id, pointerTime: event.detail ? event.timeStamp : -Infinity }
+      : undefined;
+    await tick();
+    if (!isOpen) return;
+    if (isConfirmingPhysicalDelete) actions?.querySelector<HTMLButtonElement>(".delete-step-focus")?.focus();
+    else deleteChoice?.focus();
+  };
+
+  const close = () => {
+    if (isDeleting) return;
+    isOpen = false;
+    confirmation = undefined;
+    deleteError = "";
   };
 </script>
 
 <Modal
   {isOpen}
-  on:close={() => {
-    if (isDeleting) return;
-    isOpen = false;
-    isConfirmingPhysicalDelete = false;
-    deleteError = "";
-  }}
-  on:cancel={() => {
-    if (isDeleting) return;
-    isOpen = false;
-    isConfirmingPhysicalDelete = false;
-    deleteError = "";
-  }}
-  title={isConfirmingPhysicalDelete ? "本当に削除しますか？" : "ゲームを削除"}
-  withContentPadding={false}
+  on:close={close}
+  on:cancel={close}
+  title={isConfirmingPhysicalDelete ? "完全に削除しますか？" : "ライブラリから削除"}
+  maxWidth="max-w-128"
   autofocusCloseButton
-  headerClass="border-b-border-warning border-b-opacity-40 "
+  withFooter={isConfirmingPhysicalDelete}
 >
-  <div
-    class="bg-bg-warning border-b-1px border-solid border-border-warning border-opacity-40 flex gap-2 p-x-4 p-y-5"
-  >
-    <div
-      class="w-6 h-6 i-material-symbols-warning-outline-rounded color-accent-warning"
-    />
-    <div class="space-y-1">
-      {#if isConfirmingPhysicalDelete}
-        <div class="text-body text-text-primary font-medium">
-          この操作は取り消せません
-        </div>
-        <div class="text-body2 text-text-primary">
-          プレイ履歴、スクリーンショット、設定など、このゲームに関する全てのデータが完全に削除されます。本当によろしいですか？
-        </div>
-      {:else}
-        <div class="text-body text-text-primary font-medium">
-          このゲームの削除方法を選択してください
-        </div>
-        <div class="text-body2 text-text-primary">
-          <ul class="list-disc pl-4 space-y-1">
-            <li>
-              <b>未インストール状態にする</b>:
-              起動パスの設定をクリアします。次回プレイするには再度パスの設定が必要です。記録やゲームファイルはそのまま残ります。
-            </li>
-            <li>
-              <b>完全削除</b>:
-              ライブラリから完全に削除されます。プレイ履歴も削除されます。
-            </li>
-          </ul>
-        </div>
-      {/if}
-    </div>
-  </div>
-  <div class="p-4 max-w-full flex flex-col gap-3" slot="footer">
-    {#if deleteError}
-      <div class="rounded border border-accent-error/50 bg-accent-error/10 p-3 text-body2 text-accent-error" role="alert">
-        {deleteError}
+  <div class="removal" aria-busy={isDeleting}>
+    <h3>{element.gamename}</h3>
+    {#if isConfirmingPhysicalDelete}
+      <p>登録情報、プレイ履歴、スクリーンショットを削除します。<br />ゲーム本体は残ります。</p>
+      <p class="warning">
+        <span class="w-5 h-5 i-material-symbols-warning-outline-rounded" aria-hidden="true"></span>
+        この操作は取り消せません。
+      </p>
+    {:else}
+      <p>どちらを選んでもゲーム本体は残ります。</p>
+      <div class="choices">
+        <button
+          type="button"
+          class="choice"
+          disabled={isDeleting || !(element.exePath || element.lnkPath)}
+          aria-label="未インストール状態にする"
+          aria-describedby="unlink-description"
+          on:click={logicalDelete}
+        >
+          <span class="w-5 h-5 i-material-symbols-link-off-rounded" aria-hidden="true"></span>
+          <strong>{isDeleting ? "処理中…" : "未インストール状態にする"}</strong>
+          <span class="description" id="unlink-description">
+            {element.exePath || element.lnkPath
+              ? "起動先の設定だけを解除し、登録と記録を残します。"
+              : "すでに未インストール状態です。"}
+          </span>
+        </button>
+        <button
+          bind:this={deleteChoice}
+          type="button"
+          class="choice danger"
+          disabled={isDeleting}
+          aria-label="完全削除"
+          aria-describedby="remove-description"
+          on:click={setConfirmation}
+        >
+          <span class="w-5 h-5 i-material-symbols-delete-outline-rounded" aria-hidden="true"></span>
+          <strong>完全削除</strong>
+          <span class="description" id="remove-description">登録とプレイ履歴、スクリーンショットを削除します。</span>
+          <span class="next w-5 h-5 i-material-symbols-chevron-right-rounded" aria-hidden="true"></span>
+        </button>
       </div>
     {/if}
-    {#if isConfirmingPhysicalDelete}
-      <Button
-        text={isDeleting ? "削除中…" : "はい、完全に削除します"}
-        variant="error"
-        disabled={isDeleting}
-        wrappable
-        borderless
-        appendClass="w-full justify-center"
-        on:click={physicalDelete}
-      />
-      <Button
-        text="キャンセル"
-        variant="normal"
-        disabled={isDeleting}
-        wrappable
-        borderless
-        appendClass="w-full justify-center"
-        on:click={() => (isConfirmingPhysicalDelete = false)}
-      />
-    {:else}
-      <Button
-        text={isDeleting ? "処理中…" : "未インストール状態にする"}
-        variant="warning"
-        disabled={isDeleting}
-        wrappable
-        borderless
-        appendClass="w-full justify-center"
-        on:click={logicalDelete}
-      />
-      <Button
-        text="完全削除"
-        variant="error"
-        disabled={isDeleting}
-        wrappable
-        borderless
-        appendClass="w-full justify-center"
-        on:click={handlePhysicalDeleteClick}
-      />
+    {#if deleteError}
+      <p role="alert" class="warning">{deleteError}</p>
     {/if}
   </div>
+  <div bind:this={actions} slot="footer" class="modal-actions flex justify-end gap-2 flex-wrap border-t border-border-primary">
+    <Button
+      text="キャンセル"
+      disabled={isDeleting}
+      borderless
+      appendClass="delete-step-focus"
+      on:click={() => setConfirmation()}
+    />
+    <Button
+      text={isDeleting ? "削除中…" : "完全に削除"}
+      variant="error"
+      borderless
+      disabled={isDeleting}
+      on:click={physicalDelete}
+    />
+  </div>
 </Modal>
+
+<style>
+  .removal {
+    --danger-text: color-mix(in srgb, rgb(var(--color-accent-error)) 78%, rgb(var(--color-text-primary)));
+    color: rgb(var(--color-text-primary));
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  h3 { font-size: 16px; font-weight: 650; margin-bottom: 5px; }
+  p { color: rgb(var(--color-text-secondary)); }
+  .choices { display: grid; gap: 8px; margin-top: 18px; }
+  .choice {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    gap: 3px 11px;
+    align-items: center;
+    padding: 13px;
+    background: transparent;
+    border: 1px solid var(--color-border-primary);
+    text-align: left;
+    transition: background-color 120ms ease-out;
+  }
+  .choice:disabled { color: rgb(var(--color-text-tertiary)); cursor: default; }
+  .choice:enabled:hover { background: rgb(var(--color-bg-tertiary)); }
+  .choice strong { font-weight: 600; }
+  .description { grid-column: 2 / -1; font-size: 13px; color: rgb(var(--color-text-tertiary)); }
+  .danger .description { grid-column-end: 3; }
+  .next { grid-column: 3; grid-row: 1 / 3; color: rgb(var(--color-text-tertiary)); }
+  .warning, .danger { color: var(--danger-text); }
+  .danger:enabled:hover { background: rgba(var(--color-accent-error), .07); }
+  .warning { display: flex; gap: 7px; align-items: center; margin-top: 14px; font-weight: 600; }
+  .warning span { flex-shrink: 0; }
+  .modal-actions { padding: 14px var(--dialog-space, 16px); }
+  @media (prefers-reduced-motion: reduce) { .choice { transition: none; } }
+</style>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CollectionElement } from "@/lib/types";
-import { BIG_PICTURE_PATH, canPlayInBigPicture, getBigPictureGames, getBigPictureSize, getPreferredStartupPath } from "./bigPicture";
+import { BIG_PICTURE_PATH, canPlayInBigPicture, createBigPictureSearch, getBigPictureGames, getBigPictureSize, getPreferredStartupPath } from "./bigPicture";
 
 const game = (id: number, changes: Partial<CollectionElement> = {}) => ({
   id, gamename: `作品${id}`, gamenameRuby: "さくひん", brandname: "ブランド", brandnameRuby: "ぶらんど",
@@ -24,6 +24,19 @@ describe("big picture library", () => {
     const games = [game(1), game(2, { lastPlayAt: "2026-10-06" }), game(3, { lastPlayAt: "2026-10-07" })];
     expect(getBigPictureGames(games, "recent", "").map((item) => item.id)).toEqual([3, 2]);
     expect(games.map((item) => item.id)).toEqual([1, 2, 3]);
+  });
+  it("keeps date, title and ID order when typing, clearing and refreshing", () => {
+    const games = [
+      game(3, { gamename: "Ａbc", lastPlayAt: "invalid" }),
+      game(2, { gamename: "Ａbc" }),
+      game(1, { gamename: "続編", lastPlayAt: "2026-10-07", brandname: "ABC" }),
+    ];
+    const search = createBigPictureSearch(games, "all");
+    for (const text of ["a", " ＡＢＣ ", "続編", "abc", ""]) {
+      expect(search(text)).toEqual(text === "続編" ? [games[2]] : [games[2], games[1], games[0]]);
+    }
+    games[0].gamename = "変更";
+    expect(createBigPictureSearch(games, "all")("abc")).toEqual([games[2], games[1]]);
   });
   it("searches normalized titles and brands within the selected filter", () => {
     const games = [game(1, { gamename: "ＡＢＣ", likeAt: "2026-01-01" }), game(2, { brandname: "ABC", exePath: "game.exe" })];

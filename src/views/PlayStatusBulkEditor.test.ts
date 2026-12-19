@@ -30,11 +30,14 @@ vi.mock("@/lib/toast", () => ({
   showErrorToast: mocks.showErrorToast,
   showInfoToast: vi.fn(),
 }));
-vi.mock("@/store/sidebarCollectionElements", () => ({
-  sidebarCollectionElements: { refetch: mocks.sidebarRefetch },
-}));
+vi.mock("@/store/sidebarCollectionElements", async () => {
+  const { writable } = await import("svelte/store");
+  return { sidebarCollectionElements: { refetch: mocks.sidebarRefetch, shown: writable([]) } };
+});
 
 import { bulkEditorSelection } from "@/store/pageSession";
+import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
+import type { CollectionElement } from "@/lib/types";
 import PlayStatusBulkEditor from "./PlayStatusBulkEditor.svelte";
 import bulkEditorSource from "./PlayStatusBulkEditor.svelte?raw";
 
@@ -71,6 +74,8 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     mocks.getAllElements.mockReturnValueOnce(games.promise);
     const component = new PlayStatusBulkEditor({ target: document.body });
     expect(document.body.textContent).toContain("読み込み中");
+    expect(document.querySelector(".bulk-controls h2 span")?.textContent).toBe("—");
+    expect(document.querySelectorAll(".pending-tiles > div")).toHaveLength(16);
     expect(
       document.querySelector('[aria-label="ゲーム一覧を読み込み中"]'),
     ).not.toBeNull();
@@ -84,6 +89,141 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(document.body.textContent).not.toContain("stale game");
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
     component.$destroy();
+  });
+
+  it("取得前は表示順の先頭16件の寸法だけを使い、作品を選択できない", async () => {
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(248);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(5000);
+    const elements = Array.from({ length: 20 }, (_, id) =>
+      ({ id, thumbnailWidth: 2, thumbnailHeight: id ? 2 : 1 }) as CollectionElement);
+    sidebarCollectionElements.shown.set([{ label: "A", elements: elements.slice(0, 2) }, { label: "B", elements: elements.slice(2) }]);
+    mocks.getAllElements.mockReturnValueOnce(deferred<unknown[]>().promise);
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      const cards = () => document.querySelectorAll<HTMLElement>(".pending-tiles > div");
+      await vi.waitFor(() => expect(cards()).toHaveLength(16));
+      expect(cards()[1].style.top).toBe("198px");
+      expect(cards()[2].style.top).toBe("512px");
+      expect(document.querySelector(".bulk-game-tile")).toBeNull();
+    } finally {
+      component.$destroy();
+      sidebarCollectionElements.shown.set([]);
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("クリックは修飾キーにかかわらず押した作品だけを切り替える", async () => {
+    mocks.getAllElements.mockResolvedValue([3, 1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelectorAll(".bulk-game-row")).toHaveLength(3));
+      const buttons = document.querySelectorAll<HTMLButtonElement>(".bulk-game-row");
+      for (const count of [2, 0]) {
+        buttons[0].click();
+        buttons[2].dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+        await vi.waitFor(() => expect(document.querySelectorAll('.bulk-game-row[aria-pressed="true"]')).toHaveLength(count));
+        expect(buttons[1].getAttribute("aria-pressed")).toBe("false");
+      }
+      expect(document.body.textContent).not.toContain("Shift");
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      component.$destroy();
+    }
+  });
+
+  it("ドラッグは通過した行を始点と同じ状態にし、往復や混在で反転しない", async () => {
+    mocks.getAllElements.mockResolvedValue([3, 1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelectorAll(".bulk-game-row")).toHaveLength(3));
+      const rows = document.querySelectorAll<HTMLButtonElement>(".bulk-game-row");
+      const container = document.querySelector<HTMLElement>(".bulk-results > .select-none")!;
+      container.setPointerCapture = vi.fn();
+      container.hasPointerCapture = () => true;
+      container.releasePointerCapture = vi.fn();
+      Object.defineProperty(document, "elementFromPoint", { configurable: true,
+        value: (_x: number, y: number) => rows[Math.floor(y / 72)]?.querySelector("p") ?? null });
+      const pointer = (type: string, index: number, pointerType = "mouse", button = 0) => {
+        const event = new MouseEvent(type, { bubbles: true, clientY: 72 * index + 32, button, buttons: 1 });
+        Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: pointerType } });
+        rows[index].dispatchEvent(event);
+      };
+      const selection = () => Array.from(rows, row => row.getAttribute("aria-pressed") === "true");
+      rows[1].click();
+      for (const [type, button] of [["touch", 0], ["mouse", 2]] as const) {
+        pointer("pointerdown", 0, type, button);
+        pointer("pointermove", 2, type, button);
+        pointer("pointerup", 2, type, button);
+      }
+      await vi.waitFor(() => expect(selection()).toEqual([false, true, false]));
+      pointer("pointerdown", 0);
+      pointer("pointermove", 2);
+      pointer("pointermove", 0);
+      pointer("pointerup", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, true, true]));
+      pointer("pointerdown", 2);
+      pointer("pointermove", 1);
+      pointer("pointercancel", 1);
+      pointer("pointermove", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, false, false]));
+      pointer("pointerdown", 2);
+      pointer("pointermove", 0);
+      await vi.waitFor(() => expect(selection()).toEqual([true, true, true]));
+      window.dispatchEvent(new Event("blur"));
+      expect(container.releasePointerCapture).toHaveBeenCalledTimes(3);
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+      component.$destroy();
+    }
+  });
+
+  it("検索を解除しても選択と変更前の状態を保持する", async () => {
+    const { query } = await import("@/store/query");
+    mocks.getAllElements.mockResolvedValue([{ id: 1, gamename: "作品名", gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 2 }]);
+    localStorage.setItem("playStatusEditorViewMode", JSON.stringify("list"));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".bulk-game-row")).not.toBeNull());
+      document.querySelector<HTMLButtonElement>(".bulk-game-row")!.click();
+      query.set("該当なし");
+      await vi.waitFor(() => expect(document.querySelector(".session-bulk-empty")?.textContent).toContain("非表示の1件"));
+      document.querySelector<HTMLButtonElement>(".session-bulk-empty button")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".bulk-game-row")?.getAttribute("aria-pressed")).toBe("true"));
+      expect(document.querySelector(".bulk-game-row")?.getAttribute("title")).toBe("作品名\n現在の状態: クリア済み\n変更先: 未プレイ");
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      query.set("");
+      component.$destroy();
+    }
+  });
+
+  it("非表示になった選択件数を明示し、適用前にまとめて解除できる", async () => {
+    const { query } = await import("@/store/query");
+    mocks.getAllElements.mockResolvedValue([1, 2].map(id => ({
+      id, gamename: "作品" + id, gamenameRuby: "", brandname: "", brandnameRuby: "", playStatus: 0,
+    })));
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    try {
+      const selectAll = document.querySelector<HTMLButtonElement>('[aria-label="表示中のすべてを選択"]')!;
+      await vi.waitFor(() => expect(selectAll.disabled).toBe(false));
+      selectAll.click();
+      query.set("作品2");
+      await vi.waitFor(() => expect(document.querySelector(".bulk-apply")?.textContent).toContain("うち非表示 1件"));
+      document.querySelector<HTMLButtonElement>(".bulk-apply span button")!.click();
+      await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>(".bulk-apply .apply")?.disabled).toBe(true));
+      expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    } finally {
+      query.set("");
+      component.$destroy();
+    }
   });
 
   it("別画面から戻ると選択していた作品を保持する", async () => {

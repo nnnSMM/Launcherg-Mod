@@ -37,6 +37,7 @@ vi.mock("@/lib/errors", () => ({
 describe("initializeAllGameCache", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    localStorage.clear();
     systemStatus.set({
       isInitializing: false,
       title: "",
@@ -127,6 +128,42 @@ describe("initializeAllGameCache", () => {
       error,
     );
     expect(get(systemStatus).isInitializing).toBe(false);
+  });
+
+  it("新着なしの確認は同一のDBだけ24時間有効になり、時計を戻しても再確認する", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-02T00:00:00Z"));
+    const state = { id: 55, date: new Date(0) };
+    vi.mocked(commandGetAllGameCacheLastUpdated).mockResolvedValue(state);
+    vi.mocked(scrapeSql).mockResolvedValue([]);
+    await initializeAllGameCache();
+    await initializeAllGameCache();
+    expect(scrapeSql).toHaveBeenCalledOnce();
+    expect(scrapeSql).toHaveBeenCalledWith(expect.stringContaining("id >= 56"), 3, ["id", "gamename", "thumbnail_url"]);
+    vi.setSystemTime(Date.now() + 86400001);
+    await initializeAllGameCache();
+    vi.setSystemTime(Date.now() - 1000);
+    await initializeAllGameCache();
+    state.date = new Date(1000);
+    await initializeAllGameCache();
+    state.id++;
+    await initializeAllGameCache();
+    expect(scrapeSql).toHaveBeenCalledTimes(5);
+    expect(commandUpdateAllGameCache).not.toHaveBeenCalled();
+  });
+
+  it("通信失敗を新着なしとせず次回に再試行し、新着を保存する", async () => {
+    vi.useFakeTimers();
+    vi.mocked(commandGetAllGameCacheLastUpdated).mockResolvedValue({ id: 55, date: new Date(0) });
+    vi.mocked(scrapeSql).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([["56", "ゲーム", "image.png"]]).mockResolvedValue([]);
+    await expect(initializeAllGameCache()).rejects.toThrow("offline");
+    const sync = initializeAllGameCache();
+    await vi.advanceTimersByTimeAsync(2100);
+    await sync;
+    expect(commandUpdateAllGameCache).toHaveBeenCalledWith([
+      { id: 56, gamename: "ゲーム", thumbnailUrl: "image.png" },
+    ]);
   });
 
   it("既存キャッシュが古い場合は従来どおり次のIDから増分同期する", async () => {

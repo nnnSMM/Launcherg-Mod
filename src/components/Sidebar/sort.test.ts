@@ -28,6 +28,21 @@ const createMockElement = (overrides: Partial<CollectionElement> = {}): Collecti
 });
 
 describe('sort', () => {
+    it('ブランドの読みは最初の作品を使い、降順でも内部は発売日順で同日は安定する', () => {
+        const items = [
+            { brandname: '桜', brandnameRuby: 'さくら', sellday: '2025-01-15' },
+            { brandname: '花', brandnameRuby: 'はな', sellday: '2024-01-01' },
+            { brandname: '桜', brandnameRuby: 'わ', sellday: '2023-03-01' },
+            { brandname: '桜', brandnameRuby: 'さくら', sellday: '2023-03-01' },
+        ].map((v, id) => createMockElement({ ...v, id }));
+        expect(sort(items, 'brandname-desc').map(g => g.elements.map(e => e.id))).toEqual([[1], [2, 3, 0]]);
+    });
+
+    it('降順でも未プレイの日付は末尾に残す', () => {
+        const items = [null, '2023-02-01', '2024-06-01', null].map((lastPlayAt, id) =>
+            createMockElement({ lastPlayAt, id }));
+        expect(sort(items, 'last_play-desc').map(g => g.label)).toEqual(['2024', '2023', '不明']);
+    });
     describe('gamename（タイトル）ソート', () => {
         it('gamename-ascで名前の昇順にソートされる', () => {
             const elements = [

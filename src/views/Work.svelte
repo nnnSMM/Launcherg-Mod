@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { hasContext, onMount, setContext } from "svelte";
+  import { get } from "svelte/store";
+  import { NATIVE_PRESENTATION_CONTEXT } from "@/lib/nativePresentation";
+  import { WORK_COVER, createCoverPreload } from "@/components/Work/workPalette";
   import { works } from "@/store/works";
   import Work from "@/components/Work/Work.svelte";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -9,13 +12,32 @@
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import WorkLoading from "@/components/Work/WorkLoading.svelte";
+  import RouteLoading from "@/components/UI/RouteLoading.svelte";
 
-  export let sectioned = false;
+  export let sectioned = true;
   export let presentation: import("@/lib/designPack").NativeLayout | undefined = undefined;
   export let params: { id: string };
 
+  const cover = sectioned && !presentation && !hasContext(NATIVE_PRESENTATION_CONTEXT)
+    ? setContext(WORK_COVER, createCoverPreload())
+    : undefined;
+
   let currentWork: WorkType | null = null;
   let currentElement: CollectionElement | null = null;
+  // Startup image repair refreshes the library in batches, including an open work.
+  $: if (currentElement) {
+    const fresh = $sidebarCollectionElements.find((game) => game.id === currentElement?.id);
+    if (fresh && Date.parse(fresh.updatedAt) > Date.parse(currentElement.updatedAt)) {
+      currentElement = {
+        ...currentElement,
+        icon: fresh.icon,
+        thumbnail: fresh.thumbnail,
+        thumbnailWidth: fresh.thumbnailWidth,
+        thumbnailHeight: fresh.thumbnailHeight,
+        updatedAt: fresh.updatedAt,
+      };
+    }
+  }
   let pendingWork: WorkType | null = null;
   let errorMsg: string | null = null;
   let isRouteLoading = true;
@@ -355,7 +377,14 @@
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
-      const w = await works.get(id);
+      cover?.start(get(sidebarCollectionElements).find(game => game.id === id));
+      let refreshed: WorkType | undefined;
+      const w = await works.get(id, (updated) => {
+        if (isDestroyed || requestId !== loadRequestId || updated.id !== id) return;
+        refreshed = updated;
+        if (pendingWork?.id === id) pendingWork = updated;
+        if (currentWork?.id === id) currentWork = updated;
+      });
       if (isDestroyed || requestId !== loadRequestId) return;
       if (!w) throw new Error("Work not found");
       const refreshRequestId = elementRefreshRequestId;
@@ -363,16 +392,16 @@
         const e = await requestInitialElement(w.id);
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId === elementRefreshRequestId) {
-          currentWork = w;
+          currentWork = refreshed ?? w;
           currentElement = e;
         } else {
-          pendingWork = w;
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
         }
       } catch (error) {
         if (isDestroyed || requestId !== loadRequestId) return;
         if (refreshRequestId !== elementRefreshRequestId) {
-          pendingWork = w;
+          pendingWork = refreshed ?? w;
           queueElementRefresh(w.id, elementRefreshRequestId, true);
           return;
         }
@@ -403,7 +432,9 @@
         reportError("work.sidebar.refetch", error);
       });
 
-    void refetchSidebar();
+    void sidebarCollectionElements.load().catch((error) => {
+      reportError("work.sidebar.load", error);
+    });
 
     const disposeCollectionListener = manageAsyncCleanup(
       listen<number>("collection-element-updated", (event) => {
@@ -453,16 +484,10 @@
       <Work {sectioned} {presentation} work={currentWork} element={currentElement} />
     </div>
   {:else}
-    <WorkLoading />
+    <WorkLoading {params} />
   {/if}
 
   {#if isRouteLoading && currentWork && currentElement}
-    <div
-      class="absolute inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-accent-primary/20"
-      role="status"
-      aria-label="次のゲームを読み込み中"
-    >
-      <div class="h-full w-full animate-pulse bg-accent-primary" />
-    </div>
+    <RouteLoading label="次のゲームを読み込み中" />
   {/if}
 </div>

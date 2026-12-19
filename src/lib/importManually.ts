@@ -1,4 +1,5 @@
 import { scrapeAllGameCacheOnes } from "./scrapeAllGame";
+import { commandGetGameCacheById } from "@/lib/command";
 import { showErrorToast } from "@/lib/toast";
 
 export const useImportManually = () => {
@@ -35,10 +36,12 @@ export const useImportManually = () => {
       return showErrorToast("エロゲー批評空間の ID として解釈できませんでした");
     }
 
-    const gameCache = (await scrapeAllGameCacheOnes([id]))[0];
-    if (!gameCache) {
+    // The online lookup can return an empty result on a network failure.
+    const fresh = await scrapeAllGameCacheOnes([id]).catch(() => []);
+    const gameCache = fresh.find((game) => game.id === id) ?? await commandGetGameCacheById(id);
+    if (gameCache?.id !== id) {
       return showErrorToast(
-        "存在しない ID でした。エロゲー批評空間を確認して存在していたらバグなので @ryoha000 に連絡していただけると幸いです。"
+        "作品情報を取得できませんでした。作品IDとネットワーク接続を確認してください。"
       );
     }
 

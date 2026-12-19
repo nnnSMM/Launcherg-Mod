@@ -30,6 +30,27 @@ it("Shadow DOMの更新ボタンで更新画面を開閉でき、外側のクリ
   } finally { dialog.$destroy(); }
 });
 
+it("更新ダイアログはEscで閉じて更新ボタンに戻る", async () => {
+  const button = document.createElement("button");
+  document.body.append(button);
+  const dialog = new UpdateDialog({target:document.body, props:{getAnchor:()=>button}});
+  try {
+    button.focus();
+    appUpdate.toggleDialog();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("閉じる"));
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(document.querySelector(".update-dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    appUpdate.toggleDialog();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("閉じる"));
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    await tick();
+    expect(document.querySelector(".update-dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  } finally { dialog.$destroy(); appUpdate.closeDialog(); }
+});
+
 it("更新ボタンの直下に表示し、画面端とリサイズに合わせて位置を調整する", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const button = document.createElement("button"); host.attachShadow({mode:"open"}).append(button);
