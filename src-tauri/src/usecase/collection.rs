@@ -2456,34 +2456,32 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             self.upsert_collection_element_unchecked(&registration.element),
             registration.save_images(handle, &dirs, urls),
             self.upsert_collection_element_thumbnail_size_unchecked(
-                handle,
+                &dirs,
                 &registration.element.id,
             ),
         )
         .await
     }
 
-    pub async fn upsert_collection_element_thumbnail_size(
+    async fn upsert_collection_element_thumbnail_size(
         &self,
-        handle: &Arc<AppHandle>,
+        dirs: &CollectionImageDirs,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
         self.ensure_recovery_ready()?;
         let _game_guards = self.acquire_game_mutations([id.value]).await?;
-        self.upsert_collection_element_thumbnail_size_unchecked(handle, id)
+        self.upsert_collection_element_thumbnail_size_unchecked(dirs, id)
             .await
     }
 
     pub(crate) async fn upsert_collection_element_thumbnail_size_unchecked(
         &self,
-        handle: &Arc<AppHandle>,
+        dirs: &CollectionImageDirs,
         id: &Id<CollectionElement>,
     ) -> anyhow::Result<()> {
-        let handle = handle.clone();
-        let blocking_id = id.clone();
+        let thumbnail_path = dirs.thumbnail(id);
         let (permit, dimensions) =
             run_bounded_blocking_thumbnail_task(self.thumbnail_size_slots.clone(), move || {
-                let thumbnail_path = get_thumbnail_path(&handle, &blocking_id);
                 image::image_dimensions(thumbnail_path)
             })
             .await?;
@@ -2500,47 +2498,26 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         drop(permit);
         update_result
     }
-    pub async fn concurrency_upsert_collection_element_thumbnail_size(
-        &self,
-        handle: &Arc<AppHandle>,
-        ids: Vec<Id<CollectionElement>>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_upsert_collection_element_thumbnail_size_with_mode(handle, ids, false)
-            .await
-    }
-
-    pub(crate) async fn concurrency_upsert_collection_element_thumbnail_size_unchecked(
-        &self,
-        handle: &Arc<AppHandle>,
-        ids: Vec<Id<CollectionElement>>,
-    ) -> anyhow::Result<()> {
-        self.concurrency_upsert_collection_element_thumbnail_size_with_mode(handle, ids, true)
-            .await
-    }
 
     async fn concurrency_upsert_collection_element_thumbnail_size_with_mode(
         &self,
-        handle: &Arc<AppHandle>,
+        dirs: &CollectionImageDirs,
         ids: Vec<Id<CollectionElement>>,
         unchecked: bool,
     ) -> anyhow::Result<()> {
         use futures::StreamExt as _;
 
-        futures::stream::iter(ids.into_iter())
-            .map(move |id| {
-                let id = id.clone();
-                let handle_cloned = handle.clone();
-                async move {
-                    if unchecked {
-                        self.upsert_collection_element_thumbnail_size_unchecked(&handle_cloned, &id)
-                            .await
-                    } else {
-                        self.upsert_collection_element_thumbnail_size(&handle_cloned, &id)
-                            .await
-                    }
+        futures::stream::iter(ids)
+            .map(move |id| async move {
+                if unchecked {
+                    self.upsert_collection_element_thumbnail_size_unchecked(dirs, &id)
+                        .await
+                } else {
+                    self.upsert_collection_element_thumbnail_size(dirs, &id)
+                        .await
                 }
             })
-            .buffered(THUMBNAIL_SIZE_CONCURRENCY)
+            .buffer_unordered(THUMBNAIL_SIZE_CONCURRENCY)
             .for_each(|v| async move {
                 if let Err(e) = v {
                     eprintln!(
@@ -2589,7 +2566,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             self.upsert_collection_element_unchecked(&game.element)
                 .await?;
         }
-        self.concurrency_upsert_collection_element_thumbnail_size_unchecked(handle, thumbnails)
+        self.concurrency_upsert_collection_element_thumbnail_size_with_mode(&dirs, thumbnails, true)
             .await
     }
 
@@ -2975,7 +2952,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
 
     pub async fn get_all_elements(
         &self,
-        handle: &Arc<AppHandle>,
+        dirs: &CollectionImageDirs,
     ) -> anyhow::Result<Vec<CollectionElement>> {
         run_thumbnail_size_backfill(
             &self.thumbnail_size_backfill_lock,
@@ -2985,7 +2962,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     .get_null_thumbnail_size_element_ids()
             },
             |null_size_ids| {
-                self.concurrency_upsert_collection_element_thumbnail_size(handle, null_size_ids)
+                self.concurrency_upsert_collection_element_thumbnail_size_with_mode(
+                    dirs,
+                    null_size_ids,
+                    false,
+                )
             },
         )
         .await?;

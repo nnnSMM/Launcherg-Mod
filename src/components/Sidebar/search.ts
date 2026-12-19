@@ -13,7 +13,9 @@ export const search = (
   order: SortOrder,
   elements: CollectionElement[] = sidebarCollectionElements.value(),
 ): CollectionElementsWithLabel[] => {
-  const matches = filteredOption && new Set(filteredOption.map(option => option.value));
+  const fullList = filteredOption?.length === elements.length &&
+    filteredOption.every((option, index) => option.value === elements[index].id);
+  const matches = filteredOption && !fullList && new Set(filteredOption.map(option => option.value));
   const filteredElements = matches ? elements.filter(element => matches.has(element.id)) : elements;
 
   const filtered = attributes.reduce(

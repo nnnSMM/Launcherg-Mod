@@ -1854,12 +1854,11 @@ pub async fn get_all_elements(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
 ) -> Result<Vec<CollectionElement>, CommandError> {
-    let handle = Arc::new(handle);
+    let dirs = CollectionImageDirs::new(&handle);
     let elements = modules
         .collection_use_case()
-        .get_all_elements(&handle)
+        .get_all_elements(&dirs)
         .await?;
-    let dirs = CollectionImageDirs::new(&handle);
     Ok(elements
         .into_iter()
         .map(|v| CollectionElement::from_domain(&dirs, v))
@@ -2282,7 +2281,10 @@ pub async fn update_game_image(
             .await?;
         modules
             .collection_use_case()
-            .upsert_collection_element_thumbnail_size_unchecked(&handle, id)
+            .upsert_collection_element_thumbnail_size_unchecked(
+                &CollectionImageDirs::new(&handle),
+                id,
+            )
             .await
     })
     .await?;
