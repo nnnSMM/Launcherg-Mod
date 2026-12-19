@@ -36,8 +36,15 @@ const CLEAR_WINDOW: Duration = Duration::from_secs(60);
 const CLEAR_ATTEMPTS: u8 = 3;
 
 // These values are fixed by the build that owns the Discord application.
-const APPLICATION_ID: Option<&str> = option_env!("LAUNCHERG_DISCORD_APPLICATION_ID");
-const COMMON_ASSET: Option<&str> = option_env!("LAUNCHERG_DISCORD_COMMON_ASSET");
+const CUSTOM_ID: Option<&str> = option_env!("LAUNCHERG_DISCORD_APPLICATION_ID");
+const APPLICATION_ID: Option<&str> = match CUSTOM_ID {
+    Some(id) => Some(id),
+    None => Some("1583657756009701488"),
+};
+const COMMON_ASSET: Option<&str> = match (option_env!("LAUNCHERG_DISCORD_COMMON_ASSET"), CUSTOM_ID) {
+    (None, None) => Some("launcherg"),
+    (asset, _) => asset,
+};
 const TITLE_SHARING_REVIEW: Option<&str> = option_env!("LAUNCHERG_DISCORD_TITLE_SHARING_REVIEWED");
 
 type Repository = RepositoryImpl<CollectionElement>;

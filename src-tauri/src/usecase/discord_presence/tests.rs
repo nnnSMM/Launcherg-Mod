@@ -45,6 +45,14 @@ fn observe(
 }
 
 #[test]
+fn default_discord_application_and_anonymous_artwork() {
+    if CUSTOM_ID.is_none() && option_env!("LAUNCHERG_DISCORD_COMMON_ASSET").is_none() {
+        assert_eq!(APPLICATION_ID, Some("1583657756009701488"));
+        assert_eq!(Payload::Anonymous.activity()["assets"], json!({"large_image": "launcherg"}));
+    }
+}
+
+#[test]
 fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() {
     use PresenceOrigin::*;
     use TrackingPhase::*;
