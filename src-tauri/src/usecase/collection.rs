@@ -2844,6 +2844,24 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         Ok(())
     }
 
+    pub async fn update_play_status_batch(
+        &self,
+        ids: &[i32],
+        play_status: i32,
+    ) -> anyhow::Result<()> {
+        self.ensure_recovery_ready()?;
+        anyhow::ensure!(
+            (1..=64).contains(&ids.len()),
+            "一度に更新できる作品は1〜64件です"
+        );
+        anyhow::ensure!((0..=3).contains(&play_status), "プレイ状況が不正です");
+        let _guards = self.acquire_game_mutations(ids.iter().copied()).await?;
+        self.repositories
+            .collection_repository()
+            .update_play_status_batch(ids, play_status)
+            .await
+    }
+
     pub async fn adjust_untracked_play_time_seconds(
         &self,
         handle: &Arc<AppHandle>,

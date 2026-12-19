@@ -6,6 +6,7 @@ import type {
   Work,
 } from "@/lib/types";
 import demoData from "@/mock/demoData.json";
+import { isCurrentPlayStatus } from "@/lib/playStatus";
 import {
   allGameCaches,
   getDetailSeedById,
@@ -430,10 +431,16 @@ export const invoke = async <T = unknown>(
     return undefined as T;
   }
 
-  if (cmd === "update_element_play_status") {
-    const id = Number(args?.id);
+  if (cmd === "update_element_play_status" || cmd === "update_play_status_batch") {
+    const batch = cmd === "update_play_status_batch";
+    const requested = batch ? args?.ids as number[] : [Number(args?.id)];
+    const ids = new Set(requested);
+    if (batch && (!isCurrentPlayStatus(args?.playStatus) || !ids.size || ids.size > 64 || ids.size !== requested.length ||
+        collectionElements.filter(element => ids.has(element.id)).length !== ids.size)) {
+      throw new Error("更新対象のゲームを確認してください");
+    }
     collectionElements = collectionElements.map((element) =>
-      element.id === id
+      ids.has(element.id)
         ? { ...element, playStatus: args?.playStatus as PlayStatus }
         : element,
     );

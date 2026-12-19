@@ -255,6 +255,9 @@ export const commandUpdateElementPlayStatus = async (id: number, playStatus: Pla
   return await invoke<void>("update_element_play_status", { id, playStatus });
 };
 
+export const commandUpdatePlayStatusBatch = (ids: number[], playStatus: PlayStatus) =>
+  invoke<void>("update_play_status_batch", { ids, playStatus });
+
 export const commandAdjustUntrackedPlayTimeSeconds = async (
   id: number,
   seconds: number

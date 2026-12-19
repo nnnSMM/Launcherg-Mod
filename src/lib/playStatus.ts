@@ -1,6 +1,10 @@
 import { PlayStatus, type PlayStatus as PlayStatusType } from "@/lib/types";
 import type { AttributeKey } from "@/components/Sidebar/searchAttributes";
 
+export const isCurrentPlayStatus = (value: unknown) =>
+  value === PlayStatus.Unplayed || value === PlayStatus.Playing ||
+  value === PlayStatus.Cleared || value === PlayStatus.Interrupted;
+
 export const playStatusLabel: Record<PlayStatusType, string> = {
   [PlayStatus.Unplayed]: "未プレイ",
   [PlayStatus.Playing]: "プレイ中",

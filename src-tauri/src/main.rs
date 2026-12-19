@@ -383,6 +383,7 @@ fn main() {
             command::repair_game_images,
             command::update_element_like,
             command::update_element_play_status, // 追加
+            command::update_play_status_batch,
             command::adjust_untracked_play_time_seconds,
             command::get_collection_element_daily_play_times,
             command::get_all_collection_element_daily_play_times,

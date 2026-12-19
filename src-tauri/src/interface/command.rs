@@ -1890,6 +1890,18 @@ pub async fn update_element_play_status(
 }
 
 #[tauri::command]
+pub async fn update_play_status_batch(
+    modules: State<'_, Arc<Modules>>,
+    ids: Vec<i32>,
+    play_status: i32,
+) -> Result<(), CommandError> {
+    Ok(modules
+        .collection_use_case()
+        .update_play_status_batch(&ids, play_status)
+        .await?)
+}
+
+#[tauri::command]
 pub async fn adjust_untracked_play_time_seconds(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
