@@ -249,6 +249,22 @@ describe("MobileCompanion connection and drafts", () => {
     expect(document.activeElement).toBe(document.querySelector(".library-toolbar h2"));
   });
 
+  it("下部のアイコンに操作名を付け、プレイ中の操作バーをスクロール領域の外に表示する", async () => {
+    await mount();
+    const nav = document.querySelector(".bottom-nav")!;
+    expect([...nav.querySelectorAll("button")].map(button => button.getAttribute("aria-label")))
+      .toEqual(["一覧", "操作", "接続"]);
+    await track(1);
+    const bar = document.querySelector<HTMLButtonElement>(".now-playing-bar")!;
+    expect(bar.closest(".content")).toBeNull();
+    expect(bar.nextElementSibling).toBe(nav);
+    expect(bar.textContent).toContain("Game 1");
+    bar.click();
+    await tick();
+    expect(document.querySelector(".now-playing-bar")).toBeNull();
+    expect(nav.querySelector('[aria-label="操作"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("0本の同期完了を読み込み中と区別し、操作タブから待機画面を開ける", async () => {
     await mount();
     await receive({ type: "library_response", games: [] });

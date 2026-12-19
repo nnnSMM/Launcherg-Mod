@@ -1493,17 +1493,6 @@
         {/if}
       </div>
     </section>
-    {#if showNowPlayingBar && activeGame}
-      <button type="button" class="now-playing-bar" on:click={openController}>
-        <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
-        <span class="now-playing-copy">
-          <strong>{activeGame.title}</strong>
-          <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
-        </span>
-        <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
-      </button>
-    {/if}
-
   </section>
 
   <section class="content detail-content" class:hidden={activeView !== 'detail'}>
@@ -1608,17 +1597,6 @@
         </button>
       </section>
     </section>
-    {#if showNowPlayingBar && activeGame}
-      <button type="button" class="now-playing-bar" on:click={openController}>
-        <span class="i-material-symbols:gamepad-outline-rounded text-[24px]" />
-        <span class="now-playing-copy">
-          <strong>{activeGame.title}</strong>
-          <small>{isPaused ? "一時停止中" : "コントローラーを開く"}</small>
-        </span>
-        <span class="i-material-symbols:chevron-right-rounded text-[22px]" />
-      </button>
-    {/if}
-
   </section>
 
   <section class="content controller-content" class:controller-mode={true} class:hidden={activeView !== 'controller'}>
@@ -1747,33 +1725,42 @@
 
   </section>
 
+  {#if showNowPlayingBar && activeGame}
+    <button type="button" class="now-playing-bar" on:click={openController}>
+      <LibraryIcon name="controller" size={21} />
+      <strong>{activeGame.title}</strong>
+      <span>{isPaused ? "一時停止中" : "操作を開く"}</span>
+      <LibraryIcon name="next" size={16} />
+    </button>
+  {/if}
+
   <nav class="bottom-nav" aria-label="スマホ連携">
     <button
       type="button"
+      aria-label="一覧"
       class:active={activeView === "library" || activeView === "detail"}
       aria-pressed={activeView === "library" || activeView === "detail"}
       on:click={() => (activeView = "library")}
     >
-      <LibraryIcon name="library" size={21} />
-      <span>一覧</span>
+      <LibraryIcon name="library" size={25} />
     </button>
     <button
       type="button"
+      aria-label="操作"
       class:active={activeView === "controller"}
       aria-pressed={activeView === "controller"}
       on:click={openController}
     >
-      <LibraryIcon name="controller" size={21} />
-      <span>操作</span>
+      <LibraryIcon name="controller" size={26} />
     </button>
     <button
       type="button"
+      aria-label="接続"
       class:active={activeView === "connect"}
       aria-pressed={activeView === "connect"}
       on:click={() => (activeView = "connect")}
     >
-      <span class="i-material-symbols:wifi-tethering-rounded text-[22px]" />
-      <span>接続</span>
+      <span aria-hidden="true" class="i-material-symbols:wifi-tethering-rounded text-[26px]" />
     </button>
   </nav>
 </main>
@@ -1820,21 +1807,22 @@
     overscroll-behavior-y: none;
     max-width: 620px;
     margin: 0 auto;
-    --nav-height: 62px;
-    --nav-space: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
-    padding-bottom: var(--nav-space);
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    --bottom-gap: clamp(14px, 2.6dvh, 26px);
+    --end-space: clamp(48px, 9dvh, 88px);
     overflow-wrap: anywhere;
     box-sizing: border-box;
   }
 
-  @media (display-mode: standalone) {
+  @media (max-height: 500px) {
     .mobile-shell {
-      --nav-height: 56px;
+      --bottom-gap: 6px;
+      --end-space: 24px;
     }
   }
 
   .topbar {
-    min-height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
     padding: calc(4px + env(safe-area-inset-top, 0px)) 16px 4px;
     display: flex;
     align-items: center;
@@ -1902,7 +1890,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 14px 14px 24px;
+    padding: 14px 14px var(--end-space);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
@@ -1912,7 +1900,7 @@
   .content.controller-mode {
     display: flex;
     flex-direction: column;
-    padding-bottom: 24px;
+    padding-bottom: min(40px, var(--end-space));
   }
 
   .section,
@@ -2490,45 +2478,34 @@
   }
 
   .now-playing-bar {
-    position: sticky;
-    bottom: 0;
-    min-height: 64px;
+    flex: none;
+    min-height: 48px;
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
-    border: 1px solid rgba(var(--accent), 0.4);
-    border-radius: 8px;
+    border: 0;
+    border-top: 1px solid var(--color-border-primary);
     background: var(--selected);
     color: rgb(var(--ink));
-    padding: 10px 12px;
-    box-shadow: 0 12px 28px rgb(12 24 52 / 0.16);
+    padding: 8px 16px;
   }
 
-  .now-playing-copy {
+  .now-playing-bar strong {
     min-width: 0;
     flex: 1;
     text-align: left;
-  }
-
-  .now-playing-copy strong,
-  .now-playing-copy small {
-    display: block;
-  }
-
-  .now-playing-copy strong {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 13px;
-    font-weight: 900;
+    font-weight: 650;
   }
 
-  .now-playing-copy small {
-    margin-top: 4px;
+  .now-playing-bar span {
     color: rgb(var(--accent));
-    font-size: 11px;
-    font-weight: 800;
+    font-size: 12px;
+    font-weight: 600;
   }
 
   .empty-state {
@@ -2605,15 +2582,9 @@
   }
 
   .bottom-nav {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    z-index: 100;
+    flex: none;
     width: 100%;
-    height: var(--nav-space);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    box-sizing: border-box;
+    padding-bottom: max(var(--bottom-gap), env(safe-area-inset-bottom, 0px));
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     border-top: 1px solid rgba(var(--ink), 0.1);
@@ -2622,15 +2593,12 @@
 
   .bottom-nav button {
     display: flex;
-    flex-direction: column;
+    min-height: 50px;
     align-items: center;
     justify-content: center;
-    gap: 4px;
     border: 0;
     background: transparent;
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 800;
   }
 
   .bottom-nav button.active {
@@ -2658,7 +2626,6 @@
   .detail-memo-editor button { background: var(--action); color: white; font-weight: 650; }
   .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: rgb(var(--accent)); }
   .mobile-shell button:focus-visible { outline: 2px solid rgb(var(--accent)) !important; outline-offset: -2px; }
-  .mobile-shell .bottom-nav button { font-weight: 600; font-size: 12px; }
   .hidden {
     display: none !important;
   }
