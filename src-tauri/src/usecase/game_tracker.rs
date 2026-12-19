@@ -4,7 +4,7 @@
 //! テスト可能な小さなユニットに分割されています。
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     future::Future,
     io::Write,
@@ -583,41 +583,48 @@ fn launched_process_identity(child: std::process::Child, path: &Path) -> Option<
     })
 }
 
-fn process_snapshot(system: &System) -> Vec<ProcessIdentity> {
-    system
-        .processes()
-        .values()
-        .filter_map(|process| {
-            #[cfg(windows)]
-            let created_at = {
-                use windows::Win32::{
-                    Foundation::CloseHandle,
-                    System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
-                };
-                let handle = unsafe {
-                    OpenProcess(
-                        PROCESS_QUERY_LIMITED_INFORMATION,
-                        false,
-                        process.pid().as_u32(),
-                    )
-                    .ok()?
-                };
-                let created_at = process_times(handle).map(|times| times.0);
-                unsafe {
-                    let _ = CloseHandle(handle);
-                }
-                created_at?
+fn process_snapshot(system: &System, observed_at: Instant) -> ProcessSnapshot {
+    let mut processes = Vec::with_capacity(system.processes().len());
+    let mut unknown = HashMap::new();
+    for process in system.processes().values() {
+        #[cfg(windows)]
+        let created_at = {
+            use windows::Win32::{
+                Foundation::CloseHandle,
+                System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
             };
-            #[cfg(not(windows))]
-            let created_at = process.start_time();
-            Some(ProcessIdentity {
+            let pid = process.pid().as_u32();
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+                .ok()
+                .and_then(|handle| {
+                    let times = process_times(handle);
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                    times.map(|times| times.0)
+                })
+        };
+        #[cfg(not(windows))]
+        let created_at = Some(process.start_time());
+        if let Some(created_at) = created_at {
+            processes.push(ProcessIdentity {
                 pid: process.pid(),
                 parent: process.parent(),
                 created_at,
                 exe: process.exe().to_path_buf(),
-            })
-        })
-        .collect()
+            });
+        } else {
+            unknown.insert(
+                process.pid().as_u32(),
+                (process.exe().to_path_buf(), process.name().to_owned()),
+            );
+        }
+    }
+    ProcessSnapshot {
+        observed_at,
+        processes,
+        unknown,
+    }
 }
 
 impl ProcessIdentity {
@@ -657,27 +664,7 @@ async fn shared_snapshot(fresh: bool) -> anyhow::Result<Arc<ProcessSnapshot>> {
         #[cfg(test)]
         SNAPSHOT_REFRESHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         state.0.refresh_processes();
-        let observed_at = Instant::now();
-        let processes = process_snapshot(&state.0);
-        let mut unknown: std::collections::HashMap<_, _> = state
-            .0
-            .processes()
-            .values()
-            .map(|process| {
-                (
-                    process.pid().as_u32(),
-                    (process.exe().to_path_buf(), process.name().to_owned()),
-                )
-            })
-            .collect();
-        for identity in &processes {
-            unknown.remove(&identity.pid.as_u32());
-        }
-        let snapshot = Arc::new(ProcessSnapshot {
-            observed_at,
-            processes,
-            unknown,
-        });
+        let snapshot = Arc::new(process_snapshot(&state.0, Instant::now()));
         state.1 = Some(snapshot.clone());
         snapshot
     })
@@ -757,9 +744,14 @@ fn find_launched_steam_process<'a>(
     install_dir: &Path,
     is_game_candidate: impl Fn(&ProcessIdentity) -> bool,
 ) -> Option<&'a ProcessIdentity> {
+    let mut inside_install = HashMap::new();
     let mut candidates = snapshot.iter().filter(|process| {
-        fs::canonicalize(&process.exe).is_ok_and(|path| path.starts_with(install_dir))
-            && is_game_candidate(process)
+        let inside = inside_install
+            .entry(process.exe.as_os_str())
+            .or_insert_with(|| {
+                fs::canonicalize(&process.exe).is_ok_and(|path| path.starts_with(install_dir))
+            });
+        *inside && is_game_candidate(process)
     });
     let first = candidates.next()?;
     candidates.next().is_none().then_some(first)
@@ -969,6 +961,15 @@ impl Default for ProcessSearchConfig {
 }
 
 impl ProcessSearchConfig {
+    // Never reuse the pre-launch snapshot for the first discovery probe.
+    // Return to shared, slow polling after the first two seconds.
+    fn discovery_probe(&self, attempt: usize) -> (bool, Duration) {
+        match [300, 700, 1000].get(attempt) {
+            Some(&ms) => (true, self.search_interval.min(Duration::from_millis(ms))),
+            None => (false, self.search_interval),
+        }
+    }
+
     fn discovery_notice(
         &self,
         launch: &ProcessLaunch,
@@ -1567,10 +1568,14 @@ fn probe_exact_executable(
         }),
         "LAUNCH_CANDIDATE_AMBIGUOUS: 対象プロセスの作成時刻を確認できません"
     );
-    let mut candidates = snapshot
-        .processes
-        .iter()
-        .filter(|process| process.exe.canonicalize().is_ok_and(|path| path == target));
+    // Share path resolution only within this probe. Each PID still counts
+    // separately when detecting ambiguous matches.
+    let mut matching_paths = HashMap::new();
+    let mut candidates = snapshot.processes.iter().filter(|process| {
+        *matching_paths
+            .entry(process.exe.as_os_str())
+            .or_insert_with(|| process.exe.canonicalize().is_ok_and(|path| path == target))
+    });
     let first = candidates.next().cloned();
     anyhow::ensure!(
         candidates.next().is_none(),
@@ -1645,6 +1650,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 .is_some(),
         );
         let mut requested = false;
+        let mut attempt = 0;
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
         let (mut tree, search, directory) = match launch {
@@ -1745,7 +1751,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 return None;
             }
 
-            if let Ok(snapshot) = shared_snapshot(requested).await {
+            let (fresh, delay) = config.discovery_probe(attempt);
+            if let Ok(snapshot) = shared_snapshot(requested || (!uncertain && fresh)).await {
                 if tree.is_none() {
                     let candidate = if let Some((target, previous, _)) = &verified {
                         probe_exact_executable(&snapshot, target)
@@ -1799,8 +1806,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     }
                     _ = tokio::time::sleep(config.search_interval) => {}
                 }
-            } else if !uncertain {
-                tokio::time::sleep(config.search_interval).await;
+            } else {
+                attempt += 1;
+                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -2343,6 +2351,11 @@ mod tests {
                 created_at: 30
             }
         );
+        let mut second = identity(21, None, 31);
+        second.exe = snapshot.processes[0].exe.clone();
+        snapshot.processes.push(second);
+        assert!(probe_exact_executable(&snapshot, &target).is_err());
+        snapshot.processes.pop();
         for path in [PathBuf::new(), root.join("inaccessible.exe")] {
             snapshot.unknown.insert(101, (path, "GAME.EXE".into()));
             assert!(probe_exact_executable(&snapshot, &target).is_err());
@@ -2675,6 +2688,25 @@ mod tests {
             config.discovery_notice(&launch(false), false),
             (config.search_timeout, "STORE_GAME_NOT_DETECTED")
         );
+    }
+
+    #[test]
+    fn discovery_refreshes_after_launch_and_backs_off_to_shared_polling() {
+        let config = ProcessSearchConfig::default();
+        let mut at = Duration::ZERO;
+        for (attempt, expected) in [0, 300, 1000].into_iter().enumerate() {
+            assert_eq!(at, Duration::from_millis(expected));
+            let (fresh, delay) = config.discovery_probe(attempt);
+            assert!(fresh);
+            at += delay;
+        }
+        assert_eq!(at, config.search_interval);
+        for attempt in [3, 4, 100] {
+            assert_eq!(
+                config.discovery_probe(attempt),
+                (false, config.search_interval)
+            );
+        }
     }
 
     #[test]
