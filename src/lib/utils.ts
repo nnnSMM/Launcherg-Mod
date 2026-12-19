@@ -242,6 +242,10 @@ export function handleMarkdownClick(e: MouseEvent) {
     const href = anchor.getAttribute("href") || "";
     if (href.startsWith("http://") || href.startsWith("https://")) {
       e.preventDefault();
+      // The shell plugin opens _blank links again at body even if default was prevented.
+      if (anchor.target === "_blank" && (window as any).__TAURI_INTERNALS__) {
+        e.stopPropagation();
+      }
       void handleExternalLink(href);
     }
   }
