@@ -256,7 +256,10 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     await vi.waitFor(() => expect(menu.style.left).toBe("408px"));
   });
   it("更新通知は新旧のバージョンを表示し、更新内容の一覧は出さない",async()=>{
-    const update = { canInstall: false, currentDisplayVersion: "20260523", displayVersion: "20260524", highlights: ["変更点のテスト"] };
+    const update = {
+      canInstall: false, currentVersion: "26.12.19", currentDisplayVersion: "0.7.1",
+      version: "26.12.20", displayVersion: "0.7.2", highlights: ["変更点のテスト"],
+    };
     (appUpdate as unknown as {set:(value:unknown)=>void}).set({status:"available",update,isDialogOpen:false});
     const root=await mount();
     expect(root.querySelector('[data-update-badge]')).toBeTruthy();
@@ -264,8 +267,8 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     expect(mocks.toggleUpdate).toHaveBeenCalledOnce();
     await vi.waitFor(()=>expect(document.querySelector(".update-dialog:not(.invisible)")).toBeTruthy());
     const dialog = document.querySelector(".update-dialog")!;
-    expect(dialog.textContent).toContain("20260523");
-    expect(dialog.textContent).toContain("20260524");
+    expect(dialog.querySelector(".version > span")?.textContent).toBe("0.7.1");
+    expect(dialog.querySelector(".version > strong")?.textContent).toBe("0.7.2");
     expect(dialog.textContent).not.toContain(update.highlights[0]);
     expect(dialog.querySelector(".update-install:disabled")).toBeTruthy();
   });

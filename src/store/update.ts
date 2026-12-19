@@ -11,6 +11,7 @@ import { writable } from "svelte/store";
 import { commandGetAppSetting, commandSetAppSetting } from "@/lib/command";
 import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
 import { withRequestTimeout } from "@/lib/requestTimeout";
+import releaseDisplayVersion from "../../release-display-version.txt?raw";
 
 const IGNORED_UPDATE_VERSION_KEY = "ignored_update_version";
 const MOCK_UPDATE_STORAGE_KEY = "launcherg-update-mock";
@@ -70,8 +71,14 @@ const initialState: AppUpdateState = {
   error: null,
 };
 
-const displayVersion = (version: string) => {
-  const dateVersion = version.match(/^(\d{2})\.(\d{1,2})\.(\d{1,2})$/);
+const dateVersionPattern = /^(\d{2})\.(\d{1,2})\.(\d{1,2})$/;
+
+// The updater's date identifies a build. Its release title ships with that build.
+const installedDisplayVersion = (version: string) =>
+  dateVersionPattern.test(version) ? releaseDisplayVersion.trim() : version;
+
+const releaseTag = (version: string) => {
+  const dateVersion = version.match(dateVersionPattern);
   if (!dateVersion) {
     return version;
   }
@@ -80,7 +87,7 @@ const displayVersion = (version: string) => {
 };
 
 const releaseUrlForVersion = (version: string) =>
-  `${releaseUrl}/tag/${encodeURIComponent(displayVersion(version))}`;
+  `${releaseUrl}/tag/${encodeURIComponent(releaseTag(version))}`;
 
 const updateErrorMessage = (error: unknown, fallbackMessage: string) =>
   getFriendlyErrorMessage(error, fallbackMessage);
@@ -128,7 +135,7 @@ const createMockUpdate = async (): Promise<AppUpdateInfo> => {
 
   return {
     currentVersion,
-    currentDisplayVersion: displayVersion(currentVersion),
+    currentDisplayVersion: installedDisplayVersion(currentVersion),
     version: "26.5.24",
     displayVersion: "20260524",
     date: new Date().toISOString(),
@@ -176,9 +183,9 @@ const toUpdateInfo = async (tauriUpdate: TauriUpdate): Promise<AppUpdateInfo> =>
   const uiInfo = await loadUpdateInfoJson(tauriUpdate.version);
   return {
     currentVersion: tauriUpdate.currentVersion,
-    currentDisplayVersion: displayVersion(tauriUpdate.currentVersion),
+    currentDisplayVersion: installedDisplayVersion(tauriUpdate.currentVersion),
     version: tauriUpdate.version,
-    displayVersion: uiInfo?.displayVersion ?? displayVersion(tauriUpdate.version),
+    displayVersion: uiInfo?.displayVersion ?? releaseTag(tauriUpdate.version),
     date: tauriUpdate.date ?? null,
     body: tauriUpdate.body ?? "",
     demoUrl: uiInfo?.demoUrl ?? demoUrl,
