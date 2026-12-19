@@ -304,6 +304,21 @@
   const hasRequiredParams = !!roomId || !!lanToken;
 
   const uiState = restoreUiState();
+  const previousTheme = document.documentElement.dataset.theme;
+  let theme: "dark" | "light" = (uiState?.theme ?? query.get("theme")) === "light" ? "light" : "dark";
+  let listView = uiState?.listView === true;
+  let recentExpanded = uiState?.recentExpanded !== false;
+  let recentStrip: HTMLElement;
+  let recentIndex = 0;
+  let sortOrder: "recent" | "title" | "time" = uiState?.sortOrder === "title" || uiState?.sortOrder === "time"
+    ? uiState.sortOrder : "recent";
+  $: document.documentElement.dataset.theme = theme;
+  $: themeLabel = theme === "dark" ? "ライトモードに切り替え" : "ダークモードに切り替え";
+
+  function scrollRecent(delta: number) {
+    recentStrip.scrollBy({ left: delta * recentStrip.clientWidth, behavior: "auto" });
+  }
+
   if (requestedMode) {
     activeView = requestedMode === "library" ? "library" : "controller";
   } else if (uiState?.activeView && uiState.activeView !== "home") {
@@ -325,14 +340,20 @@
   }
 
   $: {
-    if (typeof localStorage !== "undefined") {
+    try {
       localStorage.setItem(UI_STATE_KEY, JSON.stringify({
+        theme,
+        listView,
+        sortOrder,
+        recentExpanded,
         activeView,
         selectedGameId,
         libraryFilter,
         searchText,
         didSelectGameManually,
       }));
+    } catch {
+      // Keep controls usable when browser storage is unavailable.
     }
   }
 
@@ -388,7 +409,9 @@
             ? "PCのライブラリを読み込んでいます"
             : "同期済みのゲームがありません";
   $: normalizedSearch = searchText.trim().toLowerCase();
-  $: filteredGames = games.filter((game) => {
+  $: if (!recentGames.length || normalizedSearch || libraryFilter !== "all") recentIndex = 0;
+  $: showRecent = recentGames.length > 0 && !normalizedSearch && libraryFilter === "all";
+  $: matchedGames = games.filter((game) => {
     const matchesSearch =
       !normalizedSearch ||
       `${game.title} ${game.brandName}`.toLowerCase().includes(normalizedSearch);
@@ -409,30 +432,34 @@
         return true;
     }
   });
-  let nearbyIds = new Set<number>();
+  $: filteredGames = sortOrder === "recent" ? matchedGames : [...matchedGames].sort((a, b) =>
+    sortOrder === "title" ? a.title.localeCompare(b.title, "ja") : b.totalPlayTimeSeconds - a.totalPlayTimeSeconds);
+
+  let nearbyCards = new Set<HTMLElement>();
   const supportsObserver = typeof IntersectionObserver !== "undefined";
   let cardObserver: IntersectionObserver | undefined;
 
   function observeCover(node: HTMLElement) {
     if (!supportsObserver) return;
     cardObserver ??= new IntersectionObserver(entries => {
-      const next = new Set(nearbyIds);
+      const next = new Set(nearbyCards);
       for (const entry of entries) {
-        const id = Number((entry.target as HTMLElement).dataset.gameId);
-        if (entry.isIntersecting) next.add(id);
-        else next.delete(id);
+        const card = entry.target as HTMLElement;
+        if (entry.isIntersecting) next.add(card);
+        else next.delete(card);
       }
-      nearbyIds = next;
+      nearbyCards = next;
     }, { root: node.closest(".library-content"), rootMargin: "280px 0px" });
     cardObserver.observe(node);
     return {
       destroy() {
         cardObserver?.unobserve(node);
-        nearbyIds.delete(Number(node.dataset.gameId));
+        nearbyCards.delete(node);
       },
     };
   }
 
+  $: nearbyIds = new Set(Array.from(nearbyCards, card => Number(card.dataset.gameId)));
   $: visibleThumbnailGames =
     activeView === "library"
       ? filteredGames.filter(game => !supportsObserver || nearbyIds.has(game.id))
@@ -1273,6 +1300,8 @@
   });
 
   onDestroy(() => {
+    if (previousTheme) document.documentElement.dataset.theme = previousTheme;
+    else delete document.documentElement.dataset.theme;
     if (currentConnection) disconnect(currentConnection);
     isDestroyed = true;
     dataStream = undefined;
@@ -1309,7 +1338,7 @@
 
 <main class="mobile-shell">
   <header class="topbar">
-    <h1><BrandMark />スマホ連携</h1>
+    <h1><BrandMark />Launcherg</h1>
     <div
       class:connected={connectionState === "connected"}
       class:offline={connectionState === "offline"}
@@ -1318,36 +1347,90 @@
     >
       {connectionState === "connected" && didReceiveLibrary ? "PC接続中" : statusText}
     </div>
+    <button type="button" class="theme-toggle" title={themeLabel} aria-label={themeLabel}
+      on:click={() => theme = theme === "dark" ? "light" : "dark"}>
+      <LibraryIcon name={theme === "dark" ? "moon" : "sun"} size={20} />
+    </button>
   </header>
   {#if lastActionText}
     <div class="toast-line" role="status">{lastActionText}</div>
   {/if}
   <section class="content library-content" class:hidden={activeView !== 'library'}>
     <section class="library-view">
-      <div class="library-toolbar">
-        <div>
-          <h2 bind:this={libraryHeading} tabindex="-1">ゲーム一覧</h2>
-        </div>
-        <div class="subtle" role="status">{filteredGames.length} / {games.length} 本</div>
-      </div>
-
-      <div class="library-search">
       <label class="search-shell">
-        <LibraryIcon name="search" size={20} />
-        <input
-          bind:value={searchText}
-          type="search"
-          aria-label="タイトル・ブランドで検索"
-          placeholder="タイトル・ブランドで検索"
-          class="search-input"
-        />
+        <LibraryIcon name="search" size={19} />
+        <input bind:value={searchText} type="search" aria-label="タイトル・ブランドで検索"
+          placeholder="タイトル・ブランドで検索" class="search-input" />
       </label>
 
-      <button class="filter-toggle" bind:this={filterButton} type="button" aria-controls="mobile-filters"
-        aria-label={"絞り込み、現在は" + filterLabels[libraryFilter]} aria-expanded={filtersOpen} class:filtered={libraryFilter !== "all"}
-        on:click={() => filtersOpen = !filtersOpen}>
-        <LibraryIcon name="filter" size={20} />
-      </button>
+      {#if showRecent}
+        <section class="recent-section" aria-label="最近のプレイ">
+          <div class="recent-header">
+            <h2>
+              <button type="button" aria-expanded={recentExpanded} on:click={() => recentExpanded = !recentExpanded}>
+                最近のプレイ <span class:closed={!recentExpanded}><LibraryIcon name="down" /></span>
+              </button>
+            </h2>
+            {#if recentExpanded && recentGames.length > 1}
+              <button type="button" class="arrow" aria-label="前の作品" disabled={recentIndex === 0} on:click={() => scrollRecent(-1)}>
+                <LibraryIcon name="previous" />
+              </button>
+              <button type="button" class="arrow" aria-label="次の作品" disabled={recentIndex >= recentGames.length - 1} on:click={() => scrollRecent(1)}>
+                <LibraryIcon name="next" />
+              </button>
+            {/if}
+          </div>
+          <div class="recent-strip" hidden={!recentExpanded} bind:this={recentStrip}
+            on:scroll={() => recentIndex = Math.round(recentStrip.scrollLeft / (recentStrip.clientWidth || 1))}>
+            {#each recentGames as game (game.id)}
+              {@const thumbnail = imageUrlsByPath[game.thumbnailPath?.trim() ?? ""]}
+              <button type="button" class="recent-game" data-game-id={game.id} use:observeCover on:click={() => selectGame(game)}>
+                <span class="game-thumb">
+                  {#if thumbnail}<img src={thumbnail} alt="" />{:else}<span aria-hidden="true">{Array.from(game.title)[0]}</span>{/if}
+                </span>
+                <span class="game-card-body">
+                  <span class="game-title">{game.title}</span>
+                  <span class="game-meta">{formatLastPlay(game.lastPlayAt)} ・ {formatPlayTime(game.totalPlayTimeSeconds)}</span>
+                </span>
+                <span class="open-detail"><LibraryIcon name="next" /></span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      <div class="library-toolbar">
+        <h2 bind:this={libraryHeading} tabindex="-1">
+          {normalizedSearch ? "検索結果" : libraryFilter !== "all" ? "絞り込み結果" : "すべてのゲーム"}
+          <span role="status">{filteredGames.length}</span>
+        </h2>
+        <div class="library-actions">
+          <button type="button" aria-label="お気に入り" aria-pressed={libraryFilter === "liked"}
+            on:click={() => libraryFilter = libraryFilter === "liked" ? "all" : "liked"}>
+            <LibraryIcon name="favorite" filled={libraryFilter === "liked"} />
+          </button>
+          <button class="filter-toggle" bind:this={filterButton} type="button" aria-controls="mobile-filters"
+            aria-label={"絞り込み、現在は" + filterLabels[libraryFilter]} aria-expanded={filtersOpen} class:filtered={libraryFilter !== "all" && libraryFilter !== "liked"}
+            on:click={() => filtersOpen = !filtersOpen}>
+            <LibraryIcon name="filter" /> 絞り込み
+          </button>
+          <label class="sort" class:filtered={sortOrder !== "recent"}>
+            <LibraryIcon name="sort" />
+            <select aria-label="ゲームの並べ替え" bind:value={sortOrder}>
+              <option value="recent">最終プレイ順</option>
+              <option value="title">タイトル順</option>
+              <option value="time">プレイ時間順</option>
+            </select>
+          </label>
+          <div class="modes" role="group" aria-label="表示形式">
+            <button type="button" aria-label="表紙で表示" aria-pressed={!listView} on:click={() => listView = false}>
+              <LibraryIcon name="grid" />
+            </button>
+            <button type="button" aria-label="リストで表示" aria-pressed={listView} on:click={() => listView = true}>
+              <LibraryIcon name="list" />
+            </button>
+          </div>
+        </div>
       </div>
       {#if libraryFilter !== "all" && !filtersOpen}
         <button type="button" class="current-filter" on:click={() => selectFilter("all")} aria-label={filterLabels[libraryFilter] + "を解除"}>
@@ -1367,7 +1450,7 @@
         {/each}
       </div>
 
-      <div class="game-card-list">
+      <div class="game-card-list" class:list={listView}>
         {#if games.length === 0}
           <div class="empty-state">{libraryEmptyText}</div>
         {:else if filteredGames.length === 0}
@@ -1398,10 +1481,12 @@
               <div class="game-card-body">
                 <div class="game-title">{game.title}</div>
                 <div class="game-meta">{game.brandName || "ブランド未設定"}</div>
-                <div class="meta-chips">
-                  <span>{statusLabels[game.playStatus] ?? "不明"}</span>
-                  <span>{formatLastPlay(game.lastPlayAt)}</span>
-                </div>
+                {#if listView}
+                  <div class="meta-chips">
+                    <span>{statusLabels[game.playStatus] ?? "—"}</span>
+                    <span>{formatPlayTime(game.totalPlayTimeSeconds)}</span>
+                  </div>
+                {/if}
               </div>
             </button>
           {/each}
@@ -1669,7 +1754,7 @@
       aria-pressed={activeView === "library" || activeView === "detail"}
       on:click={() => (activeView = "library")}
     >
-      <span class="i-material-symbols:format-list-bulleted-rounded text-[22px]" />
+      <LibraryIcon name="library" size={21} />
       <span>一覧</span>
     </button>
     <button
@@ -1678,7 +1763,7 @@
       aria-pressed={activeView === "controller"}
       on:click={openController}
     >
-      <span class="i-material-symbols:sports-esports-outline-rounded text-[22px]" />
+      <LibraryIcon name="controller" size={21} />
       <span>操作</span>
     </button>
     <button
@@ -1695,31 +1780,21 @@
 
 <style>
   :global(html:has(.mobile-shell)) { --companion-base: #13151a; }
+  :global(html[data-theme="light"]:has(.mobile-shell)) { --companion-base: #f7f8fb; }
   .mobile-shell {
-    color-scheme: dark;
-    --surface: #1b1e24;
-    --ink: 244 246 250;
-    --muted: #aeb8cc;
-    --field: #101217;
-    --accent: 154 192 255;
-    --selected: #21304c;
+    --surface: rgb(var(--color-bg-secondary));
+    --ink: var(--color-text-primary);
+    --muted: rgb(var(--color-text-tertiary));
+    --field: var(--surface);
+    --accent: var(--color-text-link);
+    --selected: var(--selection);
     --warning: #fbd38d;
     --error: #feb2b2;
   }
-  @media (prefers-color-scheme: light) {
-    :global(html:has(.mobile-shell)) { --companion-base: #f7f8fb; }
-    .mobile-shell {
-      color-scheme: light;
-      --surface: #fff;
-      --ink: 26 32 45;
-      --muted: #56657e;
-      --field: white;
-      --accent: 32 82 180;
-      --selected: #e4edff;
-      --warning: #844306;
-      --error: #b21e35;
-    }
-    .mobile-shell .connect-copy { color: var(--muted); }
+
+  :global(html[data-theme="light"]) .mobile-shell {
+    --warning: #844306;
+    --error: #b21e35;
   }
   :global(body), :global(html) {
     overscroll-behavior-y: none;
@@ -1737,7 +1812,7 @@
     right: 0;
     bottom: 0;
     height: 100%;
-    background: var(--companion-base);
+    background: rgb(var(--color-bg-primary));
     color: rgb(var(--ink));
     display: flex;
     flex-direction: column;
@@ -1745,7 +1820,7 @@
     overscroll-behavior-y: none;
     max-width: 620px;
     margin: 0 auto;
-    --nav-height: 72px;
+    --nav-height: 62px;
     --nav-space: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
     padding-bottom: var(--nav-space);
     overflow-wrap: anywhere;
@@ -1763,9 +1838,8 @@
     padding: calc(4px + env(safe-area-inset-top, 0px)) 16px 4px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    border-bottom: 1px solid rgb(var(--ink) / 0.1);
+    gap: 8px;
+    border-bottom: 1px solid rgba(var(--ink), 0.1);
     background: var(--surface);
   }
 
@@ -1793,22 +1867,23 @@
   }
 
   .status-pill {
+    margin-left: auto;
     min-width: 0;
     max-width: 158px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border: 1px solid rgb(var(--ink) / 0.14);
+    border: 1px solid rgba(var(--ink), 0.14);
     border-radius: 999px;
     padding: 5px 8px;
-    color: rgb(var(--ink) / 0.72);
-    background: rgb(var(--ink) / 0.06);
+    color: rgba(var(--ink), 0.72);
+    background: rgba(var(--ink), 0.06);
     font-size: 11px;
     font-weight: 700;
   }
 
   .status-pill.connected {
-    border-color: rgb(var(--accent) / 0.55);
+    border-color: rgba(var(--accent), 0.55);
     color: rgb(var(--accent));
   }
 
@@ -1843,9 +1918,9 @@
   .section,
   .empty-state,
   .toast-line {
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 8px;
-    background: rgb(var(--ink) / 0.045);
+    background: rgba(var(--ink), 0.045);
   }
 
   .section {
@@ -1901,7 +1976,7 @@
     height: 42px;
     min-width: 0;
     flex: 1;
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 8px;
     background: var(--field);
     color: rgb(var(--ink));
@@ -1924,10 +1999,10 @@
   .filter-strip button {
     min-height: 36px;
     min-width: 0;
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 999px;
-    background: rgb(var(--ink) / 0.05);
-    color: rgb(var(--ink) / 0.68);
+    background: rgba(var(--ink), 0.05);
+    color: rgba(var(--ink), 0.68);
     padding: 0 8px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1937,34 +2012,110 @@
   }
 
   .filter-strip button.active {
-    border-color: rgb(var(--accent) / 0.55);
-    background: rgb(var(--accent) / 0.16);
+    border-color: rgba(var(--accent), 0.55);
+    background: rgba(var(--accent), 0.16);
     color: rgb(var(--accent));
   }
 
-  .library-toolbar {
+  .library-toolbar { margin-top: 16px; }
+  .library-toolbar h2 span { font-size: 14px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .library-actions, .modes, .recent-header, .recent-header button, .recent-game {
     display: flex;
-    align-items: end;
-    justify-content: space-between;
-    gap: 12px;
+    align-items: center;
+    gap: 4px;
   }
 
-  .library-search { display: flex; margin-top: 14px; align-items: stretch; gap: 8px; }
-  .filter-strip[hidden] { display: none; }
-  .filter-toggle, .current-filter {
-    display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 46px; border-radius: 8px;
-    background: var(--field); border: 1px solid rgb(var(--ink) / .13); color: rgb(var(--ink) / .8);
+  .library-actions { margin-top: 10px; }
+  .library-actions button, .sort, .recent-header button, .theme-toggle, .open-detail {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 40px;
+    height: 40px;
+    background: transparent;
+    color: rgb(var(--color-text-secondary));
+    border: 0;
+    border-radius: 8px;
+    font-size: 13px;
   }
-  .current-filter { margin-top: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
-  .filter-toggle[aria-expanded=true], .filter-toggle.filtered, .current-filter { color: rgb(var(--accent)); background: var(--selected); }
-  .search-shell:focus-within { border-color: rgb(var(--accent)); }
+
+  .library-actions .filter-toggle { padding: 0 8px; }
+  .sort { position: relative; }
+  .sort select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+  .sort:focus-within { outline: 2px solid var(--highlight); }
+  .library-actions button[aria-pressed=true], .library-actions .filtered,
+  .filter-toggle[aria-expanded=true], .current-filter {
+    background: var(--selection);
+    color: var(--highlight);
+  }
+
+  .modes {
+    margin-left: auto;
+    padding: 3px;
+    gap: 0;
+    border-radius: 8px;
+    background: rgb(var(--color-bg-tertiary));
+  }
+  .modes button { height: 34px; border-radius: 6px; color: var(--muted); }
+  .library-actions .modes button[aria-pressed=true] {
+    background: var(--surface);
+    box-shadow: 0 1px 3px #0002;
+  }
+
+  .recent-section { margin-top: 14px; }
+  .recent-header h2 { margin-right: auto; }
+  .recent-header h2 button { font-size: 18px; font-weight: 650; color: inherit; }
+  .recent-header .closed { transform: rotate(-90deg); }
+  .recent-header .arrow {
+    background: var(--surface);
+    border: 1px solid var(--color-border-primary);
+  }
+
+  .recent-strip {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    padding: 12px 0 20px;
+    border-bottom: 1px solid var(--color-border-primary);
+  }
+  .recent-game {
+    flex: 0 0 100%;
+    min-width: 0;
+    text-align: left;
+    scroll-snap-align: start;
+    gap: 14px;
+    color: inherit;
+    background: transparent;
+  }
+  .recent-game .game-thumb { width: 29%; max-width: 100px; height: 76px; }
+  .recent-game .game-card-body, .list .game-card-body { flex: 1; min-width: 0; padding: 0; }
+  .recent-game .game-meta { display: block; }
+  .open-detail { background: var(--surface); border: 1px solid var(--color-border-primary); border-radius: 50%; }
+  .game-card-list.list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .list .game-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--color-border-primary);
+  }
+  .list .game-thumb { width: 76px; height: 58px; }
+  .list .game-card-body .game-title { -webkit-line-clamp: 1; }
+  .filter-strip[hidden], .recent-strip[hidden] { display: none; }
+  .current-filter {
+    display: flex; align-items: center; gap: 8px; border-radius: 8px;
+    margin-top: 10px; min-height: 40px; padding: 0 12px; font-size: 13px;
+  }
+
   .search-shell {
     flex: 1; min-width: 0;
     min-height: 46px;
     display: flex;
     align-items: center;
     gap: 8px;
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 8px;
     background: var(--field);
     color: var(--muted);
@@ -2006,7 +2157,8 @@
     display: grid;
     place-items: center;
     position: relative;
-    aspect-ratio: 5 / 4;
+    aspect-ratio: 100 / 76;
+    border: 1px solid var(--color-border-primary);
     border-radius: 10px;
     background: linear-gradient(135deg, var(--selected), var(--surface));
     color: rgb(var(--accent));
@@ -2038,7 +2190,7 @@
 
   .game-card-body { padding: 9px 2px 0; }
 
-  .game-card .game-title {
+  .game-card-body .game-title {
     display: -webkit-box;
     overflow: hidden;
     text-overflow: initial;
@@ -2106,10 +2258,10 @@
     min-height: 44px;
     min-width: 44px;
     gap: 4px;
-    border: 1px solid rgb(var(--ink) / 0.15);
+    border: 1px solid rgba(var(--ink), 0.15);
     border-radius: 4px;
-    background: rgb(var(--ink) / 0.05);
-    color: rgb(var(--ink) / 0.7);
+    background: rgba(var(--ink), 0.05);
+    color: rgba(var(--ink), 0.7);
     padding: 3px 8px;
     font-size: 11px;
     font-weight: 800;
@@ -2145,7 +2297,7 @@
   .detail-stats div {
     min-height: 66px;
     border-radius: 8px;
-    background: rgb(var(--ink) / 0.055);
+    background: rgba(var(--ink), 0.055);
     padding: 10px;
   }
 
@@ -2175,22 +2327,22 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border: 1px solid rgb(var(--ink) / 0.12);
+    border: 1px solid rgba(var(--ink), 0.12);
     border-radius: 8px;
     font-size: 14px;
     font-weight: 900;
   }
 
   .primary-action {
-    background: #2e61ce;
+    background: var(--action);
     color: white;
   }
 
   .secondary-action,
   .textless-button,
   .secondary-full-action {
-    background: rgb(var(--ink) / 0.06);
-    color: rgb(var(--ink) / 0.9);
+    background: rgba(var(--ink), 0.06);
+    color: rgba(var(--ink), 0.9);
   }
 
   .secondary-action.paused-action,
@@ -2223,7 +2375,7 @@
     min-height: 120px;
     width: 100%;
     resize: vertical;
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 8px;
     background: var(--field);
     color: rgb(var(--ink));
@@ -2257,14 +2409,14 @@
     align-items: center;
     gap: 12px;
     margin-top: 14px;
-    border: 1px solid rgb(var(--ink) / 0.1);
+    border: 1px solid rgba(var(--ink), 0.1);
     border-radius: 8px;
-    background: rgb(var(--ink) / 0.045);
+    background: rgba(var(--ink), 0.045);
     padding: 12px;
   }
 
   .connect-card.connected {
-    border-color: rgb(var(--accent) / 0.45);
+    border-color: rgba(var(--accent), 0.45);
   }
 
   .connect-card.offline {
@@ -2294,7 +2446,7 @@
 
   .connect-copy {
     margin-top: 12px;
-    color: rgb(var(--ink) / 0.62);
+    color: rgba(var(--ink), 0.62);
     font-size: 13px;
     line-height: 1.65;
   }
@@ -2313,10 +2465,10 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    border: 1px solid rgb(var(--ink) / 0.12);
+    border: 1px solid rgba(var(--ink), 0.12);
     border-radius: 8px;
-    background: rgb(var(--ink) / 0.06);
-    color: rgb(var(--ink) / 0.9);
+    background: rgba(var(--ink), 0.06);
+    color: rgba(var(--ink), 0.9);
     font-size: 18px;
     font-weight: 950;
   }
@@ -2331,7 +2483,7 @@
     gap: 4px;
     border: 0;
     border-radius: 8px;
-    background: #2e61ce;
+    background: var(--action);
     color: white;
     font-size: 16px;
     font-weight: 950;
@@ -2345,7 +2497,7 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    border: 1px solid rgb(var(--accent) / 0.4);
+    border: 1px solid rgba(var(--accent), 0.4);
     border-radius: 8px;
     background: var(--selected);
     color: rgb(var(--ink));
@@ -2432,7 +2584,7 @@
   }
 
   .controller-waiting strong {
-    color: rgb(var(--ink) / 0.84);
+    color: rgba(var(--ink), 0.84);
     font-size: 17px;
     font-weight: 900;
   }
@@ -2447,7 +2599,7 @@
 
   .toast-line {
     padding: 10px 12px;
-    color: rgb(var(--ink) / 0.72);
+    color: rgba(var(--ink), 0.72);
     font-size: 13px;
     font-weight: 700;
   }
@@ -2464,7 +2616,7 @@
     box-sizing: border-box;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid rgb(var(--ink) / 0.1);
+    border-top: 1px solid rgba(var(--ink), 0.1);
     background: var(--surface);
   }
 
@@ -2494,16 +2646,16 @@
     transform: translateY(1px);
   }
 
-  .mobile-shell { font: 15px/1.5 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-variant-numeric: tabular-nums; }
+  .mobile-shell { font-size: 15px; line-height: 1.5; }
   .topbar h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; }
-  .topbar :global(svg) { color: rgb(var(--accent)); font-size: 20px; }
-  .library-toolbar h2 { font-size: 21px; font-weight: 650; }
+  .topbar h1 :global(svg) { color: rgb(var(--accent)); font-size: 20px; }
+  .library-toolbar h2 { font-size: 20px; font-weight: 650; }
   .library-view, .detail-panel, .connect-view { min-width: 0; }
   .mobile-shell .filter-strip button { font-size: 13px; font-weight: 600; border-radius: 8px; min-height: 40px; }
-  .mobile-shell .game-title { font-weight: 650; font-size: 15px; }
+  .mobile-shell .game-title { font-weight: 600; font-size: 14px; line-height: 20px; }
   .detail-memo-editor textarea, .search-shell .search-input { font-size: 16px; }
   .detail-memo-editor textarea { background: var(--surface); }
-  .detail-memo-editor button { background: #e5edff; color: #1c355c; font-weight: 650; }
+  .detail-memo-editor button { background: var(--action); color: white; font-weight: 650; }
   .search-shell:focus-within, .detail-memo-editor textarea:focus { border-color: rgb(var(--accent)); }
   .mobile-shell button:focus-visible { outline: 2px solid rgb(var(--accent)) !important; outline-offset: -2px; }
   .mobile-shell .bottom-nav button { font-weight: 600; font-size: 12px; }

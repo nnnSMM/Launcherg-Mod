@@ -641,6 +641,8 @@ const createSkyWay = () => {
         sendQueue = sendQueue.then(async () => { if(isActiveConnection(connection)) await invoke("send_lan_companion", {packet, token}); }).catch(error => reportError("lan.send", error));
       }};
       if(workId !== undefined) params.set("gameId", String(workId));
+      else params.set("mode", "library");
+      if (document.documentElement.dataset.theme === "light") params.set("theme", "light");
       if(seiyaUrl) params.set("seiyaUrl", seiyaUrl);
       parsed.hash = '/companion?' + params;
       return parsed.toString();

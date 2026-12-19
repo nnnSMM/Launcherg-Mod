@@ -139,7 +139,13 @@ describe("skyWay connection ownership", () => {
     mocks.sidebarValue.mockReturnValueOnce([{ thumbnail: "cover.png", icon: "icon.png" }]);
     mocks.readThumbnail.mockRejectedValueOnce(new Error("missing"));
     const { skyWay } = await import("./skyway");
-    await skyWay.connectLan();
+    document.documentElement.dataset.theme = "light";
+    try {
+      const url = new URL(await skyWay.connectLan());
+      expect(new URLSearchParams(url.hash.split("?")[1]).get("theme")).toBe("light");
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
     const receive = (data: unknown) => mocks.listen.mock.calls[0][1]({ payload: { token: "test", data: JSON.stringify(data) } });
     receive({ type: "library_request" });
     await vi.waitFor(() => expect(mocks.sidebarValue).toHaveBeenCalled());
@@ -158,7 +164,7 @@ describe("skyWay connection ownership", () => {
     mocks.listen.mockImplementation(async (_name,callback)=>{callbacks.push(callback);return unlisten;});
     mocks.invoke.mockImplementation(async name=>name === "start_lan_companion" ? {url:"http://192.168.1.3:4567/companion.html#/companion?lanToken=new-secret"} : undefined);
     const {skyWay}=await import("./skyway");
-    await expect(skyWay.connectLan()).resolves.toContain("lanToken=new-secret");
+    await expect(skyWay.connectLan()).resolves.toContain("lanToken=new-secret&mode=library");
     expect(mocks.httpFetch).not.toHaveBeenCalled();
     mocks.invoke.mockClear();
     callbacks[0]({payload:{token:"old-secret",data:JSON.stringify({type:"library_request"})}});

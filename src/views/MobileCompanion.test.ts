@@ -188,6 +188,42 @@ describe("MobileCompanion connection and drafts", () => {
     expect(detail.scrollTop).toBe(0);
   });
 
+  it("PCの配色で開始し、スマホで選んだ配色とリスト表示を同じ接続先で復元する", async () => {
+    window.history.replaceState(null, "", "/?roomId=test-room&authToken=test-token&theme=light");
+    await mount();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    document.querySelector<HTMLButtonElement>('[aria-label="ダークモードに切り替え"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="リストで表示"]')!.click();
+    await tick();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    component.$destroy();
+    await mount();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.querySelector(".game-card-list.list")).toBeTruthy();
+    document.querySelector<HTMLButtonElement>('[aria-label="ライトモードに切り替え"]')!.click();
+    await tick();
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("最近のプレイを表示し、並べ替えやお気に入りの絞り込みを一覧に適用する", async () => {
+    await mount();
+    await receive({ type: "library_response", games: [
+      { ...game(1), lastPlayAt: "2026-10-01", liked: true },
+      { ...game(2), totalPlayTimeSeconds: 1800 },
+    ] });
+    expect(document.querySelector(".recent-game .game-title")?.textContent).toBe("Game 1");
+    const sort = document.querySelector<HTMLSelectElement>(".sort select")!;
+    sort.value = "time";
+    sort.dispatchEvent(new Event("change"));
+    await tick();
+    expect(document.querySelector(".game-card .game-title")?.textContent).toBe("Game 2");
+    document.querySelector<HTMLButtonElement>('.library-actions [aria-label="お気に入り"]')!.click();
+    await tick();
+    expect(document.querySelector(".recent-section")).toBeNull();
+    expect(document.querySelectorAll(".game-card")).toHaveLength(1);
+    expect(document.querySelector(".game-card .game-title")?.textContent).toBe("Game 1");
+  });
+
   it("検索結果が空のときは検索と絞り込みをまとめて解除できる", async () => {
     await mount();
     const input = document.querySelector<HTMLInputElement>(".search-input")!;

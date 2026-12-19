@@ -572,6 +572,7 @@ a {
 }
 
 // Portaled panels are siblings of the shell, so they need the same theme tokens.
+.mobile-shell,
 .desktop-shell,
 body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   --action: #3369dc;
@@ -607,6 +608,7 @@ body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   }
 }
 
+html[data-theme="light"] .mobile-shell,
 html[data-theme="light"] .desktop-shell,
 html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, [data-design-dialog]) {
   --highlight: #255ac7;
