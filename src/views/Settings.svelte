@@ -441,9 +441,7 @@
         {#if discordError}<p role="alert">{discordError}</p>{/if}
         <h3>共有する内容</h3>
         <p>自動共有では作品名を伏せます。Steam・DMMの作品や入手元を判別できない作品は自動共有しません。</p>
-        {#if discord?.available && !discord.titleSharing}
-          <p>このビルドでは匿名でのみ共有できます。</p>
-        {:else if discord?.titleSharing}
+        {#if discord?.available}
           <p>「作品名とアイコンを共有」を選んだゲームは、登録アイコンをCatboxに自動でアップロードします。匿名共有ではアップロードしません。</p>
           <p>画像はURLを知る人なら誰でも閲覧できます。アイコンを変更しても、共有を停止しても、アップロード済みの画像は削除されません。</p>
         {/if}

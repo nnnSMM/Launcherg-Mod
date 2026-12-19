@@ -64,61 +64,62 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
             for clock in [None, Some(now), Some(now - FRESHNESS)] {
                 for mode in [Mode::Auto, Mode::Share, Mode::Anonymous, Mode::Off] {
                     for blocked in [false, true] {
-                        for allow_title in [false, true] {
-                            for title in ["作品 A", "作品 B", "X", "\n", "C:\\Secret"] {
-                                let selected = PresenceSelection {
-                                    owner,
-                                    origin,
-                                    phase,
-                                    blocked,
-                                    registration: 0,
-                                    clock: clock.map(|observed_at| PresenceClock {
-                                        observed_at,
-                                        elapsed: Duration::from_secs(17),
-                                        running: true,
-                                        start: 123,
-                                    }),
-                                };
-                                let work = WorkSettings {
-                                    icon: Some("https://files.catbox.moe/abc123.png".into()),
-                                    title: title.to_owned(),
-                                    mode,
-                                    approved_title: Some("作品 A".into()),
-                                };
-                                let actual = payload(selected, &work, now, allow_title);
-                                let visible = phase == Tracking
-                                    && clock == Some(now)
-                                    && !blocked
-                                    && mode != Mode::Off
-                                    && (mode != Mode::Auto || origin == Ordinary);
-                                if !visible {
-                                    assert_eq!(actual, None);
-                                } else if mode == Mode::Share && allow_title && title == "作品 A"
-                                {
-                                    let activity = actual.as_ref().unwrap().activity();
-                                    assert_eq!(activity["assets"], json!({"large_image": "https://files.catbox.moe/abc123.png"}));
-                                    assert_eq!(activity["timestamps"]["start"], 123);
-                                    assert_eq!(
-                                        actual,
-                                        Some(Payload::Named {
-                                            owner,
-                                            title: title.to_owned(),
-                                            icon: work.icon.clone(),
-                                            time: PlayTime::Running(123)
-                                        })
-                                    );
-                                } else {
-                                    assert_eq!(actual, Some(Payload::Anonymous));
-                                    let activity = actual.unwrap().activity();
-                                    assert!(activity
-                                        .as_object()
-                                        .unwrap()
-                                        .keys()
-                                        .all(|key| ["type", "details", "assets"]
-                                            .contains(&key.as_str())));
-                                    assert_eq!(activity["details"], "ゲームをプレイ中");
-                                    assert!(!activity.to_string().contains("catbox"));
-                                }
+                        for title in ["作品 A", "作品 B", "X", "\n", "C:\\Secret"] {
+                            let selected = PresenceSelection {
+                                owner,
+                                origin,
+                                phase,
+                                blocked,
+                                registration: 0,
+                                clock: clock.map(|observed_at| PresenceClock {
+                                    observed_at,
+                                    elapsed: Duration::from_secs(17),
+                                    running: true,
+                                    start: 123,
+                                }),
+                            };
+                            let work = WorkSettings {
+                                icon: Some("https://files.catbox.moe/abc123.png".into()),
+                                title: title.to_owned(),
+                                mode,
+                                approved_title: Some("作品 A".into()),
+                            };
+                            let actual = payload(selected, &work, now);
+                            let visible = phase == Tracking
+                                && clock == Some(now)
+                                && !blocked
+                                && mode != Mode::Off
+                                && (mode != Mode::Auto || origin == Ordinary);
+                            if !visible {
+                                assert_eq!(actual, None);
+                            } else if mode == Mode::Share && title == "作品 A" {
+                                let activity = actual.as_ref().unwrap().activity();
+                                assert_eq!(
+                                    activity["assets"],
+                                    json!({"large_image": "https://files.catbox.moe/abc123.png"})
+                                );
+                                assert_eq!(activity["timestamps"]["start"], 123);
+                                assert_eq!(
+                                    actual,
+                                    Some(Payload::Named {
+                                        owner,
+                                        title: title.to_owned(),
+                                        icon: work.icon.clone(),
+                                        time: PlayTime::Running(123)
+                                    })
+                                );
+                            } else {
+                                assert_eq!(actual, Some(Payload::Anonymous));
+                                let activity = actual.unwrap().activity();
+                                assert!(activity
+                                    .as_object()
+                                    .unwrap()
+                                    .keys()
+                                    .all(
+                                        |key| ["type", "details", "assets"].contains(&key.as_str())
+                                    ));
+                                assert_eq!(activity["details"], "ゲームをプレイ中");
+                                assert!(!activity.to_string().contains("catbox"));
                             }
                         }
                     }

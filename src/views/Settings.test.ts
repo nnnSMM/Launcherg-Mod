@@ -84,7 +84,7 @@ describe("Settings lifecycle", () => {
     const { component } = await openDiscord(false);
     expect(document.body.textContent).toContain("利用不可");
     expect(document.body.textContent).toContain("LAUNCHERG_DISCORD_APPLICATION_ID");
-    expect(document.body.textContent).not.toContain("匿名でのみ共有できます");
+    expect(document.body.textContent).not.toContain("Catbox");
     expect(findButton("有効にする")).toBeUndefined();
     findButton("ショートカット")!.click();
     await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
@@ -109,7 +109,7 @@ describe("Settings lifecycle", () => {
   it("復旧保留中でも古い画面から全体停止でき、解除未確認を区別する", async () => {
     vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     const status = { enabled: true, revision: 4, recovery: true, saving: false,
-      saveFailed: false, guardedWrites: false, available: true, titleSharing: true,
+      saveFailed: false, guardedWrites: false, available: true,
       connection: "clearUnconfirmed" };
     mocks.invoke.mockImplementation(async (command: string) =>
       command === "discord_presence_status" ? status : command === "get_all_elements" ? [] : null);

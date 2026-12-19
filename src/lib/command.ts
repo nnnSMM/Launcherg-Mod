@@ -58,7 +58,6 @@ export type DiscordPresenceStatus = {
   saveFailed: boolean;
   guardedWrites: boolean;
   available: boolean;
-  titleSharing: boolean;
   connection: "idle" | "waitingForGame" | "connecting" | "connected" | "disconnected"
     | "rejected" | "clearing" | "clearUnconfirmed" | "settingsUnavailable";
 };

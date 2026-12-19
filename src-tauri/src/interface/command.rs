@@ -1727,7 +1727,7 @@ pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules:
         } else {
             "通常作品の自動共有は匿名です。作品名と経過時間は作品メニューで明示承認した場合にDiscordの他の利用者へ表示されます。ゲーム独自の活動表示と重複する場合があります。Discord側の活動共有設定も適用されます。"
         };
-        let message = format!("{message}\n\n作品名を共有するゲームの登録アイコンは、Catboxへ自動で公開アップロードされます。URLを知る人はDiscordの外でも閲覧でき、共有を停止しても画像は削除されません。匿名共有ではアイコンを送信しません。");
+        let message = format!("{message}\n\n公開する権利があり、未成年にも見せられる作品名とアイコンだけを共有してください。作品名を共有するゲームの登録アイコンは、Catboxへ自動で公開アップロードされます。URLを知る人はDiscordの外でも閲覧でき、共有を停止しても画像は削除されません。匿名共有ではアイコンを送信しません。");
         let (accepted, answer) = tokio::sync::oneshot::channel();
         window.dialog().message(message).parent(&window).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
             .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })

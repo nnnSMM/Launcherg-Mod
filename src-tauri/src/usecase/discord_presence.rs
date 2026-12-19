@@ -45,7 +45,6 @@ const COMMON_ASSET: Option<&str> = match (option_env!("LAUNCHERG_DISCORD_COMMON_
     (None, None) => Some("launcherg"),
     (asset, _) => asset,
 };
-const TITLE_SHARING_REVIEW: Option<&str> = option_env!("LAUNCHERG_DISCORD_TITLE_SHARING_REVIEWED");
 
 type Repository = RepositoryImpl<CollectionElement>;
 
@@ -187,7 +186,6 @@ pub(crate) struct PresenceView {
     save_failed: bool,
     guarded_writes: bool,
     available: bool,
-    title_sharing: bool,
     connection: ConnectionState,
 }
 
@@ -316,7 +314,6 @@ impl DiscordPresence {
             save_failed: settings.global.save == Save::Failed,
             guarded_writes: !settings.all_settled(),
             available: self.application_id.is_some(),
-            title_sharing: title_sharing(),
             connection: settings.connection,
         }
     }
@@ -453,7 +450,7 @@ impl DiscordPresence {
         let work = self.read_work(game_id).await?;
         Ok(WorkView {
             token: self.token(game_id),
-            can_share: title_sharing() && work.can_share(),
+            can_share: work.can_share(),
             approval_current: work.approval_current(),
             title: work.title,
             mode: work.mode,
@@ -504,9 +501,7 @@ impl DiscordPresence {
         let work = self.read_work(game_id).await?;
         anyhow::ensure!(
             mode != Mode::Share
-                || (title_sharing()
-                    && work.can_share()
-                    && approved.as_deref() == Some(work.title.as_str())),
+                || (work.can_share() && approved.as_deref() == Some(work.title.as_str())),
             "共有する作品名が変わりました。設定を開き直してください"
         );
         let admission = self.admission.lock().await;
@@ -614,10 +609,6 @@ impl DiscordPresence {
     }
 }
 
-fn title_sharing() -> bool {
-    TITLE_SHARING_REVIEW == Some("true")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Payload {
     Anonymous,
@@ -683,19 +674,14 @@ fn publishable(selected: PresenceSelection, now: Instant) -> bool {
             .is_some_and(|clock| now < clock.observed_at + FRESHNESS)
 }
 
-fn payload(
-    selected: PresenceSelection,
-    work: &WorkSettings,
-    now: Instant,
-    allow_title: bool,
-) -> Option<Payload> {
+fn payload(selected: PresenceSelection, work: &WorkSettings, now: Instant) -> Option<Payload> {
     if !publishable(selected, now) {
         return None;
     }
     match work.mode {
         Mode::Off => None,
         Mode::Auto if selected.origin != PresenceOrigin::Ordinary => None,
-        Mode::Share if allow_title && work.approval_current() => {
+        Mode::Share if work.approval_current() => {
             let clock = selected.clock?;
             let time = if clock.running {
                 PlayTime::Running(clock.start)
@@ -883,18 +869,16 @@ impl DiscordPresence {
                     Some(LoadedWork {
                         work: Some(work), ..
                     }) => Evaluation {
-                        desired: payload(selected, work, now, title_sharing()).map(|payload| {
-                            Desired {
-                                payload,
-                                expires,
-                                stamp: PrivacyStamp {
-                                    owner: selected.owner,
-                                    registration: key.registration,
-                                    work_revision: key.settings_revision,
-                                    global_revision: settings.global.revision,
-                                    shutdown_revision: settings.shutdown_revision,
-                                },
-                            }
+                        desired: payload(selected, work, now).map(|payload| Desired {
+                            payload,
+                            expires,
+                            stamp: PrivacyStamp {
+                                owner: selected.owner,
+                                registration: key.registration,
+                                work_revision: key.settings_revision,
+                                global_revision: settings.global.revision,
+                                shutdown_revision: settings.shutdown_revision,
+                            },
                         }),
                         ..Default::default()
                     },
