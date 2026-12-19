@@ -19,7 +19,13 @@ use crate::{
 pub struct ProcessUseCase<R: WindowsExt> {
     windows: Arc<R>,
     #[new(default)]
-    capture_turn: Arc<tokio::sync::Mutex<()>>,
+    capture_queue: CaptureQueue,
+}
+
+#[derive(Clone, Default)]
+struct CaptureQueue {
+    capture: Arc<tokio::sync::Mutex<()>>,
+    handoff: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub(crate) struct CapturedFrame {
@@ -28,25 +34,31 @@ pub(crate) struct CapturedFrame {
     _turn: tokio::sync::OwnedMutexGuard<()>,
 }
 
-impl CapturedFrame {
+impl CaptureQueue {
     async fn take(
-        capture_turn: Arc<tokio::sync::Mutex<()>>,
+        &self,
         capture: impl FnOnce() -> anyhow::Result<image::RgbaImage> + Send + 'static,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<CapturedFrame> {
         tokio::time::timeout(SCREENSHOT_OPERATION_TIMEOUT, async {
-            let turn = capture_turn.lock_owned().await;
-            tokio::task::spawn_blocking(move || {
-                Ok(Self {
-                    pixels: capture()?,
-                    _turn: turn,
-                })
+            let turn = self.capture.clone().lock_owned().await;
+            // The worker retains the capture slot even if its caller times out.
+            let (pixels, _capture) =
+                tokio::task::spawn_blocking(move || capture().map(|pixels| (pixels, turn)))
+                    .await??;
+            // During a slow write, one frame can wait for the game lock and
+            // one more can be captured. Do not release capture until the
+            // next position is secured, so later shots cannot overtake it.
+            Ok(CapturedFrame {
+                pixels,
+                _turn: self.handoff.clone().lock_owned().await,
             })
-            .await?
         })
         .await
         .context("Screenshot capture timed out")?
     }
+}
 
+impl CapturedFrame {
     fn into_pixels(self) -> image::RgbaImage {
         self.pixels
     }
@@ -244,13 +256,14 @@ impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
         target: CaptureTarget,
     ) -> anyhow::Result<CapturedFrame> {
         let windows = self.windows.clone();
-        CapturedFrame::take(self.capture_turn.clone(), move || {
-            target.validate(&manager, true)?;
-            let pixels = windows.process().capture_fullscreen()?;
-            target.validate(&manager, true)?;
-            Ok(pixels)
-        })
-        .await
+        self.capture_queue
+            .take(move || {
+                target.validate(&manager, true)?;
+                let pixels = windows.process().capture_fullscreen()?;
+                target.validate(&manager, true)?;
+                Ok(pixels)
+            })
+            .await
     }
 
     pub(crate) async fn save_game_screenshot(
@@ -338,17 +351,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn screenshot_burst_allows_only_one_frame_ahead_of_the_writer() {
-        let turn = Arc::new(tokio::sync::Mutex::new(()));
+    async fn screenshot_burst_captures_three_frames_before_the_first_write_finishes() {
+        let queue = CaptureQueue::default();
         let capture = || Ok(image::RgbaImage::new(1, 1));
-        let first = CapturedFrame::take(turn.clone(), capture).await.unwrap();
-        assert!(turn.try_lock().is_err());
-        let writing = first.into_pixels();
-        let second = CapturedFrame::take(turn.clone(), capture).await.unwrap();
-        assert!(turn.try_lock().is_err());
+        let writing = queue.take(capture).await.unwrap().into_pixels();
+        let second = queue.take(capture).await.unwrap();
+        let (captured, ready) = tokio::sync::oneshot::channel();
+        let next = queue.clone();
+        let third = tokio::spawn(async move {
+            next.take(move || {
+                captured.send(()).unwrap();
+                capture()
+            })
+            .await
+        });
+        // No delay or DB completion needed for the third frame. A fourth
+        // cannot allocate pixels yet, and the third must not pass the second.
+        tokio::time::timeout(Duration::from_secs(2), ready)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(queue.capture.try_lock().is_err());
+        assert!(!third.is_finished());
         drop(writing);
-        drop(second);
-        assert!(turn.try_lock().is_ok());
+        drop(second.into_pixels());
+        drop(third.await.unwrap().unwrap());
+        assert!(queue.capture.try_lock().is_ok());
+        assert!(queue.handoff.try_lock().is_ok());
     }
 
     #[tokio::test]
