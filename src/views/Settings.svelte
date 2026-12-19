@@ -3,7 +3,6 @@
 </script>
 
 <script lang="ts">
-  import DiscordSettings from "@/components/DiscordSettings.svelte";
   import { onMount } from "svelte";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "../lib/types";
@@ -27,7 +26,6 @@
   let gameOptions: Option<number>[] = [];
   let selectedGameId: number = 0;
   let isLoading = true;
-  const isPublicDemo = __PUBLIC_DEMO_BUILD__;
   let retryLoad: () => void;
   let showHelp = false;
   let width = 0;
@@ -304,12 +302,8 @@
 
 <div class="shortcut-settings p-4 text-text-primary h-full overflow-y-auto">
   <div class="shortcut-content" bind:clientWidth={width} class:compact={width < 650}>
-    {#if !isPublicDemo}
-      <h1>設定</h1>
-      <DiscordSettings compact={width < 650} />
-    {/if}
-    <header class="shortcut-heading" class:with-discord={!isPublicDemo}>
-      {#if isPublicDemo}<h1>ショートカット設定</h1>{:else}<h2><LibraryIcon name="keyboard" size={20} />ショートカット</h2>{/if}
+    <header class="shortcut-heading">
+      <h1>ショートカット設定</h1>
       <button type="button" aria-expanded={showHelp} class="guide" on:click={() => showHelp = !showHelp}>
         キーの設定方法 <LibraryIcon name="down" size={16} />
       </button>
@@ -329,7 +323,7 @@
       </div>
     {:else}
       <div class="shortcut-settings-fields" aria-busy={isLoading}>
-        {#if isPublicDemo}<h2>ゲームの起動</h2>{/if}
+        <h2>ゲームの起動</h2>
         <div class="setting">
           <div class="description">
             <h3>起動するゲーム</h3>
@@ -371,7 +365,7 @@
           {@const key = action.key}
           {@const reset = key === "screenshotShortcutKey"}
           {@const waiting = recording === key}
-          {#if isPublicDemo && key === "pauseShortcutKey"}<h2>プレイ中の操作</h2>{/if}
+          {#if key === "pauseShortcutKey"}<h2>プレイ中の操作</h2>{/if}
           <div class="setting">
             <div class="description">
               <h3>{#if isLoading}{action.title}{:else}<label for={key}>{action.title}</label>{/if}</h3>
@@ -463,8 +457,6 @@
 </div>
 
 <style>
-  h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 650; }
-  .shortcut-heading.with-discord { padding-bottom: 8px; border-bottom: 1px solid var(--color-border-primary); }
   .shortcut-content {
     --hint-color: rgb(var(--color-text-tertiary));
     --focus: var(--highlight, rgb(var(--color-text-link)));
@@ -481,6 +473,8 @@
   }
   h1 { font-size: 20px; font-weight: 650; line-height: 1.5; letter-spacing: -.025em; }
   .shortcut-settings-fields h2 {
+    font-size: 16px;
+    font-weight: 650;
     margin-top: 30px;
     padding-bottom: 12px;
     border-bottom: 1px solid var(--color-border-primary);

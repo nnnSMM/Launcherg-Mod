@@ -139,14 +139,16 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
   it("上部バーのDiscordを開くだけでは共有せず、切り替え後は状態を表示する", async () => {
     const root = await mount();
     const button = root.querySelector<HTMLButtonElement>("[data-discord]")!;
-    expect(button.textContent?.trim()).toBe("Discord");
+    expect(button.textContent?.trim()).toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Discord連携");
+    expect(button.querySelector(".i-iconoir-discord:only-child")).not.toBeNull();
     button.click();
     await vi.waitFor(() => expect(document.querySelector(".discord-panel [role=switch]")).not.toBeNull());
     const toggle = document.querySelector<HTMLButtonElement>(".discord-panel [role=switch]")!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(mocks.setDiscord).not.toHaveBeenCalled();
     toggle.click();
-    await vi.waitFor(() => expect(button.classList.contains("active")).toBe(true));
+    await vi.waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     expect(mocks.setDiscord).toHaveBeenCalledWith(true, 1, false);
     expect(document.querySelector(".discord-panel")?.textContent).toContain("ゲームの起動待ち");
     button.click();
@@ -171,7 +173,7 @@ describe("タイトルバーからの実際のウィンドウ操作",()=>{
     toggle.click();
     await tick();
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')].map(button => button.getAttribute('aria-label'))).toEqual([
-      'Discord連携', 'ゲーム追加', 'ライトモードに切り替え', 'コントローラー', 'ビッグピクチャーモード',
+      'ゲーム追加', 'Discord連携', 'ライトモードに切り替え', 'コントローラー', 'ビッグピクチャーモード',
     ]);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect([...root.querySelectorAll('.titlebar-right [data-titlebar-action]')]).toEqual([...buttons]);

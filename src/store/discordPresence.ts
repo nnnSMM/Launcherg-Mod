@@ -20,7 +20,7 @@ type PresenceState = {
 const initial: PresenceState = { loadFailed: false, pending: null, error: "" };
 let revision = 0;
 
-// The title bar and the settings page can both be visible during one save.
+// Keep pending operations and status in sync when the title bar menu is reopened.
 const state = writable<PresenceState>(initial, (set) => {
   set(initial);
   const stop = manageAsyncCleanup(listen("discord-presence-changed", refreshDiscord), () => {});

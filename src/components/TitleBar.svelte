@@ -46,7 +46,7 @@
   $: { $location; isOpenImportPanel = false; }
   const regions = {
     left: ["home", "sidebar", "back", "forward"],
-    right: ["add", "theme", "companion", "big-picture"],
+    right: ["add", "discord", "theme", "companion", "big-picture"],
   } as const;
   type TitlebarAction = typeof regions[keyof typeof regions][number];
 
@@ -242,7 +242,7 @@
     return titlebarElement?.querySelector<HTMLElement>('[data-update-badge]');
   }
   function actionLabel(action: TitlebarAction, themeTooltip: string) {
-    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeTooltip })[action];
+    return ({ sidebar: navLabels.toggleSidebar, back: navLabels.back, forward: navLabels.forward, home: navLabels.home, add: navLabels.gameAdd, discord: "Discord連携", companion: navLabels.mobileCompanion, "big-picture": navLabels.bigPicture, theme: themeTooltip })[action];
   }
   const actionIcons = {
     back: "back", forward: "back", companion: "controller", "big-picture": "expand",
@@ -284,19 +284,6 @@
       {/if}
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
-          {#if side === "right" && !isDemoBuild}
-            <APopover bind:open={discordOpen} focusOptions panelClass="right-0 discord-panel">
-              <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
-                aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip}
-                class="bar-button discord-button" class:active={discordOn} class:connected={discordConnected}
-                class:attention={discordProblem}>
-                <span class="i-iconoir-discord" aria-hidden="true"></span>
-                <span class="discord-label">Discord</span>
-                <span class="status-dot" aria-hidden="true"></span>
-              </button>
-              <DiscordSettings panel compact />
-            </APopover>
-          {/if}
           {#each regions[side] as action (action)}
             {#if action === "add"}
               <APopover bind:open={isOpenImportPanel} focusOptions panelClass="right-0 import-panel" let:close>
@@ -308,6 +295,16 @@
                 </button>
                 <ImportPopover on:close={() => close(null)} on:startAuto={() => (isOpenImportAutomatically = true)} on:startManual={() => (isOpenImportManually = true)} />
               </APopover>
+            {:else if action === "discord"}
+              {#if !isDemoBuild}
+                <APopover bind:open={discordOpen} focusOptions centered panelClass="discord-panel">
+                  <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
+                    aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip} class="bar-button">
+                    <span class="i-iconoir-discord" aria-hidden="true"></span>
+                  </button>
+                  <DiscordSettings />
+                </APopover>
+              {/if}
             {:else if action === "home"}
               <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else}
@@ -406,34 +403,8 @@
   .bar-button:disabled { opacity: .32; }
   .bar-button:enabled:hover { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-tertiary)); }
   .bar-button:enabled:active { background: rgb(var(--color-bg-button-hover)); }
-  .bar-button.discord-button {
-    width: auto;
-    gap: 6px;
-    padding-inline: 9px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .discord-button .i-iconoir-discord { font-size: 20px; }
-  .discord-button[aria-expanded="true"] {
-    color: var(--highlight, rgb(var(--color-text-link)));
-    background: var(--selection, rgba(var(--color-accent-accent), .12));
-  }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--color-text-tertiary)); }
-  .active .status-dot { background: var(--highlight, rgb(var(--color-text-link))); }
-  .connected .status-dot { background: rgb(var(--color-accent-success)); }
-  .attention .status-dot { background: rgb(var(--color-accent-warning)); }
-  @media(max-width:900px) {
-    .bar-button.discord-button { padding: 0; width: 32px; position: relative; }
-    .discord-label { display: none; }
-    .status-dot {
-      position: absolute;
-      top: 3px;
-      right: 2px;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-    }
-  }
+  .bar-button .i-iconoir-discord { font-size: 20px; }
+  .bar-button[data-discord][aria-expanded="true"] { color: var(--highlight); background: var(--selection); }
   .reverse :global(svg) { transform: scaleX(-1); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }

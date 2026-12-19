@@ -17,9 +17,9 @@
 {#if tools}
   <nav class="library-tools" aria-label="ツール">
     {#if !helpOnly}
-    <button type="button" aria-label="設定" {...tooltip} title={iconsOnly ? "設定" : undefined} class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
-      <span><LibraryIcon name="settings" size={20} /></span>
-      {#if !iconsOnly}設定{/if}
+    <button type="button" aria-label="ショートカット設定" {...tooltip} title={iconsOnly ? "ショートカット設定" : undefined} class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
+      <span><LibraryIcon name="keyboard" size={20} /></span>
+      {#if !iconsOnly}{compact ? "キー設定" : "ショートカット設定"}{/if}
     </button>
     {/if}
     <a aria-label="使い方" {...tooltip} title={iconsOnly ? "使い方" : undefined} href={usageUrl} on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer">
@@ -42,9 +42,9 @@
       {#if !iconsOnly}{compact ? "状態編集" : "プレイ状態の一括編集"}{/if}
     </button>
     {#if includeShortcuts}
-    <button type="button" aria-label="設定" {...tooltip} title={iconsOnly ? "設定" : undefined} class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
-      <span><LibraryIcon name="settings" size={20} /></span>
-      {#if !iconsOnly}設定{/if}
+    <button type="button" aria-label="ショートカット設定" {...tooltip} title={iconsOnly ? "ショートカット設定" : undefined} class:nav-current={$location === "/settings/shortcut"} aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}>
+      <span><LibraryIcon name="keyboard" size={20} /></span>
+      {#if !iconsOnly}{compact ? "キー設定" : "ショートカット設定"}{/if}
     </button>
     {/if}
   </nav>

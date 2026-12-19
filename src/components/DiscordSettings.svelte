@@ -5,10 +5,7 @@
   import type { DiscordPresenceStatus } from "@/lib/command";
   import { changeDiscord, discordPresence, refreshDiscord } from "@/store/discordPresence";
 
-  export let panel = false;
-  export let compact = false;
   let showDiscordDetails = false;
-  $: scopeId = panel ? "discord-panel-scope" : "discord-scope";
   $: ({ status: discord, pending: discordPending, error: discordError, loadFailed: discordLoadFailed } = $discordPresence);
 
   const discordStatusText: Record<DiscordPresenceStatus["connection"], string> = {
@@ -30,7 +27,7 @@
     || (discordActive && ["disconnected", "rejected", "settingsUnavailable"].includes(discord.connection)));
 </script>
 
-<section class="discord-settings" class:panel class:compact aria-label="Discord連携">
+<section class="discord-settings" aria-label="Discord連携">
   <div class="discord-row">
     <div class="discord-heading">
       <h2><span class="i-iconoir-discord" aria-hidden="true"></span>Discord連携</h2>
@@ -38,7 +35,7 @@
         共有の詳細 <LibraryIcon name="down" size={16} />
       </button>
     </div>
-    <p class="discord-scope" id={scopeId}>プレイ中の作品名・表紙・経過時間を共有します。</p>
+    <p class="discord-scope" id="discord-panel-scope">プレイ中の作品名・表紙・経過時間を共有します。</p>
     {#if discord && discordActive && !discordClearing && !discordRetryable}
       <span class="connection" class:connected={discord.connection === "connected"} role="status">{discordStatusText[discord.connection]}</span>
     {/if}
@@ -56,7 +53,7 @@
         </div>
       {:else if discord.available || discord.enabled}
         <button type="button" class="discord-switch" role="switch" aria-label="Discord連携"
-          aria-checked={discord.enabled} aria-busy={!!discordPending || discord.saving} aria-describedby={scopeId}
+          aria-checked={discord.enabled} aria-busy={!!discordPending || discord.saving} aria-describedby="discord-panel-scope"
           disabled={!!discordPending || discord.saving}
           on:click={() => void changeDiscord(discord?.enabled ? "disable" : "enable")}>
           {discord.enabled ? "オン" : "オフ"}
@@ -106,19 +103,15 @@
     --focus: var(--highlight, rgb(var(--color-text-link)));
     --hint-color: rgb(var(--color-text-tertiary));
     color: rgb(var(--color-text-primary));
-    margin: 16px 0 24px;
-    padding: 14px 18px 18px;
-    border: 1px solid var(--color-border-primary);
-    border-radius: 10px;
-    background: rgb(var(--color-bg-secondary));
+    width: min(364px, calc(100vw - 22px));
+    padding: 12px 16px 16px;
     overflow-wrap: anywhere;
   }
   .discord-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 18px;
-    row-gap: 4px;
+    gap: 4px 6px;
   }
   .discord-heading, .discord-actions {
     display: flex;
@@ -126,11 +119,10 @@
     align-items: center;
     gap: 4px 12px;
   }
-  .discord-controls { grid-column: 3; grid-row: 1 / 3; }
-  .discord-scope { grid-column: 1; color: var(--hint-color); font-size: 13px; line-height: 1.65; }
+  .discord-controls { grid-column: 2; grid-row: 1; }
+  .discord-controls.paused, .discord-scope, .connection { grid-column: 1 / -1; grid-row: auto; }
+  .discord-scope { color: var(--hint-color); font-size: 13px; line-height: 1.65; }
   .connection {
-    grid-column: 2;
-    grid-row: 1 / 3;
     display: inline-flex;
     align-items: center;
     gap: 7px;
@@ -139,19 +131,14 @@
   }
   .connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--focus); }
   .connection.connected::before { background: rgb(var(--color-accent-success)); }
-  .compact .discord-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; }
-  .compact .discord-controls { grid-column: 2; grid-row: 1; }
-  .compact .discord-controls.paused, .compact .discord-scope, .compact .connection { grid-column: 1 / -1; grid-row: auto; }
-  .compact .discord-heading { column-gap: 4px; }
-  .discord-settings.compact { padding: 12px; }
-  .compact .discord-row .guide, .compact .discord-switch { padding-inline: 2px; }
+  .discord-heading { column-gap: 6px; }
   .discord-settings .instructions { border: 0; border-top: 1px solid var(--color-border-primary); padding: 8px 0 0; }
   .discord-settings [role="status"], .discord-settings [role="alert"] {
     margin-top: 6px;
     font-size: 13px;
     color: rgb(var(--color-text-secondary));
   }
-  .discord-switch { flex-shrink: 0; background: transparent; padding-inline: 6px; gap: 10px; }
+  .discord-switch { flex-shrink: 0; background: transparent; padding-inline: 2px; gap: 10px; }
   .discord-switch:focus-visible { outline: 2px solid var(--focus); }
   .discord-switch:disabled { cursor: wait; }
   .discord-switch span {
@@ -175,12 +162,11 @@
   .discord-switch[aria-checked="true"] span::before { transform: translateX(16px); }
   h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 650; }
   .i-iconoir-discord { font-size: 21px; color: var(--focus); }
-  .discord-settings.panel { width: min(396px, calc(100vw - 22px)); margin: 0; border: none; background: transparent; }
   .instructions { margin-top: 12px; }
   .instructions p { margin: 4px 0 0; color: var(--hint-color); font-size: 13px; line-height: 1.65; }
   button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; border-radius: 7px; font-size: 13px; font-weight: 550; color: rgb(var(--color-text-secondary)); }
   button:hover { background: rgb(var(--color-bg-button-hover)); color: rgb(var(--color-text-primary)); }
-  .guide { padding: 6px 8px; gap: 5px; color: var(--focus); background: transparent; }
+  .guide { padding: 6px 2px; gap: 5px; color: var(--focus); background: transparent; }
   .guide[aria-expanded="true"] :global(svg) { transform: rotate(180deg); }
   .guide:hover { background: rgb(var(--color-bg-tertiary)); }
 </style>

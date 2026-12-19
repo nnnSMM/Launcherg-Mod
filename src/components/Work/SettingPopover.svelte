@@ -295,7 +295,7 @@
         <OptionButton text="送信しない" showIcon selected={discord?.mode === "off"} on:click={() => void saveDiscord("off")} />
       </fieldset>
       {#if discord && !discord.enabled}
-        <p class="text-body2">画面上部の「Discord」で連携をオンにすると反映されます。</p>
+        <p class="text-body2">画面上部のDiscordアイコンから連携をオンにすると反映されます。</p>
       {:else if discord?.mode === "auto" && !discord.canShare}
         <p class="text-body2">この作品名はDiscordに表示できません。</p>
       {:else if discord?.mode === "anonymous"}

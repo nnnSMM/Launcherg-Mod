@@ -34,6 +34,7 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 import Settings from "./Settings.svelte";
+import DiscordSettings from "@/components/DiscordSettings.svelte";
 import SettingPopover from "@/components/Work/SettingPopover.svelte";
 
 const deferred = <T>() => {
@@ -75,12 +76,23 @@ describe("Settings lifecycle", () => {
       }
       return command === "get_all_elements" ? [] : null;
     });
-    const component = new Settings({ target: document.body });
-    await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
+    const component = new DiscordSettings({ target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".discord-settings .skeleton")).toBeNull());
     return { component, save };
   };
 
-  it("設定の先頭で共有内容を示し、補足は開いたときだけ表示する", async () => {
+  it("通常の設定画面はショートカット専用で、Discordの状態を取得しない", async () => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    mocks.invoke.mockImplementation(async (command: string) => command === "get_all_elements" ? [] : null);
+    const component = new Settings({ target: document.body });
+    await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
+    expect(document.querySelector("h1")?.textContent).toBe("ショートカット設定");
+    expect(document.querySelector(".discord-settings")).toBeNull();
+    expect(mocks.invoke).not.toHaveBeenCalledWith("discord_presence_status");
+    component.$destroy();
+  });
+
+  it("Discordメニューで共有内容を示し、補足は開いたときだけ表示する", async () => {
     const { component } = await openDiscordSettings();
     expect(document.querySelector("h2")?.textContent).toBe("Discord連携");
     expect(discordSwitch()?.getAttribute("aria-checked")).toBe("false");

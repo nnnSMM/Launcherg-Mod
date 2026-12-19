@@ -8,8 +8,7 @@
   {
     "path": "src/components/DiscordSettings.svelte",
     "areas": [
-      "shell",
-      "shortcuts"
+      "shell"
     ]
   },
   {
@@ -313,7 +312,6 @@
       "host-shell",
       "library",
       "shell",
-      "shortcuts",
       "work-overview"
     ]
   },
@@ -325,7 +323,6 @@
       "host-shell",
       "library",
       "shell",
-      "shortcuts",
       "work-overview"
     ]
   },
