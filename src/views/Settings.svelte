@@ -40,7 +40,7 @@
   type KeyAction = Exclude<SettingKey, "shortcutGame">;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
-    { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "同じキーをもう一度押すか、画面をクリックすると再開します。", example: "例: Ctrl+Shift+P" },
+    { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "一時停止中は画面上部に表示します。同じキーか作品ページの「計測を再開」で再開できます。", example: "例: Ctrl+Shift+P" },
     { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。初期設定は F1 です。", example: "例: F1" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {

@@ -2490,8 +2490,11 @@ pub async fn toggle_pause_tracking(
 pub async fn resume_pause_tracking(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    session_id: String,
 ) -> Result<bool, CommandError> {
-    super::logic::resume_pause_and_notify(&handle, &modules).map_err(CommandError::Anyhow)
+    super::logic::resume_pause_and_notify(&handle, &modules, game_id, &session_id)
+        .map_err(CommandError::Anyhow)
 }
 
 #[tauri::command]

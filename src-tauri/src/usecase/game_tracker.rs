@@ -2243,7 +2243,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
     async fn release_shared_controls(&self) {
         if let Some(_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
-            crate::interface::logic::dismiss_bound_overlay(&self.handle, self.tracking_owner);
+            if !self.pause_manager.has_paused_game_except(None) {
+                if let Err(error) = crate::interface::logic::dismiss_pause_indicator(&self.handle) {
+                    log::warn!("Failed to hide pause indicator: {error}");
+                }
+            }
         }
         let mut binding = self.pause_manager.lock_pause_shortcut().await;
         if let Err(error) =

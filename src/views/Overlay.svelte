@@ -1,56 +1,78 @@
 <script lang="ts">
-    import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
-    import { commandResumePauseTracking } from "@/lib/command";
+  import { onMount } from "svelte";
+  import { Channel, invoke } from "@tauri-apps/api/core";
+  import { reportError } from "@/lib/errors";
 
+  let faded = false;
 
-    const resume = async () => {
-        await commandResumePauseTracking();
-    };
-
+  onMount(() => {
+    const channel = new Channel<boolean>();
+    channel.onmessage = (near) => { faded = near; };
+    void invoke("connect_pause_indicator", { channel }).catch((error) => {
+      reportError("pause.indicator.connect", error);
+    });
+    return () => { channel.onmessage = () => {}; };
+  });
 </script>
 
-<button type="button" class="pause-overlay" on:click={resume}>
-    <span class="i-material-symbols-pause-rounded" aria-hidden="true"></span>
-    <strong>一時停止中</strong>
-    <span class="resume"><LibraryIcon name="play" size={18} filled />画面をクリックして再開</span>
-</button>
+<div class="pause-overlay" class:faded role="status">
+  <span class="pause-mark" aria-hidden="true"></span>
+  <span class="text-center">計測を一時停止中</span>
+</div>
 
 <style>
-    .pause-overlay {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        background: rgb(8 12 20 / 74%);
-        font-family: inherit;
-        color: white;
-        gap: 12px;
-        cursor: pointer;
-        user-select: none;
-    }
-    strong { font-size: clamp(28px, 3vw, 56px); font-weight: 650; }
-    span:first-child { font-size: 48px; color: #a7c6ff; }
-    .resume {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 6px;
-        padding: 12px 18px;
-        background: #3369dc;
-        color: white;
-        border-radius: 8px;
-        font-size: clamp(15px, 1.15vw, 22px);
-        font-weight: 600;
-    }
-    .resume:hover { background: #2859c5; }
-    button:focus-visible { outline: 3px solid #8ab4ff !important; outline-offset: -4px; }
-    :global(html[data-theme="light"]) .pause-overlay {
-        background: rgba(var(--color-bg-primary), .84);
-        color: rgb(var(--color-text-primary));
-    }
-    :global(html[data-theme="light"]) .pause-overlay > span:first-child { color: rgb(var(--color-accent-primary-hover)); }
-    :global(html[data-theme="light"]) .pause-overlay:focus-visible { outline-color: rgb(var(--color-accent-primary-hover)) !important; }
+  .pause-overlay {
+    position: fixed;
+    inset: 2px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    border: 1px solid rgb(255 255 255 / 18%);
+    border-radius: 999px;
+    background: rgb(22 26 35 / 92%);
+    color: #f7f8fb;
+    font: 600 13px/1.3 "Yu Gothic UI", "Meiryo", sans-serif;
+    letter-spacing: .035em;
+    white-space: nowrap;
+    user-select: none;
+    pointer-events: none;
+    transition: opacity 150ms ease-out;
+  }
+
+  .pause-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffce73;
+    color: #382408;
+  }
+
+  .pause-mark::before,
+  .pause-mark::after {
+    content: "";
+    width: 2.5px;
+    height: 8px;
+    border-radius: 1px;
+    background: currentColor;
+  }
+
+  .pause-overlay.faded {
+    opacity: .1;
+    transition-duration: 60ms;
+  }
+
+  :global(html[data-theme="light"]) .pause-overlay {
+    background: rgb(255 255 255 / 94%);
+    border-color: rgb(24 32 48 / 18%);
+    color: #242939;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pause-overlay, .pause-overlay.faded { transition: none; }
+  }
 </style>

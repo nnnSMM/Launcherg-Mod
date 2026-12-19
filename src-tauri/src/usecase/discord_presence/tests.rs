@@ -135,7 +135,7 @@ fn product_selection_uses_reservation_and_raw_focus_and_excludes_finishing() {
     let (a, pa) = game(&tracker, 1, PresenceOrigin::Ordinary);
     let selected =
         || tracker.with_presence_context(None, |selection, _| selection.map(|value| value.owner));
-    let focus = |key| tracker.update_control_target(&tracker.transition(), key, None);
+    let focus = |key| tracker.update_control_target(&tracker.transition(), key);
     focus(Some(pa));
     let (b, pb) = game(&tracker, 2, PresenceOrigin::Store);
     let (c, guard) = tracker.begin_tracking(3).unwrap();

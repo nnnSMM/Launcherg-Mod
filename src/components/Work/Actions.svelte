@@ -5,6 +5,7 @@
   import PlayButton from "@/components/Work/PlayButton.svelte";
   import {
     commandOpenFolder,
+    commandResumePauseTracking,
     commandUpdateElementLike,
     commandSetAppSetting,
   } from "@/lib/command";
@@ -155,6 +156,20 @@
 
   let isOpenDelete = false;
   let isOpenOtherInformation = false;
+  let resuming = false;
+
+  const resumeTracking = async () => {
+    if (resuming || session?.phase !== "tracking" || !session.isPaused) return;
+    resuming = true;
+    try {
+      await commandResumePauseTracking(session.gameId, session.sessionId);
+    } catch (error) {
+      reportError("game.tracking.resume", error);
+      showErrorToast(getFriendlyErrorMessage(error, "計測を再開できませんでした"));
+    } finally {
+      resuming = false;
+    }
+  };
 </script>
 
 {#if element}
@@ -176,9 +191,18 @@
         class:min-w-0={sticky}
         class:shrink-0={sticky}
       >
-        {#if isInstalled}
+        {#if session?.phase === "tracking" && session.isPaused}
+          <Button
+            text="計測を再開"
+            leftIcon="i-material-symbols-play-arrow-rounded"
+            variant="success"
+            appendClass="!h-9 !min-w-34 justify-center px-3"
+            disabled={resuming}
+            on:click={resumeTracking}
+          />
+        {:else if isInstalled}
           <PlayButton
-            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
+            text={session?.phase === "tracking" ? "ゲームに戻る" : "プレイ"}
             icon={session?.phase === "tracking" ? "i-material-symbols-power-rounded" : "i-material-symbols-play-arrow-rounded"}
             variant="success"
             wrapperClass="shrink-0"

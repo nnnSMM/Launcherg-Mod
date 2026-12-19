@@ -161,7 +161,7 @@ fn main() {
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
                 .map_label(|label| if label == "main" { "untracked-main" } else { label })
-                .with_denylist(&["untracked-main"])
+                .with_denylist(&["untracked-main", "overlay"])
                 .build(),
         )
         .plugin(main_window_state::init())
@@ -405,6 +405,7 @@ fn main() {
             command::update_pause_shortcut_registration,
             command::update_screenshot_shortcut_registration,
             command::toggle_pause_tracking,
+            interface::logic::connect_pause_indicator,
             command::resume_pause_tracking,
             command::restore_foreground_window,
             command::get_pause_state,

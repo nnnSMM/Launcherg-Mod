@@ -48,12 +48,12 @@ describe('command.ts', () => {
     });
 
     describe('commandResumePauseTracking', () => {
-        it('uses the idempotent resume command', async () => {
+        it('resumes only the requested tracking session', async () => {
             (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(false);
 
-            await expect(commandResumePauseTracking()).resolves.toBe(false);
+            await expect(commandResumePauseTracking(42, 'session-1')).resolves.toBe(false);
 
-            expect(invoke).toHaveBeenCalledWith('resume_pause_tracking');
+            expect(invoke).toHaveBeenCalledWith('resume_pause_tracking', { gameId: 42, sessionId: 'session-1' });
         });
     });
 
