@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { migrateTitle, setupGlobalTooltips } from "./tooltip";
+import { hideTooltip, migrateTitle, setupGlobalTooltips } from "./tooltip";
+import type { ReferenceElement } from "tippy.js";
 
 describe("tooltip utility", () => {
   describe("migrateTitle", () => {
@@ -24,6 +25,81 @@ describe("tooltip utility", () => {
   });
 
   describe("setupGlobalTooltips", () => {
+    it("展開中のサイドバーは閉じる操作を説明し、開いている追加メニューは隠す", () => {
+      const root = document.createElement("div");
+      root.innerHTML = '<button aria-expanded="true" title="サイドバーを閉じる"></button>' +
+        '<button data-standard-add aria-expanded="true" title="ゲーム追加"></button>';
+      document.body.append(root);
+      const cleanup = setupGlobalTooltips(root);
+      try {
+        const [sidebar, add] = root.querySelectorAll<ReferenceElement>("button");
+        sidebar.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        expect(sidebar._tippy?.state.isVisible).toBe(true);
+        add.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        expect(add._tippy?.state.isVisible).toBe(false);
+      } finally {
+        cleanup();
+        root.remove();
+      }
+    });
+
+    it("通過した行は生成せず、初回のホバーで省略された行だけを測り、削除時に解放する", async () => {
+      const root = document.createElement("div");
+      document.body.append(root);
+      const cleanup = setupGlobalTooltips(root);
+      const row = document.createElement("a") as ReferenceElement;
+      row.setAttribute("data-tippy-content", "長いタイトル");
+      row.setAttribute("data-tippy-truncated", "");
+      const label = document.createElement("span");
+      label.className = "truncate";
+      const measure = vi.fn(() => 200);
+      Object.defineProperty(label, "scrollWidth", { get: measure });
+      Object.defineProperty(label, "clientWidth", { value: 100 });
+      root.append(row);
+      row.append(label);
+      const hover = () => label.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      try {
+        hover();
+        label.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+        expect(row._tippy).toBeUndefined();
+        expect(measure).not.toHaveBeenCalled();
+        hover();
+        hideTooltip(row);
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(row._tippy).toBeUndefined();
+        hover();
+        await vi.waitFor(() => expect(row._tippy?.state.isVisible).toBe(true));
+        expect(measure).toHaveBeenCalledOnce();
+        const instance = row._tippy!;
+        root.append(row);
+        await Promise.resolve();
+        expect(instance.state.isDestroyed).toBe(false);
+        row.remove();
+        await vi.waitFor(() => expect(instance.state.isDestroyed).toBe(true));
+      } finally {
+        cleanup();
+        root.remove();
+      }
+    });
+
+    it("親子を同時に追加しても子孫を重複走査せず初期化する", async () => {
+      const root = document.createElement("div");
+      const cleanup = setupGlobalTooltips(root);
+      try {
+        const parent = document.createElement("div");
+        const nested = document.createElement("div");
+        const leaf = document.createElement("button");
+        leaf.title = "まとめて追加";
+        const scan = vi.spyOn(nested, "querySelectorAll");
+        root.append(parent);
+        parent.append(nested);
+        nested.append(leaf);
+        await Promise.resolve();
+        expect(leaf.dataset.tippyContent).toBe("まとめて追加");
+        expect(scan).not.toHaveBeenCalled();
+      } finally { cleanup(); }
+    });
+
     it("Shadow DOM内のホバー説明を表示し、更新と破棄に追従する", async () => {
       const host = document.createElement('div'); document.body.append(host);
       const shadow = host.attachShadow({mode:'open'});

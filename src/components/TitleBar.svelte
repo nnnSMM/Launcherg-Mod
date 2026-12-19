@@ -5,7 +5,6 @@
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import tippy, { type Props as TippyOption } from "tippy.js";
   import { link, push, location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import { BIG_PICTURE_PATH } from "@/lib/bigPicture";
@@ -93,27 +92,10 @@
   $: themeTooltip = ($theme === "dark" ? navLabels.light : navLabels.dark) + "に切り替え";
   $: sidebarTooltip = $showSidebar ? "サイドバーを閉じる" : "サイドバーを開く";
 
-  const titlebarTooltipAction = (node: HTMLElement, label: string) => {
-    const tp = tippy(node, {
-      content: label,
-      placement: "bottom",
-      theme: "titlebar",
-      arrow: false,
-      delay: [320, 50],
-      onShow() {
-        if (node.matches(':is([data-standard-add], [data-discord])[aria-expanded="true"]')) return false;
-      },
-      offset: [0, 6],
-    } satisfies Partial<TippyOption>);
-
-    return {
-      update(nextLabel: string) {
-        tp.setProps({ content: nextLabel });
-      },
-      destroy() {
-        tp.destroy();
-      },
-    };
+  const titlebarTooltip = {
+    "data-tippy-placement": "bottom",
+    "data-tippy-theme": "titlebar",
+    "data-tippy-offset": "[0,6]",
   };
 
   const importManually = async (arg: {
@@ -288,7 +270,7 @@
             {#if action === "add"}
               <APopover bind:open={isOpenImportPanel} focusOptions panelClass="right-0 import-panel" let:close>
                 <button bind:this={addButton} data-titlebar-action data-standard-add slot="button" type="button"
-                  aria-expanded={isOpenImportPanel} aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class="bar-button">
+                  aria-expanded={isOpenImportPanel} aria-label={navLabels.gameAdd} {...titlebarTooltip} title={navLabels.gameAdd} class="bar-button">
                   <LibraryIcon name="add" size={17} />
                   <span class="add-label">ゲームを追加</span>
                   <span class="add-chevron"><LibraryIcon name="down" size={15} /></span>
@@ -299,18 +281,18 @@
               {#if !isDemoBuild}
                 <APopover bind:open={discordOpen} focusOptions centered panelClass="discord-panel">
                   <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
-                    aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip} class="bar-button">
+                    aria-expanded={discordOpen} {...titlebarTooltip} title={discordTooltip} class="bar-button">
                     <span class="i-iconoir-discord" aria-hidden="true"></span>
                   </button>
                   <DiscordSettings />
                 </APopover>
               {/if}
             {:else if action === "home"}
-              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
+              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} {...titlebarTooltip} title={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else}
               <button data-titlebar-action type="button" aria-label={actionLabel(action, themeTooltip)}
                 aria-expanded={action === "sidebar" ? $showSidebar : undefined}
-                use:titlebarTooltipAction={action === "sidebar" ? sidebarTooltip : actionLabel(action, themeTooltip)}
+                {...titlebarTooltip} title={action === "sidebar" ? sidebarTooltip : actionLabel(action, themeTooltip)}
                 class="bar-button" class:reverse={action === "forward"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 {#if action === "sidebar"}
                   <LibraryIcon name={$showSidebar ? "sidebarClose" : "sidebarOpen"} />

@@ -103,7 +103,6 @@
           content: labels.sort,
           placement: "bottom",
           theme: "default",
-          delay: 1000,
         }}
         slot="button"
         ariaLabel={labels.sort}

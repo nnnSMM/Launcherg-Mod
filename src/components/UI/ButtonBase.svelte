@@ -13,7 +13,8 @@
     placement: "right",
     theme: "default",
     arrow: false,
-    delay: [300, 50],
+    delay: [160, 0],
+    duration: [100, 70],
     ...value,
   });
 

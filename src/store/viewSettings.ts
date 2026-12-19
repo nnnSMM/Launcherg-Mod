@@ -9,6 +9,7 @@ export const currentSortOrder = localStorageWritable<SortOrder>("sort-order", "g
 const { attributes: globalAttributesStore, toggleEnable: globalToggleAttributeEnable, clear: clearAttributes } = createSearchAttributesStore();
 export const currentAttributes = globalAttributesStore;
 export const toggleAttribute = globalToggleAttributeEnable;
+export const resetLibraryOptions = () => clearAttributes(true);
 
 export function clearLibraryFilters() {
   query.set("");

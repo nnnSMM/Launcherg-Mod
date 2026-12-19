@@ -42,7 +42,6 @@
         content: "起動方法を選択",
         placement: "bottom",
         theme: "default",
-        delay: 1000,
       }}
       {variant}
       {disabled}
