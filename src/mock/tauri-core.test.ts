@@ -65,6 +65,18 @@ describe("demo tauri core", () => {
       .showDirectoryPicker;
   });
 
+  it("accepts pause and screenshot channels without native window events", async () => {
+    const { Channel, invoke } = await import("@/mock/tauri-core");
+    const pause = new Channel<boolean>();
+    const screenshot = new Channel<string>();
+    pause.onmessage = vi.fn();
+    screenshot.onmessage = vi.fn();
+    await invoke("connect_pause_indicator", { channel: pause });
+    await invoke("connect_screenshot_notification", { channel: screenshot });
+    expect(pause.onmessage).not.toHaveBeenCalled();
+    expect(screenshot.onmessage).not.toHaveBeenCalled();
+  });
+
   it("simulates a completed minute of play without inventing a running process", async () => {
     const { invoke } = await import("@/mock/tauri-core");
     const idle = {

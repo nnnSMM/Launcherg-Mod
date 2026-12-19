@@ -22,6 +22,11 @@ import { scanDemoPaths } from "@/mock/demoBrowserFiles";
 import { getDemoIconUrlForPath } from "@/mock/demoIconExtraction";
 import { emit } from "@/mock/tauri-event";
 
+// The browser demo has no native window sending pause or screenshot messages.
+export class Channel<T> {
+  onmessage?: (message: T) => void;
+}
+
 const STORAGE_KEY = "launcherg-demo-collection-elements-v6";
 const SETTINGS_KEY = "launcherg-demo-settings-v1";
 
