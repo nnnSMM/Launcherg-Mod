@@ -4,18 +4,25 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::domain::dmm_shortcut::StoreShortcutRequired;
+use crate::usecase::pause_manager::ShortcutRegistration;
 use crate::usecase::process::CaptureTarget;
 
 use super::module::{Modules, ModulesExt};
 
-// Registration changes are serialized with startup. Never queue a key press
+// Registration changes are serialized with game detection. Never queue a key press
 // behind SQLite or dispatch it using a binding that is still being changed.
 #[derive(Default)]
-pub(crate) struct ScreenshotShortcut(pub tokio::sync::RwLock<Option<Shortcut>>);
+pub(crate) struct ScreenshotShortcut {
+    pub binding: tokio::sync::RwLock<ShortcutRegistration>,
+    pub retry: tokio::sync::Mutex<()>,
+    pub stopped: tokio::sync::Notify,
+}
 
 impl ScreenshotShortcut {
     fn matches(&self, shortcut: Shortcut) -> bool {
-        self.0.try_read().is_ok_and(|key| *key == Some(shortcut))
+        self.binding
+            .try_read()
+            .is_ok_and(|key| key.active == Some(shortcut))
     }
 }
 
@@ -97,12 +104,12 @@ mod tests {
         let f1 = "F1".parse().unwrap();
         let f2 = "F2".parse().unwrap();
         assert!(!binding.matches(f1));
-        *binding.0.write().await = Some(f1);
+        binding.binding.write().await.active = Some(f1);
         assert!(binding.matches(f1));
-        let mut changing = binding.0.write().await;
+        let mut changing = binding.binding.write().await;
         assert!(!binding.matches(f1));
         assert!(!binding.matches(f2));
-        *changing = Some(f2);
+        changing.active = Some(f2);
         drop(changing);
         assert!(!binding.matches(f1));
         assert!(binding.matches(f2));

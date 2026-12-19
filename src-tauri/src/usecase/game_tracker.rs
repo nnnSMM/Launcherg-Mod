@@ -2021,6 +2021,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let saver = tauri::async_runtime::spawn(self.clone().save_queue(pending, finish.clone()));
         let shortcuts = self.clone();
         tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
+        crate::interface::command::prepare_screenshot_shortcut((*self.handle).clone());
         crate::interface::command::prepare_screenshot_notification(&self.handle);
         let mut interval = interval(Duration::from_secs(1));
         let mut clock = ActivityClock::new(tracking_started_at);
@@ -2249,6 +2250,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 }
             }
         }
+        crate::interface::command::release_unused_screenshot_shortcut(&self.handle).await;
         let mut binding = self.pause_manager.lock_pause_shortcut().await;
         if let Err(error) =
             binding.retry_release(|key| self.handle.global_shortcut().unregister(key))

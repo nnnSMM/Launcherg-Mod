@@ -323,12 +323,6 @@ fn main() {
                             }
                         }
                     }
-
-                    if let Err(error) =
-                        command::register_screenshot_shortcut_on_startup(&handle, &modules).await
-                    {
-                        log::warn!("Failed to register screenshot shortcut: {error}");
-                    }
                 });
 
                 Ok(())

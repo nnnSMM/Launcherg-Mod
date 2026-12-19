@@ -55,7 +55,7 @@ pub struct WindowScreenshot {
     pub created_at: String,
 }
 
-use crate::usecase::pause_manager::{PauseShortcutRegistration, TrackingState};
+use crate::usecase::pause_manager::{ShortcutRegistration, TrackingState};
 use crate::usecase::discord_presence::{Mode as DiscordMode, PresenceView, WorkToken, WorkView};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -200,8 +200,8 @@ fn ensure_shortcut_not_reserved(
     Ok(())
 }
 
-async fn change_pause_shortcut(
-    binding: &mut PauseShortcutRegistration,
+async fn change_registered_shortcut(
+    binding: &mut ShortcutRegistration,
     requested: Option<Shortcut>,
     register: impl Fn(Shortcut) -> Result<(), CommandError>,
     unregister: impl Fn(Shortcut) -> Result<(), CommandError>,
@@ -228,12 +228,12 @@ async fn change_pause_shortcut(
     if let Err(error) = save.await {
         binding.pending_release = requested;
         if let Err(cleanup) = binding.retry_release(&unregister) {
-            log::warn!("Failed to release unsaved pause shortcut: {cleanup}");
+            log::warn!("Failed to release unsaved shortcut: {cleanup}");
         }
         if let Some(old) = previous {
             match register(old) {
                 Ok(()) => binding.active = Some(old),
-                Err(restore) => log::warn!("Failed to restore pause shortcut: {restore}"),
+                Err(restore) => log::warn!("Failed to restore shortcut: {restore}"),
             }
         }
         return Err(error.into());
@@ -651,14 +651,70 @@ mod tests {
         .is_ok());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn last_game_exit_cancels_retry_even_when_another_game_is_already_running() {
+        let state = ScreenshotShortcut::default();
+        let start = tokio::time::Instant::now();
+        let attempts = std::cell::Cell::new(0);
+        retry_screenshot_shortcut(
+            state.stopped.notified(),
+            || true,
+            || async {
+                attempts.set(attempts.get() + 1);
+                assert_eq!(attempts.get(), 1);
+                Err(anyhow::anyhow!("F1 already registered").into())
+            },
+            |_| state.stopped.notify_waiters(),
+        )
+        .await;
+        assert_eq!(attempts.get(), 1);
+        assert!(start.elapsed().is_zero());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn screenshot_key_retries_only_while_tracking_and_reports_recovery_once() {
+        use std::cell::{Cell, RefCell};
+        for (limit, count, expected) in [
+            (0, 0, vec![]),
+            (2, 2, vec!["SCREENSHOT_KEY_UNAVAILABLE"]),
+            (
+                5,
+                3,
+                vec!["SCREENSHOT_KEY_UNAVAILABLE", "SCREENSHOT_KEY_READY"],
+            ),
+        ] {
+            let attempts = Cell::new(0);
+            let notices = RefCell::new(Vec::new());
+            let start = tokio::time::Instant::now();
+            retry_screenshot_shortcut(
+                std::future::pending(),
+                || attempts.get() < limit,
+                || async {
+                    attempts.set(attempts.get() + 1);
+                    if attempts.get() < 3 {
+                        return Err(anyhow::anyhow!("F1 already registered").into());
+                    }
+                    Ok(())
+                },
+                |code| notices.borrow_mut().push(code),
+            )
+            .await;
+            assert_eq!(attempts.get(), count);
+            assert_eq!(notices.into_inner(), expected);
+            if count == 3 {
+                assert_eq!(start.elapsed(), Duration::from_secs(6));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn pause_shortcut_can_be_set_replaced_and_cleared_while_tracking() {
         let first = "Ctrl+Shift+P".parse::<Shortcut>().unwrap();
         let second = "Ctrl+Alt+P".parse::<Shortcut>().unwrap();
         let registered = std::cell::RefCell::new(HashSet::new());
-        let mut binding = PauseShortcutRegistration::default();
+        let mut binding = ShortcutRegistration::default();
         for next in [Some(first), Some(first), Some(second), None] {
-            change_pause_shortcut(
+            change_registered_shortcut(
                 &mut binding,
                 next,
                 |key| {
@@ -685,12 +741,12 @@ mod tests {
     async fn pause_shortcut_restores_previous_even_if_cleanup_fails() {
         let old = "F3".parse::<Shortcut>().unwrap();
         let next = "F4".parse::<Shortcut>().unwrap();
-        let mut binding = PauseShortcutRegistration {
+        let mut binding = ShortcutRegistration {
             active: Some(old),
             ..Default::default()
         };
         let registered = std::cell::RefCell::new(Vec::new());
-        let result = change_pause_shortcut(
+        let result = change_registered_shortcut(
             &mut binding,
             Some(next),
             |key| {
@@ -710,7 +766,7 @@ mod tests {
         assert_eq!(*registered.borrow(), vec![next, old]);
         assert_eq!(binding.active, Some(old));
         assert_eq!(binding.pending_release, Some(next));
-        change_pause_shortcut(
+        change_registered_shortcut(
             &mut binding,
             Some(old),
             |_| panic!("no re-registration needed"),
@@ -729,13 +785,13 @@ mod tests {
     async fn pause_shortcut_conflict_or_save_failure_keeps_the_old_key() {
         let old = "F3".parse::<Shortcut>().unwrap();
         let next = "F4".parse::<Shortcut>().unwrap();
-        let mut binding = PauseShortcutRegistration {
+        let mut binding = ShortcutRegistration {
             active: Some(old),
             ..Default::default()
         };
         let registered = std::cell::RefCell::new(HashSet::from([old]));
         for conflict in [true, false] {
-            let result = change_pause_shortcut(
+            let result = change_registered_shortcut(
                 &mut binding,
                 Some(next),
                 |key| {
@@ -1215,6 +1271,17 @@ pub async fn update_shortcut_registration(
         "pause shortcut",
     )?;
 
+    let state = handle.state::<ScreenshotShortcut>();
+    let _screenshot = state.binding.read().await;
+    if new_shortcut.is_some() {
+        ensure_shortcut_not_reserved(
+            new_shortcut,
+            Some(saved_screenshot_shortcut(&modules).await?),
+            normalized_shortcut_key.as_deref(),
+            "screenshot shortcut",
+        )?;
+    }
+
     if new_shortcut == old_shortcut {
         modules
             .collection_use_case()
@@ -1274,7 +1341,7 @@ pub async fn update_pause_shortcut_registration(
     let manager = modules.pause_manager();
     let mut active = manager.lock_pause_shortcut().await;
     let binding = handle.state::<ScreenshotShortcut>();
-    let screenshot = binding.0.read().await;
+    let screenshot = binding.binding.read().await;
     let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
     let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
     let launch_shortcut = modules
@@ -1290,7 +1357,7 @@ pub async fn update_pause_shortcut_registration(
         "launch shortcut",
     )?;
 
-    let screenshot_key = match *screenshot {
+    let screenshot_key = match screenshot.active {
         Some(key) => Some(key),
         None => {
             let configured = modules
@@ -1312,7 +1379,7 @@ pub async fn update_pause_shortcut_registration(
     } else {
         None
     };
-    change_pause_shortcut(
+    change_registered_shortcut(
         &mut active,
         requested,
         |key| register_new_shortcut(&handle, key, None),
@@ -1324,28 +1391,132 @@ pub async fn update_pause_shortcut_registration(
     .await
 }
 
-pub(crate) async fn register_screenshot_shortcut_on_startup(
-    handle: &AppHandle,
-    modules: &Modules,
-) -> Result<(), CommandError> {
-    let binding = handle.state::<ScreenshotShortcut>();
-    let mut active = binding.0.write().await;
-    if active.is_some() {
-        return Ok(());
-    }
+async fn saved_screenshot_shortcut(modules: &Modules) -> Result<Shortcut, CommandError> {
     let configured = modules
         .collection_use_case()
         .get_app_setting("screenshot_shortcut_key".to_string())
         .await?;
-    let pause = modules
-        .collection_use_case()
-        .get_app_setting("pause_shortcut_key".to_string())
-        .await?;
     let key = screenshot_shortcut_key(configured);
-    let shortcut = parse_screenshot_shortcut(&key, pause.as_deref())?;
-    register_new_shortcut(handle, shortcut, Some(&key))?;
-    *active = Some(shortcut);
+    parse_screenshot_shortcut(&key, None)
+}
+
+async fn set_screenshot_binding(
+    handle: &AppHandle,
+    binding: &mut ShortcutRegistration,
+    requested: Option<Shortcut>,
+    save: impl Future<Output = anyhow::Result<()>>,
+) -> Result<(), CommandError> {
+    change_registered_shortcut(
+        binding,
+        requested,
+        |key| register_new_shortcut(handle, key, None),
+        |key| unregister_shortcut_if_needed(handle, key).map(|_| ()),
+        save,
+    )
+    .await
+}
+
+async fn try_screenshot_shortcut(
+    handle: &AppHandle,
+    modules: &Modules,
+) -> Result<(), CommandError> {
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
+    if binding.active.is_some() || !modules.pause_manager().has_tracking_session() {
+        return Ok(());
+    }
+    let key = saved_screenshot_shortcut(modules).await?;
+    for setting in ["pause_shortcut_key", "shortcut_key"] {
+        let other = modules
+            .collection_use_case()
+            .get_app_setting(setting.into())
+            .await?;
+        ensure_shortcut_not_reserved(
+            Some(key),
+            parse_shortcut_key(other.as_deref()).ok().flatten(),
+            None,
+            setting,
+        )?;
+    }
+    if modules.pause_manager().has_tracking_session() {
+        set_screenshot_binding(handle, &mut binding, Some(key), async { Ok(()) }).await?;
+    }
     Ok(())
+}
+
+pub(crate) fn prepare_screenshot_shortcut(handle: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = handle.state::<ScreenshotShortcut>();
+        // Multiple games share one registration and one retry loop.
+        // Subscribe outside the previous game's check-and-release critical section.
+        let stopped = {
+            let _guard = state.binding.read().await;
+            state.stopped.notified()
+        };
+        let _retry = state.retry.lock().await;
+        let modules = handle.state::<Arc<Modules>>();
+        retry_screenshot_shortcut(
+            stopped,
+            || modules.pause_manager().has_tracking_session(),
+            || try_screenshot_shortcut(&handle, &modules),
+            |code| {
+                let _ = handle.emit("game-launch-notice", (0, code));
+            },
+        )
+        .await;
+    });
+}
+
+async fn retry_screenshot_shortcut<F: Future<Output = Result<(), CommandError>>>(
+    stopped: impl Future<Output = ()>,
+    tracking: impl Fn() -> bool,
+    register: impl Fn() -> F,
+    notify: impl Fn(&'static str),
+) {
+    tokio::pin!(stopped);
+    let mut notified = false;
+    while tracking() {
+        let result = tokio::select! {
+            biased;
+            _ = &mut stopped => return,
+            result = register() => result,
+        };
+        match result {
+            Ok(()) => {
+                if notified && tracking() {
+                    notify("SCREENSHOT_KEY_READY");
+                }
+                return;
+            }
+            Err(error) if !notified && tracking() => {
+                log::warn!("Failed to register screenshot shortcut: {error}");
+                notify("SCREENSHOT_KEY_UNAVAILABLE");
+                notified = true;
+            }
+            Err(_) => {}
+        }
+        tokio::select! {
+            _ = &mut stopped => return,
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+        }
+    }
+}
+
+pub(crate) async fn release_unused_screenshot_shortcut(handle: &AppHandle) {
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
+    if !handle
+        .state::<Arc<Modules>>()
+        .pause_manager()
+        .has_tracking_session()
+    {
+        state.stopped.notify_waiters();
+        if let Err(error) =
+            set_screenshot_binding(handle, &mut binding, None, async { Ok(()) }).await
+        {
+            log::warn!("Failed to release screenshot shortcut: {error}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -1355,47 +1526,36 @@ pub async fn update_screenshot_shortcut_registration(
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
     let key = screenshot_shortcut_key(new_shortcut_key);
-    let binding = handle.state::<ScreenshotShortcut>();
-    let mut active = binding.0.write().await;
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
     let pause = modules
         .collection_use_case()
         .get_app_setting("pause_shortcut_key".to_string())
         .await?;
     let shortcut = parse_screenshot_shortcut(&key, pause.as_deref())?;
-    let old_shortcut = *active;
-
-    if old_shortcut == Some(shortcut) {
+    let launch = modules
+        .collection_use_case()
+        .get_app_setting("shortcut_key".into())
+        .await?;
+    ensure_shortcut_not_reserved(
+        Some(shortcut),
+        parse_shortcut_key(launch.as_deref()).ok().flatten(),
+        Some(&key),
+        "launch shortcut",
+    )?;
+    let requested = modules
+        .pause_manager()
+        .has_tracking_session()
+        .then_some(shortcut);
+    set_screenshot_binding(
+        &handle,
+        &mut binding,
+        requested,
         modules
             .collection_use_case()
-            .set_app_setting("screenshot_shortcut_key".to_string(), Some(key))
-            .await?;
-        return Ok(());
-    }
-
-    // Reserve the replacement first so a conflict leaves the old key intact.
-    register_new_shortcut(&handle, shortcut, Some(&key))?;
-    if let Some(old) = old_shortcut {
-        if let Err(error) = unregister_shortcut_if_needed(&handle, old) {
-            let _ = unregister_shortcut_if_needed(&handle, shortcut);
-            return Err(error);
-        }
-    }
-    if let Err(e) = modules
-        .collection_use_case()
-        .set_app_setting("screenshot_shortcut_key".to_string(), Some(key))
-        .await
-    {
-        let _ = unregister_shortcut_if_needed(&handle, shortcut);
-        if let Some(old) = old_shortcut {
-            if let Err(error) = register_new_shortcut(&handle, old, None) {
-                *active = None;
-                log::warn!("Failed to restore screenshot shortcut: {error}");
-            }
-        }
-        return Err(e.into());
-    }
-    *active = Some(shortcut);
-    Ok(())
+            .set_app_setting("screenshot_shortcut_key".to_string(), Some(key)),
+    )
+    .await
 }
 
 #[tauri::command]

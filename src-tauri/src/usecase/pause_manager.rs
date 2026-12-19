@@ -258,12 +258,12 @@ impl TrackingRegistry {
 }
 
 #[derive(Default)]
-pub(crate) struct PauseShortcutRegistration {
+pub(crate) struct ShortcutRegistration {
     pub active: Option<Shortcut>,
     pub pending_release: Option<Shortcut>,
 }
 
-impl PauseShortcutRegistration {
+impl ShortcutRegistration {
     pub fn retry_release<E>(
         &mut self,
         unregister: impl FnOnce(Shortcut) -> Result<(), E>,
@@ -282,7 +282,7 @@ pub struct PauseManager {
     ownership_transition: Arc<Mutex<()>>,
     // Only the key actually registered for gameplay. Serialize settings writes,
     // game startup and final release without blocking play time updates on I/O.
-    pause_shortcut: Arc<tokio::sync::Mutex<PauseShortcutRegistration>>,
+    pause_shortcut: Arc<tokio::sync::Mutex<ShortcutRegistration>>,
 }
 
 impl PauseManager {
@@ -372,7 +372,7 @@ impl PauseManager {
 
     pub(crate) async fn lock_pause_shortcut(
         &self,
-    ) -> tokio::sync::MutexGuard<'_, PauseShortcutRegistration> {
+    ) -> tokio::sync::MutexGuard<'_, ShortcutRegistration> {
         self.pause_shortcut.lock().await
     }
 
