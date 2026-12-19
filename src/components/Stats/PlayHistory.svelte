@@ -6,7 +6,7 @@
   import { formatLocalDateKey, getPlayHeatmapYears, parseLocalDateKey } from "@/lib/playHeatmap";
   import { workPath } from "@/lib/routeHelper";
   import type { CollectionElement, CollectionElementDailyPlayTime } from "@/lib/types";
-  import { formatPlayTime } from "@/lib/utils";
+  import { formatRecordedTime } from "@/lib/utils";
   import { historyView } from "@/store/pageSession";
   import { playHistoryForYear } from "./playHistory";
 
@@ -67,7 +67,7 @@
       <div class="session" class:current={day.key === current.key}>
         <div class="day">
           <time datetime={day.key}>{dateLabel(day.key)}</time>
-          <span>{formatPlayTime(day.games.reduce((sum, game) => sum + game.seconds, 0))}</span>
+          <span>{formatRecordedTime(day.games.reduce((sum, game) => sum + game.seconds, 0))}</span>
         </div>
         {#each day.games as game (game.element.id)}
           <button class="game" type="button" title={game.element.gamename} on:click={() => push(workPath(game.element.id, game.element.gamename))}>
@@ -76,7 +76,7 @@
               <strong>{game.element.gamename}</strong>
               <span>{game.element.brandname}</span>
             </span>
-            {#if day.games.length > 1}<span class="duration">{formatPlayTime(game.seconds)}</span>{/if}
+            {#if day.games.length > 1}<span class="duration">{formatRecordedTime(game.seconds)}</span>{/if}
             <LibraryIcon name="next" size={16} />
           </button>
         {/each}
@@ -107,7 +107,7 @@
           <strong>{game.element.gamename}</strong>
           <span class="track"><span style:width={100 * game.seconds / ranking[0].seconds + "%"}></span></span>
         </span>
-        <span class="duration">{formatPlayTime(game.seconds)}</span>
+        <span class="duration">{formatRecordedTime(game.seconds)}</span>
       </button>
     {:else}
       <p class="vacant">プレイ時間の記録がありません</p>

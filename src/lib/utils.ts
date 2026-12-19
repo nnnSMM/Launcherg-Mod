@@ -177,6 +177,9 @@ export const formatPlayTime = (totalSeconds: number): string => {
   return `${Math.floor(hours * 10) / 10}時間`;
 };
 
+export const formatRecordedTime = (seconds: number): string =>
+  seconds > 0 && seconds < 60 ? "1分未満" : formatPlayTime(seconds);
+
 export const formatLastPlayed = (
   isoString: string | null | undefined,
 ): string => {

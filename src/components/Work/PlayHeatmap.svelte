@@ -15,7 +15,7 @@
         type PlayHeatmapDay,
         type RgbColor,
     } from "@/lib/playHeatmap";
-    import { formatPlayTime } from "@/lib/utils";
+    import { formatRecordedTime } from "@/lib/utils";
     import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
     import { onDestroy } from "svelte";
     import { withRequestTimeout } from "@/lib/requestTimeout";
@@ -182,13 +182,14 @@
     };
 
     const getHeatmapDayLabel = (day: PlayHeatmapDay) => {
+        const date = (day.isToday ? "今日 · " : "") + formatHeatmapDate(day.date);
         if (day.isFuture) {
-            return `${formatHeatmapDate(day.date)}: 未到来`;
+            return `${date}: 未到来`;
         }
         if (day.seconds <= 0) {
-            return `${formatHeatmapDate(day.date)}: 記録なし`;
+            return `${date}: 記録なし`;
         }
-        return `${formatHeatmapDate(day.date)}: ${formatPlayTime(day.seconds)}`;
+        return `${date}: ${formatRecordedTime(day.seconds)}`;
     };
 
     // Cells are stored in date order, with one week per column.
@@ -297,7 +298,7 @@
             <div><dt>記録日</dt><dd>{busy || isDailyDataUnavailable ? "—" : heatmap.activeDays + "日"}</dd></div>
             <div><dt>最新記録</dt><dd>{busy || isDailyDataUnavailable ? "—" : latestActiveDayText}</dd></div>
             {#if onPickDate || pending}
-                <div><dt>年合計</dt><dd>{busy || isDailyDataUnavailable ? "—" : formatPlayTime(heatmap.totalSeconds)}</dd></div>
+                <div><dt>年合計</dt><dd>{busy || isDailyDataUnavailable ? "—" : formatRecordedTime(heatmap.totalSeconds)}</dd></div>
             {:else}
                 <div><dt>最長連続</dt><dd>{busy || isDailyDataUnavailable ? "—" : heatmap.longestStreakDays + "日"}</dd></div>
             {/if}
@@ -331,7 +332,7 @@
                                 {@const label = getHeatmapDayLabel(day)}
                                 <div
                                     class="heatmap-cell"
-                                    class:today={day.isToday}
+                                    aria-current={day.isToday ? "date" : undefined}
                                     class:future={day.isFuture}
                                     class:active={day.seconds > 0}
                                     data-heatmap-level={day.level}
@@ -347,7 +348,7 @@
                             {/each}
                         {/if}
                     </div>
-                    <span class="month-time">{month.seconds ? formatPlayTime(month.seconds) : ""}</span>
+                    <span class="month-time">{month.seconds ? formatRecordedTime(month.seconds) : ""}</span>
                 </div>
             {/each}
         </div>
@@ -362,11 +363,11 @@
                 {:else if !heatmap.activeDays}
                     {selectedYear}年の記録はありません
                 {:else if !isTotalHeatmap}
-                    {selectedYear}年 · {heatmap.activeDays}日の記録 · 合計 {formatPlayTime(heatmap.totalSeconds)}
+                    {selectedYear}年 · {heatmap.activeDays}日の記録 · 合計 {formatRecordedTime(heatmap.totalSeconds)}
                 {:else if onPickDate}
-                    {selectedDay ? getHeatmapDayLabel(selectedDay) : "色の付いた日を選ぶと履歴を表示します"}
+                    {selectedDay ? "履歴を表示中 · " + getHeatmapDayLabel(selectedDay) : "色の付いた日を選ぶと履歴を表示します"}
                 {:else}
-                    合計 {formatPlayTime(heatmap.totalSeconds)} · 記録日平均 {formatPlayTime(heatmap.totalSeconds / heatmap.activeDays)}
+                    合計 {formatRecordedTime(heatmap.totalSeconds)} · 記録日平均 {formatRecordedTime(heatmap.totalSeconds / heatmap.activeDays)}
                 {/if}
             </div>
             <div class="legend-row">
@@ -458,14 +459,13 @@
     .heatmap-cell, .legend-cell { border-radius: min(3px, 22%); }
     [data-heatmap-level="0"] { background-color: rgb(var(--color-bg-tertiary)) !important; }
     .heatmap-cell { height: var(--heatmap-cell); }
-    .heatmap-cell.today { outline: 1px solid rgb(var(--heatmap-rgb)); outline-offset: 1px; }
     .history-heatmap .active { cursor: pointer; }
-    .heatmap-cell[aria-selected="true"], .heatmap-cell:focus-visible, .heatmap-cell:hover {
+    .heatmap-cell:focus-visible {
         outline: 2px solid rgb(var(--color-text-primary));
         outline-offset: 1px;
         z-index: 1;
     }
-    .heatmap-cell:hover:not(:focus-visible):not([aria-selected="true"]) { outline-width: 1px; }
+    .heatmap-cell:hover:not(:focus-visible) { box-shadow: inset 0 0 0 1px currentColor; }
     .heatmap-footer {
         margin-top: 14px;
         padding-top: 12px;
