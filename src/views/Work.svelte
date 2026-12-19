@@ -377,14 +377,15 @@
     elementRefreshCycle = createElementRefreshCycle();
     errorMsg = null;
     try {
-      cover?.start(get(sidebarCollectionElements).find(game => game.id === id));
+      const registration = get(sidebarCollectionElements).find(game => game.id === id);
+      cover?.start(registration);
       let refreshed: WorkType | undefined;
       const w = await works.get(id, (updated) => {
         if (isDestroyed || requestId !== loadRequestId || updated.id !== id) return;
         refreshed = updated;
         if (pendingWork?.id === id) pendingWork = updated;
         if (currentWork?.id === id) currentWork = updated;
-      });
+      }, registration);
       if (isDestroyed || requestId !== loadRequestId) return;
       if (!w) throw new Error("Work not found");
       const refreshRequestId = elementRefreshRequestId;

@@ -1,6 +1,6 @@
 import { BaseDirectory, readFile } from "@tauri-apps/plugin-fs";
 import { getWorkByScrape } from "@/lib/scrapeWork";
-import type { Work } from "@/lib/types";
+import type { CollectionElement, Work } from "@/lib/types";
 import { readLocalStorageJson, writeLocalStorageJson, type Cache } from "@/lib/utils";
 import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 
@@ -10,6 +10,22 @@ const DESCRIPTION_PREFETCH_DELAY_MS = 500;
 const RETRY_DELAY_MS = 60_000;
 
 type Story = Pick<Work, "name" | "brandName" | "description">;
+
+// Local registration is enough for play, records, memos and screenshots.
+// This temporary view never goes into the scraped work cache.
+const registeredWork = (game: CollectionElement): Work => ({
+  id: game.id,
+  name: game.gamename,
+  brandId: 0,
+  brandName: game.brandname,
+  sellday: game.sellday,
+  detailStatus: "loading",
+  officialHomePage: "",
+  imgUrl: "",
+  statistics: { playTime: "—", median: 0, average: 0, count: 0 },
+  creators: { illustrators: [], writers: [], voiceActors: [] },
+  musics: [],
+});
 
 const hasStoryDescription = (work: Story | undefined) =>
   typeof work?.description === "string" && !!work.description.trim();
@@ -66,7 +82,8 @@ const createWorks = () => {
 
   const cached = (id: number) => {
     const entry = cache[id];
-    return entry?.version === WORKS_CACHE_VERSION && entry.value?.id === id
+    return entry?.version === WORKS_CACHE_VERSION && entry.value?.id === id &&
+      typeof entry.value.name === "string" && entry.value.name.trim()
       ? entry.value : undefined;
   };
 
@@ -83,12 +100,13 @@ const createWorks = () => {
     let fetched: Work;
     try {
       fetched = await getWorkByScrape(id);
+      if (!fetched.name.trim()) throw new Error("作品名を取得できませんでした");
     } catch (error) {
       if (!available) throw error;
       retryAfter.set(id, Date.now() + RETRY_DELAY_MS);
       return available;
     }
-    if (available && (!fetched.name.trim() || (available.brandName && !fetched.brandName.trim()))) {
+    if (available?.brandName && !fetched.brandName.trim()) {
       retryAfter.set(id, Date.now() + RETRY_DELAY_MS);
       return available;
     }
@@ -110,16 +128,21 @@ const createWorks = () => {
   };
 
   return {
-    async get(id: number, onUpdate?: (work: Work) => void) {
-      if (!hasStoryDescription(cached(id))) await recover();
-      const available = cached(id);
+    async get(id: number, onUpdate?: (work: Work) => void, registration?: CollectionElement) {
+      const local = onUpdate && registration?.id === id && !cached(id)
+        ? registeredWork(registration) : undefined;
+      if (!local && !hasStoryDescription(cached(id))) await recover();
+      const available = cached(id) ?? local;
       const request = refresh(id);
       if (!onUpdate || !available) return request;
 
-      // A slow external source must not block an already cached detail page.
+      // Keep the current detail page usable while external data is loading.
       void request.then(value => {
         if (value !== available) onUpdate(value);
-      }).catch(error => console.warn("[works] refresh failed", error));
+      }, error => {
+        console.warn("[works] refresh failed", error);
+        if (local) onUpdate({ ...local, detailStatus: "unavailable" });
+      });
       return available;
     },
     ensureRegisteredStories: async () => {

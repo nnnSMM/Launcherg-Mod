@@ -1,6 +1,7 @@
 export type Work = {
   id: number;
   name: string;
+  detailStatus?: "loading" | "unavailable";
   brandId: number;
   brandName: string;
   description?: string;

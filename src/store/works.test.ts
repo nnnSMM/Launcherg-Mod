@@ -166,6 +166,36 @@ describe("works.ensureRegisteredStories", () => {
     expect(getWorkByScrape).toHaveBeenCalledOnce();
   });
 
+  it("初めて開く登録作品も外部取得を待たずに表示し、後から詳細を受け取る", async () => {
+    let resolve!: (work: Work) => void;
+    vi.mocked(getWorkByScrape).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const works = await loadWorks();
+    const update = vi.fn();
+    const first = await works.get(7, update, collectionElement(7));
+    expect(first).toMatchObject({ id: 7, name: "game-7", detailStatus: "loading" });
+    expect(localStorage.getItem("works-cache")).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+    resolve(work(7, "story"));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(work(7, "story")));
+    expect(await works.get(7)).toEqual(work(7, "story"));
+    expect(getWorkByScrape).toHaveBeenCalledOnce();
+  });
+
+  it.each(["通信失敗", "作品名が空のページ"])("%sでも登録情報を保ち、次の訪問で再取得する", async (failure) => {
+    const scrape = vi.mocked(getWorkByScrape);
+    if (failure === "通信失敗") scrape.mockRejectedValueOnce(new Error("offline"));
+    else scrape.mockResolvedValueOnce({ ...work(7), name: "  ", sellday: "2030-01-01" });
+    scrape.mockResolvedValueOnce(work(7, "story"));
+    const works = await loadWorks();
+    const update = vi.fn();
+    await works.get(7, update, collectionElement(7));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      name: "game-7", detailStatus: "unavailable",
+    })));
+    expect(localStorage.getItem("works-cache")).toBeNull();
+    expect(await works.get(7)).toEqual(work(7, "story"));
+  });
+
   it("本文の再取得を待たずに作品を開き、取得できた本文を後で通知する", async () => {
     localStorage.setItem("works-cache", JSON.stringify({
       1: {version: 8, createdAt: Date.now(), value: work(1)},
