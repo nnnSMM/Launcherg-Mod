@@ -1718,7 +1718,7 @@ fn ensure_discord_settings_window(window: &WebviewWindow) -> anyhow::Result<()> 
 }
 
 #[tauri::command]
-pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules: State<'_, Arc<Modules>>, enabled: bool, revision: u64, resume: bool) -> Result<(), CommandError> {
+pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules: State<'_, Arc<Modules>>, enabled: bool, revision: u64, resume: bool) -> Result<bool, CommandError> {
     ensure_discord_settings_window(&window)?;
     if enabled {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -1728,13 +1728,14 @@ pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules:
             "通常作品の自動共有は匿名です。作品名と経過時間は作品メニューで明示承認した場合にDiscordの他の利用者へ表示されます。ゲーム独自の活動表示と重複する場合があります。Discord側の活動共有設定も適用されます。"
         };
         let (accepted, answer) = tokio::sync::oneshot::channel();
-        window.dialog().message(message).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
+        window.dialog().message(message).parent(&window).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
             .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })
             .cancel_button_label("キャンセル")
             .show(move |confirmed| { let _ = accepted.send(confirmed); });
-        if !answer.await.unwrap_or(false) { return Ok(()); }
+        if !answer.await.unwrap_or(false) { return Ok(false); }
     }
-    Ok(modules.discord_presence.set_enabled(enabled, revision, resume).await?)
+    modules.discord_presence.set_enabled(enabled, revision, resume).await?;
+    Ok(true)
 }
 
 #[tauri::command]

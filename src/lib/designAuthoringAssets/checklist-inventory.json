@@ -337,8 +337,7 @@
   {
     "path": "src/components/UI/Card.svelte",
     "areas": [
-      "library",
-      "shortcuts"
+      "library"
     ]
   },
   {

@@ -59,6 +59,53 @@ describe("Settings lifecycle", () => {
     document.body.innerHTML = "";
   });
 
+  const findButton = (text: string) => Array.from(document.querySelectorAll("button"))
+    .find(button => button.textContent?.trim() === text);
+  const openDiscord = async (available: boolean) => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    const status = { available, enabled: false, connection: "idle", revision: 3 };
+    const answer = deferred<boolean>();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "discord_presence_status") return { ...status };
+      if (command === "discord_presence_set_enabled") {
+        status.enabled = await answer.promise;
+        return status.enabled;
+      }
+      return command === "get_all_elements" ? [] : null;
+    });
+    const component = new Settings({ target: document.body });
+    expect(document.querySelector(".discord-settings")).toBeNull();
+    findButton("Discord連携")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".discord-heading span")).not.toBeNull());
+    return { component, answer };
+  };
+
+  it("Application IDのないビルドでは有効化ボタンの代わりに理由を表示する", async () => {
+    const { component } = await openDiscord(false);
+    expect(document.body.textContent).toContain("利用不可");
+    expect(document.body.textContent).toContain("LAUNCHERG_DISCORD_APPLICATION_ID");
+    expect(document.body.textContent).not.toContain("匿名でのみ共有できます");
+    expect(findButton("有効にする")).toBeUndefined();
+    findButton("ショートカット")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#shortcutKey")).not.toBeNull());
+    component.$destroy();
+  });
+
+  it.each([true, false])("確認中の二重送信を防ぎ、確認結果を表示する（承認 %s）", async accepted => {
+    const { component, answer } = await openDiscord(true);
+    const enable = findButton("有効にする")!;
+    enable.click();
+    enable.click();
+    await vi.waitFor(() => expect(enable.disabled).toBe(true));
+    expect(document.body.textContent).toContain("確認画面");
+    expect(mocks.invoke.mock.calls.filter(([name]) => name === "discord_presence_set_enabled")).toHaveLength(1);
+    answer.resolve(accepted);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(
+      accepted ? "共有対象のゲームを待っています" : "有効化をキャンセルしました"));
+    expect(document.querySelector(".discord-heading span")?.textContent).toBe(accepted ? "オン" : "オフ");
+    component.$destroy();
+  });
+
   it("復旧保留中でも古い画面から全体停止でき、解除未確認を区別する", async () => {
     vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     const status = { enabled: true, revision: 4, recovery: true, saving: false,
@@ -67,6 +114,7 @@ describe("Settings lifecycle", () => {
     mocks.invoke.mockImplementation(async (command: string) =>
       command === "discord_presence_status" ? status : command === "get_all_elements" ? [] : null);
     const component = new Settings({ target: document.body });
+    findButton("Discord連携")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("送信停止・解除未確認"));
     const off = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("共有をオフのままにする"));
     expect(off).toBeDefined();

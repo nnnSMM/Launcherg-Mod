@@ -60,7 +60,7 @@
     <button type="button" aria-current={$location === "/settings/play-status" ? "page" : undefined} on:click={openSettingsTab}><span class="i-material-symbols-checklist-rounded" aria-hidden="true" />状態を整理</button>
     <button type="button" bind:this={catalogButton} aria-expanded={$showSidebar} on:click={() => showSidebar.update(open => !open)}><span class="i-material-symbols-menu-book-outline-rounded" aria-hidden="true" />作品目録</button>
     <div class="shiori-nav-tools">
-      <button type="button" aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}><span class="i-material-symbols-keyboard-outline-rounded" aria-hidden="true" />キー設定</button>
+      <button type="button" aria-current={$location === "/settings/shortcut" ? "page" : undefined} on:click={openShortcutSettingsTab}><span class="i-material-symbols-settings-rounded" aria-hidden="true" />設定</button>
       <button type="button" aria-current={$location === "/settings/design" ? "page" : undefined} on:click={() => void openDesignSettingsTab()}><span class="i-material-symbols-palette-outline" aria-hidden="true" />デザイン</button>
       <a href={usageUrl} on:click={handleMarkdownClick} target="_blank" rel="noopener noreferrer"><span class="i-material-symbols-help-outline-rounded" aria-hidden="true" />使い方</a>
     </div>

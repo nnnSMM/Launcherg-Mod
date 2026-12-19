@@ -35,7 +35,7 @@ it("折りたたみ時も各アイコンの行き先が分かり、使い方は�
   try {
     const actions = [...document.querySelectorAll<HTMLElement>("nav > *")];
     expect(actions.map(item => item.getAttribute("aria-label"))).toEqual([
-      "ゲームライブラリ", "プレイ記録", "プレイ状態一括編集", "ショートカット設定", "使い方",
+      "ゲームライブラリ", "プレイ記録", "プレイ状態一括編集", "設定", "使い方",
     ]);
     expect(actions.every(item => item.title && !item.textContent?.trim())).toBe(true);
     expect(actions[0].getAttribute("aria-current")).toBe("page");
