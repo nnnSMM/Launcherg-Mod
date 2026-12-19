@@ -109,13 +109,15 @@ describe("Settings lifecycle", () => {
   it("復旧保留中でも古い画面から全体停止でき、解除未確認を区別する", async () => {
     vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     const status = { enabled: true, revision: 4, recovery: true, saving: false,
-      saveFailed: false, guardedWrites: false, available: true, titleSharing: false,
+      saveFailed: false, guardedWrites: false, available: true, titleSharing: true,
       connection: "clearUnconfirmed" };
     mocks.invoke.mockImplementation(async (command: string) =>
       command === "discord_presence_status" ? status : command === "get_all_elements" ? [] : null);
     const component = new Settings({ target: document.body });
     findButton("Discord連携")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("送信停止・解除未確認"));
+    expect(document.body.textContent).toContain("Catbox");
+    expect(document.body.textContent).toContain("アップロード済みの画像は削除されません");
     const off = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("共有をオフのままにする"));
     expect(off).toBeDefined();
     off?.click();

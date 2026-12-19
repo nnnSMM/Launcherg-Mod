@@ -461,10 +461,32 @@ fn manual_ico_disguised_as_png_and_manual_thumbnail_win_over_late_results() {
     let manual_thumbnail = fs::read(&thumbnail).unwrap();
 
     assert!(has_original_icon(&icon));
+    let normalized = discord_icon_png(&icon).expect("read a manual ICO stored under a PNG name");
+    assert_eq!(image::load_from_memory(&normalized).unwrap().dimensions(), (256, 256));
     write_default_icon_atomically(&icon).unwrap();
     let late = stage_fallback(image::load_from_memory(DEFAULT_ICON).unwrap(), &thumbnail).unwrap();
     publish_downloaded_thumbnail(late, &thumbnail).unwrap();
     complete_images(&icon, &thumbnail).unwrap();
     assert_eq!(fs::read(icon).unwrap(), manual_icon);
     assert_eq!(fs::read(thumbnail).unwrap(), manual_thumbnail);
+}
+
+#[test]
+fn discord_icon_excludes_cover_substitutes_and_invalid_images() {
+    let temp = TempDir::new("discord-icon");
+    let icon = temp.0.join("icon.png");
+    let thumb = temp.0.join("cover.png");
+    fs::write(&thumb, image_bytes()).unwrap();
+    complete_images(&icon, &thumb).unwrap();
+    assert!(discord_icon_png(&icon).is_none());
+    for bytes in [DEFAULT_ICON.to_vec(), png_with_pixel([1, 2, 3, 0]), vec![0, 1]] {
+        fs::write(&icon, bytes).unwrap();
+        assert!(discord_icon_png(&icon).is_none());
+    }
+    fs::write(&icon, image_bytes()).unwrap();
+    let png = discord_icon_png(&icon).unwrap();
+    let image = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (256, 256));
+    assert_eq!(image.get_pixel(0, 0)[3], 0);
+    assert_eq!(image.get_pixel(128, 128)[3], 255);
 }

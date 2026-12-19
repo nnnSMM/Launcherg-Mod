@@ -286,7 +286,7 @@
         <select class="rounded bg-bg-secondary text-text-primary p-1" disabled={!discord || saving}
           value={discord?.mode ?? "auto"} on:change={(event) => void changeDiscord(event.currentTarget)}>
           <option value="auto">自動</option>
-          <option value="share" disabled={!discord?.canShare}>作品名を共有</option>
+          <option value="share" disabled={!discord?.canShare}>作品名とアイコンを共有</option>
           <option value="anonymous">匿名で共有</option>
           <option value="off">送信しない</option>
         </select>

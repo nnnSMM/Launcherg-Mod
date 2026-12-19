@@ -89,7 +89,7 @@ mod tests {
         let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
 
         let first_report = migration_runner().run(&mut config).unwrap();
-        assert_eq!(first_report.applied_migrations().len(), 18);
+        assert_eq!(first_report.applied_migrations().len(), 19);
 
         let second_report = migration_runner().run(&mut config).unwrap();
         assert!(second_report.applied_migrations().is_empty());
@@ -131,7 +131,23 @@ mod tests {
             .map(Migration::version)
             .collect();
 
-        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16, 17, 18]);
+        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    }
+
+    #[tokio::test]
+    async fn discord_icon_migration_requires_new_notice_and_preserves_existing_guard() {
+        for previous in [None, Some("unfinished")] {
+            let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+            sqlx::query(include_str!("../../migrations/V6__create_app_settings.sql")).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO app_settings VALUES ('discord_presence_enabled', 'true')").execute(&pool).await.unwrap();
+            if let Some(guard) = previous {
+                sqlx::query("INSERT INTO app_settings VALUES ('discord_presence_run_guard', ?)").bind(guard).execute(&pool).await.unwrap();
+            }
+            sqlx::query(include_str!("../../migrations/V19__discord_icon_cache.sql")).execute(&pool).await.unwrap();
+            let value: String = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'discord_presence_run_guard'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(value, previous.unwrap_or("catbox-notice"));
+        }
     }
 
     #[tokio::test]

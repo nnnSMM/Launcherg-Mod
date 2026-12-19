@@ -412,7 +412,7 @@
           {#if discord.saving}
             <p role="status">送信を停止して設定を保存しています…</p>
           {:else if discord.recovery}
-            <p role="status">前回の変更が保存されなかった可能性があります。各作品の共有設定を確認してから再開してください。</p>
+            <p role="status">共有内容の変更または前回終了時の保存状態により停止しています。各作品の共有設定を確認してから再開してください。</p>
           {:else if discord.saveFailed}
             <p role="alert">設定の保存に失敗しました。送信は停止しています。</p>
           {:else if discord.guardedWrites}
@@ -441,7 +441,12 @@
         {#if discordError}<p role="alert">{discordError}</p>{/if}
         <h3>共有する内容</h3>
         <p>自動共有では作品名を伏せます。Steam・DMMの作品や入手元を判別できない作品は自動共有しません。</p>
-        {#if discord?.available && !discord.titleSharing}<p>このビルドでは匿名でのみ共有できます。</p>{/if}
+        {#if discord?.available && !discord.titleSharing}
+          <p>このビルドでは匿名でのみ共有できます。</p>
+        {:else if discord?.titleSharing}
+          <p>「作品名とアイコンを共有」を選んだゲームは、登録アイコンをCatboxに自動でアップロードします。匿名共有ではアップロードしません。</p>
+          <p>画像はURLを知る人なら誰でも閲覧できます。アイコンを変更しても、共有を停止しても、アップロード済みの画像は削除されません。</p>
+        {/if}
         <p>作品ごとの設定は、作品詳細の「その他の操作」から「Discordでの共有」を開いて変更できます。ゲーム独自の連携と重複する場合は「送信しない」を選んでください。</p>
         <p>Discord側のアクティビティ共有設定も適用されます。</p>
       </section>

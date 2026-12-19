@@ -27,6 +27,8 @@ use super::{
     },
 };
 
+mod icon;
+
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const FRESHNESS: Duration = Duration::from_secs(2);
 const UPDATE_INTERVAL: Duration = Duration::from_secs(5);
@@ -92,6 +94,7 @@ pub(crate) struct WorkView {
 }
 
 struct WorkSettings {
+    icon: Option<String>,
     title: String,
     mode: Mode,
     approved_title: Option<String>,
@@ -401,6 +404,7 @@ impl DiscordPresence {
             anyhow::anyhow!("作品の登録を確定してから設定を開き直してください")
         })?;
         Ok(WorkSettings {
+            icon: None,
             title,
             mode: Mode::from_db(mode.as_deref())?,
             approved_title,
@@ -473,10 +477,10 @@ impl DiscordPresence {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("共有を確認できません"))?;
             app.dialog().message(format!(
-                "Discordに公開する作品名\n\n{}\n\nこの名前と経過時間は、Discordの活動共有設定に従って他の利用者に表示されます。作品独自の活動表示と重複することがあります。この名前を全年齢が閲覧できる場所で公開してもDiscordの規約に適合し、公開に同意する場合に進んでください。",
+                "Discordに公開する作品名\n\n{}\n\n作品名と経過時間をDiscordに表示し、登録アイコンをCatboxに自動で公開します。アイコンを変更すると新しい画像も対象になります。共有停止後も画像は残ります。公開する権利があり、全年齢向けに公開できる作品名と画像に限ってください。",
                 view.title,
-            )).title("Discordに作品名を共有").kind(MessageDialogKind::Warning)
-                .ok_button_label("この名前を共有").cancel_button_label("キャンセル")
+            )).title("Discordに作品名とアイコンを共有").kind(MessageDialogKind::Warning)
+                .ok_button_label("作品名とアイコンを共有").cancel_button_label("キャンセル")
                 .show(move |confirmed| { let _ = accepted.send(confirmed); });
             if !answer.await.unwrap_or(false) {
                 return Ok(());
@@ -613,6 +617,7 @@ enum Payload {
     Named {
         owner: TrackingOwner,
         title: String,
+        icon: Option<String>,
         time: PlayTime,
     },
 }
@@ -648,7 +653,9 @@ impl Payload {
                 json!({ "type": 0, "details": title, "state": elapsed })
             }
         };
-        if let Some(asset) = COMMON_ASSET.filter(|asset| {
+        if let Self::Named { icon: Some(url), .. } = self {
+            value["assets"] = json!({ "large_image": url });
+        } else if let Some(asset) = COMMON_ASSET.filter(|asset| {
             !asset.is_empty()
                 && asset.len() <= 128
                 && asset.bytes().all(|byte| {
@@ -691,6 +698,7 @@ fn payload(
             Some(Payload::Named {
                 owner: selected.owner,
                 title: work.title.clone(),
+                icon: work.icon.clone(),
                 time,
             })
         }
@@ -904,6 +912,19 @@ impl DiscordPresence {
         )
     }
 
+    // Only reached after Discord has acknowledged a named activity. Recheck
+    // the same grant after disk/DB work and immediately before each HTTP call.
+    fn icon_allowed(&self, stamp: PrivacyStamp) -> bool {
+        if self.application_id.is_none() || self.collection.ensure_recovery_ready().is_err() {
+            return false;
+        }
+        let settings = self.state();
+        self.tracker.with_presence_context(Some(stamp.owner.game_id()), |selected, registration| {
+            registration.is_some_and(|r| stamp.matches(&settings, r))
+                && selected.is_some_and(|s| s.owner == stamp.owner && publishable(s, Instant::now()))
+        })
+    }
+
     fn show_connection(&self, next: ConnectionState) {
         let mut settings = self.state();
         if settings.connection != next {
@@ -924,6 +945,7 @@ impl DiscordPresence {
             tracking: self.tracker.presence_changes(),
         };
         let mut wire = Wire::default();
+        let mut icon_lookup = icon::Lookup::default();
         let mut connection = None;
         let mut cache = None;
         let mut retry = 0;
@@ -959,6 +981,7 @@ impl DiscordPresence {
                 wire.clear.deadline(now);
             }
             let evaluation = self.evaluate(&cache);
+            icon_lookup.retain(evaluation.desired.as_ref().map(|d| d.stamp));
             if let Some((key, expires)) = evaluation.load.filter(|_| wire.clear.since.is_none()) {
                 // No polling. Failed reads stay suppressed until the key changes
                 // or the user explicitly retries. A privacy change can interrupt a read.
@@ -1118,6 +1141,12 @@ impl DiscordPresence {
                 let result = tokio::select! { biased;
                     _ = wake.wait(earliest([ticket, Some(expires), wire.ack_expires, close_by])) => continue,
                     frame = connected.idle() => frame,
+                    url = icon_lookup.finish(), if wire.ack.as_ref() == Some(&next) => {
+                        if let Some(work) = cache.as_mut().and_then(|loaded| loaded.work.as_mut()) {
+                            work.icon = url;
+                        }
+                        continue;
+                    }
                 };
                 let result = match result {
                     Ok(frame) => tokio::select! { biased;
@@ -1169,6 +1198,7 @@ impl DiscordPresence {
             };
             match result {
                 Some(Ok(())) => {
+                    icon_lookup.start(&self, authorized.stamp, &next);
                     wire.ack = Some(next);
                     wire.ack_expires = Some(authorized.expires);
                     wire.next_update = Some(Instant::now() + UPDATE_INTERVAL);
@@ -1177,6 +1207,18 @@ impl DiscordPresence {
                 }
                 Some(Err(error)) => {
                     connection = None;
+                    // If Discord refused an external image, clear and retry
+                    // the previously accepted common artwork once.
+                    let error = if matches!(error, discord_ipc::Error::Rejected | discord_ipc::Error::Permanent)
+                        && matches!(next, Payload::Named { icon: Some(_), .. })
+                    {
+                        if let Some(work) = cache.as_mut().and_then(|loaded| loaded.work.as_mut()) {
+                            work.icon = None;
+                        }
+                        discord_ipc::Error::Rejected
+                    } else {
+                        error
+                    };
                     wire.disconnected(error, Instant::now());
                 }
                 None => {

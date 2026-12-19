@@ -72,6 +72,7 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
                                     }),
                                 };
                                 let work = WorkSettings {
+                                    icon: Some("https://files.catbox.moe/abc123.png".into()),
                                     title: title.to_owned(),
                                     mode,
                                     approved_title: Some("作品 A".into()),
@@ -86,11 +87,15 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
                                     assert_eq!(actual, None);
                                 } else if mode == Mode::Share && allow_title && title == "作品 A"
                                 {
+                                    let activity = actual.as_ref().unwrap().activity();
+                                    assert_eq!(activity["assets"], json!({"large_image": "https://files.catbox.moe/abc123.png"}));
+                                    assert_eq!(activity["timestamps"]["start"], 123);
                                     assert_eq!(
                                         actual,
                                         Some(Payload::Named {
                                             owner,
                                             title: title.to_owned(),
+                                            icon: work.icon.clone(),
                                             time: PlayTime::Running(123)
                                         })
                                     );
@@ -104,6 +109,7 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
                                         .all(|key| ["type", "details", "assets"]
                                             .contains(&key.as_str())));
                                     assert_eq!(activity["details"], "ゲームをプレイ中");
+                                    assert!(!activity.to_string().contains("catbox"));
                                 }
                             }
                         }
@@ -183,7 +189,7 @@ fn clear_budget_is_bounded_by_attempts_and_monotonic_deadline() {
     assert_eq!(budget.deadline(at + CLEAR_WINDOW), None);
 }
 
-struct TempDir(std::path::PathBuf);
+pub(super) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new() -> Self {
@@ -203,7 +209,7 @@ impl Drop for TempDir {
     }
 }
 
-async fn fixture() -> (TempDir, Arc<DiscordPresence>) {
+pub(super) async fn fixture() -> (TempDir, Arc<DiscordPresence>) {
     let root = TempDir::new();
     let path = root.path().join("test.db");
     std::fs::File::create(&path).unwrap();
@@ -414,6 +420,7 @@ async fn authorization_of_b_checks_a_privacy_revision_under_the_same_boundary() 
     observe(&service.tracker, a, process, Instant::now());
     let a_key = service.evaluate(&None).load.unwrap().0;
     let settings = || WorkSettings {
+        icon: None,
         title: "test game".into(),
         mode: Mode::Auto,
         approved_title: None,
@@ -676,4 +683,23 @@ async fn discord_guard_crash_child() {
         .await
         .unwrap();
     std::process::exit(42);
+}
+
+#[tokio::test]
+async fn icon_grant_expires_when_game_or_registration_changes() {
+    let (_root, service) = fixture().await;
+    service.set_enabled(true, 0, false).await.unwrap();
+    let (owner, process) = game(&service.tracker, 1, PresenceOrigin::Ordinary);
+    observe(&service.tracker, owner, process, Instant::now());
+    let key = service.evaluate(&None).load.unwrap().0;
+    let cache = Some(LoadedWork { key, work: Some(service.read_work(1).await.unwrap()) });
+    let stamp = service.evaluate(&cache).desired.unwrap().stamp;
+    assert!(service.icon_allowed(stamp));
+    let mut lookup = icon::Lookup::default();
+    lookup.start(&service, stamp, &Payload::Anonymous);
+    assert!(time::timeout(Duration::from_millis(20), lookup.finish()).await.is_err());
+    let change = service.tracker.changing_presence_registration(&[1]);
+    assert!(!service.icon_allowed(stamp));
+    drop(change);
+    assert!(!service.icon_allowed(stamp));
 }

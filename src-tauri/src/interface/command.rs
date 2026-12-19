@@ -1723,10 +1723,11 @@ pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules:
     if enabled {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
         let message = if resume {
-            "前回の終了時、設定の変更が保存されなかった可能性があります。各作品のメニューで保存済みの共有設定を確認してから、Discordへの送信を再開してください。"
+            "共有内容の変更または前回終了時の保存状態により、共有を停止しています。各作品の保存済みの設定を確認してから再開してください。"
         } else {
             "通常作品の自動共有は匿名です。作品名と経過時間は作品メニューで明示承認した場合にDiscordの他の利用者へ表示されます。ゲーム独自の活動表示と重複する場合があります。Discord側の活動共有設定も適用されます。"
         };
+        let message = format!("{message}\n\n作品名を共有するゲームの登録アイコンは、Catboxへ自動で公開アップロードされます。URLを知る人はDiscordの外でも閲覧でき、共有を停止しても画像は削除されません。匿名共有ではアイコンを送信しません。");
         let (accepted, answer) = tokio::sync::oneshot::channel();
         window.dialog().message(message).parent(&window).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
             .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })
@@ -2266,6 +2267,8 @@ pub async fn update_game_image(
         .acquire_game_mutations([element_id])
         .await?;
 
+    let _presence_guard = (image_type == "icon")
+        .then(|| modules.pause_manager().changing_presence_registration(&[element_id]));
     let destination = match image_type.as_str() {
         "thumbnail" => Some(get_thumbnail_path(&handle, id)),
         "icon" => Some(get_icon_path(&handle, id)),

@@ -335,6 +335,65 @@ fn is_fallback(path: &Path) -> bool {
         })
 }
 
+// Read one bounded snapshot. The icon slot may contain a generated cover
+// substitute, which is not a game icon and must never be uploaded.
+pub(crate) fn discord_icon_png(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Cursor, Read};
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT || bytes == DEFAULT_ICON {
+        return None;
+    }
+    // Manual replacements use a single ICO entry even for large PNGs. Decode
+    // its PNG directly: the ICO directory has only one byte per dimension.
+    let data = if bytes.starts_with(&[0, 0, 1, 0, 1, 0]) {
+        let size = u32::from_le_bytes(bytes.get(14..18)?.try_into().ok()?) as usize;
+        let offset = u32::from_le_bytes(bytes.get(18..22)?.try_into().ok()?) as usize;
+        let entry = bytes.get(offset..offset.checked_add(size)?)?;
+        if matches!(image::guess_format(entry), Ok(image::ImageFormat::Png)) {
+            entry
+        } else {
+            bytes.as_slice()
+        }
+    } else {
+        bytes.as_slice()
+    };
+    let format = image::guess_format(data).ok()?;
+    match format {
+        image::ImageFormat::Png => {
+            let reader = png::Decoder::new(Cursor::new(data)).read_info().ok()?;
+            if reader.info().uncompressed_latin1_text.iter().any(|c| c.keyword == FALLBACK_KEY) {
+                return None;
+            }
+        }
+        image::ImageFormat::Ico => {}
+        _ => return None,
+    }
+    let mut reader = image::io::Reader::with_format(Cursor::new(data), format);
+    let mut limits = image::io::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    if !has_visible_pixels(&image) {
+        return None;
+    }
+    let scaled = image.resize(256, 256, image::imageops::FilterType::Lanczos3);
+    let mut square = image::RgbaImage::new(256, 256);
+    let x = (256 - scaled.width()) / 2;
+    let y = (256 - scaled.height()) / 2;
+    image::imageops::overlay(&mut square, &scaled.to_rgba8(), x.into(), y.into());
+    let mut png = Cursor::new(Vec::new());
+    square.write_to(&mut png, image::ImageOutputFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
 fn load_icon(path: &Path) -> anyhow::Result<DynamicImage> {
     // Older manual replacements can contain ICO data under a .png filename.
     Ok(image::io::Reader::open(path)?
