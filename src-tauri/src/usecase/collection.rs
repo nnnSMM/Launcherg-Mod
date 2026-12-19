@@ -3203,6 +3203,13 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         filename: &str,
         thumbnail: Option<Vec<u8>>,
     ) -> anyhow::Result<Option<String>> {
+        // Keep the original capture recoverable on a DB error. Only publish
+        // a thumbnail and notify listeners once the row has committed.
+        let mut shot = self
+            .repositories
+            .screenshot_repository()
+            .insert(&Id::new(game_id), filename)
+            .await?;
         let preview = thumbnail.and_then(|jpeg| {
             let path = get_screenshot_thumbnail_path(&self.save_root_dir, game_id, filename);
             match publish_screenshot_thumbnail(&path, &jpeg) {
@@ -3213,12 +3220,12 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 }
             }
         });
-        self.repositories
-            .screenshot_repository()
-            .insert(&Id::new(game_id), filename)
-            .await?;
-
-        let _ = handle.emit("screenshots-updated", game_id);
+        // A capture can be added to an open gallery without fetching the whole game again.
+        shot.filename = get_screenshot_file_path(&self.save_root_dir, game_id, filename)
+            .to_string_lossy()
+            .into_owned();
+        shot.thumbnail_filename = preview.clone();
+        let _ = handle.emit("screenshots-updated", shot);
         Ok(preview)
     }
 

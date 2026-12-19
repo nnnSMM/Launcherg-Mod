@@ -32,6 +32,7 @@
     } from "@/lib/screenshotWindowAsync";
 
     let allScreenshots: Screenshot[] = [];
+    const capturesDuringLoad = new Map<number, Screenshot>();
     let allGames: ScreenshotGame[] = [];
 
     let viewMode: "grid" | "viewer" = "grid";
@@ -97,7 +98,8 @@
             dataLoadError = "";
         }
         try {
-            const [s, g] = await requestDataLoad();
+            const [snapshot, g] = await requestDataLoad();
+            const s = includeNewCaptures(snapshot);
             if (
                 isComponentAlive
                 && dataRequestGeneration.isCurrent(requestGeneration)
@@ -126,7 +128,30 @@
                 isComponentAlive
                 && dataRequestGeneration.isCurrent(requestGeneration)
             ) {
+                capturesDuringLoad.clear();
                 isDataLoading = false;
+            }
+        }
+    };
+
+    const includeNewCaptures = (snapshot: Screenshot[]) => {
+        if (!capturesDuringLoad.size) return snapshot;
+        return [
+            ...Array.from(capturesDuringLoad.values()).reverse(),
+            ...snapshot.filter(shot => !capturesDuringLoad.has(shot.id)),
+        ];
+    };
+
+    const onCapture = ({ payload }: { payload: Screenshot | number }) => {
+        if (!isComponentAlive || typeof payload === "number") return;
+        if (isDataLoading) capturesDuringLoad.set(payload.id, payload);
+        if (allScreenshots.some(shot => shot.id === payload.id)) return;
+        allScreenshots = [payload, ...allScreenshots];
+        if (viewMode === "viewer" && (selectedGameId === null || selectedGameId === payload.gameId)) {
+            // Keep the image being viewed selected as the filmstrip grows.
+            if (!viewerScreenshots.some(shot => shot.id === payload.id)) {
+                viewerScreenshots = [payload, ...viewerScreenshots];
+                currentIndex++;
             }
         }
     };
@@ -414,8 +439,13 @@
             setup(),
             (error) => reportError("screenshot.window.setup", error),
         );
+        const disposeCaptures = manageAsyncCleanup(
+            getCurrentWindow().listen<Screenshot | number>("screenshots-updated", onCapture),
+            (error) => reportError("screenshot.window.listen", error),
+        );
         return () => {
             isComponentAlive = false;
+            disposeCaptures();
             dataRequestGeneration.invalidate();
             argsGeneration.invalidate();
             requestDataLoad.dispose();
@@ -826,19 +856,21 @@
                 );
                 for (const id of deletedIdsSet) {
                     fileSizeCache.delete(id);
+                    capturesDuringLoad.delete(id);
                 }
                 selectedIds.clear();
                 selectedIds = selectedIds;
                 selectionMode = false;
             } else {
                 const screenshotId = target.ids[0];
+                await commandDeleteScreenshot(screenshotId);
+                if (!isComponentAlive) return;
                 const deletedIndex = viewerScreenshots.findIndex(
                     (screenshot) => screenshot.id === screenshotId,
                 );
-                await commandDeleteScreenshot(screenshotId);
-                if (!isComponentAlive) return;
                 const visibleScreenshotId = currentScreenshot?.id;
                 fileSizeCache.delete(screenshotId);
+                capturesDuringLoad.delete(screenshotId);
                 viewerScreenshots = viewerScreenshots.filter(
                     (s) => s.id !== screenshotId,
                 );
@@ -863,10 +895,11 @@
             reportError("screenshot.delete", e);
             if (target.mode === "grid") {
                 const generation = dataRequestGeneration.begin();
+                isDataLoading = true;
                 try {
                     const screenshots = await commandGetAllScreenshots();
                     if (isComponentAlive && dataRequestGeneration.isCurrent(generation)) {
-                        allScreenshots = screenshots;
+                        allScreenshots = includeNewCaptures(screenshots);
                         const remainingIds = new Set(screenshots.map((s) => s.id));
                         selectedIds = new Set(target.ids.filter((id) => remainingIds.has(id)));
                         if (selectedIds.size > 0) {
@@ -881,6 +914,7 @@
                     reportError("screenshot.delete.reload", reloadError);
                 } finally {
                     if (isComponentAlive && dataRequestGeneration.isCurrent(generation)) {
+                        capturesDuringLoad.clear();
                         isDataLoading = false;
                     }
                 }
