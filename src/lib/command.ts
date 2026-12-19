@@ -74,7 +74,7 @@ export const commandDiscordPresenceStatus = () =>
   invoke<DiscordPresenceStatus>("discord_presence_status");
 
 export const commandSetDiscordPresenceEnabled = (enabled: boolean, revision: number, resume = false) =>
-  invoke<boolean>("discord_presence_set_enabled", { enabled, revision, resume });
+  invoke<void>("discord_presence_set_enabled", { enabled, revision, resume });
 
 export const commandDiscordWorkSettings = (gameId: number) =>
   invoke<DiscordWorkSettings>("discord_presence_game", { gameId });

@@ -297,7 +297,7 @@
       {#if saving}
         <p role="status" class="text-body2">保存中…</p>
       {:else if discord && !discord.enabled}
-        <p class="text-body2">「設定」→「Discord連携」で有効にすると反映されます。</p>
+        <p class="text-body2">「設定」でDiscord連携をオンにすると反映されます。</p>
       {:else if discord?.mode === "auto" && !discord.canShare}
         <p class="text-body2">この作品名はDiscordに表示できません。</p>
       {:else if discord?.mode === "anonymous"}

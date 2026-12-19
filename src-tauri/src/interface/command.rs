@@ -1718,20 +1718,9 @@ fn ensure_discord_settings_window(window: &WebviewWindow) -> anyhow::Result<()> 
 }
 
 #[tauri::command]
-pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules: State<'_, Arc<Modules>>, enabled: bool, revision: u64, resume: bool) -> Result<bool, CommandError> {
+pub(crate) async fn discord_presence_set_enabled(window: WebviewWindow, modules: State<'_, Arc<Modules>>, enabled: bool, revision: u64, resume: bool) -> Result<(), CommandError> {
     ensure_discord_settings_window(&window)?;
-    if enabled {
-        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-        let message = "プレイ中の作品名と経過時間をDiscordに表示します。Steam・DMMや今後追加するゲームも対象です。\n\n作品カタログに登録済みの表紙URLをDiscordに渡します。PC内の画像は送信しません。表紙の内容は自動判定されないため、公開に適さない作品は事前に共有対象から外してください。\n\n公開したくないゲームは、作品ページの歯車から「匿名で共有」または「送信しない」を選べます。どちらも表紙URLは送信しません。";
-        let (accepted, answer) = tokio::sync::oneshot::channel();
-        window.dialog().message(message).parent(&window).title("Discordへの活動共有").kind(MessageDialogKind::Warning)
-            .ok_button_label(if resume { "設定を確認して再開" } else { "有効にする" })
-            .cancel_button_label("キャンセル")
-            .show(move |confirmed| { let _ = accepted.send(confirmed); });
-        if !answer.await.unwrap_or(false) { return Ok(false); }
-    }
-    modules.discord_presence.set_enabled(enabled, revision, resume).await?;
-    Ok(true)
+    Ok(modules.discord_presence.set_enabled(enabled, revision, resume).await?)
 }
 
 #[tauri::command]
