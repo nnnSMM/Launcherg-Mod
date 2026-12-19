@@ -321,11 +321,13 @@ fn is_fallback(path: &Path) -> bool {
     }
     fs::File::open(path)
         .ok()
-        .and_then(|file| {
-            png::Decoder::new(std::io::BufReader::new(file))
-                .read_info()
-                .ok()
-        })
+        .is_some_and(|file| has_fallback_marker(std::io::BufReader::new(file)))
+}
+
+fn has_fallback_marker(source: impl Read) -> bool {
+    png::Decoder::new(source)
+        .read_info()
+        .ok()
         .is_some_and(|reader| {
             reader
                 .info()
