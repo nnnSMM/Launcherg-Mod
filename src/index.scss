@@ -853,13 +853,15 @@ html[data-theme="light"] {
     .work-actions.sticky .flex-1:has(img) { display: none; }
     .work-actions.sticky .gap-5 { justify-content: space-between; gap: 2px; }
     .work-actions.sticky .gap-2 { gap: 1px; }
-    .work-actions [data-variant="success"]:not([aria-label]) { min-width: 112px !important; }
+    .work-actions [data-variant="success"].rounded-r-0 { min-width: 112px !important; }
+    .work-actions [data-variant="success"]:only-child:not([aria-label]) { min-width: var(--pending-play-width) !important; }
   }
   .work-actions [data-variant="success"] {
     font-weight: 600;
     transition: background-color 120ms ease;
-    &:first-child:not([aria-label]) { border-radius: 7px 0 0 7px; }
-    &[aria-label] { border-radius: 0 7px 7px 0; box-shadow: inset 1px 0 #ffffff38; }
+    border-radius: 7px;
+    &.rounded-r-0 { border-radius: 7px 0 0 7px; }
+    &.rounded-l-0 { border-radius: 0 7px 7px 0; box-shadow: inset 1px 0 #ffffff38; }
     > div:first-child { width: 20px; height: 20px; }
   }
   .work-actions button:focus-visible, [role="tab"]:focus-visible, [role="tabpanel"]:focus-visible {
