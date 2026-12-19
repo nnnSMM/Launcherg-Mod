@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  label: "screenshot_notification",
   close: vi.fn(),
   invoke: vi.fn(),
   reportError: vi.fn(),
@@ -21,12 +22,13 @@ vi.mock("svelte", async () => {
 });
 
 vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class { onmessage?: (path: string) => void },
   convertFileSrc: (path: string) => path,
   invoke: mocks.invoke,
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ close: mocks.close }),
+  getCurrentWindow: () => ({ close: mocks.close, label: mocks.label }),
 }));
 
 vi.mock("@/lib/errors", () => ({
@@ -39,6 +41,7 @@ describe("ScreenshotNotification timers", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = "";
+    mocks.label = "screenshot_notification";
     mocks.close.mockResolvedValue(undefined);
     mocks.invoke.mockResolvedValue(undefined);
   });
@@ -49,6 +52,27 @@ describe("ScreenshotNotification timers", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("待機中は非表示で、連写時は古い終了処理を取り消して最新の通知だけを隠す", async () => {
+    mocks.label = "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02";
+    const component = new ScreenshotNotification({ target: document.body });
+    expect(mocks.invoke).toHaveBeenCalledWith("connect_screenshot_notification", expect.anything());
+    const { channel } = mocks.invoke.mock.calls[0][1];
+    expect(document.querySelector("button")).toBeNull();
+    channel.onmessage("first.jpg");
+    await vi.advanceTimersByTimeAsync(3605);
+    channel.onmessage("next.jpg");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.querySelector("img")?.getAttribute("src")).toBe("next.jpg");
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(3540);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("dismiss_screenshot_notification", { preview: "next.jpg" });
+    expect(mocks.close).not.toHaveBeenCalled();
+    mocks.mountCleanups.splice(0).forEach(cleanup => cleanup());
+    channel.onmessage("late.jpg");
+    expect(vi.getTimerCount()).toBe(0);
+    component.$destroy();
   });
 
   it("連続クリックでもwindow closeを一度だけ実行する", async () => {

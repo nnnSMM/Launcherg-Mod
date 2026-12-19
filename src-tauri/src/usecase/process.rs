@@ -8,6 +8,8 @@ use anyhow::Context;
 use derive_new::new;
 use tokio::task::JoinHandle;
 
+use super::game_tracker::{query_process_key, screenshot_parent_process};
+use super::pause_manager::{PauseManager, ProcessKey, TrackingSession};
 use crate::{
     domain::{file::encode_screenshot_thumbnail, windows::process::ProcessWindows},
     infrastructure::{util::atomic_move_no_clobber, windowsimpl::windows::WindowsExt},
@@ -16,6 +18,38 @@ use crate::{
 #[derive(new)]
 pub struct ProcessUseCase<R: WindowsExt> {
     windows: Arc<R>,
+    #[new(default)]
+    capture_turn: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub(crate) struct CapturedFrame {
+    pixels: image::RgbaImage,
+    // Keep acquisition ordered until this shot owns its game's write lock.
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl CapturedFrame {
+    async fn take(
+        capture_turn: Arc<tokio::sync::Mutex<()>>,
+        capture: impl FnOnce() -> anyhow::Result<image::RgbaImage> + Send + 'static,
+    ) -> anyhow::Result<Self> {
+        tokio::time::timeout(SCREENSHOT_OPERATION_TIMEOUT, async {
+            let turn = capture_turn.lock_owned().await;
+            tokio::task::spawn_blocking(move || {
+                Ok(Self {
+                    pixels: capture()?,
+                    _turn: turn,
+                })
+            })
+            .await?
+        })
+        .await
+        .context("Screenshot capture timed out")?
+    }
+
+    fn into_pixels(self) -> image::RgbaImage {
+        self.pixels
+    }
 }
 
 const SCREENSHOT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -116,45 +150,130 @@ where
     wait_for_screenshot_task(task, final_path, timeout).await
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct CaptureTarget {
+    pub session: TrackingSession,
+    hwnd: isize,
+    process: ProcessKey,
+}
+
+impl CaptureTarget {
+    pub fn direct(session: TrackingSession, hwnd: isize) -> Self {
+        Self {
+            session,
+            hwnd,
+            process: session.process,
+        }
+    }
+
+    pub async fn for_shortcut(
+        sessions: &[TrackingSession],
+        hwnd: isize,
+        process: ProcessKey,
+    ) -> Option<Self> {
+        let find = |key| sessions.iter().find(|s| s.process == key).copied();
+        let session = match find(process) {
+            Some(session) => session,
+            None => find(screenshot_parent_process(process).await?)?,
+        };
+        Some(Self {
+            session,
+            hwnd,
+            process,
+        })
+    }
+
+    fn validate(self, manager: &PauseManager, fullscreen: bool) -> anyhow::Result<()> {
+        use crate::interface::logic::{foreground_game_window, is_primary_monitor_window};
+        let target = self.session;
+        let (current, _guard) = manager
+            .tracking_game_guard(target.game_id, Some(target.process_id))
+            .context("撮影対象の追跡セッションが終了しました")?;
+        anyhow::ensure!(
+            current == target && foreground_game_window() == Some((self.hwnd, self.process)),
+            "撮影対象のウィンドウが切り替わりました"
+        );
+        anyhow::ensure!(
+            !fullscreen || is_primary_monitor_window(self.hwnd),
+            "全画面撮影はゲームがプライマリモニターにある場合に利用できます"
+        );
+        if self.process != target.process {
+            anyhow::ensure!(
+                fullscreen
+                    && query_process_key(target.process_id) == Some(target.process)
+                    && manager.session_for_process(self.process).is_none(),
+                "撮影対象の親プロセスが変更されました"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn write_fullscreen_frame(path: &str, pixels: image::RgbaImage) -> anyhow::Result<Option<Vec<u8>>> {
+    let frame = image::DynamicImage::ImageRgba8(pixels);
+    let (png, preview) = rayon::join(
+        || -> anyhow::Result<()> {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            let mut encoder =
+                png::Encoder::new(std::io::BufWriter::new(file), frame.width(), frame.height());
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_compression(png::Compression::Fast);
+            // Keep every pixel but skip trying multiple PNG filters for each row.
+            encoder.set_filter(png::FilterType::Sub);
+            let mut writer = encoder.write_header()?;
+            writer.write_image_data(frame.as_bytes())?;
+            writer.finish()?;
+            Ok(())
+        },
+        || encode_screenshot_thumbnail(&frame),
+    );
+    png?;
+    Ok(preview
+        .map_err(|error| log::warn!("Screenshot preview failed: {error}"))
+        .ok())
+}
+
 impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
-    pub async fn save_game_screenshot(
+    pub(crate) async fn capture_game_frame(
+        &self,
+        manager: PauseManager,
+        target: CaptureTarget,
+    ) -> anyhow::Result<CapturedFrame> {
+        let windows = self.windows.clone();
+        CapturedFrame::take(self.capture_turn.clone(), move || {
+            target.validate(&manager, true)?;
+            let pixels = windows.process().capture_fullscreen()?;
+            target.validate(&manager, true)?;
+            Ok(pixels)
+        })
+        .await
+    }
+
+    pub(crate) async fn save_game_screenshot(
         &self,
         filepath: &str,
-        manager: super::pause_manager::PauseManager,
-        target: super::pause_manager::TrackingSession,
-        hwnd: isize,
-        fullscreen: bool,
+        manager: PauseManager,
+        target: CaptureTarget,
+        frame: Option<CapturedFrame>,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        use crate::interface::logic::{foreground_game_window, is_primary_monitor_window};
+        // The caller now owns the game lock. Let the next frame in while we encode.
+        let pixels = frame.map(CapturedFrame::into_pixels);
         let windows = self.windows.clone();
         capture_screenshot(filepath, SCREENSHOT_OPERATION_TIMEOUT, move |staging| {
-            let validate = || {
-                let (current, _guard) = manager
-                    .tracking_game_guard(target.game_id, Some(target.process_id))
-                    .context("撮影対象の追跡セッションが終了しました")?;
-                anyhow::ensure!(
-                    current == target && foreground_game_window() == Some((hwnd, target.process)),
-                    "撮影対象のウィンドウが切り替わりました"
-                );
-                anyhow::ensure!(
-                    !fullscreen || is_primary_monitor_window(hwnd),
-                    "全画面撮影はゲームがプライマリモニターにある場合に利用できます"
-                );
-                Ok::<_, anyhow::Error>(())
-            };
-            validate()?;
-            if !fullscreen {
-                windows.process().save_window_screenshot(hwnd, &staging)?;
-                validate()?;
-                return Ok(None);
+            if let Some(pixels) = pixels {
+                target.validate(&manager, true)?;
+                return write_fullscreen_frame(&staging, pixels);
             }
-            let frame = windows.process().save_fullscreen_screenshot(&staging)?;
-            validate()?;
-            // Keep the original PNG and derive the preview on this same blocking worker.
-            let thumbnail = encode_screenshot_thumbnail(image::DynamicImage::ImageRgba8(frame))
-                .map_err(|error| log::warn!("Screenshot preview failed: {error}"))
-                .ok();
-            Ok(thumbnail)
+            target.validate(&manager, false)?;
+            windows
+                .process()
+                .save_window_screenshot(target.hwnd, &staging)?;
+            target.validate(&manager, false)?;
+            Ok(None)
         })
         .await
     }
@@ -180,6 +299,56 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[tokio::test]
+    async fn screenshot_key_does_not_transfer_to_a_new_session_during_target_lookup() {
+        let manager = PauseManager::new();
+        let process = ProcessKey {
+            pid: 5,
+            created_at: 20,
+        };
+        let first = manager.begin_tracking(1).unwrap().0;
+        assert!(manager.screenshot_sessions().is_empty());
+        assert!(manager.set_process_if_owner(first, process));
+        let at_key_press = manager.screenshot_sessions();
+        drop(manager.finish_tracking_if_owner(first).unwrap());
+        let next = manager.begin_tracking(2).unwrap().0;
+        assert!(manager.set_process_if_owner(next, process));
+        let shot = CaptureTarget::for_shortcut(&at_key_press, 10, process)
+            .await
+            .unwrap();
+        assert_eq!(shot.session.owner, first);
+        assert!(shot.validate(&manager, true).is_err());
+    }
+
+    #[test]
+    fn screenshot_png_is_lossless_and_preview_uses_the_same_frame() {
+        let directory = TempDir::new("screenshot-pixels");
+        let path = directory.0.join("capture.png");
+        let pixels = image::RgbaImage::from_fn(800, 400, |x, y| {
+            image::Rgba([x as u8, y as u8, 107, (x + y) as u8])
+        });
+        let jpeg = write_fullscreen_frame(path.to_str().unwrap(), pixels.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(image::open(&path).unwrap().into_rgba8(), pixels);
+        let preview = image::load_from_memory(&jpeg).unwrap();
+        assert_eq!((preview.width(), preview.height()), (640, 320));
+    }
+
+    #[tokio::test]
+    async fn screenshot_burst_allows_only_one_frame_ahead_of_the_writer() {
+        let turn = Arc::new(tokio::sync::Mutex::new(()));
+        let capture = || Ok(image::RgbaImage::new(1, 1));
+        let first = CapturedFrame::take(turn.clone(), capture).await.unwrap();
+        assert!(turn.try_lock().is_err());
+        let writing = first.into_pixels();
+        let second = CapturedFrame::take(turn.clone(), capture).await.unwrap();
+        assert!(turn.try_lock().is_err());
+        drop(writing);
+        drop(second);
+        assert!(turn.try_lock().is_ok());
     }
 
     #[tokio::test]

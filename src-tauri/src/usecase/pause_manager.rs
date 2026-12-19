@@ -825,6 +825,14 @@ impl PauseManager {
         lock(&self.state).control(true)
     }
 
+    pub(crate) fn screenshot_sessions(&self) -> Vec<TrackingSession> {
+        lock(&self.state)
+            .sessions
+            .values()
+            .filter_map(Session::tracking)
+            .collect()
+    }
+
     pub fn session_for_process(&self, process: ProcessKey) -> Option<TrackingSession> {
         let state = lock(&self.state);
         let owner = state.process_owners.get(&process)?;

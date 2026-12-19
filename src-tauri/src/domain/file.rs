@@ -2412,7 +2412,7 @@ pub(crate) fn import_screenshot_copy(
     let thumbnail_path = get_screenshot_thumbnail_path(save_root_dir, game_id, &filename);
     fs::create_dir_all(thumbnail_path.parent().unwrap())?;
     let mut thumbnail_staging = StagedImageFile::new_for(&thumbnail_path, "screenshot", "jpg")?;
-    let jpeg = encode_screenshot_thumbnail(decoded)?;
+    let jpeg = encode_screenshot_thumbnail(&decoded)?;
     let mut thumbnail_output = fs::OpenOptions::new().write(true).create_new(true)
         .open(thumbnail_staging.path())?;
     thumbnail_output.write_all(&jpeg)?;
@@ -2429,13 +2429,13 @@ pub(crate) fn import_screenshot_copy(
     Ok(ImportedScreenshot { filename, file_path, thumbnail_path })
 }
 
-pub(crate) fn encode_screenshot_thumbnail(image: image::DynamicImage) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn encode_screenshot_thumbnail(image: &image::DynamicImage) -> anyhow::Result<Vec<u8>> {
     let rgb = if image.width() > SCREENSHOT_THUMBNAIL_MAX_WIDTH {
         image
             .thumbnail(SCREENSHOT_THUMBNAIL_MAX_WIDTH, image.height())
             .into_rgb8()
     } else {
-        image.into_rgb8()
+        image.to_rgb8()
     };
     // The JPEG encoder writes small chunks. Buffer the whole preview before touching disk.
     let mut jpeg = Vec::new();
@@ -2480,7 +2480,7 @@ pub(crate) fn ensure_screenshot_thumbnail(
         return Ok(Some(thumbnail_path.to_string_lossy().to_string()));
     }
 
-    let jpeg = encode_screenshot_thumbnail(image::open(&source_path)?)?;
+    let jpeg = encode_screenshot_thumbnail(&image::open(&source_path)?)?;
     publish_screenshot_thumbnail(&thumbnail_path, &jpeg)?;
 
     Ok(Some(thumbnail_path.to_string_lossy().to_string()))

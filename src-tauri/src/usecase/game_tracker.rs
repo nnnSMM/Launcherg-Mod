@@ -671,6 +671,28 @@ async fn shared_snapshot(fresh: bool) -> anyhow::Result<Arc<ProcessSnapshot>> {
     .await?)
 }
 
+// Some games keep the registered .exe alive and display the game in a sibling
+// .log executable it starts. This exception is only for local screenshot keys.
+fn screenshot_parent(processes: &[ProcessIdentity], foreground: ProcessKey) -> Option<ProcessKey> {
+    let child = processes.iter().find(|p| p.key() == foreground)?;
+    let parent = processes.iter().find(|p| Some(p.pid) == child.parent)?;
+    (parent.created_at < child.created_at
+        && child.exe.is_absolute()
+        && child.exe.extension()?.eq_ignore_ascii_case("log")
+        && parent.exe.extension()?.eq_ignore_ascii_case("exe")
+        && parent.exe.with_extension(child.exe.extension()?) == child.exe)
+        .then(|| parent.key())
+}
+
+pub(crate) async fn screenshot_parent_process(foreground: ProcessKey) -> Option<ProcessKey> {
+    let mut snapshot = shared_snapshot(false).await.ok()?;
+    // The first key press can precede the tracker's next poll of a new child.
+    if !snapshot.processes.iter().any(|p| p.key() == foreground) {
+        snapshot = shared_snapshot(true).await.ok()?;
+    }
+    screenshot_parent(&snapshot.processes, foreground)
+}
+
 #[cfg(windows)]
 pub(crate) fn query_process_key(pid: u32) -> Option<ProcessKey> {
     use windows::Win32::{
@@ -1979,6 +2001,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let saver = tauri::async_runtime::spawn(self.clone().save_queue(pending, finish.clone()));
         let shortcuts = self.clone();
         tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
+        crate::interface::command::prepare_screenshot_notification(&self.handle);
         let mut interval = interval(Duration::from_secs(1));
         let mut clock = ActivityClock::new(tracking_started_at);
         let mut presence_start = None;
@@ -2218,6 +2241,30 @@ mod tests {
             parent: parent.map(sysinfo::Pid::from),
             created_at,
             exe: PathBuf::from(format!("C:/games/{pid}.exe")),
+        }
+    }
+
+    #[test]
+    fn screenshot_parent_requires_the_matching_live_parent_and_exact_child_identity() {
+        let parent = identity(1, None, 10);
+        let mut child = identity(2, Some(1), 20);
+        child.exe = parent.exe.with_extension("log");
+        let foreground = child.key();
+        let mut processes = [parent, child];
+        assert_eq!(
+            screenshot_parent(&processes, foreground),
+            Some(processes[0].key())
+        );
+        assert_eq!(screenshot_parent(&processes[..1], foreground), None);
+        processes[0].created_at = 21;
+        assert_eq!(screenshot_parent(&processes, foreground), None);
+        processes[0].created_at = 10;
+        processes[1].created_at = 22;
+        assert_eq!(screenshot_parent(&processes, foreground), None);
+        processes[1].created_at = 20;
+        for path in ["C:/other/1.log", "C:/games/helper.log", "C:/games/1.dll"] {
+            processes[1].exe = path.into();
+            assert_eq!(screenshot_parent(&processes, foreground), None);
         }
     }
 
