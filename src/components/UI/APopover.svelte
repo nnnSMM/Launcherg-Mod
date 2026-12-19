@@ -32,7 +32,7 @@
 
   $: buttonAnchor?.querySelector("button")?.setAttribute("aria-expanded", String(open));
 
-  const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, button:enabled") ?? []);
+  const options = () => Array.from(panelElement?.querySelectorAll<HTMLElement>("input:enabled, select:enabled, button:enabled") ?? []);
   const close = (_?: unknown) => {
     if (focusOptions && panelElement?.contains(document.activeElement)) {
       const trigger = buttonAnchor?.querySelector("button");
@@ -95,7 +95,7 @@
     } else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === controls.length - 1)) {
       if (event.shiftKey) event.preventDefault();
       close();
-    } else if (event.key !== "Tab" && !(event.target instanceof HTMLInputElement) && controls.length) {
+    } else if (event.key !== "Tab" && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) && controls.length) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       const next = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1

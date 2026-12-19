@@ -144,3 +144,25 @@ it("スポイトは表示位置を元画像の座標に変換し、透明部分�
     menu.$destroy();
   }
 });
+
+it("歯車の一覧ではDiscordの詳細を隠し、戻ると連携ボタンにフォーカスする", async () => {
+  const menu = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+  try {
+    const entry = () => options().find(b => b.textContent?.includes("Discord連携"));
+    expect(document.querySelector("select")).toBeNull();
+    const list = entry()!.closest('[role="group"]')!;
+    Object.defineProperties(list, { offsetWidth: { value: 222 }, offsetHeight: { value: 203 } });
+    entry()!.click();
+    await tick();
+    const detail = document.querySelector("select")!.closest<HTMLElement>('[role="group"]')!;
+    expect(detail.style.width).toBe("222px");
+    expect(detail.style.height).toBe("203px");
+    expect(options().some(b => b.textContent?.includes("ライブラリから削除"))).toBe(false);
+    document.querySelector<HTMLButtonElement>('[aria-label="その他の操作に戻る"]')!.click();
+    await tick();
+    expect(document.querySelector("select")).toBeNull();
+    expect(document.activeElement).toBe(entry());
+  } finally {
+    menu.$destroy();
+  }
+});

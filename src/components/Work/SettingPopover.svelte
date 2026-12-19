@@ -183,6 +183,19 @@
     ["スカイ", "#309BE5"], ["ブルー", "#4873EA"], ["インディゴ", "#7063DB"],
     ["バイオレット", "#A160D4"], ["ピンク", "#D657A3"], ["スレート", "#788597"],
   ];
+  let menu: HTMLDivElement;
+  let sharingSize: { width: number; height: number } | undefined;
+  let discordNavigation: HTMLButtonElement;
+
+  async function toggleSharing() {
+    sharingSize = sharingSize ? undefined : {
+      width: menu.offsetWidth,
+      height: menu.offsetHeight,
+    };
+    await tick();
+    discordNavigation?.focus();
+  }
+
   let editing = false;
   let failed = false;
   let navigation: HTMLButtonElement;
@@ -277,10 +290,15 @@
     </footer>
     {#if failed}<p role="alert">色を保存できませんでした。</p>{/if}
   </div>
-{:else}
-<div class="p-1.5" role="group" aria-label="その他の操作">
-  {#if !isPublicDemo}
-    <div class="px-3 py-2 space-y-1">
+{:else if sharingSize}
+  <div class="sharing" style:width={sharingSize.width + "px"} style:height={sharingSize.height + "px"} role="group" aria-label="Discord連携">
+    <header>
+      <button type="button" bind:this={discordNavigation} on:click={toggleSharing} aria-label="その他の操作に戻る">
+        <span class="i-material-symbols-chevron-left-rounded text-lg"></span>
+      </button>
+      <strong>Discord連携</strong>
+    </header>
+    <div class="space-y-1">
       <label class="text-body2 flex flex-col gap-1">
         Discordでの共有
         <select class="rounded bg-bg-secondary text-text-primary p-1" disabled={!discord || saving}
@@ -302,7 +320,9 @@
       {/if}
       {#if errorMessage}<p role="alert" class="text-body2">{errorMessage}</p>{/if}
     </div>
-  {/if}
+  </div>
+{:else}
+<div bind:this={menu} class="p-1.5" class:compact={!isPublicDemo} role="group" aria-label="その他の操作">
   <OptionButton
     text="ショートカットに設定"
     icon="i-material-symbols-keyboard-outline-rounded"
@@ -337,6 +357,13 @@
       <span class="i-material-symbols-chevron-right-rounded"></span>
     </button>
   {/if}
+  {#if !isPublicDemo}
+    <button type="button" class="color-row" bind:this={discordNavigation} on:click={toggleSharing}>
+      <span class="i-material-symbols-share-outline text-lg"></span>
+      Discord連携
+      <span class="i-material-symbols-chevron-right-rounded ml-auto"></span>
+    </button>
+  {/if}
   <OptionButton
     text="その他の情報"
     icon="i-material-symbols-info-outline-rounded"
@@ -359,7 +386,9 @@
 {/if}
 
 <style>
-  .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
+  .sharing { max-width: calc(100vw - 18px); overflow-y: auto; padding: 6px 10px 12px; overflow-wrap: anywhere; }
+  .sharing select { width: 100%; min-width: 0; }
+  .sharing, .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
   .editor { width: 260px; padding: 8px 10px 12px; }
   header, footer, button, label, .dot { display: flex; align-items: center; }
   button, label { border-radius: 7px; min-height: 32px; justify-content: center; cursor: pointer; }
@@ -368,6 +397,9 @@
   button:enabled:hover, label:hover { background: rgb(var(--color-bg-tertiary)); }
   button:focus-visible, label:focus-within { outline: 2px solid rgb(var(--color-text-link)); }
   .color-row { width: 100%; min-height: 36px; gap: 10px; padding: 7px 10px; }
+  @media (pointer: fine), (pointer: none) {
+    .compact > :global(button) { min-height: 30px; padding-block: 4px; }
+  }
   small, .reset { margin-left: auto; font-size: 12px; color: rgb(var(--color-text-tertiary)); }
   .reset { padding: 0 8px; }
   .reset:enabled { color: rgb(var(--color-text-link)); }
