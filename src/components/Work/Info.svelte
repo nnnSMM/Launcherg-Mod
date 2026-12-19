@@ -51,8 +51,9 @@
         }
     }
 
-    $: seiyaUrlPromise = work
-        ? seiya.getUrl(work.name).catch((error) => {
+    $: overviewTitle = page === "overview" ? work?.name : "";
+    $: seiyaUrlPromise = overviewTitle
+        ? seiya.getUrl(overviewTitle).catch((error) => {
             reportError("work.seiyaUrl", error);
             return "";
         })
@@ -89,6 +90,8 @@
 
     $: overviewBrand = work?.brandName || element?.brandname || "ブランド未登録";
     $: overviewDescription = normalizeDescription(work?.description);
+    $: median = work?.detailStatus ? "—" : work?.statistics.median;
+    $: ratingCount = work?.detailStatus ? "—" : work?.statistics.count + "件";
 </script>
 
 {#if work && work.id && element}
@@ -111,6 +114,7 @@
                             </h2>
                             <!-- 外部リンク -->
                             <div class="flex flex-wrap items-center gap-2">
+                                {#if work.officialHomePage}
                                 <a
                                     href={work.officialHomePage}
                                     on:click={handleMarkdownClick}
@@ -121,6 +125,7 @@
                                     <div class="i-material-symbols-open-in-new w-3.5 h-3.5 opacity-80" />
                                     公式サイト
                                 </a>
+                                {/if}
                                 <a
                                     href={`https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=${work.id}`}
                                     on:click={handleMarkdownClick}
@@ -156,7 +161,9 @@
                                 </p>
                             {:else}
                                 <p class="text-[13px] tracking-wide text-text-tertiary">
-                                    説明文は未取得です。
+                                    {work.detailStatus === "loading" ? "作品情報を取得中…"
+                                        : work.detailStatus === "unavailable" ? "作品情報を取得できませんでした。"
+                                        : "説明文は未取得です。"}
                                 </p>
                             {/if}
                         </div>
@@ -201,7 +208,7 @@
                                     <div class="text-[11px] tracking-widest text-text-tertiary uppercase">中央値</div>
                                 </div>
                                 <div class="text-body2 text-text-primary font-bold truncate min-w-0 drop-shadow-sm">
-                                    {work.statistics.median}
+                                    {median}
                                 </div>
                             </div>
                             <div class="flex items-center justify-between px-5 py-3.5 transition-colors hover:bg-black/5 dark:hover:bg-white/5 group">
@@ -210,7 +217,7 @@
                                     <div class="text-[11px] tracking-widest text-text-tertiary uppercase">データ数</div>
                                 </div>
                                 <div class="text-body2 text-text-primary font-bold truncate min-w-0 drop-shadow-sm">
-                                    {work.statistics.count}件
+                                    {ratingCount}
                                 </div>
                             </div>
                         </div>
@@ -248,8 +255,8 @@
                 <h3 id="work-community-title">コミュニティ統計</h3>
                 <dl>
                     <div><dt>平均プレイ時間</dt><dd>{work.statistics.playTime}</dd></div>
-                    <div><dt>中央値</dt><dd>{work.statistics.median}</dd></div>
-                    <div><dt>データ数</dt><dd>{work.statistics.count}件</dd></div>
+                    <div><dt>中央値</dt><dd>{median}</dd></div>
+                    <div><dt>データ数</dt><dd>{ratingCount}</dd></div>
                 </dl>
             </section>
         </section>

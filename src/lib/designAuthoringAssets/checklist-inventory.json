@@ -159,6 +159,12 @@
     ]
   },
   {
+    "path": "src/components/ScreenshotWindow/ScreenshotFilmstrip.svelte",
+    "areas": [
+      "screenshot-window"
+    ]
+  },
+  {
     "path": "src/components/ScreenshotWindow/ScreenshotGrid.svelte",
     "areas": [
       "screenshot-window"

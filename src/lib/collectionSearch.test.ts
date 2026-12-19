@@ -47,4 +47,18 @@ describe("作品・ブランドの読み検索", () => {
     expect(get(filtered).map(o => o.value)).toEqual([31597]);
     stop();
   });
+
+  it("長音を展開する読みと英字からのかな変換も検索できる", () => {
+    const options = writable(collectionElementsToOptions([
+      { ...games[0], gamenameRuby: "ゲーム", brandnameRuby: "kuma" },
+    ]));
+    const query = writable("");
+    const { filtered } = useFilter(query, options, () => get(options), 0);
+    const stop = filtered.subscribe(() => {});
+    for (const text of ["げえむ", "くま", "geemu", "ｹﾞｰﾑ"]) {
+      query.set(text);
+      expect(get(filtered), text).toHaveLength(1);
+    }
+    stop();
+  });
 });

@@ -30,7 +30,8 @@
   let filter: BigPictureFilter = "installed";
   let search = "";
   let selectedId: number | null = null;
-  let failedImages = new Map<number, string>();
+  const failedImages = new Map<number, string>();
+  const placeholder = `${import.meta.env.BASE_URL}images/dummy_thumbnail.svg`;
   let message = "";
   let exiting = false;
   let mounted = false;
@@ -38,6 +39,11 @@
   let mode: HTMLElement;
   let listViewport: HTMLElement;
   let savedListScroll = 0;
+  let gridTop = 0;
+  let gridColumns = 3;
+  let rowStride = 0;
+  let viewportHeight = 0;
+  const overscan = 2;
   let settingsDialog: HTMLDialogElement;
   let settingsButton: HTMLButtonElement;
   let searchInput: HTMLInputElement;
@@ -86,7 +92,19 @@
 
   $: searchGames = createBigPictureSearch($sidebarCollectionElements, filter);
   $: games = searchGames(search);
+  // Use the actual tile geometry, including the CSS breakpoints and size setting.
+  // Slice only when a row boundary changes. The first paint is bounded too.
+  $: totalRows = Math.ceil(games.length / gridColumns);
+  $: visibleRows = rowStride ? Math.ceil(viewportHeight / rowStride) + 1 : 4;
+  $: topRow = rowStride ? Math.max(0, Math.min(
+    totalRows - visibleRows, Math.floor((savedListScroll - gridTop) / rowStride),
+  )) : 0;
+  $: firstRow = Math.max(0, topRow - overscan);
+  $: endRow = Math.min(totalRows, topRow + visibleRows + overscan);
+  $: firstIndex = firstRow * gridColumns;
+  $: visibleGames = games.slice(firstIndex, endRow * gridColumns);
   $: selected = selectedId === null ? null : $sidebarCollectionElements.find((game) => game.id === selectedId) ?? null;
+  $: if (listViewport && !selected) retainListFocus(listViewport, visibleGames);
   $: isLaunching = selected !== null && $startingGameIds.has(selected.id);
   $: isRunning = $trackingState?.sessions.some((session) =>
     session.gameId === selectedId && session.phase === "tracking");
@@ -95,16 +113,16 @@
     : null;
   $: filterLabel = filters.find((item) => item.value === filter)?.label ?? "ライブラリ";
 
-  $: cover = (game: CollectionElement) =>
+  const cover = (game: CollectionElement) =>
     game.thumbnail && failedImages.get(game.id) !== game.updatedAt
       ? `${convertFileSrc(game.thumbnail)}?v=${encodeURIComponent(game.updatedAt)}`
-      : `${import.meta.env.BASE_URL}images/dummy_thumbnail.svg`;
+      : placeholder;
 
-  const failedCover = (id: number) => {
-    const game = $sidebarCollectionElements.find((item) => item.id === id);
-    if (game && failedImages.get(id) !== game.updatedAt) {
-      failedImages = new Map(failedImages).set(id, game.updatedAt);
-    }
+  const failedCover = (event: Event, game: CollectionElement) => {
+    const image = event.currentTarget as HTMLImageElement;
+    if (image.getAttribute("src") === placeholder) return;
+    failedImages.set(game.id, game.updatedAt);
+    image.src = placeholder;
   };
 
   const selectGame = async (id: number, fromKeyboard: boolean) => {
@@ -117,20 +135,73 @@
     if (selectedId === id) mode?.querySelector<HTMLElement>(".detail-info h1")?.focus({ preventScroll: true });
   };
 
+  // Scrolling or a new sort order can remove the focused card. Keep arrow keys in the list.
+  function retainListFocus(viewport: HTMLElement, visible: CollectionElement[]) {
+    const card = document.activeElement?.closest<HTMLElement>(".game-card");
+    if (!card || !viewport.contains(card)) return;
+    const id = Number(card.dataset.gameId);
+    if (!visible.some(game => game.id === id)) viewport.focus({ preventScroll: true });
+  }
+
+  async function focusGame(index: number) {
+    const game = games[index];
+    if (!game || !listViewport) return;
+    const selector = `[data-game-id="${game.id}"] .game-tile`;
+    let tile = listViewport.querySelector<HTMLButtonElement>(selector);
+    if (!tile && rowStride) {
+      savedListScroll = gridTop + Math.floor(index / gridColumns) * rowStride;
+      listViewport.scrollTop = savedListScroll;
+      await tick();
+      if (!mounted || !listViewport) return;
+      tile = listViewport.querySelector<HTMLButtonElement>(selector);
+    }
+    (tile ?? searchInput).focus({ preventScroll: true });
+    tile?.scrollIntoView?.({ block: "nearest" });
+  }
+
   const returnToLibrary = async () => {
     const id = selectedId;
     selectedId = null;
     message = "";
     await tick();
     if (!listViewport) return;
-    const tile = listViewport.querySelector<HTMLButtonElement>(`[data-game-id="${id}"] .game-tile`);
-    (tile ?? searchInput).focus({ preventScroll: true });
-    tile?.scrollIntoView?.({ block: "nearest" });
+    const index = games.findIndex(game => game.id === id);
+    if (index < 0) searchInput.focus({ preventScroll: true });
+    else await focusGame(index);
   };
 
   const restoreListScroll = (node: HTMLElement) => {
     node.scrollTop = savedListScroll;
   };
+
+  function measureGrid(grid: HTMLElement) {
+    const viewport = grid.parentElement!;
+    let disposed = false;
+    const measure = () => {
+      if (disposed) return;
+      const height = grid.firstElementChild?.getBoundingClientRect().height;
+      if (!height) return;
+      const style = getComputedStyle(grid);
+      const columns = Number(style.getPropertyValue("--game-columns")) || displayColumns;
+      const stride = height + (parseFloat(style.rowGap) || 0);
+      const top = grid.offsetTop;
+      if (rowStride && savedListScroll > gridTop && (rowStride !== stride || gridColumns !== columns)) {
+        const oldRow = (savedListScroll - gridTop) / rowStride;
+        const row = Math.floor(Math.floor(oldRow) * gridColumns / columns);
+        savedListScroll = top + (row + oldRow % 1) * stride;
+        void tick().then(() => { if (!disposed) viewport.scrollTop = savedListScroll; });
+      }
+      gridTop = top;
+      gridColumns = columns;
+      rowStride = stride;
+      viewportHeight = viewport.clientHeight;
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(viewport);
+    observer?.observe(grid);
+    void tick().then(measure);
+    return { destroy() { disposed = true; observer?.disconnect(); } };
+  }
 
   const scrollLibrary = (direction: number) => {
     listViewport?.scrollBy({ top: direction * Math.max(72, listViewport.clientHeight - 72), behavior: "auto" });
@@ -182,21 +253,25 @@
       if (settingsOpen) return null;
     }
     if (target === searchInput || target.matches(".library-toolbar nav button")) {
-      return key === "ArrowDown" ? listViewport.querySelector(".game-tile") : null;
+      return key === "ArrowDown" && games.length ? 0 : null;
+    }
+    if (target === listViewport && games.length) {
+      const row = rowStride ? Math.max(0, Math.ceil((listViewport.scrollTop - gridTop) / rowStride)) : 0;
+      return Math.min(row * gridColumns, games.length - 1);
     }
     const card = target.closest(".game-card");
     const grid = card?.parentElement;
     if (!card || !grid) return null;
     const columns = Number(getComputedStyle(grid).getPropertyValue("--game-columns")) || displayColumns;
-    const index = Array.prototype.indexOf.call(grid.children, card);
+    const index = Number(card.getAttribute("data-game-index"));
     let next = index;
     if (key === "ArrowLeft" && index % columns > 0) next--;
     if (key === "ArrowRight" && index % columns < columns - 1) next++;
     if (key === "ArrowUp") next -= columns;
-    if (key === "ArrowDown" && index - index % columns + columns < grid.childElementCount) {
-      next = Math.min(index + columns, grid.childElementCount - 1);
+    if (key === "ArrowDown" && index - index % columns + columns < games.length) {
+      next = Math.min(index + columns, games.length - 1);
     }
-    return next < 0 ? searchInput : grid.children[next]?.querySelector(".game-tile");
+    return next < 0 ? searchInput : Math.min(next, games.length - 1);
   };
 
   const handleKey = (event: KeyboardEvent) => {
@@ -204,7 +279,10 @@
     if (event.key.startsWith("Arrow") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
       && event.target instanceof HTMLElement && mode.contains(event.target)) {
       const next = arrowTarget(event.target, event.key);
-      if (next instanceof HTMLElement) {
+      if (typeof next === "number") {
+        event.preventDefault();
+        void focusGame(next);
+      } else if (next instanceof HTMLElement) {
         event.preventDefault();
         next.focus();
       }
@@ -275,9 +353,9 @@
 
   {#if selected}
     <div class="game-detail">
-      <img class="detail-backdrop" src={cover(selected)} alt="" aria-hidden="true" on:error={() => { if (selected) failedCover(selected.id); }} />
+      <img class="detail-backdrop" src={cover(selected)} alt="" aria-hidden="true" on:error={(e) => { if (selected) failedCover(e, selected); }} />
       <div class="detail-body">
-        <div class="detail-cover"><img src={cover(selected)} alt={selected.gamename} on:error={() => { if (selected) failedCover(selected.id); }} /></div>
+        <div class="detail-cover"><img src={cover(selected)} alt={selected.gamename} on:error={(e) => { if (selected) failedCover(e, selected); }} /></div>
         <div class="detail-info">
           <p class="brand-label">{selected.brandname || "ライブラリ"}</p>
           <h1 tabindex="-1">{selected.gamename}</h1>
@@ -293,14 +371,41 @@
       <div class="search"><span class="i-material-symbols-search-rounded" aria-hidden="true" /><input type="search" aria-label="ゲームを検索" placeholder="ゲームを検索" bind:this={searchInput} bind:value={search} on:input={resetListScroll} />{#if search}<button type="button" class="clear-search" aria-label="検索をクリア" on:click={clearSearch}><span class="i-material-symbols-close-rounded" aria-hidden="true" /></button>{/if}</div>
     </div>
     <div class="library-frame">
-    <div class="library-viewport" bind:this={listViewport} use:restoreListScroll>
+    <div class="library-viewport" tabindex="-1" bind:this={listViewport} use:restoreListScroll
+      on:scroll={() => savedListScroll = listViewport.scrollTop}>
       <div class="library-heading"><h2>{search.trim() ? "検索結果" : filterLabel}</h2><span>{games.length}作品</span></div>
       {#if $loading && $sidebarCollectionElements.length === 0}
         <div class="empty-state" role="status"><span class="i-material-symbols-progress-activity animate-spin" aria-hidden="true" /><h2>ゲームを読み込み中…</h2></div>
       {:else if games.length === 0}
         <div class="empty-state"><span class="i-material-symbols-videogame-asset-outline-rounded" aria-hidden="true" /><h2>{search ? "ゲームが見つかりません" : "表示できるゲームがありません"}</h2>{#if search}<button type="button" on:click={clearSearch}>検索をクリア</button>{:else if filter !== "all"}<button type="button" on:click={() => changeFilter("all")}>すべてのゲームを見る</button>{:else}<button type="button" on:click={() => void exitMode()}>通常画面へ</button>{/if}</div>
       {:else}
-        <div class="game-grid">{#each games as game (game.id)}<div class="game-card" data-game-id={game.id}><button type="button" class="game-tile" aria-label={`${game.gamename}のプレイ画面を開く`} on:click={(event) => selectGame(game.id, event.detail === 0)}><div class="tile-cover">{#if continueGame?.id === game.id}<span class="resume-badge">つづきから</span>{/if}<img src={cover(game)} alt="" loading="lazy" on:error={() => failedCover(game.id)} />{#if game.likeAt}<span class="liked-badge i-material-symbols-favorite-rounded" aria-label="お気に入り" />{/if}{#if !canPlayInBigPicture(game)}<span class="unavailable-badge">起動先未登録</span>{/if}</div><div class="tile-info"><h2>{game.gamename}</h2><span class="tile-meta">{game.lastPlayAt ? `${formatLastPlayed(game.lastPlayAt)}にプレイ` : "まだ遊んでいない作品"}</span></div></button>{#if canPlayInBigPicture(game)}<button type="button" class="tile-play" aria-label={`${game.gamename}をプレイ`} disabled={$startingGameIds.has(game.id)} on:click={() => void play(game)}><span class={$startingGameIds.has(game.id) ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" /></button>{/if}</div>{/each}</div>
+        <div class="game-grid" use:measureGrid
+          style:padding-top={firstRow * rowStride + "px"}
+          style:padding-bottom={(totalRows - endRow) * rowStride + "px"}>
+          {#each visibleGames as game, i (game.id)}
+            <div class="game-card" data-game-id={game.id} data-game-index={firstIndex + i}>
+              <button type="button" class="game-tile" aria-label={`${game.gamename}のプレイ画面を開く`}
+                on:click={(event) => selectGame(game.id, event.detail === 0)}>
+                <div class="tile-cover">
+                  {#if continueGame?.id === game.id}<span class="resume-badge">つづきから</span>{/if}
+                  <img src={cover(game)} alt="" loading="lazy" decoding="async" on:error={(e) => failedCover(e, game)} />
+                  {#if game.likeAt}<span class="liked-badge i-material-symbols-favorite-rounded" aria-label="お気に入り" />{/if}
+                  {#if !canPlayInBigPicture(game)}<span class="unavailable-badge">起動先未登録</span>{/if}
+                </div>
+                <div class="tile-info">
+                  <h2>{game.gamename}</h2>
+                  <span class="tile-meta">{game.lastPlayAt ? `${formatLastPlayed(game.lastPlayAt)}にプレイ` : "まだ遊んでいない作品"}</span>
+                </div>
+              </button>
+              {#if canPlayInBigPicture(game)}
+                <button type="button" class="tile-play" aria-label={`${game.gamename}をプレイ`}
+                  disabled={$startingGameIds.has(game.id)} on:click={() => void play(game)}>
+                  <span class={$startingGameIds.has(game.id) ? "i-material-symbols-progress-activity animate-spin" : "i-material-symbols-play-arrow-rounded"} aria-hidden="true" />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
       {/if}
     </div>
     <nav class="scroll-controls" aria-label="作品一覧をスクロール"><button type="button" aria-label="前の作品へスクロール" on:click={() => scrollLibrary(-1)}><span class="i-material-symbols-keyboard-arrow-up-rounded" aria-hidden="true" /></button><button type="button" aria-label="次の作品へスクロール" on:click={() => scrollLibrary(1)}><span class="i-material-symbols-keyboard-arrow-down-rounded" aria-hidden="true" /></button></nav>
@@ -437,6 +542,7 @@
   .library-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding: 12px 0 8px; }
   .library-heading h2 { font-size: .85em; font-weight: 600; margin: 0; }
   .library-heading > span { color: var(--muted); font-size: .7em; }
+  .library-viewport { position: relative; overflow-anchor: none; }
   .game-grid { display: grid; grid-template-columns: repeat(var(--game-columns), minmax(0, 1fr)); gap: clamp(16px, 1.6vw, 30px); }
   .game-card { position: relative; min-width: 0; }
   .game-card .game-tile { display: flex; flex-direction: column; align-items: stretch; width: 100%; height: 100%; }
@@ -455,7 +561,7 @@
   .unavailable-badge { position: absolute; bottom: 10px; left: 10px; padding: 5px 10px; border-radius: 4px; background: var(--bp-unavailable); font-size: .65em; }
   .tile-info { padding: 12px 14px 14px; overflow-wrap: anywhere; }
   .tile-info h2 { font-size: .88em; line-height: 1.35; font-weight: 600; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; }
-  .tile-meta { display: block; color: var(--muted); font-size: .62em; margin-top: 4px; }
+  .tile-meta { display: block; color: var(--muted); font-size: .62em; margin-top: 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
   .notice { margin: 10px var(--space) 0; padding: 12px 18px; border-left: 4px solid var(--accent); background: var(--bp-notice); display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: .8em; flex-shrink: 0; }
   .notice.error { color: #ffd8d8; border-color: #ff9a9a; background: #3c2932; overflow-wrap: anywhere; flex-wrap: wrap; max-height: 30vh; overflow: auto; }
   :global(html[data-theme="light"]) .notice.error { color: #84242e; border-color: #cf485a; background: #fff0f1; }

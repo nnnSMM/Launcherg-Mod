@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { convertFileSrc } from "@tauri-apps/api/core";
+    import { screenshotPreview } from "@/lib/screenshotPreview";
     import { open } from "@tauri-apps/plugin-dialog";
     import { listen } from "@tauri-apps/api/event";
     import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
@@ -25,6 +25,8 @@
     let isDestroyed = false;
     let loadRequestId = 0;
     let isLoadCycleActive = false;
+    let activeImports = 0;
+    let refreshAfterImport = false;
     let loadCycle: Promise<void> = Promise.resolve();
     let queuedLoadRequest:
         | { gameId: number; requestId: number }
@@ -148,22 +150,15 @@
 
     onMount(() => {
         isDestroyed = false;
-        const setup = async () => {
-            await loadScreenshots();
-            if (isDestroyed) {
-                return () => {};
-            }
-            return listen<number>("collection-element-updated", (event) => {
-                if (event.payload === gameId) {
-                    void loadScreenshots();
-                }
-            });
-        };
-
         const disposeListener = manageAsyncCleanup(
-            setup(),
+            listen<number>("screenshots-updated", (event) => {
+                if (isDestroyed || event.payload !== gameId) return;
+                if (activeImports) refreshAfterImport = true;
+                else void loadScreenshots();
+            }),
             (error) => reportError("screenshots.listen", error),
         );
+        void loadScreenshots();
         return () => {
             isDestroyed = true;
             loadRequestId += 1;
@@ -201,13 +196,18 @@
             }
 
             const requestedGameId = gameId;
-            await importScreenshotsBounded(
-                paths,
-                (path) => commandImportScreenshot(requestedGameId, path),
-            );
-
-            if (!isDestroyed && requestedGameId === gameId) {
-                await loadScreenshots();
+            activeImports++;
+            try {
+                await importScreenshotsBounded(paths, async (path) => {
+                    await commandImportScreenshot(requestedGameId, path);
+                    if (requestedGameId === gameId) refreshAfterImport = true;
+                });
+            } finally {
+                activeImports--;
+                if (!activeImports && refreshAfterImport && !isDestroyed) {
+                    refreshAfterImport = false;
+                    void loadScreenshots();
+                }
             }
         } catch (e) {
             reportError("screenshots.import", e);
@@ -223,18 +223,18 @@
         );
     };
 
-    const formatCreatedAt = (value: string) =>
-        new Date(value).toLocaleDateString("ja-JP", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-        });
+    const dateFormat = new Intl.DateTimeFormat("ja-JP", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+    });
+    const formatCreatedAt = (value: string) => {
+        const time = Date.parse(value);
+        return Number.isNaN(time) ? "撮影日時不明" : dateFormat.format(time);
+    };
 
-    $: sortedScreenshots = [...screenshots].sort(
-        (a, b) =>
-            new Date(b.createdAt).getTime() -
-            new Date(a.createdAt).getTime(),
-    );
+    $: sortedScreenshots = screenshots
+        .map(shot => ({ shot, time: Date.parse(shot.createdAt) }))
+        .sort((a, b) => b.time - a.time)
+        .map(({ shot }) => shot);
     $: availableGalleryHeight = Math.max(
         1,
         viewportHeight -
@@ -253,7 +253,7 @@
     $: availableRowsHeight = needsFooter
         ? Math.max(tileHeight, availableGalleryHeight - GALLERY_FOOTER_HEIGHT)
         : availableGalleryHeight;
-    $: previewRows = Math.max(
+    $: previewRows = !gridWidth ? MIN_PREVIEW_ROWS : Math.max(
         1,
         Math.floor((availableRowsHeight + TILE_GAP) / (tileHeight + TILE_GAP)),
     );
@@ -344,13 +344,11 @@
                         aria-label={`${screenshot.filename}を開く`}
                     >
                         <img
-                            src={convertFileSrc(
-                                screenshot.thumbnailFilename ??
-                                    screenshot.filename,
-                            )}
+                            use:screenshotPreview={screenshot}
                             alt={screenshot.filename}
                             class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                             loading="lazy"
+                            decoding="async"
                         />
                         <div
                             class="shot-shade absolute inset-0 bg-gradient-to-t from-black/65 via-black/0 to-black/0 opacity-75 transition-opacity group-hover:opacity-100"

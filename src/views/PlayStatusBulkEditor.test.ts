@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "svelte/store";
 
 const mocks = vi.hoisted(() => ({
   getAllElements: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock("svelte", async () => {
 
 vi.mock("@/lib/command", () => ({
   commandGetAllElements: mocks.getAllElements,
-  commandUpdateElementPlayStatus: mocks.updatePlayStatus,
+  commandUpdatePlayStatusBatch: mocks.updatePlayStatus,
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -247,34 +248,91 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(bulkEditorSource).toContain("disabled={isSaving}");
   });
 
+  it("複数回に分けて保存しても一覧の再計算は一度だけ行う", async () => {
+    const games = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, gamename: "ゲーム" + i, playStatus: 0 }));
+    mocks.getAllElements.mockResolvedValueOnce(games);
+    mocks.updatePlayStatus.mockResolvedValue(undefined);
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    const state = () => (component as any).$capture_state();
+    await vi.waitFor(() => expect(state().isLoading).toBe(false));
+    const changed = vi.fn();
+    const unsubscribe = state().allGamesFromApi.subscribe(changed);
+    changed.mockClear();
+    state().selectedGameIdsStore.set(new Set(games.slice(0, 129).map(game => game.id)));
+    state().targetPlayStatusStore.set(2);
+    await state().handleBulkUpdate();
+    expect(mocks.updatePlayStatus.mock.calls.map(([ids]) => ids.length)).toEqual([64, 64, 1]);
+    expect(changed).toHaveBeenCalledOnce();
+    const rows = changed.mock.calls[0][0] as CollectionElement[];
+    expect(rows.slice(0, 129).every(game => game.playStatus === 2)).toBe(true);
+    expect(rows[129].playStatus).toBe(0);
+    unsubscribe();
+    component.$destroy();
+  });
+
   it("途中失敗では更新済み状態を保持し未完了の選択だけを残す", async () => {
-    const games = [
-      { id: 1, gamename: "A", playStatus: "unplayed" },
-      { id: 2, gamename: "B", playStatus: "unplayed" },
-    ];
+    const games = Array.from({ length: 66 }, (_, i) => ({ id: i + 1, gamename: "ゲーム" + i, playStatus: 0 }));
     mocks.getAllElements.mockResolvedValueOnce(games)
-      .mockResolvedValueOnce([{ ...games[0], playStatus: "played" }, games[1]]);
+      .mockResolvedValueOnce(games.slice(0, 65).map(game => game.id <= 64 ? { ...game, playStatus: 2 } : game));
     mocks.updatePlayStatus.mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("DB busy"));
     const component = new PlayStatusBulkEditor({ target: document.body });
     const state = () => (component as any).$capture_state();
     await vi.waitFor(() => expect(state().isLoading).toBe(false));
-    state().selectedGameIdsStore.set(new Set([1, 2]));
-    state().targetPlayStatusStore.set("played");
+    state().selectedGameIdsStore.set(new Set(games.map(game => game.id)));
+    state().targetPlayStatusStore.set(2);
     await Promise.resolve();
     await state().handleBulkUpdate();
     let rows: any[] = [];
     const unsubscribe = state().allGamesFromApi.subscribe((value: any[]) => { rows = value; });
-    expect(rows.map((game) => game.playStatus)).toEqual(["played", "unplayed"]);
+    expect(rows.map((game) => game.playStatus)).toEqual([...Array(64).fill(2), 0]);
     let selected = new Set<number>();
     const unsubscribeSelection = state().selectedGameIdsStore.subscribe((value: Set<number>) => { selected = value; });
-    expect([...selected]).toEqual([2]);
+    expect([...selected]).toEqual([65]);
     expect(mocks.updatePlayStatus).toHaveBeenCalledTimes(2);
     expect(mocks.sidebarRefetch).toHaveBeenCalled();
-    expect(mocks.showErrorToast).toHaveBeenCalledWith(expect.stringContaining("1件は更新済み"));
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(expect.stringContaining("64件は更新済み"));
     unsubscribe();
     unsubscribeSelection();
     component.$destroy();
+  });
+
+  it("不正な保存済みの変更先を一括適用しない", async () => {
+    localStorage.setItem("bulkEditorTargetPlayStatus", "99");
+    mocks.getAllElements.mockResolvedValueOnce([{ id: 1, gamename: "A", playStatus: 2 }]);
+    const component = new PlayStatusBulkEditor({ target: document.body });
+    const state = () => (component as any).$capture_state();
+    await vi.waitFor(() => expect(state().isLoading).toBe(false));
+    state().toggleGameSelection(1);
+    await state().handleBulkUpdate();
+    expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(expect.stringContaining("選び直し"));
+    expect([...get(bulkEditorSelection)]).toEqual([1]);
+    component.$destroy();
+  });
+
+  it("保存中に離脱しても確定分だけ選択を解除し、次の組を送らず一覧を更新する", async () => {
+    const update = deferred<void>();
+    const games = Array.from({ length: 65 }, (_, i) => ({ id: i + 1, gamename: "ゲーム" + i, playStatus: 0 }));
+    mocks.getAllElements.mockResolvedValueOnce(games)
+      .mockResolvedValueOnce(games.map(game => game.id <= 64 ? { ...game, playStatus: 2 } : game));
+    mocks.updatePlayStatus.mockReturnValueOnce(update.promise);
+    const previous = new PlayStatusBulkEditor({ target: document.body });
+    const state = () => (previous as any).$capture_state();
+    await vi.waitFor(() => expect(state().isLoading).toBe(false));
+    bulkEditorSelection.set(new Set(games.map(game => game.id)));
+    state().targetPlayStatusStore.set(2);
+    const saving = state().handleBulkUpdate();
+    mocks.mountCleanups.splice(0).reverse().forEach(cleanup => cleanup());
+    previous.$destroy();
+    update.resolve();
+    await saving;
+    expect(mocks.updatePlayStatus).toHaveBeenCalledOnce();
+    expect(mocks.sidebarRefetch).toHaveBeenCalledOnce();
+    const current = new PlayStatusBulkEditor({ target: document.body });
+    await vi.waitFor(() => expect((current as any).$capture_state().isLoading).toBe(false));
+    expect([...get(bulkEditorSelection)]).toEqual([65]);
+    current.$destroy();
   });
 
   it("離脱前の更新が完了しても再訪後の選択を変更しない", async () => {
@@ -309,7 +367,7 @@ describe("PlayStatusBulkEditor lifecycle", () => {
     expect(document.querySelector('.folio-state-choices button:nth-child(3)')?.getAttribute('aria-pressed')).toBe("true");
     expect(mocks.updatePlayStatus).not.toHaveBeenCalled();
     (document.querySelector('.folio-bulk-footer button') as HTMLButtonElement).click();
-    await vi.waitFor(()=>expect(mocks.updatePlayStatus).toHaveBeenCalledWith(1,2));
+    await vi.waitFor(()=>expect(mocks.updatePlayStatus).toHaveBeenCalledWith([1],2));
     component.$destroy();
   });
 });

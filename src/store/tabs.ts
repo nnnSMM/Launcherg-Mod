@@ -226,7 +226,7 @@ const createTabs = () => {
   const initialize = async (startInBigPicture = false) => {
     const activeTab = getTabs()[getSelected()];
     const restoredTabs = getTabs().filter(tab => tab.type === "works" || tab.type === "memos");
-    tabs.set(restoredTabs);
+    if (restoredTabs.length !== getTabs().length) tabs.set(restoredTabs);
     selected.set(activeTab ? restoredTabs.findIndex(tab => tab.id === activeTab.id) : -1);
 
     const lastPath = localStorage.getItem("last-path");

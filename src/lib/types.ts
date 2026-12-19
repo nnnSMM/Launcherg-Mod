@@ -1,6 +1,7 @@
 export type Work = {
   id: number;
   name: string;
+  detailStatus?: "loading" | "unavailable";
   brandId: number;
   brandName: string;
   description?: string;
@@ -107,6 +108,8 @@ export type AllGameCacheOne = {
   gamename: string;
   thumbnailUrl: string;
 };
+
+export type ScreenshotGame = Pick<CollectionElement, "id" | "gamename" | "gamenameRuby" | "icon">;
 
 export type Screenshot = {
   id: number;

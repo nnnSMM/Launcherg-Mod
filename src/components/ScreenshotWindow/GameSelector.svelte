@@ -1,10 +1,10 @@
 <script lang="ts">
     import { createEventDispatcher, tick } from "svelte";
-    import type { CollectionElement } from "@/lib/types";
+    import type { ScreenshotGame } from "@/lib/types";
     import { normalizeSearch } from "@/lib/normalizeSearch";
     import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
 
-    export let games: CollectionElement[] = [];
+    export let games: ScreenshotGame[] = [];
     export let selectedGameId: number | null;
     export let selectedGameName: string;
 

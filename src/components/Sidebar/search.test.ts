@@ -83,6 +83,28 @@ vi.mock("@/store/sidebarCollectionElements", () => ({
 }));
 
 describe("search", () => {
+    it("タイトル順で条件を切り替えても再整列せず、新しい一覧や逆順には追従する", () => {
+        const games = [
+            { id: 2, gamename: "B", likeAt: "today" },
+            { id: 1, gamename: "A", likeAt: "today" },
+            { id: 3, gamename: "C", likeAt: null },
+        ] as CollectionElement[];
+        const liked = [{ key: "like" as const, enabled: true }];
+        const names = (list: CollectionElement[]) => list.map(game => game.gamename);
+        search(null, [], "gamename-asc", games)[0].elements.reverse();
+        const compare = vi.spyOn(String.prototype, "localeCompare");
+        try {
+            const filtered = search(null, liked, "gamename-asc", games);
+            expect(compare).not.toHaveBeenCalled();
+            expect(names(filtered[0].elements)).toEqual(["A", "B"]);
+        } finally {
+            compare.mockRestore();
+        }
+        expect(names(search(null, [], "gamename-desc", games)[0].elements)).toEqual(["C", "B", "A"]);
+        const updated = [{ ...games[0], gamename: "Z" }, games[2]];
+        expect(names(search(null, [], "gamename-asc", updated)[0].elements)).toEqual(["C", "Z"]);
+    });
+
     it("should filter by provided options", () => {
         const filteredOptions: Option<number>[] = [
             { label: "Game A", value: 1 },

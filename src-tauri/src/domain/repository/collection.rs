@@ -144,6 +144,7 @@ pub trait CollectionRepository {
         id: &Id<CollectionElement>,
         play_status: i32,
     ) -> Result<()>;
+    async fn update_play_status_batch(&self, ids: &[i32], play_status: i32) -> Result<()>;
     async fn apply_play_time_update(
         &self,
         id: &Id<CollectionElement>,

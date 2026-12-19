@@ -5,6 +5,7 @@ import type {
   CollectionElementDetail,
   PlayStatus,
   Screenshot,
+  ScreenshotGame,
 } from "@/lib/types";
 import {
   invoke as tauriInvoke,
@@ -254,6 +255,9 @@ export const commandUpdateElementPlayStatus = async (id: number, playStatus: Pla
   return await invoke<void>("update_element_play_status", { id, playStatus });
 };
 
+export const commandUpdatePlayStatusBatch = (ids: number[], playStatus: PlayStatus) =>
+  invoke<void>("update_play_status_batch", { ids, playStatus });
+
 export const commandAdjustUntrackedPlayTimeSeconds = async (
   id: number,
   seconds: number
@@ -461,6 +465,12 @@ export const commandGetTrackingState = async () => {
 export const commandGetGameScreenshots = async (gameId: number) => {
   return await invoke<Screenshot[]>("get_game_screenshots", { gameId });
 };
+
+export const commandGetScreenshotGames = () =>
+  invoke<ScreenshotGame[]>("get_screenshot_games", {});
+
+export const commandRepairScreenshotThumbnail = (gameId: number, screenshotId: number) =>
+  invoke<string | null>("repair_screenshot_thumbnail", { gameId, screenshotId });
 
 export const commandImportScreenshot = async (
   gameId: number,

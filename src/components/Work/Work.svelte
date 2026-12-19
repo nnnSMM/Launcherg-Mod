@@ -72,7 +72,7 @@
 >
   <div class="w-full min-h-0 flex justify-center">
     {#if work && element}
-      {#key work.imgUrl}
+      {#key work.id}
         <WorkLayout {sectioned} {presentation} {work} {element} {scrollY} />
       {/key}
     {/if}

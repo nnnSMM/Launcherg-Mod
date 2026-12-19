@@ -486,6 +486,31 @@ impl CollectionRepository for RepositoryImpl<CollectionElement> {
             .await?;
         Ok(())
     }
+    async fn update_play_status_batch(&self, ids: &[i32], play_status: i32) -> anyhow::Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut statement =
+            QueryBuilder::<Sqlite>::new("UPDATE collection_elements SET play_status = ");
+        statement.push_bind(play_status).push(" WHERE id IN (");
+        let mut separated = statement.separated(", ");
+        for &id in ids {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated(")");
+
+        // A selection may have changed since the editor was opened. Only
+        // acknowledge a batch if every selected registration still exists.
+        let mut transaction = self.pool.0.begin().await?;
+        let result = statement.build().execute(&mut transaction).await?;
+        anyhow::ensure!(
+            result.rows_affected() == ids.len() as u64,
+            "更新対象のゲームが見つかりません"
+        );
+        transaction.commit().await?;
+        Ok(())
+    }
+
     async fn apply_play_time_update(
         &self,
         id: &Id<CollectionElement>,
@@ -1261,6 +1286,38 @@ mod persistence_tests {
     use crate::infrastructure::repositoryimpl::driver::Db;
     use chrono::{NaiveDate, TimeZone};
     use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn play_status_batch_changes_only_the_selection_and_rolls_back_missing_ids() {
+        let repository = setup_repository().await;
+        let pool = &*repository.pool.0;
+        query("ALTER TABLE collection_elements ADD COLUMN play_status INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await
+            .unwrap();
+        query("INSERT INTO collection_elements (id) VALUES (1), (2), (3)")
+            .execute(pool)
+            .await
+            .unwrap();
+        repository
+            .update_play_status_batch(&[3, 1], 2)
+            .await
+            .unwrap();
+        assert!(repository
+            .update_play_status_batch(&[2, 4], 1)
+            .await
+            .is_err());
+        assert!(repository
+            .update_play_status_batch(&[3, 3], 1)
+            .await
+            .is_err());
+        let states: Vec<i32> =
+            sqlx::query_scalar("SELECT play_status FROM collection_elements ORDER BY id")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(states, vec![2, 0, 2]);
+    }
 
     async fn setup_repository() -> RepositoryImpl<CollectionElement> {
         let pool = SqlitePoolOptions::new()

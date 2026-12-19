@@ -1,7 +1,7 @@
 import type { CollectionElement } from "@/lib/types";
 import { PlayStatus } from "@/lib/types";
 import {
-  createLocalStorageWritable,
+  createWritable,
   readLocalStorageJson,
   writeLocalStorageJson,
 } from "@/lib/utils";
@@ -80,12 +80,8 @@ export const searchAttributes = () => {
   const initialOrStoredAttributes = normalizeSearchAttributes(
     readLocalStorageJson("search-attributes", INITIAL_ATTRIBUTES),
   );
-  writeLocalStorageJson("search-attributes", initialOrStoredAttributes);
-
-  const [attributes, getAttributes] = createLocalStorageWritable<Attribute[]>(
-    "search-attributes",
-    initialOrStoredAttributes
-  );
+  const [attributes, getAttributes] = createWritable(initialOrStoredAttributes);
+  attributes.subscribe(value => writeLocalStorageJson("search-attributes", value));
 
   const toggleEnable = (key: AttributeKey) => {
     const exclusive = [PLAY_STATUS_KEYS, NUKIGE_KEYS].find(group => group.includes(key));
@@ -95,7 +91,7 @@ export const searchAttributes = () => {
         if (attr.key === key) return { ...attr, enabled };
         if (exclusive?.includes(attr.key)) return { ...attr, enabled: false };
         return attr;
-      }).sort((a, b) => EXPECTED_KEYS.indexOf(a.key) - EXPECTED_KEYS.indexOf(b.key));
+      });
     });
   };
 
@@ -104,8 +100,12 @@ export const searchAttributes = () => {
       subscribe: attributes.subscribe,
     },
     toggleEnable,
-    clear: () => {
-      if (getAttributes().some(attr => attr.enabled)) attributes.set(createInitialAttributes());
+    clear: (keepFavorite = false) => {
+      const current = getAttributes();
+      if (!current.some(attr => attr.enabled && (!keepFavorite || attr.key !== "like"))) return;
+      attributes.set(keepFavorite
+        ? current.map(attr => attr.key === "like" ? attr : { ...attr, enabled: false })
+        : createInitialAttributes());
     },
   };
 };

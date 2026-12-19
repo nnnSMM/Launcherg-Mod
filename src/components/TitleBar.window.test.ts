@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   discordStatus:vi.fn(),setDiscord:vi.fn(),
   save:vi.fn(), minimize:vi.fn(), close:vi.fn(), toggle:vi.fn(), drag:vi.fn(),
   isMaximized:vi.fn(), onResized:vi.fn(), unlisten:vi.fn(), report:vi.fn(), toggleUpdate:vi.fn(),
+  loadDialog: vi.fn(),
 }));
 vi.mock("@/store/update",async()=>{const {writable}=await import("svelte/store");const store=writable({status:"idle",update:null as object|null,isDialogOpen:false});return {appUpdate:{...store,toggleDialog:()=>{mocks.toggleUpdate();store.update(value=>({...value,isDialogOpen:!value.isDialogOpen}));},closeDialog:()=>store.update(value=>({...value,isDialogOpen:false}))}};});
 vi.mock("svelte", async () => {
@@ -27,9 +28,18 @@ vi.mock("svelte-spa-router",async()=>({push:vi.fn(),link:()=>({destroy:vi.fn()})
 vi.mock("@/store/theme",async()=>({theme:(await import("svelte/store")).writable("dark")}));
 vi.mock("@/lib/command",()=>({commandDiscordPresenceStatus:mocks.discordStatus,commandSetDiscordPresenceEnabled:mocks.setDiscord,commandSaveMainWindowState:mocks.save,commandUpsertCollectionElement:vi.fn()}));
 vi.mock("@/lib/errors",()=>({reportError:mocks.report,getFriendlyErrorMessage:()=>"失敗"}));
-vi.mock("@/components/Sidebar/ImportAutomatically.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
-vi.mock("@/components/Sidebar/ImportManually.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
-vi.mock("@/components/Work/QRCode.svelte",async()=>import("../test/LaunchModeLayout.svelte"));
+vi.mock("@/components/Sidebar/ImportAutomatically.svelte",async()=>{
+  mocks.loadDialog("auto");
+  return import("../test/TitleBarDialog.svelte");
+});
+vi.mock("@/components/Sidebar/ImportManually.svelte",async()=>{
+  mocks.loadDialog("manual");
+  return import("../test/TitleBarDialog.svelte");
+});
+vi.mock("@/components/Work/QRCode.svelte",async()=>{
+  mocks.loadDialog("qr");
+  return import("../test/TitleBarDialog.svelte");
+});
 
 let component:TitleBar | undefined;
 function recordListeners(prototype:EventTarget) {
@@ -77,6 +87,36 @@ function activate(root:HTMLElement, label:string) {
 }
 
 describe("タイトルバーからの実際のウィンドウ操作",()=>{
+  it("リサイズ中の問い合わせをまとめ、後から確定した最大化状態を表示する", async () => {
+    const root = await mount();
+    let resolve!: (maximized: boolean) => void;
+    mocks.isMaximized.mockClear()
+      .mockImplementationOnce(() => new Promise<boolean>(done => { resolve = done; }))
+      .mockResolvedValueOnce(true);
+    for (let i = 0; i < 50; i++) mocks.resized?.();
+    expect(mocks.isMaximized).toHaveBeenCalledOnce();
+    resolve(false);
+    await vi.waitFor(() => expect(root.querySelector('[aria-label="元のサイズに戻す"]')).toBeTruthy());
+    expect(mocks.isMaximized).toHaveBeenCalledTimes(2);
+  });
+
+  it("起動時は追加画面とQRコードを読み込まず、選択した画面だけを開く", async () => {
+    const root = await mount();
+    expect(mocks.loadDialog).not.toHaveBeenCalled();
+    activate(root, "ゲーム追加");
+    await vi.waitFor(() => expect(document.querySelector(".import-methods button")).toBeTruthy());
+    expect(mocks.loadDialog).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>(".import-methods button:last-child")!.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-test-dialog]")).toBeTruthy());
+    expect(mocks.loadDialog.mock.calls).toEqual([["manual"]]);
+    document.querySelector<HTMLButtonElement>("[data-test-dialog]")!.click();
+    await tick();
+    expect(document.querySelector("[data-test-dialog]")).toBeNull();
+    activate(root, "コントローラー");
+    await vi.waitFor(() => expect(document.querySelector("[data-test-dialog]")).toBeTruthy());
+    expect(mocks.loadDialog.mock.calls).toEqual([["manual"], ["qr"]]);
+  });
+
   it("閉じた後はポインターが動くまでホバー表示を解除する",
     async () => {
       const root = await mount();

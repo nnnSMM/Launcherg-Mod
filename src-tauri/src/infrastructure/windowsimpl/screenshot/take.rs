@@ -243,7 +243,7 @@ pub fn take_screenshot_by_top_window(filepath: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn take_fullscreen_screenshot(filepath: &str) -> anyhow::Result<()> {
+pub fn take_fullscreen_screenshot(filepath: &str) -> anyhow::Result<image::RgbaImage> {
     let screens = Screen::all()?;
     let screen = screens
         .iter()
@@ -252,8 +252,7 @@ pub fn take_fullscreen_screenshot(filepath: &str) -> anyhow::Result<()> {
         .context("No display found")?;
     let image = screen.capture()?;
     image.save(filepath)?;
-
-    Ok(())
+    Ok(image)
 }
 
 #[cfg(test)]

@@ -87,6 +87,58 @@ describe("big picture touch flow", () => {
     if (originalTauriInternals) Object.defineProperty(window, "__TAURI_INTERNALS__", originalTauriInternals);
     else Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
+  it("1万作品でも表示範囲だけを描画し、範囲外への移動・並べ替え後の復帰に追従する", async () => {
+    const games = Array.from({ length: 10000 }, (_, i) =>
+      game(i + 1, { gamename: "作品" + String(i).padStart(5, "0") }));
+    library.set(games);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 200,
+    } as DOMRect);
+    try {
+      component = new BigPicture({ target: document.body });
+      const grid = document.querySelector<HTMLElement>(".game-grid")!;
+      grid.style.rowGap = "10px";
+      const viewport = grid.parentElement!;
+      const tiles = () => [...document.querySelectorAll<HTMLButtonElement>(".game-tile")];
+      expect(tiles().length).toBeLessThan(30);
+      await tick();
+      await tick();
+      expect(grid.style.paddingBottom).toBe((3334 - 6) * 210 + "px");
+      const last = tiles().at(-1)!;
+      const target = Number(last.parentElement!.dataset.gameIndex) + 3;
+      last.focus();
+      await pressKey("ArrowDown");
+      await tick();
+      expect(document.activeElement?.parentElement?.dataset.gameIndex).toBe(String(target));
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+
+      viewport.scrollTop = 3334 * 210 - 600;
+      viewport.dispatchEvent(new Event("scroll"));
+      await tick();
+      expect(tiles().length).toBeLessThan(30);
+      expect(tiles().at(-1)?.parentElement?.dataset.gameId).toBe("10000");
+      expect(document.activeElement).toBe(viewport);
+      await pressKey("ArrowDown");
+      expect(document.activeElement?.parentElement?.dataset.gameIndex).toBe("9996");
+      library.set(games.map(game => game.id === 9997 ? { ...game, lastPlayAt: "2026-11-30" } : game));
+      await tick();
+      expect(document.activeElement).toBe(viewport);
+      tiles().at(-1)!.click();
+      await tick();
+      library.set([...games.slice(0, -1), { ...games[9999], lastPlayAt: "2026-12-01" }]);
+      await tick();
+      await pressKey("Escape");
+      await tick();
+      expect(document.activeElement).toBe(tiles()[0]);
+      expect(document.activeElement?.parentElement?.dataset.gameId).toBe("10000");
+      expect(tiles().length).toBeLessThan(30);
+    } finally {
+      height.mockRestore();
+      bounds.mockRestore();
+    }
+  });
+
   it("再取得された表紙は同じゲームID・パスでも再表示する", async () => {
     library.set([game(1, { thumbnail: "cover.png", updatedAt: "before" })]);
     component = new BigPicture({ target: document.body });

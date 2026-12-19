@@ -6,10 +6,10 @@
     PlayStatus as PlayStatusType,
   } from "@/lib/types";
   import { PlayStatus } from "@/lib/types";
-  import { playStatusFilterKey } from "@/lib/playStatus";
+  import { isCurrentPlayStatus, playStatusFilterKey } from "@/lib/playStatus";
   import {
     commandGetAllElements,
-    commandUpdateElementPlayStatus,
+    commandUpdatePlayStatusBatch,
   } from "@/lib/command";
   import { bulkEditorSelection } from "@/store/pageSession";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
@@ -43,6 +43,13 @@
 
   const allGamesFromApi = writable<CollectionElement[]>([]);
   const selectedGameIdsStore = bulkEditorSelection;
+  const batchSize = 64;
+  function replaceGames(games: CollectionElement[]) {
+    allGamesFromApi.set(games);
+    const availableIds = new Set(games.map(game => game.id));
+    const remaining = new Set([...$selectedGameIdsStore].filter(id => availableIds.has(id)));
+    if (remaining.size !== $selectedGameIdsStore.size) selectedGameIdsStore.set(remaining);
+  }
   let targetPlayStatusStore = localStorageWritable<PlayStatusType>(
     "bulkEditorTargetPlayStatus",
     PlayStatus.Unplayed,
@@ -91,9 +98,7 @@
     try {
       const games = await commandGetAllElements();
       if (!isDisposed && requestId === loadRequestId) {
-        allGamesFromApi.set(games);
-        const availableIds = new Set(games.map(game => game.id));
-        selectedGameIdsStore.update(ids => new Set([...ids].filter(id => availableIds.has(id))));
+        replaceGames(games);
       }
     } catch (e) {
       if (!isDisposed && requestId === loadRequestId) {
@@ -162,61 +167,73 @@
 
   const handleBulkUpdate = async () => {
     if (isSaving) return;
-    const currentSelectedIds = new Set($selectedGameIdsStore);
-    if (currentSelectedIds.size === 0) {
+    const currentSelectedIds = [...$selectedGameIdsStore];
+    if (currentSelectedIds.length === 0) {
       showInfoToast("一括設定するゲームを選択してください。");
       return;
     }
     const targetPlayStatus = $targetPlayStatusStore;
+    if (!isCurrentPlayStatus(targetPlayStatus)) {
+      showErrorToast("変更先のプレイ状況を選び直してください。");
+      return;
+    }
     isSaving = true;
     saveProgress = 0;
-    saveTotal = currentSelectedIds.size;
+    saveTotal = currentSelectedIds.length;
     let successCount = 0;
 
-    let updateFailed = false;
+    // Rebuild search and masonry once, after all confirmed batches.
+    const applyConfirmed = () => {
+      if (!successCount) return;
+      const changed = new Set(currentSelectedIds.slice(0, successCount));
+      allGamesFromApi.update(games => games.map(game =>
+        changed.has(game.id) ? { ...game, playStatus: targetPlayStatus } : game,
+      ));
+    };
     try {
-      try {
-        for (const gameId of currentSelectedIds) {
-          if (isDisposed) return;
-          await commandUpdateElementPlayStatus(gameId, targetPlayStatus);
-          successCount++;
-          if (isDisposed) return;
-          selectedGameIdsStore.update(ids => deselectAll([{ id: gameId }], ids));
-          saveProgress = successCount;
-          allGamesFromApi.update((games) => games.map((game) =>
-            game.id === gameId ? { ...game, playStatus: targetPlayStatus } : game,
-          ));
-        }
-        showInfoToast(`${successCount}件のゲームのプレイ状況を更新しました。`);
-      } catch (error) {
+      while (successCount < currentSelectedIds.length) {
         if (isDisposed) return;
-        updateFailed = true;
-        reportError("bulk.playStatus.update", error);
-        showErrorToast(`プレイ状況の一括更新に失敗しました（${successCount}件は更新済み）。`);
+        const selection = $selectedGameIdsStore;
+        const batch = currentSelectedIds.slice(successCount, successCount + batchSize);
+        await commandUpdatePlayStatusBatch(batch, targetPlayStatus);
+        successCount += batch.length;
+        // Selection survives navigation. Never clear a newer selection on return.
+        if (get(selectedGameIdsStore) === selection) {
+          const remaining = new Set(selection);
+          for (const id of batch) remaining.delete(id);
+          selectedGameIdsStore.set(remaining);
+        }
+        if (isDisposed) return;
+        saveProgress = successCount;
       }
+      applyConfirmed();
+      showInfoToast(`${successCount}件のゲームのプレイ状況を更新しました。`);
+    } catch (error) {
+      if (isDisposed) return;
+      reportError("bulk.playStatus.update", error);
+      showErrorToast(`プレイ状況の一括更新に失敗しました（${successCount}件は更新済み）。`);
 
       // 更新済みのDBを逆書込みしない。部分失敗時は実際の状態を再取得する。
-      if (updateFailed) {
-        try {
-          const games = await commandGetAllElements();
-          if (isDisposed) return;
-          allGamesFromApi.set(games);
-        } catch (error) {
-          if (isDisposed) return;
-          loadError = getFriendlyErrorMessage(error, "更新後のゲームリストの読み込みに失敗しました");
-          reportError("bulk.playStatus.refresh", error);
-          showErrorToast(loadError);
-        }
-      }
-      if (isDisposed) return;
       try {
-        await sidebarCollectionElements.refetch();
+        const games = await commandGetAllElements();
+        if (isDisposed) return;
+        replaceGames(games);
       } catch (error) {
         if (isDisposed) return;
-        reportError("bulk.playStatus.sidebar.refresh", error);
-        showErrorToast(getFriendlyErrorMessage(error, "更新後の一覧再取得に失敗しました"));
+        applyConfirmed();
+        loadError = getFriendlyErrorMessage(error, "更新後のゲームリストの読み込みに失敗しました");
+        reportError("bulk.playStatus.refresh", error);
+        showErrorToast(loadError);
       }
     } finally {
+      if (!isDisposed || successCount > 0) {
+        try {
+          await sidebarCollectionElements.refetch();
+        } catch (error) {
+          reportError("bulk.playStatus.sidebar.refresh", error);
+          if (!isDisposed) showErrorToast(getFriendlyErrorMessage(error, "更新後の一覧再取得に失敗しました"));
+        }
+      }
       if (!isDisposed) {
         isSaving = false;
         saveProgress = 0;

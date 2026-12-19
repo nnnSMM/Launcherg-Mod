@@ -6,7 +6,7 @@
   import { SORT_LABELS } from "@/components/Sidebar/sort";
   import { ATTRIBUTE_LABELS, PLAY_STATUS_KEYS } from "@/components/Sidebar/searchAttributes";
   import { query } from "@/store/query";
-  import { clearLibraryFilters, currentAttributes, currentSortOrder, toggleAttribute } from "@/store/viewSettings";
+  import { clearLibraryFilters, currentAttributes, currentSortOrder, resetLibraryOptions, toggleAttribute } from "@/store/viewSettings";
 
   export let count: number | null;
   export let title = "";
@@ -19,7 +19,7 @@
   let showResults: HTMLButtonElement;
   function resetFilters() {
     showResults.focus({ preventScroll: true });
-    filters.forEach(attr => toggleAttribute(attr.key));
+    resetLibraryOptions();
   }
   $: active = $currentAttributes.filter(a => a.enabled);
   $: statuses = $currentAttributes.filter(a => PLAY_STATUS_KEYS.includes(a.key));

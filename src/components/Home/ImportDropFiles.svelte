@@ -2,7 +2,8 @@
   import { registerCollectionElementDetails } from "@/lib/registerCollectionElementDetails";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
-  import ImportManually from "@/components/Sidebar/ImportManually.svelte";
+  import { loadComponentWithDeadline } from "@/lib/componentLoader";
+  import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import { commandUpsertCollectionElement } from "@/lib/command";
   import { showErrorToast, showInfoToast } from "@/lib/toast";
   import { showGameRegistrationToast } from "@/lib/gameRegistrationToast";
@@ -63,6 +64,8 @@
   });
 
   let isOpenImportFileDrop = false;
+  const loadManualImport = () => loadComponentWithDeadline(
+    () => import("@/components/Sidebar/ImportManually.svelte"), "component.manualImport");
   let importFileDropPathIndex = -1;
   let importFileDropPaths: string[] = [];
 
@@ -105,11 +108,15 @@
 </script>
 
 {#if isOpenImportFileDrop && importFileDropPathIndex !== -1 && importFileDropPaths.length}
-  <ImportManually
-    bind:isOpen={isOpenImportFileDrop}
-    path={importFileDropPaths[importFileDropPathIndex]}
-    cancelText="スキップ"
-    on:confirm={(e) => importManually(e.detail)}
-    on:cancel={skipImport}
-  />
+  {#await loadManualImport() then { default: ImportManually }}
+    <ImportManually
+      bind:isOpen={isOpenImportFileDrop}
+      path={importFileDropPaths[importFileDropPathIndex]}
+      cancelText="スキップ"
+      on:confirm={(e) => importManually(e.detail)}
+      on:cancel={skipImport}
+    />
+  {:catch error}
+    <LoadFailure {error} scope="component.manualImport" />
+  {/await}
 {/if}

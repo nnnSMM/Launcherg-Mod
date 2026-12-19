@@ -10,13 +10,17 @@ let refreshAfterPlay: (() => Promise<void>) | undefined;
 const isStarting = ({ phase }: TrackingSession) => phase === "launching" || phase === "discovering";
 
 // 起動要求の受付後も、本体の検出を待つ間だけ同じ作品のPlayを止める。
-export const startingGameIds = derived([pendingStarts, trackingState], ([pending, state]) => {
+let lastStarting = new Set<number>();
+export const startingGameIds = derived([pendingStarts, trackingState], ([pending, state], set) => {
   const ids = new Set(pending.keys());
   for (const session of state?.sessions ?? []) {
     if (isStarting(session)) ids.add(session.gameId);
   }
-  return ids;
-});
+  // Pending, launching and discovering all show the same busy button.
+  if (lastStarting.size === ids.size && [...ids].every(id => lastStarting.has(id))) return;
+  lastStarting = ids;
+  set(ids);
+}, lastStarting);
 
 export const startProcessMap = derived(trackingState, (state) => {
   const processes: Record<number, number> = {};

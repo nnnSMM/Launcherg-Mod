@@ -106,7 +106,10 @@ describe("launchGame", () => {
       const firstBusy = busy.indexOf(true);
       await request;
       expect(firstBusy).toBeGreaterThanOrEqual(0);
-      expect(busy.slice(firstBusy)).not.toContain(false);
+      expect(busy.slice(firstBusy)).toEqual([true]);
+      trackingState.update(state => state && { ...state, revision: 2,
+        sessions: state.sessions.map(session => ({ ...session, phase: "tracking", processId: 42 })) });
+      expect(busy.slice(firstBusy)).toEqual([true, false]);
     } finally {
       stop();
       dispose();

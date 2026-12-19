@@ -5,7 +5,6 @@
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import tippy, { type Props as TippyOption } from "tippy.js";
   import { link, push, location } from "svelte-spa-router";
   import { isWorkDetailRoute } from "@/lib/routeHelper";
   import { BIG_PICTURE_PATH } from "@/lib/bigPicture";
@@ -15,8 +14,8 @@
   import SearchInput from "@/components/Sidebar/SearchInput.svelte";
   import { query } from "@/store/query";
   import ImportPopover from "@/components/Sidebar/ImportPopover.svelte";
-  import ImportAutomatically from "@/components/Sidebar/ImportAutomatically.svelte";
-  import ImportManually from "@/components/Sidebar/ImportManually.svelte";
+  import { loadComponentWithDeadline } from "@/lib/componentLoader";
+  import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import {
     commandSaveMainWindowState,
     commandUpsertCollectionElement,
@@ -33,7 +32,6 @@
   import { theme, type AppTheme } from "@/store/theme";
   import UpdateBadge from "@/components/Update/UpdateBadge.svelte";
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
-  import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
 
@@ -84,6 +82,12 @@
   let isOpenImportAutomatically = false;
   let isOpenImportManually = false;
   let isOpenMobileCompanion = false;
+  const loadAutomaticImport = () => loadComponentWithDeadline(
+    () => import("@/components/Sidebar/ImportAutomatically.svelte"), "component.automaticImport");
+  const loadManualImport = () => loadComponentWithDeadline(
+    () => import("@/components/Sidebar/ImportManually.svelte"), "component.manualImport");
+  const loadQrCode = () => loadComponentWithDeadline(
+    () => import("@/components/Work/QRCode.svelte"), "component.qrCode");
   let closeButton: HTMLButtonElement;
   let closeHover: "normal" | "closing" | "suppressed" = "normal";
   $: closeHoverClass = closeHover === "normal"
@@ -93,27 +97,10 @@
   $: themeTooltip = ($theme === "dark" ? navLabels.light : navLabels.dark) + "に切り替え";
   $: sidebarTooltip = $showSidebar ? "サイドバーを閉じる" : "サイドバーを開く";
 
-  const titlebarTooltipAction = (node: HTMLElement, label: string) => {
-    const tp = tippy(node, {
-      content: label,
-      placement: "bottom",
-      theme: "titlebar",
-      arrow: false,
-      delay: [320, 50],
-      onShow() {
-        if (node.matches(':is([data-standard-add], [data-discord])[aria-expanded="true"]')) return false;
-      },
-      offset: [0, 6],
-    } satisfies Partial<TippyOption>);
-
-    return {
-      update(nextLabel: string) {
-        tp.setProps({ content: nextLabel });
-      },
-      destroy() {
-        tp.destroy();
-      },
-    };
+  const titlebarTooltip = {
+    "data-tippy-placement": "bottom",
+    "data-tippy-theme": "titlebar",
+    "data-tippy-offset": "[0,6]",
   };
 
   const importManually = async (arg: {
@@ -150,23 +137,34 @@
   onMount(() => {
     const openImport = () => addButton?.click();
     window.addEventListener("launcherg-open-import", openImport);
-    const setup = async () => {
-      isMaximized = await appWindow.isMaximized();
-      return appWindow.onResized(() => {
-        void appWindow
-          .isMaximized()
-          .then((nextIsMaximized) => {
-            isMaximized = nextIsMaximized;
-          })
-          .catch((error) => reportError("window.resize", error));
-      });
+    let disposed = false;
+    let checking = false;
+    let resized = false;
+    const refreshMaximized = async () => {
+      if (disposed) return;
+      if (checking) {
+        resized = true;
+        return;
+      }
+      checking = true;
+      do {
+        resized = false;
+        try {
+          const next = await appWindow.isMaximized();
+          if (!disposed && !resized) isMaximized = next;
+        } catch (error) {
+          if (!disposed) reportError("window.resize", error);
+        }
+      } while (!disposed && resized);
+      checking = false;
     };
 
     const cleanup = manageAsyncCleanup(
-      setup(),
+      appWindow.onResized(refreshMaximized),
       (error) => reportError("window.resize.listen", error),
     );
-    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
+    void refreshMaximized();
+    return () => { disposed = true; cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
   });
 
   async function saveMainWindowStateIfNeeded() {
@@ -288,7 +286,7 @@
             {#if action === "add"}
               <APopover bind:open={isOpenImportPanel} focusOptions panelClass="right-0 import-panel" let:close>
                 <button bind:this={addButton} data-titlebar-action data-standard-add slot="button" type="button"
-                  aria-expanded={isOpenImportPanel} aria-label={navLabels.gameAdd} use:titlebarTooltipAction={navLabels.gameAdd} class="bar-button">
+                  aria-expanded={isOpenImportPanel} aria-label={navLabels.gameAdd} {...titlebarTooltip} title={navLabels.gameAdd} class="bar-button">
                   <LibraryIcon name="add" size={17} />
                   <span class="add-label">ゲームを追加</span>
                   <span class="add-chevron"><LibraryIcon name="down" size={15} /></span>
@@ -299,18 +297,18 @@
               {#if !isDemoBuild}
                 <APopover bind:open={discordOpen} focusOptions centered panelClass="discord-panel">
                   <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
-                    aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip} class="bar-button">
+                    aria-expanded={discordOpen} {...titlebarTooltip} title={discordTooltip} class="bar-button">
                     <span class="i-iconoir-discord" aria-hidden="true"></span>
                   </button>
                   <DiscordSettings />
                 </APopover>
               {/if}
             {:else if action === "home"}
-              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} use:titlebarTooltipAction={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
+              <a data-titlebar-action href={isDemoBuild ? "/demo" : "/"} use:link aria-label={navLabels.home} {...titlebarTooltip} title={navLabels.home} class="wordmark"><BrandMark /><span>Launcherg</span></a>
             {:else}
               <button data-titlebar-action type="button" aria-label={actionLabel(action, themeTooltip)}
                 aria-expanded={action === "sidebar" ? $showSidebar : undefined}
-                use:titlebarTooltipAction={action === "sidebar" ? sidebarTooltip : actionLabel(action, themeTooltip)}
+                {...titlebarTooltip} title={action === "sidebar" ? sidebarTooltip : actionLabel(action, themeTooltip)}
                 class="bar-button" class:reverse={action === "forward"} disabled={action === "back" ? !$canGoBack : action === "forward" ? !$canGoForward : false} on:click={() => runAction(action)}>
                 {#if action === "sidebar"}
                   <LibraryIcon name={$showSidebar ? "sidebarClose" : "sidebarOpen"} />
@@ -367,17 +365,29 @@
 {/if}
 
 {#if isOpenImportAutomatically}
-  <ImportAutomatically bind:isOpen={isOpenImportAutomatically} />
+  {#await loadAutomaticImport() then { default: ImportAutomatically }}
+    <ImportAutomatically bind:isOpen={isOpenImportAutomatically} />
+  {:catch error}
+    <LoadFailure {error} scope="component.automaticImport" />
+  {/await}
 {/if}
 {#if isOpenImportManually}
-  <ImportManually
-    bind:isOpen={isOpenImportManually}
-    on:confirm={(e) => importManually(e.detail)}
-    on:cancel={() => (isOpenImportManually = false)}
-  />
+  {#await loadManualImport() then { default: ImportManually }}
+    <ImportManually
+      bind:isOpen={isOpenImportManually}
+      on:confirm={(e) => importManually(e.detail)}
+      on:cancel={() => (isOpenImportManually = false)}
+    />
+  {:catch error}
+    <LoadFailure {error} scope="component.manualImport" />
+  {/await}
 {/if}
 {#if isOpenMobileCompanion}
-  <QrCode bind:isOpen={isOpenMobileCompanion} />
+  {#await loadQrCode() then { default: QrCode }}
+    <QrCode bind:isOpen={isOpenMobileCompanion} />
+  {:catch error}
+    <LoadFailure {error} scope="component.qrCode" />
+  {/await}
 {/if}
 {#if variant === "main"}
   <UpdateDialog designed getAnchor={updateAnchor} />

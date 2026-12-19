@@ -35,6 +35,24 @@ const createMockElement = (overrides: Partial<CollectionElement> = {}): Collecti
 });
 
 describe('searchAttributes storage', () => {
+    it('絞り込みのリセットはお気に入りを残して一度だけ更新する', () => {
+        const { attributes, toggleEnable, clear } = searchAttributes();
+        for (const key of [ATTRIBUTES.LIKE, ATTRIBUTES.PLAYING, ATTRIBUTES.NOT_NUKIGE, ATTRIBUTES.EXIST_PATH]) {
+            toggleEnable(key);
+        }
+        const changed = vi.fn();
+        const stop = attributes.subscribe(changed);
+        changed.mockClear();
+        clear(true);
+        clear(true);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(get(attributes).filter(a => a.enabled).map(a => a.key)).toEqual(['like']);
+        expect(JSON.parse(localStorage.getItem('search-attributes')!)).toEqual(get(attributes));
+        clear();
+        expect(get(attributes).some(a => a.enabled)).toBe(false);
+        stop();
+    });
+
     beforeEach(() => {
         localStorage.clear();
     });

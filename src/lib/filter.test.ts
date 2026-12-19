@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { toRomaji } from "wanakana";
 import { collectionElementsToOptions, useFilter, type Option } from './filter';
 import type { CollectionElement } from './types';
-import { get, writable, type Writable } from 'svelte/store';
+import { derived, get, writable, type Writable } from 'svelte/store';
 
 // wanakanaのモック
 vi.mock('wanakana', () => ({
@@ -108,6 +108,73 @@ describe('useFilter', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it("購読時と候補更新時に一覧を一度だけ構築し、遅延タイマーでも重複通知しない", () => {
+        const source = writable([{ label: "A", value: 1 }]);
+        const build = vi.fn((items: Option<number>[]) => items);
+        const options = derived(source, build);
+        const query = writable("a");
+        const { filtered } = useFilter(query, options, () => get(options));
+        const notify = vi.fn();
+        const unsubscribe = filtered.subscribe(notify);
+        vi.runAllTimers();
+        expect(build).toHaveBeenCalledOnce();
+        expect(notify).toHaveBeenCalledOnce();
+        query.set("b");
+        source.set([{ label: "B", value: 2 }]);
+        vi.runAllTimers();
+        expect(build).toHaveBeenCalledTimes(2);
+        expect(notify).toHaveBeenCalledTimes(2);
+        expect(get(filtered).map(row => row.value)).toEqual([2]);
+        unsubscribe();
+    });
+
+    it("通常のかな検索はローマ字変換を行わず、必要な検索で変換する", () => {
+        vi.mocked(toRomaji).mockClear();
+        const source = collectionElementsToOptions([
+            { id: 1, gamename: "作品", gamenameRuby: "サクヒン", brandname: "会社", brandnameRuby: "カイシャ" },
+        ] as CollectionElement[]);
+        const query = writable("さくひん");
+        const { filtered } = useFilter(query, writable(source), () => source, 0);
+        const stop = filtered.subscribe(() => {});
+        expect(get(filtered)).toHaveLength(1);
+        query.set("ほか");
+        expect(get(filtered)).toHaveLength(0);
+        expect(toRomaji).not.toHaveBeenCalled();
+        query.set("romaji");
+        expect(get(filtered)).toHaveLength(1);
+        expect(toRomaji).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
+    it("アイドル時間の分だけ検索の準備を進め、候補更新・購読終了時に残りを破棄する", () => {
+        const callbacks = new Map<number, IdleRequestCallback>();
+        let id = 0;
+        vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => {
+            callbacks.set(++id, fn);
+            return id;
+        });
+        vi.stubGlobal("cancelIdleCallback", (task: number) => callbacks.delete(task));
+        const first = vi.fn();
+        const second = vi.fn();
+        const options = writable([
+            { label: "A", value: 1, prepareSearch: first },
+            { label: "B", value: 2, prepareSearch: second },
+        ]);
+        const { filtered } = useFilter(writable(""), options, () => get(options));
+        const stop = filtered.subscribe(() => {});
+        expect(first).not.toHaveBeenCalled();
+        const run = callbacks.get(1)!;
+        callbacks.delete(1);
+        run({ didTimeout: false, timeRemaining: vi.fn().mockReturnValueOnce(5).mockReturnValue(0) });
+        expect(first).toHaveBeenCalledOnce();
+        expect(second).not.toHaveBeenCalled();
+        expect(callbacks.has(2)).toBe(true);
+        options.set([{ label: "C", value: 3, prepareSearch: vi.fn() }]);
+        expect([...callbacks.keys()]).toEqual([3]);
+        stop();
+        expect(callbacks.size).toBe(0);
     });
 
     it('options更新時にquery購読を増やさず、最新候補で絞り込む', () => {

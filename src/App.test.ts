@@ -135,6 +135,8 @@ describe("App window initialization", () => {
         .__TAURI_INTERNALS__ = {};
       const { default: App } = await import("./App.svelte");
       const { tick } = await import("svelte");
+      // Keep Vite's cold compilation outside the wait for the mounted tray menu.
+      await import("./views/TrayMenu.svelte");
       const app = new App({ target: document.body });
 
       await tick();

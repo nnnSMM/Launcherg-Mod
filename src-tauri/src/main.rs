@@ -383,6 +383,7 @@ fn main() {
             command::repair_game_images,
             command::update_element_like,
             command::update_element_play_status, // 追加
+            command::update_play_status_batch,
             command::adjust_untracked_play_time_seconds,
             command::get_collection_element_daily_play_times,
             command::get_all_collection_element_daily_play_times,
@@ -419,6 +420,8 @@ fn main() {
             command::get_tracking_state,
             command::get_game_screenshots,
             command::get_all_screenshots,
+            command::get_screenshot_games,
+            command::repair_screenshot_thumbnail,
             command::open_screenshot_window,
             command::app_log,
             command::import_screenshot,

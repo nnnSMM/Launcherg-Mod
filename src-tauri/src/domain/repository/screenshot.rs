@@ -17,6 +17,8 @@ pub struct Screenshot {
 
 #[async_trait]
 pub trait ScreenshotRepository {
+    async fn get_game_ids(&self) -> anyhow::Result<Vec<i32>>;
+    async fn get_game_names(&self) -> anyhow::Result<Vec<(i32, String, String)>>;
     async fn get_by_game_id(
         &self,
         game_id: &Id<CollectionElement>,
