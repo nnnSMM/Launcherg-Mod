@@ -7,6 +7,7 @@ import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
 const WORKS_CACHE_VERSION = 8;
 const WORKS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const DESCRIPTION_PREFETCH_DELAY_MS = 500;
+const PREFETCH_SAVE_INTERVAL_MS = 5_000;
 const RETRY_DELAY_MS = 60_000;
 
 type Story = Pick<Work, "name" | "brandName" | "description">;
@@ -60,7 +61,25 @@ const createWorks = () => {
   // A cache hit should not serialize the entire library back to WebView storage.
   const stored = readLocalStorageJson<Cache<number, Work>>("works-cache", {});
   const cache = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-  const save = () => writeLocalStorageJson("works-cache", cache);
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  const save = () => {
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      window.removeEventListener("pagehide", flushPending);
+    }
+    writeLocalStorageJson("works-cache", cache);
+  };
+  const flushPending = () => {
+    if (saveTimer !== undefined) save();
+  };
+  // Prefetch updates memory immediately. Bound synchronous full-cache writes
+  // even if the next network request stalls or the queue runs for minutes.
+  const scheduleSave = () => {
+    if (saveTimer !== undefined) return;
+    saveTimer = setTimeout(flushPending, PREFETCH_SAVE_INTERVAL_MS);
+    window.addEventListener("pagehide", flushPending);
+  };
   let recovered: ReturnType<typeof loadRecoveredStories> | undefined;
   const recover = () => recovered ??= loadRecoveredStories().then(stories => {
     let restored = false;
@@ -87,7 +106,7 @@ const createWorks = () => {
       ? entry.value : undefined;
   };
 
-  const load = async (id: number) => {
+  const load = async (id: number, persist: () => void) => {
     if (!hasStoryDescription(cached(id))) await recover();
     const entry = cache[id];
     const available = cached(id);
@@ -115,14 +134,14 @@ const createWorks = () => {
     if (hasStoryDescription(value)) retryAfter.delete(id);
     else retryAfter.set(id, Date.now() + RETRY_DELAY_MS);
     cache[id] = { value, createdAt: Date.now(), version: WORKS_CACHE_VERSION };
-    save();
+    persist();
     return value;
   };
 
-  const refresh = (id: number) => {
+  const refresh = (id: number, prefetch = false) => {
     const running = pending.get(id);
-    if (running) return running;
-    const request = load(id).finally(() => pending.delete(id));
+    if (running) return prefetch ? running : running.finally(flushPending);
+    const request = load(id, prefetch ? scheduleSave : save).finally(() => pending.delete(id));
     pending.set(id, request);
     return request;
   };
@@ -162,7 +181,7 @@ const createWorks = () => {
         }
 
         try {
-          await refresh(element.id);
+          await refresh(element.id, true);
         } catch (error) {
           console.warn(
             `[works] failed to fetch missing story for ${element.id}`,
@@ -171,6 +190,7 @@ const createWorks = () => {
         }
         await wait(DESCRIPTION_PREFETCH_DELAY_MS);
       }
+      flushPending();
     },
   };
 };

@@ -98,6 +98,66 @@ describe("works.ensureRegisteredStories", () => {
     }
   });
 
+  it("起動後の20作品の補完はすぐに参照でき、全件の保存は5秒ごとにまとめる", async () => {
+    vi.useFakeTimers();
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    const scrape = vi.mocked(getWorkByScrape);
+    try {
+      mocks.loadCollectionElements.mockResolvedValueOnce(
+        Array.from({ length: 20 }, (_, i) => collectionElement(i + 1)),
+      );
+      scrape.mockImplementation(async id => work(id, "補完済み"));
+      const works = await loadWorks();
+      const pending = works.ensureRegisteredStories();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect((await works.get(1)).description).toBe("補完済み");
+      expect(scrape).toHaveBeenCalledTimes(10);
+      expect(localStorage.getItem("works-cache")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(Object.keys(JSON.parse(localStorage.getItem("works-cache")!))).toHaveLength(10);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await pending;
+      expect(scrape).toHaveBeenCalledTimes(20);
+      expect(writes.mock.calls.filter(([key]) => key === "works-cache")).toHaveLength(2);
+      expect(Object.keys(JSON.parse(localStorage.getItem("works-cache")!))).toHaveLength(20);
+    } finally {
+      scrape.mockReset();
+      writes.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ページ離脱・詳細取得の合流・補完完了時に未保存分だけを書き出す", async () => {
+    vi.useFakeTimers();
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      mocks.loadCollectionElements.mockResolvedValueOnce([1, 2, 3].map(collectionElement));
+      let resolve!: (w: Work) => void;
+      vi.mocked(getWorkByScrape)
+        .mockResolvedValueOnce(work(1, "補完"))
+        .mockReturnValueOnce(new Promise(done => { resolve = done; }))
+        .mockResolvedValueOnce(work(3, "最後"));
+      const works = await loadWorks();
+      const pending = works.ensureRegisteredStories();
+      await vi.advanceTimersByTimeAsync(500);
+      window.dispatchEvent(new Event("pagehide"));
+      expect(JSON.parse(localStorage.getItem("works-cache")!)[1].value.description).toBe("補完");
+      const detail = works.get(2);
+      resolve(work(2, "詳細"));
+      await detail;
+      expect(JSON.parse(localStorage.getItem("works-cache")!)[2].value.description).toBe("詳細");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await pending;
+      expect(JSON.parse(localStorage.getItem("works-cache")!)[3].value.description).toBe("最後");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getWorkByScrape).toHaveBeenCalledTimes(3);
+      expect(writes.mock.calls.filter(([key]) => key === "works-cache")).toHaveLength(3);
+    } finally {
+      writes.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("再取得で作品名が変わったときは新しい作品名に一致する本文を復元する", async () => {
     vi.stubGlobal("__TAURI_INTERNALS__", {});
     try {
