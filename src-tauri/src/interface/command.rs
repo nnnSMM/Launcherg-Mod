@@ -55,7 +55,7 @@ pub struct WindowScreenshot {
     pub created_at: String,
 }
 
-use crate::usecase::pause_manager::TrackingState;
+use crate::usecase::pause_manager::{PauseShortcutRegistration, TrackingState};
 use crate::usecase::discord_presence::{Mode as DiscordMode, PresenceView, WorkToken, WorkView};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -200,17 +200,45 @@ fn ensure_shortcut_not_reserved(
     Ok(())
 }
 
-fn ensure_pause_shortcut_change_allowed(
-    is_tracking: bool,
-    new_shortcut: Option<Shortcut>,
-    old_shortcut: Option<Shortcut>,
+async fn change_pause_shortcut(
+    binding: &mut PauseShortcutRegistration,
+    requested: Option<Shortcut>,
+    register: impl Fn(Shortcut) -> Result<(), CommandError>,
+    unregister: impl Fn(Shortcut) -> Result<(), CommandError>,
+    save: impl Future<Output = anyhow::Result<()>>,
 ) -> Result<(), CommandError> {
-    if is_tracking && new_shortcut != old_shortcut {
-        return Err(
-            anyhow::anyhow!("pause shortcut cannot be changed while tracking a game").into(),
-        );
+    binding.retry_release(&unregister)?;
+    let previous = binding.active;
+    if previous == requested {
+        return Ok(save.await?);
     }
 
+    // Reserve first. A key owned by another app must leave the old binding intact.
+    if let Some(key) = requested {
+        register(key)?;
+    }
+    if let Some(old) = previous {
+        if let Err(error) = unregister(old) {
+            binding.pending_release = requested;
+            binding.retry_release(&unregister)?;
+            return Err(error);
+        }
+    }
+    binding.active = None;
+    if let Err(error) = save.await {
+        binding.pending_release = requested;
+        if let Err(cleanup) = binding.retry_release(&unregister) {
+            log::warn!("Failed to release unsaved pause shortcut: {cleanup}");
+        }
+        if let Some(old) = previous {
+            match register(old) {
+                Ok(()) => binding.active = Some(old),
+                Err(restore) => log::warn!("Failed to restore pause shortcut: {restore}"),
+            }
+        }
+        return Err(error.into());
+    }
+    binding.active = requested;
     Ok(())
 }
 
@@ -623,24 +651,114 @@ mod tests {
         .is_ok());
     }
 
-    #[test]
-    fn ensure_pause_shortcut_change_allowed_rejects_changes_while_tracking() {
-        let old_shortcut = parse_shortcut_key(Some("Ctrl+Shift+P")).unwrap();
-        let new_shortcut = parse_shortcut_key(Some("Ctrl+Alt+P")).unwrap();
-
-        let error =
-            ensure_pause_shortcut_change_allowed(true, new_shortcut, old_shortcut).unwrap_err();
-
-        assert!(error
-            .to_string()
-            .contains("cannot be changed while tracking"));
+    #[tokio::test]
+    async fn pause_shortcut_can_be_set_replaced_and_cleared_while_tracking() {
+        let first = "Ctrl+Shift+P".parse::<Shortcut>().unwrap();
+        let second = "Ctrl+Alt+P".parse::<Shortcut>().unwrap();
+        let registered = std::cell::RefCell::new(HashSet::new());
+        let mut binding = PauseShortcutRegistration::default();
+        for next in [Some(first), Some(first), Some(second), None] {
+            change_pause_shortcut(
+                &mut binding,
+                next,
+                |key| {
+                    assert!(registered.borrow_mut().insert(key));
+                    Ok(())
+                },
+                |key| {
+                    assert!(registered.borrow_mut().remove(&key));
+                    Ok(())
+                },
+                async { Ok(()) },
+            )
+            .await
+            .unwrap();
+            assert_eq!(binding.active, next);
+            assert_eq!(
+                *registered.borrow(),
+                next.into_iter().collect::<HashSet<_>>()
+            );
+        }
     }
 
-    #[test]
-    fn ensure_pause_shortcut_change_allowed_allows_noop_while_tracking() {
-        let shortcut = parse_shortcut_key(Some("Ctrl+Shift+P")).unwrap();
+    #[tokio::test]
+    async fn pause_shortcut_restores_previous_even_if_cleanup_fails() {
+        let old = "F3".parse::<Shortcut>().unwrap();
+        let next = "F4".parse::<Shortcut>().unwrap();
+        let mut binding = PauseShortcutRegistration {
+            active: Some(old),
+            ..Default::default()
+        };
+        let registered = std::cell::RefCell::new(Vec::new());
+        let result = change_pause_shortcut(
+            &mut binding,
+            Some(next),
+            |key| {
+                registered.borrow_mut().push(key);
+                Ok(())
+            },
+            |key| {
+                if key == next {
+                    return Err(anyhow::anyhow!("failed cleanup").into());
+                }
+                Ok(())
+            },
+            async { anyhow::bail!("save failed") },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "save failed");
+        assert_eq!(*registered.borrow(), vec![next, old]);
+        assert_eq!(binding.active, Some(old));
+        assert_eq!(binding.pending_release, Some(next));
+        change_pause_shortcut(
+            &mut binding,
+            Some(old),
+            |_| panic!("no re-registration needed"),
+            |key| {
+                assert_eq!(key, next);
+                Ok(())
+            },
+            async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(binding.pending_release, None);
+    }
 
-        assert!(ensure_pause_shortcut_change_allowed(true, shortcut, shortcut).is_ok());
+    #[tokio::test]
+    async fn pause_shortcut_conflict_or_save_failure_keeps_the_old_key() {
+        let old = "F3".parse::<Shortcut>().unwrap();
+        let next = "F4".parse::<Shortcut>().unwrap();
+        let mut binding = PauseShortcutRegistration {
+            active: Some(old),
+            ..Default::default()
+        };
+        let registered = std::cell::RefCell::new(HashSet::from([old]));
+        for conflict in [true, false] {
+            let result = change_pause_shortcut(
+                &mut binding,
+                Some(next),
+                |key| {
+                    if conflict {
+                        return Err(anyhow::anyhow!("in use").into());
+                    }
+                    assert!(registered.borrow_mut().insert(key));
+                    Ok(())
+                },
+                |key| {
+                    assert!(registered.borrow_mut().remove(&key));
+                    Ok(())
+                },
+                async {
+                    assert!(!conflict);
+                    anyhow::bail!("write failed")
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(binding.active, Some(old));
+            assert_eq!(*registered.borrow(), HashSet::from([old]));
+        }
     }
 
     #[tokio::test]
@@ -1074,6 +1192,7 @@ pub async fn update_shortcut_registration(
     modules: State<'_, Arc<Modules>>,
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
+    let _pause = modules.pause_manager().lock_pause_shortcut().await;
     let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
     let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
     let old_shortcut = modules
@@ -1086,9 +1205,7 @@ pub async fn update_shortcut_registration(
     let pause_shortcut = modules
         .collection_use_case()
         .get_app_setting("pause_shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
+        .await?
         .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
 
     ensure_shortcut_not_reserved(
@@ -1154,24 +1271,16 @@ pub async fn update_pause_shortcut_registration(
     modules: State<'_, Arc<Modules>>,
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
-    // A screenshot key change must see either the old or the new saved pause key.
+    let manager = modules.pause_manager();
+    let mut active = manager.lock_pause_shortcut().await;
     let binding = handle.state::<ScreenshotShortcut>();
-    let _registration = binding.0.read().await;
+    let screenshot = binding.0.read().await;
     let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
     let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
-    let old_shortcut = modules
-        .collection_use_case()
-        .get_app_setting("pause_shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
-        .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
     let launch_shortcut = modules
         .collection_use_case()
         .get_app_setting("shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
+        .await?
         .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
 
     ensure_shortcut_not_reserved(
@@ -1181,55 +1290,38 @@ pub async fn update_pause_shortcut_registration(
         "launch shortcut",
     )?;
 
-    if new_shortcut == old_shortcut {
-        modules
-            .collection_use_case()
-            .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key)
-            .await?;
-        return Ok(());
-    }
-
-    ensure_pause_shortcut_change_allowed(
-        modules.pause_manager().has_reservations(),
+    let screenshot_key = match *screenshot {
+        Some(key) => Some(key),
+        None => {
+            let configured = modules
+                .collection_use_case()
+                .get_app_setting("screenshot_shortcut_key".to_string())
+                .await?;
+            screenshot_shortcut_key(configured).parse::<Shortcut>().ok()
+        }
+    };
+    ensure_shortcut_not_reserved(
         new_shortcut,
-        old_shortcut,
+        screenshot_key,
+        normalized_shortcut_key.as_deref(),
+        "screenshot shortcut",
     )?;
 
-    let old_shortcut_was_registered = if let Some(old_shortcut) = old_shortcut {
-        unregister_shortcut_if_needed(&handle, old_shortcut)?
+    let requested = if manager.has_tracking_session() {
+        new_shortcut
     } else {
-        false
+        None
     };
-
-    if let Some(new_shortcut) = new_shortcut {
-        if handle.global_shortcut().is_registered(new_shortcut) {
-            if old_shortcut_was_registered {
-                if let Some(old_shortcut) = old_shortcut {
-                    let _ = register_new_shortcut(&handle, old_shortcut, None);
-                }
-            }
-            return Err(anyhow::anyhow!(
-                "shortcut key `{}` is already registered",
-                normalized_shortcut_key.as_deref().unwrap_or("")
-            )
-            .into());
-        }
-    }
-
-    if let Err(e) = modules
-        .collection_use_case()
-        .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key)
-        .await
-    {
-        if old_shortcut_was_registered {
-            if let Some(old_shortcut) = old_shortcut {
-                let _ = register_new_shortcut(&handle, old_shortcut, None);
-            }
-        }
-        return Err(e.into());
-    }
-
-    Ok(())
+    change_pause_shortcut(
+        &mut active,
+        requested,
+        |key| register_new_shortcut(&handle, key, None),
+        |key| unregister_shortcut_if_needed(&handle, key).map(|_| ()),
+        modules
+            .collection_use_case()
+            .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key),
+    )
+    .await
 }
 
 pub(crate) async fn register_screenshot_shortcut_on_startup(

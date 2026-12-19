@@ -6,6 +6,7 @@ use std::{
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
+use tauri_plugin_global_shortcut::Shortcut;
 use tokio::time::Instant;
 
 use crate::domain::dmm_shortcut::DmmLaunchScope;
@@ -202,7 +203,6 @@ struct TrackingRegistry {
     foreground: Option<ProcessKey>,
     overlay_owner: Option<TrackingOwner>,
     shutting_down: bool,
-    pause_shortcut: Option<tauri_plugin_global_shortcut::Shortcut>,
     presence_changes: PresenceChanges,
     presence_owner: Option<TrackingOwner>,
     foreground_observed: bool,
@@ -259,10 +259,32 @@ impl TrackingRegistry {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct PauseShortcutRegistration {
+    pub active: Option<Shortcut>,
+    pub pending_release: Option<Shortcut>,
+}
+
+impl PauseShortcutRegistration {
+    pub fn retry_release<E>(
+        &mut self,
+        unregister: impl FnOnce(Shortcut) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Some(key) = self.pending_release {
+            unregister(key)?;
+            self.pending_release = None;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct PauseManager {
     state: Arc<Mutex<TrackingRegistry>>,
     ownership_transition: Arc<Mutex<()>>,
+    // Only the key actually registered for gameplay. Serialize settings writes,
+    // game startup and final release without blocking play time updates on I/O.
+    pause_shortcut: Arc<tokio::sync::Mutex<PauseShortcutRegistration>>,
 }
 
 impl PauseManager {
@@ -350,39 +372,24 @@ impl PauseManager {
         lock(&self.state).sessions.contains_key(&game_id)
     }
 
-    pub(super) fn register_pause_shortcut(
+    pub(crate) async fn lock_pause_shortcut(
         &self,
-        _guard: &TrackingOwnerGuard<'_>,
-        owner: TrackingOwner,
-        shortcut: tauri_plugin_global_shortcut::Shortcut,
-        register: impl FnOnce() -> bool,
-    ) {
-        let absent = {
-            let state = lock(&self.state);
-            state.pause_shortcut.is_none()
-                && state.sessions.get(&owner.0).is_some_and(|session| {
-                    session.owner == owner && session.phase == TrackingPhase::Tracking
-                })
-        };
-        if absent && register() {
-            lock(&self.state).pause_shortcut = Some(shortcut);
-        }
+    ) -> tokio::sync::MutexGuard<'_, PauseShortcutRegistration> {
+        self.pause_shortcut.lock().await
     }
 
-    pub(super) fn take_unused_pause_shortcut(
-        &self,
-        _guard: &TrackingOwnerGuard<'_>,
-    ) -> Option<tauri_plugin_global_shortcut::Shortcut> {
-        let mut state = lock(&self.state);
-        if state
+    pub(crate) fn matches_pause_shortcut(&self, shortcut: Shortcut) -> bool {
+        // Do not queue input during a rebind: foreground ownership may change.
+        self.pause_shortcut
+            .try_lock()
+            .is_ok_and(|binding| binding.active == Some(shortcut))
+    }
+
+    pub(crate) fn has_tracking_session(&self) -> bool {
+        lock(&self.state)
             .sessions
             .values()
             .any(|session| session.tracking().is_some())
-        {
-            None
-        } else {
-            state.pause_shortcut.take()
-        }
     }
 
     pub fn has_reservations(&self) -> bool {
@@ -975,6 +982,27 @@ mod tests {
             barrier.wait();
             assert_ne!(first.join().unwrap(), second.join().unwrap());
         });
+    }
+
+    #[tokio::test]
+    async fn pause_key_is_shared_until_the_last_tracking_game_finishes() {
+        let manager = PauseManager::new();
+        let first = manager.begin_tracking(1).unwrap().0;
+        let second = manager.begin_tracking(2).unwrap().0;
+        assert!(!manager.has_tracking_session());
+        assert!(manager.set_process_if_owner(first, key(10, 1)));
+        assert!(manager.set_process_if_owner(second, key(20, 1)));
+        let mut changing = manager.lock_pause_shortcut().await;
+        manager.set_phase(first, TrackingPhase::Finishing);
+        assert!(manager.has_tracking_session());
+        assert!(manager.pause_shortcut.try_lock().is_err());
+        let shortcut = "F4".parse().unwrap();
+        changing.active = Some(shortcut);
+        assert!(!manager.matches_pause_shortcut(shortcut));
+        drop(changing);
+        assert!(manager.clone().matches_pause_shortcut(shortcut));
+        manager.set_phase(second, TrackingPhase::Finishing);
+        assert!(!manager.has_tracking_session());
     }
 
     #[test]

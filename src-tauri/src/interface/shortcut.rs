@@ -48,6 +48,13 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
         }
     }
 
+    if modules.pause_manager().matches_pause_shortcut(shortcut) {
+        if let Err(error) = super::logic::toggle_pause_and_notify(&app_handle, &modules) {
+            log::warn!("Error toggling pause: {error}");
+        }
+        return;
+    }
+
     // Launch shortcut handling
     if let Ok(Some(shortcut_key)) = modules
         .collection_use_case()
@@ -74,22 +81,6 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // Pause shortcut handling
-    if let Ok(Some(pause_shortcut_key)) = modules
-        .collection_use_case()
-        .get_app_setting("pause_shortcut_key".to_string())
-        .await
-    {
-        if let Ok(pause_shortcut) = pause_shortcut_key.parse::<Shortcut>() {
-            if shortcut == pause_shortcut {
-                // Check if tracking before allowing pause
-                if let Err(e) = super::logic::toggle_pause_and_notify(&app_handle, &modules) {
-                    eprintln!("Error toggling pause: {}", e);
                 }
             }
         }

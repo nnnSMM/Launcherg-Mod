@@ -2334,7 +2334,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 }
             });
             if tracking.catch_unwind().await.is_err() {
-                monitor.handle_tracking_failure();
+                monitor.handle_tracking_failure().await;
             }
         });
     }
@@ -2416,7 +2416,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 }
             });
             if tracking.catch_unwind().await.is_err() {
-                monitor.handle_tracking_failure();
+                monitor.handle_tracking_failure().await;
             }
         }).await?
     }
