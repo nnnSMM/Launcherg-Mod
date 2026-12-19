@@ -671,6 +671,28 @@ async fn shared_snapshot(fresh: bool) -> anyhow::Result<Arc<ProcessSnapshot>> {
     .await?)
 }
 
+// Some games keep the registered .exe alive and display the game in a sibling
+// .log executable it starts. This exception is only for local screenshot keys.
+fn screenshot_parent(processes: &[ProcessIdentity], foreground: ProcessKey) -> Option<ProcessKey> {
+    let child = processes.iter().find(|p| p.key() == foreground)?;
+    let parent = processes.iter().find(|p| Some(p.pid) == child.parent)?;
+    (parent.created_at < child.created_at
+        && child.exe.is_absolute()
+        && child.exe.extension()?.eq_ignore_ascii_case("log")
+        && parent.exe.extension()?.eq_ignore_ascii_case("exe")
+        && parent.exe.with_extension(child.exe.extension()?) == child.exe)
+        .then(|| parent.key())
+}
+
+pub(crate) async fn screenshot_parent_process(foreground: ProcessKey) -> Option<ProcessKey> {
+    let mut snapshot = shared_snapshot(false).await.ok()?;
+    // The first key press can precede the tracker's next poll of a new child.
+    if !snapshot.processes.iter().any(|p| p.key() == foreground) {
+        snapshot = shared_snapshot(true).await.ok()?;
+    }
+    screenshot_parent(&snapshot.processes, foreground)
+}
+
 #[cfg(windows)]
 pub(crate) fn query_process_key(pid: u32) -> Option<ProcessKey> {
     use windows::Win32::{
@@ -1616,23 +1638,43 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
     }
 
     async fn register_pause_shortcut(&self) {
+        let mut binding = self.pause_manager.lock_pause_shortcut().await;
+        if binding.active.is_some() {
+            return;
+        }
         let setting = self
             .repositories
             .collection_repository()
             .get_app_setting("pause_shortcut_key".to_string())
             .await;
-        let Ok(Some(key)) = setting else { return };
-        let Ok(shortcut) = key.parse::<Shortcut>() else {
+        let key = match setting {
+            Ok(Some(key)) if !key.trim().is_empty() => key,
+            Ok(_) => return,
+            Err(error) => {
+                log::warn!("Failed to read pause shortcut: {error}");
+                return;
+            }
+        };
+        let Ok(shortcut) = key.trim().parse::<Shortcut>() else {
+            log::warn!("Invalid pause shortcut setting");
             return;
         };
-        let Some(guard) = self.pause_manager.current_owner_guard(self.tracking_owner) else {
+        if !self
+            .pause_manager
+            .tracking_game_guard(self.element_id, None)
+            .is_some_and(|(session, _)| session.owner == self.tracking_owner)
+        {
             return;
-        };
-        self.pause_manager
-            .register_pause_shortcut(&guard, self.tracking_owner, shortcut, || {
-                self.handle.global_shortcut().is_registered(shortcut)
-                    || self.handle.global_shortcut().register(shortcut).is_ok()
-            });
+        }
+        // A registered launch or screenshot key is not owned by the pause control.
+        if self.handle.global_shortcut().is_registered(shortcut) {
+            log::warn!("Pause shortcut is already registered by another action");
+            return;
+        }
+        match self.handle.global_shortcut().register(shortcut) {
+            Ok(()) => binding.active = Some(shortcut),
+            Err(error) => log::warn!("Failed to register pause shortcut: {error}"),
+        }
     }
 
     pub(crate) async fn find_game_process(
@@ -1951,7 +1993,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 if queue.is_closed() && queue.is_empty() && pending.is_empty() {
                     self.pause_manager
                         .set_phase(self.tracking_owner, TrackingPhase::Finishing);
-                    self.release_shared_controls();
+                    self.release_shared_controls().await;
                     self.pause_manager
                         .finish_tracking_if_owner(self.tracking_owner);
                     let _ = self.handle.emit("tracking-state-changed", ());
@@ -1979,6 +2021,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let saver = tauri::async_runtime::spawn(self.clone().save_queue(pending, finish.clone()));
         let shortcuts = self.clone();
         tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
+        crate::interface::command::prepare_screenshot_shortcut((*self.handle).clone());
+        crate::interface::command::prepare_screenshot_notification(&self.handle);
         let mut interval = interval(Duration::from_secs(1));
         let mut clock = ActivityClock::new(tracking_started_at);
         let mut presence_start = None;
@@ -2138,6 +2182,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                     Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                         self.pause_manager
                             .set_phase(self.tracking_owner, TrackingPhase::Finishing);
+                        self.release_shared_controls().await;
                         return;
                     }
                 }
@@ -2150,7 +2195,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         self.pause_manager
             .set_phase(self.tracking_owner, TrackingPhase::Finishing);
         let _ = self.handle.emit("tracking-state-changed", ());
-        self.release_shared_controls();
+        self.release_shared_controls().await;
         finish.notify_one();
         activity.push_back(PendingPlayTime {
             operation_id: uuid::Uuid::new_v4().to_string(),
@@ -2173,7 +2218,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         }
     }
 
-    pub(crate) fn handle_tracking_failure(&self) {
+    pub(crate) async fn handle_tracking_failure(&self) {
         if self
             .pause_manager
             .tracking_game_guard(self.element_id, None)
@@ -2181,7 +2226,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         {
             self.pause_manager
                 .set_phase(self.tracking_owner, TrackingPhase::Finishing);
-            self.release_shared_controls();
+            self.release_shared_controls().await;
             let _ = self.handle.emit(
                 "game-launch-notice",
                 (self.element_id, "PLAYTIME_PERSISTENCE_PENDING"),
@@ -2197,11 +2242,27 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let _ = self.handle.emit("tracking-state-changed", ());
     }
 
-    fn release_shared_controls(&self) {
-        if let Some(guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
-            crate::interface::logic::dismiss_bound_overlay(&self.handle, self.tracking_owner);
-            if let Some(shortcut) = self.pause_manager.take_unused_pause_shortcut(&guard) {
-                let _ = self.handle.global_shortcut().unregister(shortcut);
+    async fn release_shared_controls(&self) {
+        if let Some(_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
+            if !self.pause_manager.has_paused_game_except(None) {
+                if let Err(error) = crate::interface::logic::dismiss_pause_indicator(&self.handle) {
+                    log::warn!("Failed to hide pause indicator: {error}");
+                }
+            }
+        }
+        crate::interface::command::release_unused_screenshot_shortcut(&self.handle).await;
+        let mut binding = self.pause_manager.lock_pause_shortcut().await;
+        if let Err(error) =
+            binding.retry_release(|key| self.handle.global_shortcut().unregister(key))
+        {
+            log::warn!("Failed to release unused pause shortcut: {error}");
+        }
+        if !self.pause_manager.has_tracking_session() {
+            if let Some(shortcut) = binding.active {
+                match self.handle.global_shortcut().unregister(shortcut) {
+                    Ok(()) => binding.active = None,
+                    Err(error) => log::warn!("Failed to unregister pause shortcut: {error}"),
+                }
             }
         }
     }
@@ -2218,6 +2279,30 @@ mod tests {
             parent: parent.map(sysinfo::Pid::from),
             created_at,
             exe: PathBuf::from(format!("C:/games/{pid}.exe")),
+        }
+    }
+
+    #[test]
+    fn screenshot_parent_requires_the_matching_live_parent_and_exact_child_identity() {
+        let parent = identity(1, None, 10);
+        let mut child = identity(2, Some(1), 20);
+        child.exe = parent.exe.with_extension("log");
+        let foreground = child.key();
+        let mut processes = [parent, child];
+        assert_eq!(
+            screenshot_parent(&processes, foreground),
+            Some(processes[0].key())
+        );
+        assert_eq!(screenshot_parent(&processes[..1], foreground), None);
+        processes[0].created_at = 21;
+        assert_eq!(screenshot_parent(&processes, foreground), None);
+        processes[0].created_at = 10;
+        processes[1].created_at = 22;
+        assert_eq!(screenshot_parent(&processes, foreground), None);
+        processes[1].created_at = 20;
+        for path in ["C:/other/1.log", "C:/games/helper.log", "C:/games/1.dll"] {
+            processes[1].exe = path.into();
+            assert_eq!(screenshot_parent(&processes, foreground), None);
         }
     }
 

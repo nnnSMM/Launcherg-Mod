@@ -102,25 +102,38 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
         Ok(screenshot.map(Self::map_row))
     }
 
-    async fn insert(&self, game_id: &Id<CollectionElement>, filename: &str) -> anyhow::Result<()> {
+    async fn insert(
+        &self,
+        game_id: &Id<CollectionElement>,
+        filename: &str,
+    ) -> anyhow::Result<Screenshot> {
         let pool = self.db.0.clone();
 
         // Select and insert in one SQLite statement so concurrent capture paths cannot both
         // reserve the same order index between separate queries.
-        query(
+        // A RETURNING row can precede a failed commit. Keep the insert in an
+        // explicit transaction so a busy COMMIT rolls back on drop.
+        let mut transaction = pool.begin().await?;
+        let rows = query(
             r#"
             INSERT INTO screenshots (game_id, filename, order_index)
             SELECT ?, ?, COALESCE(MAX(order_index), -1) + 1
             FROM screenshots
             WHERE game_id = ?
+            RETURNING id, game_id, filename, order_index, created_at
             "#,
         )
         .bind(game_id.value)
         .bind(filename)
         .bind(game_id.value)
-        .execute(&*pool)
+        .fetch_all(&mut transaction)
         .await?;
-        Ok(())
+        let [row]: [_; 1] = rows
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Screenshot insert did not return exactly one row"))?;
+        let screenshot = Self::map_row(row);
+        transaction.commit().await?;
+        Ok(screenshot)
     }
 
     async fn delete(&self, id: i32, deletion_operation_id: Option<&str>) -> anyhow::Result<()> {
@@ -182,7 +195,7 @@ impl ScreenshotRepository for ScreenshotRepositoryImpl {
             r#"
             SELECT id, game_id, filename, order_index, created_at
             FROM screenshots
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             "#,
         )
         .fetch_all(&*pool)
@@ -274,6 +287,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn screenshot_insert_propagates_a_commit_blocked_by_a_reader() {
+        use sqlx::sqlite::SqliteConnectOptions;
+        let path = std::env::temp_dir().join(format!("shot-{}.db", uuid::Uuid::new_v4()));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .busy_timeout(std::time::Duration::from_millis(20)),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE screenshots (id INTEGER PRIMARY KEY, game_id INTEGER, filename TEXT,
+             order_index INTEGER, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut reader = pool.begin().await.unwrap();
+        sqlx::query("SELECT COUNT(*) FROM screenshots")
+            .fetch_one(&mut reader)
+            .await
+            .unwrap();
+        let repository = ScreenshotRepositoryImpl::new(Arc::new(Db(Arc::new(pool.clone()))));
+        let result = repository.insert(&Id::new(1), "blocked.png").await;
+        reader.rollback().await.unwrap();
+        assert!(result.is_err());
+        assert!(repository.get_all().await.unwrap().is_empty());
+        drop(repository);
+        pool.close().await;
+        // SQLite's worker can still be releasing the Windows file handle.
+        for attempt in 0..20 {
+            match std::fs::remove_file(&path) {
+                Ok(()) => break,
+                Err(e) if e.raw_os_error() == Some(32) && attempt < 19 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(e) => panic!("Failed to clean up screenshot test database: {e}"),
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn test_get_all() {
         let db = setup_db().await;
         let repository = ScreenshotRepositoryImpl::new(db);
@@ -286,12 +344,15 @@ mod tests {
             .unwrap();
 
         repository.insert(&game_id, "test1.png").await.unwrap();
-        repository.insert(&game_id, "test2.png").await.unwrap();
+        let inserted = repository.insert(&game_id, "test2.png").await.unwrap();
 
-        // This method does not exist yet!
         let all = repository.get_all().await.unwrap();
 
         assert_eq!(all.len(), 2);
+        assert_eq!(inserted.filename, "test2.png");
+        assert_eq!(inserted.order_index, 1);
+        assert_eq!(inserted.id, all[0].id);
+        assert_eq!(inserted.created_at, all[0].created_at);
     }
 
     #[tokio::test]

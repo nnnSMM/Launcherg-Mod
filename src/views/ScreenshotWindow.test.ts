@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type { Screenshot } from "@/lib/types";
 import ScreenshotGrid from "@/components/ScreenshotWindow/ScreenshotGrid.svelte";
 import ScreenshotWindow from "./ScreenshotWindow.svelte";
 
 const mocks = vi.hoisted(() => ({
   cleanups: [] as Array<() => void>,
   deleteScreenshots: vi.fn(),
-  listen: vi.fn(async (_event: string, _listener: (event: { payload: { game_id: number } }) => Promise<void>) => () => {}),
+  deleteScreenshot: vi.fn(),
+  listen: vi.fn(async (_event: string, _listener: (event: { payload: { game_id: number } | Screenshot }) => Promise<void>) => () => {}),
 }));
 
 vi.mock("svelte", async (original) => ({
@@ -35,7 +37,7 @@ vi.mock("@/lib/command", () => ({
     id, gamename: "作品" + id, gamenameRuby: id === 2 ? "サクヒンニ" : undefined,
   })),
   commandDeleteScreenshots: mocks.deleteScreenshots,
-  commandDeleteScreenshot: vi.fn(),
+  commandDeleteScreenshot: mocks.deleteScreenshot,
 }));
 
 const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
@@ -88,6 +90,35 @@ describe("スクリーンショット一覧", () => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("連写を一覧と画像列に即時反映して閲覧中の画像は切り替えない", async () => {
+    const notify = mocks.listen.mock.calls.find(([name]) => name === "screenshots-updated")![1];
+    const shot = { id: 3, gameId: 2, orderIndex: 1, filename: "3.png", thumbnailFilename: null, createdAt: "2026-12-19" };
+    await notify({ payload: shot });
+    await notify({ payload: shot });
+    await tick();
+    expect(document.querySelectorAll(".screenshot-card")).toHaveLength(3);
+    expect(button(".screenshot-card").textContent).toContain("作品2");
+    button(".screenshot-card").click();
+    await tick();
+    expect(document.querySelector(".shot-position")?.textContent).toBe("1 / 3");
+    await notify({ payload: { ...shot, id: 4, filename: "4.png" } });
+    await tick();
+    expect(document.querySelector(".shot-position")?.textContent).toBe("2 / 4");
+  });
+
+  it("再読み込み中に撮影した画像を古い取得結果で消さず、作品の絞り込みも保つ", async () => {
+    const onArgs = mocks.listen.mock.calls.find(([name]) => name === "screenshot-window-args")![1];
+    const notify = mocks.listen.mock.calls.find(([name]) => name === "screenshots-updated")![1];
+    const reload = onArgs({ payload: { game_id: 1 } });
+    const shot = { id: 3, gameId: 1, orderIndex: 1, filename: "3.png", thumbnailFilename: null, createdAt: "2026-12-19" };
+    void notify({ payload: shot });
+    void notify({ payload: { ...shot, id: 4, gameId: 2, filename: "4.png" } });
+    await reload;
+    await tick();
+    expect(document.querySelectorAll(".screenshot-card")).toHaveLength(2);
+    expect(button(".screenshot-card").querySelector("img")?.getAttribute("alt")).toBe("3.png");
   });
 
   it("グリッドとリストを切り替えても選択・表示内容・画像の順序を維持する", async () => {
@@ -212,6 +243,22 @@ describe("スクリーンショット一覧", () => {
     key("Escape");
     await tick();
     expect(button(".screenshot-card").hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("削除の応答を待つ間に撮影しても、削除した画像の次の画像を表示する", async () => {
+    const notify = mocks.listen.mock.calls.find(([name]) => name === "screenshots-updated")![1];
+    let complete!: () => void;
+    mocks.deleteScreenshot.mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
+    button(".screenshot-card").click();
+    await tick();
+    button(".screenshot-viewer-footer button:last-child").click();
+    await tick();
+    button("[role=dialog] button:last-child").click();
+    expect(mocks.deleteScreenshot).toHaveBeenCalledWith(1);
+    await notify({ payload: { id: 3, gameId: 1, orderIndex: 1, filename: "3.png", thumbnailFilename: null, createdAt: "2026-12-19" } });
+    await tick();
+    complete();
+    await vi.waitFor(() => expect(document.querySelector(".shot-position")?.textContent).toBe("2 / 2"));
   });
 
   it("個別の削除確認には対象画像と作品名を表示してキャンセルにフォーカスする", async () => {

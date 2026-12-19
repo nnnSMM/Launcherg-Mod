@@ -4,8 +4,27 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::domain::dmm_shortcut::StoreShortcutRequired;
+use crate::usecase::pause_manager::ShortcutRegistration;
+use crate::usecase::process::CaptureTarget;
 
 use super::module::{Modules, ModulesExt};
+
+// Registration changes are serialized with game detection. Never queue a key press
+// behind SQLite or dispatch it using a binding that is still being changed.
+#[derive(Default)]
+pub(crate) struct ScreenshotShortcut {
+    pub binding: tokio::sync::RwLock<ShortcutRegistration>,
+    pub retry: tokio::sync::Mutex<()>,
+    pub stopped: tokio::sync::Notify,
+}
+
+impl ScreenshotShortcut {
+    fn matches(&self, shortcut: Shortcut) -> bool {
+        self.binding
+            .try_read()
+            .is_ok_and(|key| key.active == Some(shortcut))
+    }
+}
 
 pub(super) fn show_store_shortcut_required(app_handle: &AppHandle) {
     app_handle
@@ -19,12 +38,29 @@ pub(super) fn show_store_shortcut_required(app_handle: &AppHandle) {
 pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
     let modules = app_handle.state::<Arc<Modules>>().inner().clone();
 
-    let screenshot_target = super::logic::foreground_game_window().and_then(|(hwnd, process)| {
-        modules
-            .pause_manager()
-            .session_for_process(process)
-            .map(|session| (session, hwnd))
-    });
+    if app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
+        if let Some((hwnd, process)) = super::logic::foreground_game_window() {
+            let sessions = modules.pause_manager().screenshot_sessions();
+            if !sessions.is_empty() {
+                if let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await {
+                    if let Err(error) =
+                        super::command::capture_tracking_game(app_handle, &modules, target, true)
+                            .await
+                    {
+                        log::warn!("Error capturing screenshot: {error}");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    if modules.pause_manager().matches_pause_shortcut(shortcut) {
+        if let Err(error) = super::logic::toggle_pause_and_notify(&app_handle, &modules) {
+            log::warn!("Error toggling pause: {error}");
+        }
+        return;
+    }
 
     // Launch shortcut handling
     if let Ok(Some(shortcut_key)) = modules
@@ -56,45 +92,26 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
             }
         }
     }
+}
 
-    // Pause shortcut handling
-    if let Ok(Some(pause_shortcut_key)) = modules
-        .collection_use_case()
-        .get_app_setting("pause_shortcut_key".to_string())
-        .await
-    {
-        if let Ok(pause_shortcut) = pause_shortcut_key.parse::<Shortcut>() {
-            if shortcut == pause_shortcut {
-                // Check if tracking before allowing pause
-                if let Err(e) = super::logic::toggle_pause_and_notify(&app_handle, &modules) {
-                    eprintln!("Error toggling pause: {}", e);
-                }
-            }
-        }
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // Screenshot shortcut handling
-    let mut screenshot_shortcut_str = "F1".to_string();
-    if let Ok(Some(key)) = modules
-        .collection_use_case()
-        .get_app_setting("screenshot_shortcut_key".to_string())
-        .await
-    {
-        if !key.is_empty() && key != "F12" {
-            screenshot_shortcut_str = key;
-        }
-    }
-
-    if let Ok(screenshot_shortcut) = screenshot_shortcut_str.parse::<Shortcut>() {
-        if shortcut == screenshot_shortcut {
-            if let Some((session, hwnd)) = screenshot_target {
-                if let Err(error) =
-                    super::command::capture_tracking_game(app_handle, &modules, session, hwnd, true)
-                        .await
-                {
-                    eprintln!("Error capturing screenshot: {error}");
-                }
-            }
-        }
+    #[tokio::test]
+    async fn screenshot_binding_only_matches_the_active_registration_without_waiting() {
+        let binding = ScreenshotShortcut::default();
+        let f1 = "F1".parse().unwrap();
+        let f2 = "F2".parse().unwrap();
+        assert!(!binding.matches(f1));
+        binding.binding.write().await.active = Some(f1);
+        assert!(binding.matches(f1));
+        let mut changing = binding.binding.write().await;
+        assert!(!binding.matches(f1));
+        assert!(!binding.matches(f2));
+        changing.active = Some(f2);
+        drop(changing);
+        assert!(!binding.matches(f1));
+        assert!(binding.matches(f2));
     }
 }

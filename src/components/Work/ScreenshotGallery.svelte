@@ -92,7 +92,10 @@
                 && requestId === loadRequestId
                 && requestedGameId === gameId
             ) {
-                screenshots = nextScreenshots;
+                screenshots = nextScreenshots
+                    .map(shot => ({ shot, time: Date.parse(shot.createdAt) }))
+                    .sort((a, b) => b.time - a.time)
+                    .map(({ shot }) => shot);
                 loadError = "";
             }
         } catch (e) {
@@ -151,10 +154,15 @@
     onMount(() => {
         isDestroyed = false;
         const disposeListener = manageAsyncCleanup(
-            listen<number>("screenshots-updated", (event) => {
-                if (isDestroyed || event.payload !== gameId) return;
+            listen<number | Screenshot>("screenshots-updated", ({ payload }) => {
+                const id = typeof payload === "number" ? payload : payload.gameId;
+                if (isDestroyed || id !== gameId) return;
                 if (activeImports) refreshAfterImport = true;
-                else void loadScreenshots();
+                else if (typeof payload === "number" || isLoadCycleActive || loadError) {
+                    void loadScreenshots();
+                } else if (!screenshots.some(shot => shot.id === payload.id)) {
+                    screenshots = [payload, ...screenshots];
+                }
             }),
             (error) => reportError("screenshots.listen", error),
         );
@@ -231,10 +239,6 @@
         return Number.isNaN(time) ? "撮影日時不明" : dateFormat.format(time);
     };
 
-    $: sortedScreenshots = screenshots
-        .map(shot => ({ shot, time: Date.parse(shot.createdAt) }))
-        .sort((a, b) => b.time - a.time)
-        .map(({ shot }) => shot);
     $: availableGalleryHeight = Math.max(
         1,
         viewportHeight -
@@ -263,7 +267,7 @@
     $: if (currentPage < 1) currentPage = 1;
     $: pageStart = (currentPage - 1) * pageSize;
     $: pageEnd = Math.min(pageStart + pageSize, screenshots.length);
-    $: previewScreenshots = sortedScreenshots.slice(pageStart, pageEnd);
+    $: previewScreenshots = screenshots.slice(pageStart, pageEnd);
     $: hasMultiplePages = pageCount > 1;
 
     const goToPrevPage = () => {

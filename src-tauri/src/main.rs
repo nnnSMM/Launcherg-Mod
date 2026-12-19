@@ -118,6 +118,8 @@ impl TrayLeftClickMenuToken {
 
 fn main() {
     tauri::Builder::default()
+        .manage(command::ScreenshotNotifications::default())
+        .manage(interface::shortcut::ScreenshotShortcut::default())
         .manage(lan_companion::LanCompanion::default())
         .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
         .plugin(
@@ -159,7 +161,7 @@ fn main() {
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
                 .map_label(|label| if label == "main" { "untracked-main" } else { label })
-                .with_denylist(&["untracked-main"])
+                .with_denylist(&["untracked-main", "overlay"])
                 .build(),
         )
         .plugin(main_window_state::init())
@@ -321,25 +323,6 @@ fn main() {
                             }
                         }
                     }
-
-                    // Register screenshot shortcut
-                    let mut screenshot_shortcut_str = "F1".to_string();
-                    if let Ok(Some(key)) = modules
-                        .collection_use_case()
-                        .get_app_setting("screenshot_shortcut_key".to_string())
-                        .await
-                    {
-                        if !key.is_empty() && key != "F12" {
-                            screenshot_shortcut_str = key;
-                        }
-                    }
-                    if let Ok(shortcut) = screenshot_shortcut_str.parse::<Shortcut>() {
-                        if !handle.global_shortcut().is_registered(shortcut) {
-                            if let Err(e) = handle.global_shortcut().register(shortcut) {
-                                eprintln!("Failed to register screenshot shortcut on startup: {}", e);
-                            }
-                        }
-                    }
                 });
 
                 Ok(())
@@ -396,6 +379,8 @@ fn main() {
             command::get_game_cache_by_id,
             command::save_screenshot_by_pid,
             command::save_fullscreen_screenshot,
+            command::connect_screenshot_notification,
+            command::dismiss_screenshot_notification,
             command::send_right_click,
             command::read_memo_image,
             command::send_right_click_for_tracking_game,
@@ -414,6 +399,7 @@ fn main() {
             command::update_pause_shortcut_registration,
             command::update_screenshot_shortcut_registration,
             command::toggle_pause_tracking,
+            interface::logic::connect_pause_indicator,
             command::resume_pause_tracking,
             command::restore_foreground_window,
             command::get_pause_state,

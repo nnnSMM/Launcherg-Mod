@@ -109,7 +109,7 @@ describe("Work Info optional links", () => {
     } finally { component.$destroy(); localStorage.removeItem('last_active_detail_page'); }
   });
 
-  it.each(["標準画面", "Orbit", "Folio"])("%sの作品詳細から外部リンクを開く", async (layout) => {
+  it.each(["標準画面", "Orbit", "Folio"])("%sの作品詳細から外部リンクを1クリックにつき1度だけ開く", async (layout) => {
     vi.stubGlobal("__TAURI_INTERNALS__", {});
     mocks.getSeiyaUrl.mockResolvedValue("https://example.com/seiya");
     const work = {...getWorkById(20988)!, officialHomePage:"https://example.com/official"};
@@ -124,6 +124,12 @@ describe("Work Info optional links", () => {
       target = host.attachShadow({mode:"open"});
     }
     const component = new Info({target, props:{work, element:{id:work.id, gamename:work.name, brandname:work.brandName, sellday:work.sellday, totalPlayTimeSeconds:0, firstPlayAt:null, lastPlayAt:null, playStatus:0} as any}});
+    // tauri-plugin-shell also opens _blank links at body, even after preventDefault().
+    const shellClick = (event: MouseEvent) => {
+      const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[target="_blank"]');
+      if (anchor) void mocks.open(anchor.href);
+    };
+    document.body.addEventListener("click", shellClick);
     try {
       await vi.waitFor(() => expect([...target.querySelectorAll("a")].some(link => link.textContent?.includes("誠也の部屋"))).toBe(true));
       for (const [label, url] of [
@@ -132,13 +138,19 @@ describe("Work Info optional links", () => {
         ["誠也の部屋", "https://example.com/seiya"],
       ]) {
         const anchor = [...target.querySelectorAll("a")].find(link => link.textContent?.includes(label))!;
-        const event = new MouseEvent("click", {bubbles:true, cancelable:true, composed:true});
-        anchor.firstElementChild!.dispatchEvent(event);
-        expect(event.defaultPrevented).toBe(true);
-        expect(mocks.open).toHaveBeenLastCalledWith(url);
+        for (const target of [anchor, anchor.firstElementChild!]) {
+          mocks.open.mockClear();
+          const event = new MouseEvent("click", {bubbles:true, cancelable:true, composed:true});
+          target.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(true);
+          expect(mocks.open).toHaveBeenCalledOnce();
+          expect(mocks.open).toHaveBeenCalledWith(url);
+        }
       }
-      expect(mocks.open).toHaveBeenCalledTimes(3);
-    } finally { component.$destroy(); }
+    } finally {
+      document.body.removeEventListener("click", shellClick);
+      component.$destroy();
+    }
   });
 
   it("keeps the work view usable when the optional Seiya link fails", async () => {

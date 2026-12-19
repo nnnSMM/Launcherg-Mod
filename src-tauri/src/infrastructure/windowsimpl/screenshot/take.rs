@@ -243,16 +243,11 @@ pub fn take_screenshot_by_top_window(filepath: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn take_fullscreen_screenshot(filepath: &str) -> anyhow::Result<image::RgbaImage> {
-    let screens = Screen::all()?;
-    let screen = screens
-        .iter()
-        .find(|screen| screen.display_info.is_primary)
-        .or_else(|| screens.first())
-        .context("No display found")?;
-    let image = screen.capture()?;
-    image.save(filepath)?;
-    Ok(image)
+pub fn take_fullscreen_screenshot() -> anyhow::Result<image::RgbaImage> {
+    // The primary monitor contains the desktop origin. Skip querying other displays.
+    let screen = Screen::from_point(0, 0)?;
+    anyhow::ensure!(screen.display_info.is_primary, "No primary display found");
+    screen.capture()
 }
 
 #[cfg(test)]

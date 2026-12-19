@@ -6,6 +6,7 @@ use std::{
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
+use tauri_plugin_global_shortcut::Shortcut;
 use tokio::time::Instant;
 
 use crate::domain::dmm_shortcut::DmmLaunchScope;
@@ -200,9 +201,7 @@ struct TrackingRegistry {
     next_owner: u64,
     revision: u64,
     foreground: Option<ProcessKey>,
-    overlay_owner: Option<TrackingOwner>,
     shutting_down: bool,
-    pause_shortcut: Option<tauri_plugin_global_shortcut::Shortcut>,
     presence_changes: PresenceChanges,
     presence_owner: Option<TrackingOwner>,
     foreground_observed: bool,
@@ -213,9 +212,8 @@ struct TrackingRegistry {
 
 impl TrackingRegistry {
     fn foreground_owner(&self) -> Option<TrackingOwner> {
-        self.overlay_owner.or_else(|| {
-            self.foreground.and_then(|key| self.process_owners.get(&key).copied())
-        })
+        self.foreground
+            .and_then(|key| self.process_owners.get(&key).copied())
     }
 
     fn live_owner(&self, owner: TrackingOwner) -> Option<&Session> {
@@ -259,10 +257,32 @@ impl TrackingRegistry {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct ShortcutRegistration {
+    pub active: Option<Shortcut>,
+    pub pending_release: Option<Shortcut>,
+}
+
+impl ShortcutRegistration {
+    pub fn retry_release<E>(
+        &mut self,
+        unregister: impl FnOnce(Shortcut) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Some(key) = self.pending_release {
+            unregister(key)?;
+            self.pending_release = None;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct PauseManager {
     state: Arc<Mutex<TrackingRegistry>>,
     ownership_transition: Arc<Mutex<()>>,
+    // Only the key actually registered for gameplay. Serialize settings writes,
+    // game startup and final release without blocking play time updates on I/O.
+    pause_shortcut: Arc<tokio::sync::Mutex<ShortcutRegistration>>,
 }
 
 impl PauseManager {
@@ -350,39 +370,24 @@ impl PauseManager {
         lock(&self.state).sessions.contains_key(&game_id)
     }
 
-    pub(super) fn register_pause_shortcut(
+    pub(crate) async fn lock_pause_shortcut(
         &self,
-        _guard: &TrackingOwnerGuard<'_>,
-        owner: TrackingOwner,
-        shortcut: tauri_plugin_global_shortcut::Shortcut,
-        register: impl FnOnce() -> bool,
-    ) {
-        let absent = {
-            let state = lock(&self.state);
-            state.pause_shortcut.is_none()
-                && state.sessions.get(&owner.0).is_some_and(|session| {
-                    session.owner == owner && session.phase == TrackingPhase::Tracking
-                })
-        };
-        if absent && register() {
-            lock(&self.state).pause_shortcut = Some(shortcut);
-        }
+    ) -> tokio::sync::MutexGuard<'_, ShortcutRegistration> {
+        self.pause_shortcut.lock().await
     }
 
-    pub(super) fn take_unused_pause_shortcut(
-        &self,
-        _guard: &TrackingOwnerGuard<'_>,
-    ) -> Option<tauri_plugin_global_shortcut::Shortcut> {
-        let mut state = lock(&self.state);
-        if state
+    pub(crate) fn matches_pause_shortcut(&self, shortcut: Shortcut) -> bool {
+        // Do not queue input during a rebind: foreground ownership may change.
+        self.pause_shortcut
+            .try_lock()
+            .is_ok_and(|binding| binding.active == Some(shortcut))
+    }
+
+    pub(crate) fn has_tracking_session(&self) -> bool {
+        lock(&self.state)
             .sessions
             .values()
             .any(|session| session.tracking().is_some())
-        {
-            None
-        } else {
-            state.pause_shortcut.take()
-        }
     }
 
     pub fn has_reservations(&self) -> bool {
@@ -772,9 +777,6 @@ impl PauseManager {
             state.process_owners.remove(&process);
         }
         state.sessions.remove(&owner.0);
-        if state.overlay_owner == Some(owner) {
-            state.overlay_owner = None;
-        }
         state.revision += 1;
         state.presence_changed();
         Some(guard)
@@ -784,14 +786,12 @@ impl PauseManager {
         &self,
         _guard: &TrackingOwnerGuard<'_>,
         foreground: Option<ProcessKey>,
-        overlay_owner: Option<TrackingOwner>,
     ) -> bool {
         let mut state = lock(&self.state);
         let previous = state.control(true);
         let previous_foreground_owner = state.foreground_owner();
-        let raw_changed = (state.foreground, state.overlay_owner) != (foreground, overlay_owner);
+        let raw_changed = state.foreground != foreground;
         state.foreground = foreground;
-        state.overlay_owner = overlay_owner;
         if state.foreground_observed && raw_changed {
             if let Some(owner) = state.foreground_owner().filter(|owner| {
                 Some(*owner) != previous_foreground_owner
@@ -811,6 +811,12 @@ impl PauseManager {
         changed
     }
 
+    pub(crate) fn has_paused_game_except(&self, except: Option<TrackingOwner>) -> bool {
+        lock(&self.state).sessions.values().any(|session| {
+            session.paused && Some(session.owner) != except && session.tracking().is_some()
+        })
+    }
+
     pub(crate) fn has_single_tracking_session(&self) -> bool {
         lock(&self.state)
             .sessions
@@ -823,6 +829,14 @@ impl PauseManager {
 
     pub fn tracking_session(&self) -> Option<TrackingSession> {
         lock(&self.state).control(true)
+    }
+
+    pub(crate) fn screenshot_sessions(&self) -> Vec<TrackingSession> {
+        lock(&self.state)
+            .sessions
+            .values()
+            .filter_map(Session::tracking)
+            .collect()
     }
 
     pub fn session_for_process(&self, process: ProcessKey) -> Option<TrackingSession> {
@@ -969,6 +983,51 @@ mod tests {
         });
     }
 
+    #[tokio::test]
+    async fn pause_key_is_shared_until_the_last_tracking_game_finishes() {
+        let manager = PauseManager::new();
+        let first = manager.begin_tracking(1).unwrap().0;
+        let second = manager.begin_tracking(2).unwrap().0;
+        assert!(!manager.has_tracking_session());
+        assert!(manager.set_process_if_owner(first, key(10, 1)));
+        assert!(manager.set_process_if_owner(second, key(20, 1)));
+        let mut changing = manager.lock_pause_shortcut().await;
+        manager.set_phase(first, TrackingPhase::Finishing);
+        assert!(manager.has_tracking_session());
+        assert!(manager.pause_shortcut.try_lock().is_err());
+        let shortcut = "F4".parse().unwrap();
+        changing.active = Some(shortcut);
+        assert!(!manager.matches_pause_shortcut(shortcut));
+        drop(changing);
+        assert!(manager.clone().matches_pause_shortcut(shortcut));
+        manager.set_phase(second, TrackingPhase::Finishing);
+        assert!(!manager.has_tracking_session());
+    }
+
+    #[test]
+    fn paused_indicator_survives_app_switches_until_the_last_paused_session_ends() {
+        let manager = PauseManager::new();
+        let a = manager.begin_tracking(1).unwrap().0;
+        let b = manager.begin_tracking(2).unwrap().0;
+        assert!(manager.set_process_if_owner(a, key(10, 1)));
+        assert!(manager.set_process_if_owner(b, key(20, 1)));
+        let first = manager.session_for_process(key(10, 1)).unwrap();
+        let second = manager.session_for_process(key(20, 1)).unwrap();
+        drop(manager.toggle_for(first, false).unwrap());
+        manager.update_control_target(&manager.transition(), Some(key(90, 1)));
+        assert!(manager.has_paused_game_except(None));
+        assert!(!manager.has_paused_game_except(Some(a)));
+        drop(manager.toggle_for(second, false).unwrap());
+        assert!(manager.has_paused_game_except(Some(a)));
+        drop(manager.toggle_for(first, true).unwrap());
+        drop(manager.toggle_for(first, true).unwrap());
+        assert_eq!(manager.take_pause_transitions(a).unwrap().0.len(), 2);
+        assert!(manager.has_paused_game_except(None));
+        manager.set_phase(b, TrackingPhase::Finishing);
+        assert!(!manager.has_paused_game_except(None));
+        assert!(manager.toggle_for(second, true).is_err());
+    }
+
     #[test]
     fn sessions_pause_independently_and_cleanup_cannot_remove_new_owner() {
         let manager = PauseManager::new();
@@ -978,7 +1037,7 @@ mod tests {
         assert!(!manager.set_process_if_owner(b, key(10, 1)));
         assert!(manager.set_process_if_owner(b, key(20, 1)));
         assert!(manager.tracking_session().is_none());
-        manager.update_control_target(&manager.transition(), Some(key(10, 1)), None);
+        manager.update_control_target(&manager.transition(), Some(key(10, 1)));
         let target = manager.tracking_session().unwrap();
         manager.toggle_for(target, false).unwrap().rollback();
         assert!(manager.take_pause_transitions(a).unwrap().0.is_empty());
@@ -987,7 +1046,7 @@ mod tests {
         assert!(manager.take_pause_transitions(b).unwrap().0.is_empty());
         assert!(manager.is_paused());
         let revision = manager.snapshot().revision;
-        manager.update_control_target(&manager.transition(), Some(key(20, 1)), None);
+        manager.update_control_target(&manager.transition(), Some(key(20, 1)));
         assert!(manager.snapshot().revision > revision);
         assert!(!manager.is_paused());
 

@@ -39,7 +39,7 @@
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
-  $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
+  $: isPlaying = $trackingState?.sessions.some((entry) => entry.gameId === id && entry.phase === "tracking");
   $: isLaunching = $startingGameIds.has(id);
   $: stickyImageSrc = element?.icon
     ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
@@ -63,7 +63,7 @@
   };
 
   const play = async (isAdmin: boolean | undefined) => {
-    if (isLaunching) return;
+    if (isLaunching || isPlaying) return;
     void sidebarCollectionElements.refetch().catch((error) => {
       reportError("game.play.refresh", error);
     });
@@ -176,15 +176,22 @@
         class:min-w-0={sticky}
         class:shrink-0={sticky}
       >
-        {#if isInstalled}
+        {#if isPlaying || isLaunching}
+          <Button
+            text={isPlaying ? "プレイ中" : "起動中…"}
+            leftIcon="i-material-symbols-play-arrow-rounded"
+            variant="success"
+            appendClass="!h-9 !min-w-43 justify-center"
+            disabled
+          />
+        {:else if isInstalled}
           <PlayButton
-            text={session?.phase === "tracking" ? (session.isPaused ? "一時停止中" : "ゲームに戻る") : "プレイ"}
-            icon={session?.phase === "tracking" ? "i-material-symbols-power-rounded" : "i-material-symbols-play-arrow-rounded"}
+            text="プレイ"
+            icon="i-material-symbols-play-arrow-rounded"
             variant="success"
             wrapperClass="shrink-0"
             buttonClass="!h-9 !min-w-34 justify-center px-3"
             menuClass="h-9 w-9"
-            disabled={isLaunching}
             on:play={handlePlayClick}
           />
         {:else}

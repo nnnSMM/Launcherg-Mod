@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   registerCollectionElementDetails: vi.fn(),
   initializeAppUpdate: vi.fn(),
   reportError: vi.fn(),
+  invoke: vi.fn().mockResolvedValue(undefined),
   setupGlobalTooltips: vi.fn(() => () => {}),
   getLaunchRequest: vi.fn().mockResolvedValue({ mode: "normal", revision: 0 }),
   listen: vi.fn().mockResolvedValue(() => {}),
@@ -42,6 +43,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
+  Channel: class { onmessage?: (near: boolean) => void },
+  invoke: mocks.invoke,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -51,6 +54,7 @@ vi.mock("@/router/route", async () => {
   return { routes: { "/": Route, "*": Route } };
 });
 vi.mock("@/layouts/Layout.svelte", async () => import("./test/LaunchModeLayout.svelte"));
+vi.mock("@/components/TitleBar.svelte", async () => import("./test/LaunchModeLayout.svelte"));
 
 vi.mock("@/store/tabs", () => ({
   initialize: mocks.initializeTabs,
@@ -156,6 +160,36 @@ describe("App window initialization", () => {
     },
     15_000,
   );
+
+  it("一時停止表示は本体を初期化せず、カーソルの接近で薄くなり、クリックや離脱で再開しない", async () => {
+    mocks.windowLabel = "overlay";
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const { default: App } = await import("./App.svelte");
+    const { tick } = await import("svelte");
+    await import("./views/Overlay.svelte");
+    const app = new App({ target: document.body });
+    try {
+      await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
+        "connect_pause_indicator", expect.anything(),
+      ));
+      const indicator = document.querySelector('[role="status"]')!;
+      expect(indicator.textContent).toContain("計測を一時停止中");
+      expect(document.querySelector("main, button")).toBeNull();
+      expect(mocks.initializeTabs).not.toHaveBeenCalled();
+      expect(mocks.setupGlobalTooltips).not.toHaveBeenCalled();
+      const { channel } = mocks.invoke.mock.calls[0][1];
+      channel.onmessage(true);
+      await tick();
+      expect(indicator.classList.contains("faded")).toBe(true);
+      indicator.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      channel.onmessage(false);
+      await tick();
+      expect(indicator.classList.contains("faded")).toBe(false);
+      expect(mocks.invoke).toHaveBeenCalledOnce();
+    } finally {
+      app.$destroy();
+    }
+  });
 
   it("main window starts update initialization and image repair only once", async () => {
     mocks.windowLabel = "main";

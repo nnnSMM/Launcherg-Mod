@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Screenshot } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
   getScreenshots: vi.fn(),
@@ -7,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   reportError: vi.fn(),
   showErrorToast: vi.fn(),
   listen: vi.fn(),
-  listener: null as null | ((event: { payload: number }) => void),
+  listener: null as null | ((event: { payload: number | Screenshot }) => void),
   mountCleanups: [] as Array<() => void>,
 }));
 
@@ -104,6 +105,18 @@ describe("ScreenshotGallery loading", () => {
     });
     expect(mocks.getScreenshots).toHaveBeenCalledTimes(2);
     expect(document.querySelectorAll(".gallery-panel img").length).toBeLessThanOrEqual(4);
+    component.$destroy();
+  });
+
+  it("撮影済みの画像を重複なく先頭に追加し、連写中は一覧を再取得しない", async () => {
+    const component = new ScreenshotGallery({ target: document.body, props: { gameId: 1 } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("まだスクリーンショットはありません"));
+    for (const [id, gameId] of [[1, 1], [2, 1], [2, 1], [3, 2]]) {
+      mocks.listener?.({ payload: { ...screenshot(id, id + ".png"), gameId } });
+    }
+    await vi.waitFor(() => expect(document.querySelector(".gallery-count")?.textContent).toBe("2枚"));
+    expect(document.querySelector(".gallery-panel img")?.getAttribute("alt")).toBe("2.png");
+    expect(mocks.getScreenshots).toHaveBeenCalledOnce();
     component.$destroy();
   });
 

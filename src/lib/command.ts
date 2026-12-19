@@ -433,8 +433,8 @@ export const commandReadMemoImage = async (gameId: number, path: string) => {
   return await invoke<number[]>("read_memo_image", { gameId, path });
 };
 
-export const commandResumePauseTracking = async () => {
-  return await invoke<boolean>("resume_pause_tracking");
+export const commandResumePauseTracking = async (gameId: number, sessionId: string) => {
+  return await invoke<boolean>("resume_pause_tracking", { gameId, sessionId });
 };
 
 export const commandGetPauseState = async () => {

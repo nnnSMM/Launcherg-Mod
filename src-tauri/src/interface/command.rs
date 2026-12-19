@@ -5,6 +5,7 @@ use super::{
         collection::{CollectionElement, ProgressLivePayload, ProgressPayload},
     },
     module::{Modules, ModulesExt},
+    shortcut::ScreenshotShortcut,
 };
 use crate::{
     domain::{
@@ -23,6 +24,7 @@ use crate::{
     },
     usecase::error::UseCaseError,
     usecase::models::collection::CreateCollectionElementDetail,
+    usecase::process::CaptureTarget,
 };
 use std::{
     collections::HashSet,
@@ -53,7 +55,7 @@ pub struct WindowScreenshot {
     pub created_at: String,
 }
 
-use crate::usecase::pause_manager::TrackingState;
+use crate::usecase::pause_manager::{ShortcutRegistration, TrackingState};
 use crate::usecase::discord_presence::{Mode as DiscordMode, PresenceView, WorkToken, WorkView};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -112,6 +114,25 @@ fn normalize_shortcut_key(shortcut_key: Option<String>) -> Option<String> {
     shortcut_key
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty())
+}
+
+fn screenshot_shortcut_key(value: Option<String>) -> String {
+    normalize_shortcut_key(value)
+        .filter(|key| !key.eq_ignore_ascii_case("F12"))
+        .unwrap_or_else(|| "F1".to_owned())
+}
+
+fn parse_screenshot_shortcut(key: &str, pause_key: Option<&str>) -> Result<Shortcut, CommandError> {
+    let shortcut = key.parse::<Shortcut>().map_err(anyhow::Error::from)?;
+    // Pause only registers with Windows during play, but its binding is
+    // reserved even while no game is running.
+    ensure_shortcut_not_reserved(
+        Some(shortcut),
+        parse_shortcut_key(pause_key).ok().flatten(),
+        Some(key),
+        "pause shortcut",
+    )?;
+    Ok(shortcut)
 }
 
 fn parse_shortcut_key(shortcut_key: Option<&str>) -> anyhow::Result<Option<Shortcut>> {
@@ -179,17 +200,45 @@ fn ensure_shortcut_not_reserved(
     Ok(())
 }
 
-fn ensure_pause_shortcut_change_allowed(
-    is_tracking: bool,
-    new_shortcut: Option<Shortcut>,
-    old_shortcut: Option<Shortcut>,
+async fn change_registered_shortcut(
+    binding: &mut ShortcutRegistration,
+    requested: Option<Shortcut>,
+    register: impl Fn(Shortcut) -> Result<(), CommandError>,
+    unregister: impl Fn(Shortcut) -> Result<(), CommandError>,
+    save: impl Future<Output = anyhow::Result<()>>,
 ) -> Result<(), CommandError> {
-    if is_tracking && new_shortcut != old_shortcut {
-        return Err(
-            anyhow::anyhow!("pause shortcut cannot be changed while tracking a game").into(),
-        );
+    binding.retry_release(&unregister)?;
+    let previous = binding.active;
+    if previous == requested {
+        return Ok(save.await?);
     }
 
+    // Reserve first. A key owned by another app must leave the old binding intact.
+    if let Some(key) = requested {
+        register(key)?;
+    }
+    if let Some(old) = previous {
+        if let Err(error) = unregister(old) {
+            binding.pending_release = requested;
+            binding.retry_release(&unregister)?;
+            return Err(error);
+        }
+    }
+    binding.active = None;
+    if let Err(error) = save.await {
+        binding.pending_release = requested;
+        if let Err(cleanup) = binding.retry_release(&unregister) {
+            log::warn!("Failed to release unsaved shortcut: {cleanup}");
+        }
+        if let Some(old) = previous {
+            match register(old) {
+                Ok(()) => binding.active = Some(old),
+                Err(restore) => log::warn!("Failed to restore shortcut: {restore}"),
+            }
+        }
+        return Err(error.into());
+    }
+    binding.active = requested;
     Ok(())
 }
 
@@ -554,6 +603,21 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_shortcut_uses_the_same_default_at_startup_and_on_reset() {
+        for value in [None, Some("  "), Some("F12")] {
+            assert_eq!(screenshot_shortcut_key(value.map(str::to_owned)), "F1");
+        }
+        assert_eq!(screenshot_shortcut_key(Some(" Ctrl+F2 ".into())), "Ctrl+F2");
+    }
+
+    #[test]
+    fn screenshot_shortcut_respects_pause_aliases_even_before_tracking() {
+        assert!(parse_screenshot_shortcut("Ctrl+F2", Some("Control+F2")).is_err());
+        assert!(parse_screenshot_shortcut("Ctrl+F3", Some("Control+F2")).is_ok());
+        assert!(parse_screenshot_shortcut("F1", None).is_ok());
+    }
+
+    #[test]
     fn ensure_shortcut_not_reserved_rejects_cross_setting_conflicts() {
         let shortcut = parse_shortcut_key(Some("Ctrl+Shift+L")).unwrap();
 
@@ -587,24 +651,170 @@ mod tests {
         .is_ok());
     }
 
-    #[test]
-    fn ensure_pause_shortcut_change_allowed_rejects_changes_while_tracking() {
-        let old_shortcut = parse_shortcut_key(Some("Ctrl+Shift+P")).unwrap();
-        let new_shortcut = parse_shortcut_key(Some("Ctrl+Alt+P")).unwrap();
-
-        let error =
-            ensure_pause_shortcut_change_allowed(true, new_shortcut, old_shortcut).unwrap_err();
-
-        assert!(error
-            .to_string()
-            .contains("cannot be changed while tracking"));
+    #[tokio::test(start_paused = true)]
+    async fn last_game_exit_cancels_retry_even_when_another_game_is_already_running() {
+        let state = ScreenshotShortcut::default();
+        let start = tokio::time::Instant::now();
+        let attempts = std::cell::Cell::new(0);
+        retry_screenshot_shortcut(
+            state.stopped.notified(),
+            || true,
+            || async {
+                attempts.set(attempts.get() + 1);
+                assert_eq!(attempts.get(), 1);
+                Err(anyhow::anyhow!("F1 already registered").into())
+            },
+            |_| state.stopped.notify_waiters(),
+        )
+        .await;
+        assert_eq!(attempts.get(), 1);
+        assert!(start.elapsed().is_zero());
     }
 
-    #[test]
-    fn ensure_pause_shortcut_change_allowed_allows_noop_while_tracking() {
-        let shortcut = parse_shortcut_key(Some("Ctrl+Shift+P")).unwrap();
+    #[tokio::test(start_paused = true)]
+    async fn screenshot_key_retries_only_while_tracking_and_reports_recovery_once() {
+        use std::cell::{Cell, RefCell};
+        for (limit, count, expected) in [
+            (0, 0, vec![]),
+            (2, 2, vec!["SCREENSHOT_KEY_UNAVAILABLE"]),
+            (
+                5,
+                3,
+                vec!["SCREENSHOT_KEY_UNAVAILABLE", "SCREENSHOT_KEY_READY"],
+            ),
+        ] {
+            let attempts = Cell::new(0);
+            let notices = RefCell::new(Vec::new());
+            let start = tokio::time::Instant::now();
+            retry_screenshot_shortcut(
+                std::future::pending(),
+                || attempts.get() < limit,
+                || async {
+                    attempts.set(attempts.get() + 1);
+                    if attempts.get() < 3 {
+                        return Err(anyhow::anyhow!("F1 already registered").into());
+                    }
+                    Ok(())
+                },
+                |code| notices.borrow_mut().push(code),
+            )
+            .await;
+            assert_eq!(attempts.get(), count);
+            assert_eq!(notices.into_inner(), expected);
+            if count == 3 {
+                assert_eq!(start.elapsed(), Duration::from_secs(6));
+            }
+        }
+    }
 
-        assert!(ensure_pause_shortcut_change_allowed(true, shortcut, shortcut).is_ok());
+    #[tokio::test]
+    async fn pause_shortcut_can_be_set_replaced_and_cleared_while_tracking() {
+        let first = "Ctrl+Shift+P".parse::<Shortcut>().unwrap();
+        let second = "Ctrl+Alt+P".parse::<Shortcut>().unwrap();
+        let registered = std::cell::RefCell::new(HashSet::new());
+        let mut binding = ShortcutRegistration::default();
+        for next in [Some(first), Some(first), Some(second), None] {
+            change_registered_shortcut(
+                &mut binding,
+                next,
+                |key| {
+                    assert!(registered.borrow_mut().insert(key));
+                    Ok(())
+                },
+                |key| {
+                    assert!(registered.borrow_mut().remove(&key));
+                    Ok(())
+                },
+                async { Ok(()) },
+            )
+            .await
+            .unwrap();
+            assert_eq!(binding.active, next);
+            assert_eq!(
+                *registered.borrow(),
+                next.into_iter().collect::<HashSet<_>>()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pause_shortcut_restores_previous_even_if_cleanup_fails() {
+        let old = "F3".parse::<Shortcut>().unwrap();
+        let next = "F4".parse::<Shortcut>().unwrap();
+        let mut binding = ShortcutRegistration {
+            active: Some(old),
+            ..Default::default()
+        };
+        let registered = std::cell::RefCell::new(Vec::new());
+        let result = change_registered_shortcut(
+            &mut binding,
+            Some(next),
+            |key| {
+                registered.borrow_mut().push(key);
+                Ok(())
+            },
+            |key| {
+                if key == next {
+                    return Err(anyhow::anyhow!("failed cleanup").into());
+                }
+                Ok(())
+            },
+            async { anyhow::bail!("save failed") },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "save failed");
+        assert_eq!(*registered.borrow(), vec![next, old]);
+        assert_eq!(binding.active, Some(old));
+        assert_eq!(binding.pending_release, Some(next));
+        change_registered_shortcut(
+            &mut binding,
+            Some(old),
+            |_| panic!("no re-registration needed"),
+            |key| {
+                assert_eq!(key, next);
+                Ok(())
+            },
+            async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(binding.pending_release, None);
+    }
+
+    #[tokio::test]
+    async fn pause_shortcut_conflict_or_save_failure_keeps_the_old_key() {
+        let old = "F3".parse::<Shortcut>().unwrap();
+        let next = "F4".parse::<Shortcut>().unwrap();
+        let mut binding = ShortcutRegistration {
+            active: Some(old),
+            ..Default::default()
+        };
+        let registered = std::cell::RefCell::new(HashSet::from([old]));
+        for conflict in [true, false] {
+            let result = change_registered_shortcut(
+                &mut binding,
+                Some(next),
+                |key| {
+                    if conflict {
+                        return Err(anyhow::anyhow!("in use").into());
+                    }
+                    assert!(registered.borrow_mut().insert(key));
+                    Ok(())
+                },
+                |key| {
+                    assert!(registered.borrow_mut().remove(&key));
+                    Ok(())
+                },
+                async {
+                    assert!(!conflict);
+                    anyhow::bail!("write failed")
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(binding.active, Some(old));
+            assert_eq!(*registered.borrow(), HashSet::from([old]));
+        }
     }
 
     #[tokio::test]
@@ -896,6 +1106,25 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_notification_reuse_rejects_old_closes_and_releases_idle_windows() {
+        let mut notice = NotificationWindow {
+            label: new_screenshot_notification_label(),
+            channel: Some(tauri::ipc::Channel::new(|_| Ok(()))),
+            preview: Some("second.jpg".into()),
+            updated: std::time::Instant::now(),
+        };
+        assert!(!notice.matches(&notice.label, "first.jpg"));
+        assert!(!notice.matches("main", "second.jpg"));
+        assert!(notice.matches(&notice.label, "second.jpg"));
+        assert!(!notice.expired(false));
+        notice.updated -= SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT;
+        assert!(notice.expired(true));
+        notice.preview = None;
+        assert!(!notice.expired(true));
+        assert!(notice.expired(false));
+    }
+
+    #[test]
     fn screenshot_notification_watchdog_only_matches_its_exact_window() {
         let expected = "screenshot_notification_4c4a9446-77d9-47b0-b16f-cf05fb60ac02";
 
@@ -1019,6 +1248,7 @@ pub async fn update_shortcut_registration(
     modules: State<'_, Arc<Modules>>,
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
+    let _pause = modules.pause_manager().lock_pause_shortcut().await;
     let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
     let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
     let old_shortcut = modules
@@ -1031,9 +1261,7 @@ pub async fn update_shortcut_registration(
     let pause_shortcut = modules
         .collection_use_case()
         .get_app_setting("pause_shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
+        .await?
         .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
 
     ensure_shortcut_not_reserved(
@@ -1042,6 +1270,17 @@ pub async fn update_shortcut_registration(
         normalized_shortcut_key.as_deref(),
         "pause shortcut",
     )?;
+
+    let state = handle.state::<ScreenshotShortcut>();
+    let _screenshot = state.binding.read().await;
+    if new_shortcut.is_some() {
+        ensure_shortcut_not_reserved(
+            new_shortcut,
+            Some(saved_screenshot_shortcut(&modules).await?),
+            normalized_shortcut_key.as_deref(),
+            "screenshot shortcut",
+        )?;
+    }
 
     if new_shortcut == old_shortcut {
         modules
@@ -1099,21 +1338,16 @@ pub async fn update_pause_shortcut_registration(
     modules: State<'_, Arc<Modules>>,
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
+    let manager = modules.pause_manager();
+    let mut active = manager.lock_pause_shortcut().await;
+    let binding = handle.state::<ScreenshotShortcut>();
+    let screenshot = binding.binding.read().await;
     let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
     let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
-    let old_shortcut = modules
-        .collection_use_case()
-        .get_app_setting("pause_shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
-        .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
     let launch_shortcut = modules
         .collection_use_case()
         .get_app_setting("shortcut_key".to_string())
-        .await
-        .ok()
-        .flatten()
+        .await?
         .and_then(|key| parse_shortcut_key(Some(&key)).ok().flatten());
 
     ensure_shortcut_not_reserved(
@@ -1123,55 +1357,166 @@ pub async fn update_pause_shortcut_registration(
         "launch shortcut",
     )?;
 
-    if new_shortcut == old_shortcut {
-        modules
-            .collection_use_case()
-            .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key)
-            .await?;
-        return Ok(());
-    }
-
-    ensure_pause_shortcut_change_allowed(
-        modules.pause_manager().has_reservations(),
+    let screenshot_key = match screenshot.active {
+        Some(key) => Some(key),
+        None => {
+            let configured = modules
+                .collection_use_case()
+                .get_app_setting("screenshot_shortcut_key".to_string())
+                .await?;
+            screenshot_shortcut_key(configured).parse::<Shortcut>().ok()
+        }
+    };
+    ensure_shortcut_not_reserved(
         new_shortcut,
-        old_shortcut,
+        screenshot_key,
+        normalized_shortcut_key.as_deref(),
+        "screenshot shortcut",
     )?;
 
-    let old_shortcut_was_registered = if let Some(old_shortcut) = old_shortcut {
-        unregister_shortcut_if_needed(&handle, old_shortcut)?
+    let requested = if manager.has_tracking_session() {
+        new_shortcut
     } else {
-        false
+        None
     };
+    change_registered_shortcut(
+        &mut active,
+        requested,
+        |key| register_new_shortcut(&handle, key, None),
+        |key| unregister_shortcut_if_needed(&handle, key).map(|_| ()),
+        modules
+            .collection_use_case()
+            .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key),
+    )
+    .await
+}
 
-    if let Some(new_shortcut) = new_shortcut {
-        if handle.global_shortcut().is_registered(new_shortcut) {
-            if old_shortcut_was_registered {
-                if let Some(old_shortcut) = old_shortcut {
-                    let _ = register_new_shortcut(&handle, old_shortcut, None);
-                }
-            }
-            return Err(anyhow::anyhow!(
-                "shortcut key `{}` is already registered",
-                normalized_shortcut_key.as_deref().unwrap_or("")
-            )
-            .into());
-        }
-    }
-
-    if let Err(e) = modules
+async fn saved_screenshot_shortcut(modules: &Modules) -> Result<Shortcut, CommandError> {
+    let configured = modules
         .collection_use_case()
-        .set_app_setting("pause_shortcut_key".to_string(), normalized_shortcut_key)
-        .await
-    {
-        if old_shortcut_was_registered {
-            if let Some(old_shortcut) = old_shortcut {
-                let _ = register_new_shortcut(&handle, old_shortcut, None);
-            }
-        }
-        return Err(e.into());
-    }
+        .get_app_setting("screenshot_shortcut_key".to_string())
+        .await?;
+    let key = screenshot_shortcut_key(configured);
+    parse_screenshot_shortcut(&key, None)
+}
 
+async fn set_screenshot_binding(
+    handle: &AppHandle,
+    binding: &mut ShortcutRegistration,
+    requested: Option<Shortcut>,
+    save: impl Future<Output = anyhow::Result<()>>,
+) -> Result<(), CommandError> {
+    change_registered_shortcut(
+        binding,
+        requested,
+        |key| register_new_shortcut(handle, key, None),
+        |key| unregister_shortcut_if_needed(handle, key).map(|_| ()),
+        save,
+    )
+    .await
+}
+
+async fn try_screenshot_shortcut(
+    handle: &AppHandle,
+    modules: &Modules,
+) -> Result<(), CommandError> {
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
+    if binding.active.is_some() || !modules.pause_manager().has_tracking_session() {
+        return Ok(());
+    }
+    let key = saved_screenshot_shortcut(modules).await?;
+    for setting in ["pause_shortcut_key", "shortcut_key"] {
+        let other = modules
+            .collection_use_case()
+            .get_app_setting(setting.into())
+            .await?;
+        ensure_shortcut_not_reserved(
+            Some(key),
+            parse_shortcut_key(other.as_deref()).ok().flatten(),
+            None,
+            setting,
+        )?;
+    }
+    if modules.pause_manager().has_tracking_session() {
+        set_screenshot_binding(handle, &mut binding, Some(key), async { Ok(()) }).await?;
+    }
     Ok(())
+}
+
+pub(crate) fn prepare_screenshot_shortcut(handle: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = handle.state::<ScreenshotShortcut>();
+        // Multiple games share one registration and one retry loop.
+        // Subscribe outside the previous game's check-and-release critical section.
+        let stopped = {
+            let _guard = state.binding.read().await;
+            state.stopped.notified()
+        };
+        let _retry = state.retry.lock().await;
+        let modules = handle.state::<Arc<Modules>>();
+        retry_screenshot_shortcut(
+            stopped,
+            || modules.pause_manager().has_tracking_session(),
+            || try_screenshot_shortcut(&handle, &modules),
+            |code| {
+                let _ = handle.emit("game-launch-notice", (0, code));
+            },
+        )
+        .await;
+    });
+}
+
+async fn retry_screenshot_shortcut<F: Future<Output = Result<(), CommandError>>>(
+    stopped: impl Future<Output = ()>,
+    tracking: impl Fn() -> bool,
+    register: impl Fn() -> F,
+    notify: impl Fn(&'static str),
+) {
+    tokio::pin!(stopped);
+    let mut notified = false;
+    while tracking() {
+        let result = tokio::select! {
+            biased;
+            _ = &mut stopped => return,
+            result = register() => result,
+        };
+        match result {
+            Ok(()) => {
+                if notified && tracking() {
+                    notify("SCREENSHOT_KEY_READY");
+                }
+                return;
+            }
+            Err(error) if !notified && tracking() => {
+                log::warn!("Failed to register screenshot shortcut: {error}");
+                notify("SCREENSHOT_KEY_UNAVAILABLE");
+                notified = true;
+            }
+            Err(_) => {}
+        }
+        tokio::select! {
+            _ = &mut stopped => return,
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+        }
+    }
+}
+
+pub(crate) async fn release_unused_screenshot_shortcut(handle: &AppHandle) {
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
+    if !handle
+        .state::<Arc<Modules>>()
+        .pause_manager()
+        .has_tracking_session()
+    {
+        state.stopped.notify_waiters();
+        if let Err(error) =
+            set_screenshot_binding(handle, &mut binding, None, async { Ok(()) }).await
+        {
+            log::warn!("Failed to release screenshot shortcut: {error}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -1180,75 +1525,37 @@ pub async fn update_screenshot_shortcut_registration(
     modules: State<'_, Arc<Modules>>,
     new_shortcut_key: Option<String>,
 ) -> Result<(), CommandError> {
-    let normalized_shortcut_key = normalize_shortcut_key(new_shortcut_key);
-    let new_shortcut = parse_shortcut_key(normalized_shortcut_key.as_deref())?;
-    let mut old_shortcut_str = "F1".to_string();
-    if let Ok(Some(key)) = modules
+    let key = screenshot_shortcut_key(new_shortcut_key);
+    let state = handle.state::<ScreenshotShortcut>();
+    let mut binding = state.binding.write().await;
+    let pause = modules
         .collection_use_case()
-        .get_app_setting("screenshot_shortcut_key".to_string())
-        .await
-    {
-        if !key.is_empty() && key != "F12" {
-            old_shortcut_str = key;
-        }
-    }
-    let old_shortcut = parse_shortcut_key(Some(&old_shortcut_str)).ok().flatten();
-
-    if new_shortcut == old_shortcut {
+        .get_app_setting("pause_shortcut_key".to_string())
+        .await?;
+    let shortcut = parse_screenshot_shortcut(&key, pause.as_deref())?;
+    let launch = modules
+        .collection_use_case()
+        .get_app_setting("shortcut_key".into())
+        .await?;
+    ensure_shortcut_not_reserved(
+        Some(shortcut),
+        parse_shortcut_key(launch.as_deref()).ok().flatten(),
+        Some(&key),
+        "launch shortcut",
+    )?;
+    let requested = modules
+        .pause_manager()
+        .has_tracking_session()
+        .then_some(shortcut);
+    set_screenshot_binding(
+        &handle,
+        &mut binding,
+        requested,
         modules
             .collection_use_case()
-            .set_app_setting(
-                "screenshot_shortcut_key".to_string(),
-                normalized_shortcut_key,
-            )
-            .await?;
-        return Ok(());
-    }
-
-    let old_shortcut_was_registered = if let Some(old_shortcut) = old_shortcut {
-        unregister_shortcut_if_needed(&handle, old_shortcut)?
-    } else {
-        false
-    };
-
-    let mut new_shortcut_was_registered = false;
-
-    if let Some(new_shortcut) = new_shortcut {
-        if let Err(e) =
-            register_new_shortcut(&handle, new_shortcut, normalized_shortcut_key.as_deref())
-        {
-            if old_shortcut_was_registered {
-                if let Some(old_shortcut) = old_shortcut {
-                    let _ = register_new_shortcut(&handle, old_shortcut, None);
-                }
-            }
-            return Err(e);
-        }
-        new_shortcut_was_registered = true;
-    }
-
-    if let Err(e) = modules
-        .collection_use_case()
-        .set_app_setting(
-            "screenshot_shortcut_key".to_string(),
-            normalized_shortcut_key,
-        )
-        .await
-    {
-        if new_shortcut_was_registered {
-            if let Some(new_shortcut) = new_shortcut {
-                let _ = unregister_shortcut_if_needed(&handle, new_shortcut);
-            }
-        }
-        if old_shortcut_was_registered {
-            if let Some(old_shortcut) = old_shortcut {
-                let _ = register_new_shortcut(&handle, old_shortcut, None);
-            }
-        }
-        return Err(e.into());
-    }
-
-    Ok(())
+            .set_app_setting("screenshot_shortcut_key".to_string(), Some(key)),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1692,6 +1999,12 @@ pub async fn set_app_setting(
     key: String,
     value: Option<String>,
 ) -> Result<(), CommandError> {
+    if key == "screenshot_shortcut_key" {
+        return update_screenshot_shortcut_registration(app_handle, modules, value).await;
+    }
+    if key == "pause_shortcut_key" {
+        return update_pause_shortcut_registration(app_handle, modules, value).await;
+    }
     modules
         .collection_use_case()
         .set_app_setting(key.clone(), value)
@@ -2045,8 +2358,8 @@ pub async fn save_screenshot_by_pid(
     work_id: i32,
     process_id: u32,
 ) -> Result<String, CommandError> {
-    let (target, hwnd) = tracking_capture_target(&modules, work_id, Some(process_id))?;
-    Ok(capture_tracking_game(handle, &modules, target, hwnd, false).await?)
+    let target = tracking_capture_target(&modules, work_id, Some(process_id))?;
+    Ok(capture_tracking_game(handle, &modules, target, false).await?)
 }
 
 // The current chunk wire format has an 8-bit index; keep memo images below 256 chunks.
@@ -2107,34 +2420,43 @@ pub async fn save_fullscreen_screenshot(
     work_id: i32,
     session_id: Option<String>,
 ) -> Result<String, CommandError> {
-    let (target, hwnd) = tracking_capture_target(&modules, work_id, None)?;
-    if session_id.is_some_and(|id| id != target.owner.session_id()) {
+    let target = tracking_capture_target(&modules, work_id, None)?;
+    if session_id.is_some_and(|id| id != target.session.owner.session_id()) {
         return Err(anyhow::anyhow!("撮影対象の追跡セッションが変更されました").into());
     }
-    Ok(capture_tracking_game(handle, &modules, target, hwnd, true).await?)
+    Ok(capture_tracking_game(handle, &modules, target, true).await?)
 }
 
 fn tracking_capture_target(
     modules: &Modules,
     work_id: i32,
     pid: Option<u32>,
-) -> anyhow::Result<(crate::usecase::pause_manager::TrackingSession, isize)> {
+) -> anyhow::Result<CaptureTarget> {
     let (target, _guard) = modules.pause_manager().tracking_game_guard(work_id, pid)
         .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションを確認できません"))?;
     let (hwnd, process) = super::logic::foreground_game_window()
         .ok_or_else(|| anyhow::anyhow!("撮影対象の前面ウィンドウを確認できません"))?;
     anyhow::ensure!(target.process == process, "対象ゲームを前面にしてください");
-    Ok((target, hwnd))
+    Ok(CaptureTarget::direct(target, hwnd))
 }
 
 pub(crate) async fn capture_tracking_game(
     handle: AppHandle,
     modules: &Modules,
-    target: crate::usecase::pause_manager::TrackingSession,
-    hwnd: isize,
+    target: CaptureTarget,
     fullscreen: bool,
 ) -> anyhow::Result<String> {
-    let work_id = target.game_id;
+    let work_id = target.session.game_id;
+    let frame = if fullscreen {
+        Some(
+            modules
+                .process_use_case()
+                .capture_game_frame(modules.pause_manager().clone(), target)
+                .await?,
+        )
+    } else {
+        None
+    };
     let _guards = modules
         .collection_use_case()
         .acquire_game_mutations([work_id])
@@ -2145,13 +2467,7 @@ pub(crate) async fn capture_tracking_game(
         .get_new_upload_image_path(&handle, work_id)?;
     let thumbnail = modules
         .process_use_case()
-        .save_game_screenshot(
-            &upload_path,
-            modules.pause_manager().clone(),
-            target,
-            hwnd,
-            fullscreen,
-        )
+        .save_game_screenshot(&upload_path, modules.pause_manager().clone(), target, frame)
         .await?;
     if !fullscreen {
         return Ok(upload_path);
@@ -2165,12 +2481,7 @@ pub(crate) async fn capture_tracking_game(
         .collection_use_case()
         .register_screenshot_file_unchecked(&handle, work_id, &filename, thumbnail)
         .await?;
-    spawn_screenshot_notification(
-        handle.as_ref(),
-        work_id,
-        &filename,
-        preview.as_deref().unwrap_or(&upload_path),
-    );
+    spawn_screenshot_notification(&handle, preview.as_deref().unwrap_or(&upload_path));
     Ok(upload_path)
 }
 
@@ -2339,8 +2650,11 @@ pub async fn toggle_pause_tracking(
 pub async fn resume_pause_tracking(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    session_id: String,
 ) -> Result<bool, CommandError> {
-    super::logic::resume_pause_and_notify(&handle, &modules).map_err(CommandError::Anyhow)
+    super::logic::resume_pause_and_notify(&handle, &modules, game_id, &session_id)
+        .map_err(CommandError::Anyhow)
 }
 
 #[tauri::command]
@@ -2626,32 +2940,104 @@ fn screenshot_notification_watchdog_matches(expected_label: &str, actual_label: 
     is_screenshot_notification_label(expected_label) && expected_label == actual_label
 }
 
-fn schedule_screenshot_notification_watchdog(handle: AppHandle, label: String) {
-    let _watchdog = tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT).await;
+#[derive(Default)]
+pub(crate) struct ScreenshotNotifications(Mutex<Option<NotificationWindow>>);
 
-        let handle_for_cleanup = handle.clone();
-        let label_for_cleanup = label.clone();
-        if let Err(error) = handle.run_on_main_thread(move || {
-            let Some(window) = handle_for_cleanup.get_webview_window(&label_for_cleanup) else {
+struct NotificationWindow {
+    label: String,
+    channel: Option<tauri::ipc::Channel<String>>,
+    preview: Option<String>,
+    updated: std::time::Instant,
+}
+
+impl NotificationWindow {
+    fn matches(&self, label: &str, preview: &str) -> bool {
+        self.label == label && self.preview.as_deref() == Some(preview)
+    }
+
+    fn expired(&self, tracking: bool) -> bool {
+        if self.channel.is_none() || self.preview.is_some() {
+            self.updated.elapsed() >= SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT
+        } else {
+            !tracking
+        }
+    }
+}
+
+// Only the notification WebView created by this application may receive its
+// preview. A shot arriving during startup is sent as soon as the channel opens.
+#[tauri::command]
+pub fn connect_screenshot_notification(
+    window: WebviewWindow,
+    channel: tauri::ipc::Channel<String>,
+    notifications: State<'_, ScreenshotNotifications>,
+) -> Result<(), String> {
+    let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+    let notice = slot
+        .as_mut()
+        .filter(|n| n.label == window.label())
+        .ok_or("Unknown screenshot notification")?;
+    if let Some(preview) = &notice.preview {
+        channel.send(preview.clone()).map_err(|e| e.to_string())?;
+    }
+    notice.channel = Some(channel);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dismiss_screenshot_notification(
+    window: WebviewWindow,
+    preview: String,
+    notifications: State<'_, ScreenshotNotifications>,
+) -> Result<(), String> {
+    let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(notice) = slot
+        .as_mut()
+        .filter(|n| n.matches(window.label(), &preview))
+    {
+        window.hide().map_err(|e| e.to_string())?;
+        notice.preview = None;
+    }
+    Ok(())
+}
+
+fn schedule_screenshot_notification_watchdog(handle: AppHandle, label: String) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SCREENSHOT_NOTIFICATION_WATCHDOG_TIMEOUT).await;
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let notifications = app.state::<ScreenshotNotifications>();
+            let tracking = app
+                .state::<Arc<Modules>>()
+                .pause_manager()
+                .has_reservations();
+            let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(notice) = slot
+                .as_ref()
+                .filter(|n| screenshot_notification_watchdog_matches(&label, &n.label))
+            else {
                 return;
             };
-            if screenshot_notification_watchdog_matches(&label_for_cleanup, window.label()) {
-                if let Err(error) = window.destroy() {
-                    log::warn!(
-                        "Failed to destroy expired screenshot notification {}: {}",
-                        label_for_cleanup,
-                        error
-                    );
+            let Some(window) = app.get_webview_window(&label) else {
+                *slot = None;
+                return;
+            };
+            if !notice.expired(tracking) {
+                drop(slot);
+                schedule_screenshot_notification_watchdog(app, label);
+                return;
+            }
+            drop(slot);
+            if let Err(error) = window.destroy() {
+                log::warn!("Failed to close screenshot notification: {error}");
+                schedule_screenshot_notification_watchdog(app, label);
+            } else {
+                let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.as_ref().is_some_and(|n| n.label == label) {
+                    *slot = None;
                 }
             }
-        }) {
-            log::warn!(
-                "Failed to schedule screenshot notification cleanup for {}: {}",
-                label,
-                error
-            );
-        }
+        });
     });
 }
 
@@ -2671,102 +3057,86 @@ fn screenshot_notification_position(handle: &AppHandle) -> Option<(f64, f64)> {
     None
 }
 
-pub fn spawn_screenshot_notification(
-    handle: &AppHandle,
-    game_id: i32,
-    filename: &str,
-    file_path: &str,
-) {
-    let handle_clone = handle.clone();
-    let filename = filename.to_string();
-    let file_path = file_path.to_string();
+fn ensure_screenshot_notification(handle: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let notifications = handle.state::<ScreenshotNotifications>();
+    let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(window) = slot
+        .as_ref()
+        .and_then(|n| handle.get_webview_window(&n.label))
+    {
+        return Ok(window);
+    }
+    let label = new_screenshot_notification_label();
+    *slot = Some(NotificationWindow {
+        label: label.clone(),
+        channel: None,
+        preview: None,
+        updated: std::time::Instant::now(),
+    });
+    drop(slot);
+
+    let window =
+        WebviewWindowBuilder::new(handle, label.clone(), WebviewUrl::App("index.html".into()))
+            .inner_size(
+                SCREENSHOT_NOTIFICATION_WIDTH,
+                SCREENSHOT_NOTIFICATION_HEIGHT,
+            )
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .focusable(false)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .build()?;
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd = windows::Win32::Foundation::HWND(hwnd.0 as isize);
+        if let Err(error) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
+            log::warn!("Failed to exclude screenshot notification from capture: {error}");
+        }
+    }
+    schedule_screenshot_notification_watchdog(handle.clone(), label);
+    Ok(window)
+}
+
+// Warm one hidden WebView after tracking starts, never at application startup.
+pub(crate) fn prepare_screenshot_notification(handle: &AppHandle) {
+    let app = handle.clone();
     let _ = handle.run_on_main_thread(move || {
-        let mut can_show_notification = true;
-        for (existing_label, window) in handle_clone.webview_windows() {
-            if is_screenshot_notification_label(&existing_label) {
-                if let Err(destroy_error) = window.destroy() {
-                    log::warn!(
-                        "Failed to replace screenshot notification {}: {}",
-                        existing_label,
-                        destroy_error
-                    );
-                    if let Err(hide_error) = window.hide() {
-                        log::error!(
-                            "Failed to hide screenshot notification {}: {}",
-                            existing_label,
-                            hide_error
-                        );
-                        can_show_notification = false;
-                    }
-                }
+        if let Err(error) = ensure_screenshot_notification(&app) {
+            log::warn!("Failed to prepare screenshot notification: {error}");
+        }
+    });
+}
+
+fn spawn_screenshot_notification(handle: &AppHandle, file_path: &str) {
+    let app = handle.clone();
+    let path = file_path.to_string();
+    let _ = handle.run_on_main_thread(move || {
+        let result = (|| -> tauri::Result<()> {
+            let window = ensure_screenshot_notification(&app)?;
+            if let Some((x, y)) = screenshot_notification_position(&app) {
+                window.set_position(tauri::LogicalPosition::new(x, y))?;
             }
-        }
-        if !can_show_notification {
-            return;
-        }
-
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("gameId", &game_id.to_string())
-            .append_pair("filename", &filename)
-            .append_pair("path", &file_path)
-            .finish();
-        let url = format!("index.html?{}", query);
-        let label = new_screenshot_notification_label();
-
-        let mut builder =
-            WebviewWindowBuilder::new(&handle_clone, label.clone(), WebviewUrl::App(url.into()))
-                .inner_size(360.0, 72.0)
-                .decorations(false)
-                .transparent(true)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .focusable(false)
-                .resizable(false)
-                .shadow(false);
-
-        if let Some((x, y)) = screenshot_notification_position(&handle_clone) {
-            builder = builder.position(x, y);
-        }
-
-        match builder.visible(false).build() {
-            Ok(window) => {
-                #[cfg(target_os = "windows")]
-                match window.hwnd() {
-                    Ok(hwnd) => {
-                        // Tauri and this crate may use different `windows` crate versions.
-                        let hwnd = windows::Win32::Foundation::HWND(hwnd.0 as isize);
-                        if let Err(error) =
-                            unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }
-                        {
-                            log::warn!(
-                                "Failed to exclude screenshot notification from capture: {}",
-                                error
-                            );
-                        }
-                    }
-                    Err(error) => log::warn!(
-                        "Failed to get screenshot notification handle for capture exclusion: {}",
-                        error
-                    ),
-                }
-
-                match window.show() {
-                    Ok(()) => {
-                        log::info!("Successfully created screenshot notification window.");
-                        schedule_screenshot_notification_watchdog(handle_clone.clone(), label);
-                    }
-                    Err(error) => {
-                        log::error!("Failed to show screenshot notification window: {:?}", error);
-                        let _ = window.destroy();
-                    }
-                }
+            let notifications = app.state::<ScreenshotNotifications>();
+            let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(notice) = slot.as_mut().filter(|n| n.label == window.label()) else {
+                return Ok(());
+            };
+            notice.preview = Some(path.clone());
+            notice.updated = std::time::Instant::now();
+            if let Some(channel) = &notice.channel {
+                channel.send(path)?;
             }
-            Err(e) => {
-                log::error!("Failed to create screenshot notification window: {:?}", e);
-                eprintln!("Failed to create screenshot notification window: {:?}", e);
-            }
+            drop(slot);
+            window.show()?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            log::warn!("Failed to show screenshot notification: {error}");
         }
-
     });
 }

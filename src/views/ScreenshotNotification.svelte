@@ -1,20 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { reportError } from "@/lib/errors";
 
   const win = getCurrentWindow();
-  const params = new URLSearchParams(window.location.search);
-
-  const filePath = params.get("path") ?? "";
-
-  let screenshotUrl: string | null = filePath ? convertFileSrc(filePath) : null;
-  let visible = true;
+  const reusable = win.label?.startsWith("screenshot_notification_");
+  let filePath = "";
+  let screenshotUrl: string | null = null;
+  let visible = !reusable;
   let didImageFail = false;
   let isClosing = false;
   let autoCloseTimer: number | null = null;
   let closeTimer: number | null = null;
+  let disposed = false;
 
   const closeAfterFade = () => {
     if (isClosing) return;
@@ -24,9 +23,14 @@
       window.clearTimeout(autoCloseTimer);
       autoCloseTimer = null;
     }
+    const preview = filePath;
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
-      void win.close().catch((error) => {
+      const closing = reusable
+        ? invoke("dismiss_screenshot_notification", { preview })
+        : win.close();
+      void closing.catch((error) => {
+        if (disposed || preview !== filePath) return;
         reportError("screenshot.notification.close", error);
         isClosing = false;
         visible = true;
@@ -34,12 +38,34 @@
     }, 40);
   };
 
-  onMount(() => {
+  const show = (path: string) => {
+    if (disposed) return;
+    if (autoCloseTimer !== null) window.clearTimeout(autoCloseTimer);
+    if (closeTimer !== null) window.clearTimeout(closeTimer);
+    closeTimer = null;
+    filePath = path;
+    screenshotUrl = path ? convertFileSrc(path) : null;
+    didImageFail = false;
+    isClosing = false;
+    visible = true;
     autoCloseTimer = window.setTimeout(() => {
       autoCloseTimer = null;
       closeAfterFade();
     }, 3600);
+  };
+
+  onMount(() => {
+    if (reusable) {
+      const channel = new Channel<string>();
+      channel.onmessage = show;
+      void invoke("connect_screenshot_notification", { channel }).catch((error) => {
+        if (!disposed) reportError("screenshot.notification.connect", error);
+      });
+    } else {
+      show(new URLSearchParams(window.location.search).get("path") ?? "");
+    }
     return () => {
+      disposed = true;
       if (autoCloseTimer !== null) {
         window.clearTimeout(autoCloseTimer);
       }

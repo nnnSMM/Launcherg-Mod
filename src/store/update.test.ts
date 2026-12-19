@@ -7,9 +7,12 @@ globalThis.__PUBLIC_DEMO_BUILD__ = false;
 import { appUpdate } from "./update";
 import { get } from "svelte/store";
 import { commandGetAppSetting, commandSetAppSetting } from "@/lib/command";
-import { check } from "@tauri-apps/plugin-updater";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import { EXTERNAL_REQUEST_TIMEOUT_MS } from "@/lib/requestTimeout";
+
+// Simulate the version file bundled when the installed release was built.
+vi.mock("../../release-display-version.txt?raw", () => ({ default: "0.7.1\r\n" }));
 
 vi.mock("@/lib/command", () => ({
   commandGetAppSetting: vi.fn(),
@@ -119,6 +122,27 @@ describe("appUpdate store", () => {
       expect(state.update).toBeNull();
     });
 
+    it("更新元には同梱した版、更新先には配布情報の版を表示し、日付タグと無視設定は内部版から作る", async () => {
+      vi.mocked(check).mockResolvedValue({
+        currentVersion: "26.12.19", version: "26.12.20",
+      } as Update);
+      vi.mocked(commandGetAppSetting).mockResolvedValue(null);
+      vi.mocked(httpFetch).mockResolvedValueOnce(
+        new Response(JSON.stringify({ version: "26.12.20", displayVersion: "0.7.2" })),
+      );
+
+      await appUpdate.initialize();
+
+      expect(get(appUpdate).update).toMatchObject({
+        currentVersion: "26.12.19", currentDisplayVersion: "0.7.1",
+        version: "26.12.20", displayVersion: "0.7.2",
+        releaseUrl: "https://github.com/nnnSMM/Launcherg-Mod/releases/tag/20261220",
+      });
+      expect(httpFetch).toHaveBeenCalledOnce();
+      await appUpdate.ignoreCurrentVersion();
+      expect(commandSetAppSetting).toHaveBeenCalledWith("ignored_update_version", "26.12.20");
+    });
+
     it("アップデートが存在する場合は status が available になりアップデート情報が設定されること", async () => {
       const mockTauriUpdate = {
         version: "26.5.24",
@@ -135,6 +159,7 @@ describe("appUpdate store", () => {
       const state = get(appUpdate);
       expect(state.status).toBe("available");
       expect(state.update).not.toBeNull();
+      expect(state.update?.currentDisplayVersion).toBe("0.3.3");
       expect(state.update?.version).toBe("26.5.24");
       expect(state.update?.canInstall).toBe(true);
     });

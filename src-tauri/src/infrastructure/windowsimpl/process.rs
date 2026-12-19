@@ -12,8 +12,8 @@ impl ProcessWindows for WindowsImpl<Process> {
     fn save_window_screenshot(&self, hwnd: isize, filepath: &str) -> anyhow::Result<()> {
         take::take_screenshot_by_window(windows::Win32::Foundation::HWND(hwnd), filepath)
     }
-    fn save_fullscreen_screenshot(&self, filepath: &str) -> anyhow::Result<image::RgbaImage> {
-        take::take_fullscreen_screenshot(filepath)
+    fn capture_fullscreen(&self) -> anyhow::Result<image::RgbaImage> {
+        take::take_fullscreen_screenshot()
     }
     fn save_top_window_screenshot(&self, filepath: &str) -> anyhow::Result<()> {
         take::take_screenshot_by_top_window(filepath)

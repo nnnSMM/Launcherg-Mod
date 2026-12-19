@@ -1,10 +1,11 @@
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::module::{Modules, ModulesExt};
 use crate::usecase::{
     game_tracker::{hide_pause_overlay, query_process_key},
-    pause_manager::{PauseManager, ProcessKey, TrackingOwner, TrackingSession},
+    pause_manager::{PauseManager, ProcessKey, TrackingSession},
 };
 
 #[cfg(windows)]
@@ -16,15 +17,128 @@ use windows::Win32::{
     },
 };
 
-#[derive(Clone, Copy)]
-struct OverlayBinding {
-    target: TrackingSession,
-    return_to: Option<isize>,
+const PAUSE_WIDTH: f64 = 184.0;
+const PAUSE_HEIGHT: f64 = 38.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IndicatorBounds {
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
 }
 
-fn overlay_binding() -> &'static Mutex<Option<OverlayBinding>> {
-    static BINDING: OnceLock<Mutex<Option<OverlayBinding>>> = OnceLock::new();
-    BINDING.get_or_init(|| Mutex::new(None))
+impl IndicatorBounds {
+    fn at_top(x: i32, y: i32, width: u32, scale: f64) -> Self {
+        let w = (PAUSE_WIDTH * scale).round() as i32;
+        Self {
+            left: x + (width as i32 - w).max(0) / 2,
+            top: y + (6.0 * scale).round() as i32,
+            width: w,
+            height: (PAUSE_HEIGHT * scale).round() as i32,
+        }
+    }
+
+    fn near(self, x: i32, y: i32, faded: bool) -> bool {
+        // A wider exit margin keeps the indicator from flickering at the edge.
+        let margin = if faded { self.height * 2 } else { self.height };
+        (self.left - margin..=self.left + self.width + margin).contains(&x)
+            && (self.top - margin..=self.top + self.height + margin).contains(&y)
+    }
+
+    fn align(window: &tauri::WebviewWindow) -> anyhow::Result<Self> {
+        let monitor = window
+            .primary_monitor()?
+            .ok_or_else(|| anyhow::anyhow!("主画面を確認できませんでした"))?;
+        let work = monitor.work_area();
+        let bounds = Self::at_top(
+            work.position.x,
+            work.position.y,
+            work.size.width,
+            monitor.scale_factor(),
+        );
+        // Windows may move the window to the old primary display even if the
+        // new one has the same resolution. Check the window's actual bounds.
+        let position = tauri::PhysicalPosition::new(bounds.left, bounds.top);
+        if window.outer_position()? != position {
+            window.set_position(position)?;
+        }
+        let size = tauri::PhysicalSize::new(bounds.width as u32, bounds.height as u32);
+        if window.outer_size()? != size {
+            window.set_size(size)?;
+        }
+        Ok(bounds)
+    }
+}
+
+#[derive(Default)]
+struct PauseIndicator {
+    visible: Option<(tauri::WebviewWindow, IndicatorBounds)>,
+    channel: Option<tauri::ipc::Channel<bool>>,
+    watcher: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+fn pause_indicator() -> &'static Mutex<PauseIndicator> {
+    static INDICATOR: OnceLock<Mutex<PauseIndicator>> = OnceLock::new();
+    INDICATOR.get_or_init(Default::default)
+}
+
+impl PauseIndicator {
+    fn sync_watcher(&mut self) {
+        if let Some(task) = self.watcher.take() {
+            task.abort();
+        }
+        #[cfg(windows)]
+        {
+            use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+            let (Some((window, mut bounds)), Some(channel)) =
+                (self.visible.clone(), self.channel.clone())
+            else {
+                return;
+            };
+            self.watcher = Some(tauri::async_runtime::spawn(async move {
+                let mut last = None;
+                let mut layout_checked = Instant::now();
+                loop {
+                    // Leaving a fullscreen game may change the resolution or DPI.
+                    if layout_checked.elapsed() >= Duration::from_secs(1) {
+                        if let Ok(current) = IndicatorBounds::align(&window) {
+                            if bounds != current {
+                                bounds = current;
+                                last = None;
+                            }
+                        }
+                        layout_checked = Instant::now();
+                    }
+                    let mut point = POINT::default();
+                    if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                        let near = bounds.near(point.x, point.y, last.unwrap_or(false));
+                        if last != Some(near) {
+                            if channel.send(near).is_err() {
+                                return;
+                            }
+                            last = Some(near);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(70)).await;
+                }
+            }));
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn connect_pause_indicator(
+    window: tauri::WebviewWindow,
+    channel: tauri::ipc::Channel<bool>,
+) -> Result<(), String> {
+    if window.label() != "overlay" {
+        return Err("Unknown pause indicator".into());
+    }
+    let mut state = pause_indicator().lock().unwrap_or_else(|e| e.into_inner());
+    state.channel = Some(channel);
+    state.sync_watcher();
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -53,40 +167,10 @@ pub(crate) fn foreground_game_window() -> Option<(isize, ProcessKey)> {
     None
 }
 
-fn overlay_is_foreground(app: &AppHandle) -> bool {
-    #[cfg(windows)]
-    {
-        app.get_webview_window("overlay")
-            .and_then(|window| window.hwnd().ok())
-            .is_some_and(|hwnd| hwnd.0 as isize == unsafe { GetForegroundWindow().0 })
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        false
-    }
-}
-
 pub(crate) fn refresh_control_target(app: &AppHandle, manager: &PauseManager) {
     let guard = manager.transition();
     let foreground = foreground_game_window().map(|(_, process)| process);
-    let overlay = {
-        let mut slot = overlay_binding()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if overlay_is_foreground(app) {
-            slot.map(|binding| binding.target.owner)
-        } else {
-            if slot.is_some_and(|binding| {
-                foreground.is_some_and(|process| process != binding.target.process)
-            }) && hide_pause_overlay(app).is_ok()
-            {
-                *slot = None;
-            }
-            None
-        }
-    };
-    let changed = manager.update_control_target(&guard, foreground, overlay);
+    let changed = manager.update_control_target(&guard, foreground);
     drop(guard);
     if changed {
         let _ = app.emit("tracking-state-changed", ());
@@ -131,15 +215,25 @@ pub(crate) fn focus_tracking_game(manager: &PauseManager, id: i32) {
 #[cfg(not(windows))]
 pub(crate) fn focus_tracking_game(_manager: &PauseManager, _id: i32) {}
 
-pub(crate) fn dismiss_bound_overlay(app: &AppHandle, owner: TrackingOwner) {
-    if let Ok(mut binding) = overlay_binding().lock() {
-        if binding.is_some_and(|binding| binding.target.owner == owner) {
-            if let Err(error) = hide_pause_overlay(app) {
-                eprintln!("Failed to hide pause overlay: {error}");
-            }
-            *binding = None;
-        }
-    }
+fn show_pause_indicator(app: &AppHandle) -> anyhow::Result<()> {
+    let window = app
+        .get_webview_window("overlay")
+        .ok_or_else(|| anyhow::anyhow!("一時停止の表示を準備できませんでした"))?;
+    window.set_ignore_cursor_events(true)?;
+    let bounds = IndicatorBounds::align(&window)?;
+    window.show()?;
+    let mut state = pause_indicator().lock().unwrap_or_else(|e| e.into_inner());
+    state.visible = Some((window, bounds));
+    state.sync_watcher();
+    Ok(())
+}
+
+pub(crate) fn dismiss_pause_indicator(app: &AppHandle) -> tauri::Result<()> {
+    hide_pause_overlay(app)?;
+    let mut state = pause_indicator().lock().unwrap_or_else(|e| e.into_inner());
+    state.visible = None;
+    state.sync_watcher();
+    Ok(())
 }
 
 // The bundled CLI does not support `create: false` in app.windows.
@@ -149,7 +243,12 @@ fn pause_overlay_config() -> tauri::utils::config::WindowConfig {
         label: "overlay".into(),
         url: tauri::WebviewUrl::App("/#/overlay".into()),
         title: "Overlay".into(),
-        fullscreen: true,
+        width: PAUSE_WIDTH,
+        height: PAUSE_HEIGHT,
+        fullscreen: false,
+        focusable: false,
+        shadow: false,
+        content_protected: true,
         resizable: false,
         transparent: true,
         always_on_top: true,
@@ -185,23 +284,29 @@ pub(crate) fn prepare_pause_overlay(app: AppHandle) {
 }
 
 pub fn toggle_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
-    refresh_control_target(app, modules.pause_manager());
-    let target = modules
-        .pause_manager()
+    let manager = modules.pause_manager();
+    refresh_control_target(app, manager);
+    let target = manager
         .tracking_session()
         .ok_or_else(|| anyhow::anyhow!("対象ゲームを特定できません"))?;
     // A very early pause can race the background preparation.
     ensure_pause_overlay(app)?;
-    apply_pause_transition(app, modules.pause_manager(), target, false)
+    apply_pause_transition(app, manager, target, false)
 }
 
-pub fn resume_pause_and_notify(app: &AppHandle, modules: &Modules) -> anyhow::Result<bool> {
-    let target = overlay_binding()
-        .lock()
-        .ok()
-        .and_then(|binding| binding.map(|binding| binding.target))
-        .ok_or_else(|| anyhow::anyhow!("ポーズ画面の対象ゲームを特定できません"))?;
-    apply_pause_transition(app, modules.pause_manager(), target, true)
+pub fn resume_pause_and_notify(
+    app: &AppHandle,
+    modules: &Modules,
+    game_id: i32,
+    session_id: &str,
+) -> anyhow::Result<bool> {
+    let manager = modules.pause_manager();
+    let target = manager
+        .tracking_game_guard(game_id, None)
+        .map(|(session, _)| session)
+        .filter(|session| session.owner.session_id() == session_id)
+        .ok_or_else(|| anyhow::anyhow!("対象ゲームの計測が終了しました"))?;
+    apply_pause_transition(app, manager, target, true)
 }
 
 fn apply_pause_transition(
@@ -213,60 +318,25 @@ fn apply_pause_transition(
     let pause = manager
         .toggle_for(target, resume)
         .map_err(anyhow::Error::msg)?;
-    let overlay_matches = overlay_is_foreground(app)
-        && overlay_binding()
-            .lock()
-            .ok()
-            .is_some_and(|binding| binding.is_some_and(|binding| binding.target == target));
-    let foreground_matches =
-        foreground_game_window().is_some_and(|(_, process)| process == target.process);
-    if !overlay_matches && !foreground_matches && (resume || !manager.has_single_tracking_session())
+    // Explicit resume is bound to the game's tracking session. A shortcut
+    // with multiple games still requires an unambiguous foreground window.
+    if !resume
+        && !manager.has_single_tracking_session()
+        && !foreground_game_window().is_some_and(|(_, process)| process == target.process)
     {
         pause.rollback();
         anyhow::bail!("操作対象のウィンドウが切り替わりました");
     }
     let is_paused = pause.is_paused();
-    if let Some(window) = app.get_webview_window("overlay") {
-        let mut binding = overlay_binding()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if is_paused {
-            let return_to = foreground_game_window()
-                .filter(|(_, process)| *process == target.process)
-                .map(|(hwnd, _)| hwnd);
-            if let Err(error) = window.show() {
-                pause.rollback();
-                return Err(error.into());
-            }
-            *binding = Some(OverlayBinding { target, return_to });
-            if let Err(error) = window.set_focus() {
-                eprintln!("Failed to focus pause overlay: {error}");
-                if !window.is_visible().unwrap_or(false) {
-                    *binding = None;
-                    pause.rollback();
-                    return Err(error.into());
-                }
-            }
-        } else if let Some(previous) =
-            binding.filter(|binding| binding.target.owner == target.owner)
-        {
-            let restore = overlay_is_foreground(app);
-            if let Err(error) = hide_pause_overlay(app) {
-                pause.rollback();
-                return Err(error.into());
-            }
-            *binding = None;
-            #[cfg(windows)]
-            if let Some(hwnd) = previous.return_to.filter(|_| restore).map(HWND) {
-                let foreground = unsafe { GetForegroundWindow() };
-                if (foreground.0 == 0 || window_pid(foreground) == Some(std::process::id()))
-                    && window_pid(hwnd) == Some(target.process_id)
-                    && query_process_key(target.process_id) == Some(target.process)
-                    && game_window(hwnd)
-                {
-                    let _ = unsafe { SetForegroundWindow(hwnd) };
-                }
-            }
+    if is_paused {
+        if let Err(error) = show_pause_indicator(app) {
+            pause.rollback();
+            return Err(error);
+        }
+    } else if !manager.has_paused_game_except(Some(target.owner)) {
+        if let Err(error) = dismiss_pause_indicator(app) {
+            pause.rollback();
+            return Err(error.into());
         }
     }
     drop(pause);
@@ -369,8 +439,33 @@ mod tests {
         let overlay = pause_overlay_config();
         assert_eq!(overlay.label, "overlay");
         assert_eq!(overlay.url, tauri::WebviewUrl::App("/#/overlay".into()));
-        assert!(!overlay.visible && !overlay.focus && overlay.focusable);
-        assert!(overlay.fullscreen && overlay.transparent && overlay.always_on_top);
+        assert!(!overlay.visible && !overlay.focus && !overlay.focusable);
+        assert!(!overlay.fullscreen && overlay.transparent && overlay.always_on_top);
+        assert_eq!((overlay.width, overlay.height), (PAUSE_WIDTH, PAUSE_HEIGHT));
+        assert!(!overlay.shadow && overlay.content_protected);
         assert!(overlay.skip_taskbar && !overlay.decorations && !overlay.resizable);
+    }
+
+    #[test]
+    fn leaving_fullscreen_repositions_the_indicator_and_its_hover_target() {
+        let game = IndicatorBounds::at_top(0, 0, 1280, 1.0);
+        let desktop = IndicatorBounds::at_top(0, 40, 2560, 1.5);
+        assert!(game.near(640, 20, false));
+        assert!(!desktop.near(640, 20, true));
+        assert!(desktop.near(1280, 45, false));
+        assert!(!game.near(1280, 45, true));
+    }
+
+    #[test]
+    fn indicator_centers_in_the_scaled_work_area_and_fades_before_entry() {
+        let bounds = IndicatorBounds::at_top(-1920, 40, 1920, 1.5);
+        assert_eq!((bounds.width, bounds.height), (276, 57));
+        assert_eq!((bounds.left, bounds.top), (-1098, 49));
+        assert!(bounds.near(-960, 49, false));
+        assert!(bounds.near(-1100, 110, false));
+        assert!(!bounds.near(-960, 175, false));
+        assert!(bounds.near(-960, 175, true));
+        assert!(!bounds.near(-960, 225, true));
+        assert!(!bounds.near(0, 49, true));
     }
 }
