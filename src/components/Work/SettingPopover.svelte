@@ -183,15 +183,11 @@
     ["スカイ", "#309BE5"], ["ブルー", "#4873EA"], ["インディゴ", "#7063DB"],
     ["バイオレット", "#A160D4"], ["ピンク", "#D657A3"], ["スレート", "#788597"],
   ];
-  let menu: HTMLDivElement;
-  let sharingSize: { width: number; height: number } | undefined;
+  let sharing = false;
   let discordNavigation: HTMLButtonElement;
 
   async function toggleSharing() {
-    sharingSize = sharingSize ? undefined : {
-      width: menu.offsetWidth,
-      height: menu.offsetHeight,
-    };
+    sharing = !sharing;
     await tick();
     discordNavigation?.focus();
   }
@@ -290,8 +286,8 @@
     </footer>
     {#if failed}<p role="alert">色を保存できませんでした。</p>{/if}
   </div>
-{:else if sharingSize}
-  <div class="sharing" style:width={sharingSize.width + "px"} style:height={sharingSize.height + "px"} role="group" aria-label="Discord連携">
+{:else if sharing}
+  <div class="sharing" role="group" aria-label="Discord連携">
     <header>
       <button type="button" bind:this={discordNavigation} on:click={toggleSharing} aria-label="その他の操作に戻る">
         <span class="i-material-symbols-chevron-left-rounded text-lg"></span>
@@ -322,7 +318,7 @@
     </div>
   </div>
 {:else}
-<div bind:this={menu} class="p-1.5" class:compact={!isPublicDemo} role="group" aria-label="その他の操作">
+<div class="p-1.5" class:compact={!isPublicDemo} role="group" aria-label="その他の操作">
   <OptionButton
     text="ショートカットに設定"
     icon="i-material-symbols-keyboard-outline-rounded"
@@ -386,7 +382,7 @@
 {/if}
 
 <style>
-  .sharing { max-width: calc(100vw - 18px); overflow-y: auto; padding: 6px 10px 12px; overflow-wrap: anywhere; }
+  .sharing { width: min(260px, calc(100vw - 18px)); padding: 6px 10px 12px; overflow-wrap: anywhere; }
   .sharing select { width: 100%; min-width: 0; }
   .sharing, .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
   .editor { width: 260px; padding: 8px 10px 12px; }

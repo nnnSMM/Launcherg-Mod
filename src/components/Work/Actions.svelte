@@ -225,7 +225,7 @@
         class:items-center={sticky}
         class:gap-2={sticky}
       >
-        <APopover focusOptions let:close centered>
+        <APopover focusOptions let:close centered placement="more-space">
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
             iconClass="h-6 w-6"

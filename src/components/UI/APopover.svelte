@@ -8,7 +8,7 @@
   export let isRelativeRoot = true;
   export let panelClass = "";
   export let centered = false;
-  export let placement: "auto" | "top" | "bottom" = "auto";
+  export let placement: "auto" | "top" | "bottom" | "more-space" = "auto";
 
   export let open = false;
   let root: HTMLDivElement | null = null;
@@ -53,9 +53,11 @@
     const margin = 8;
     const below = window.innerHeight - rect.bottom - gap - margin;
     const above = rect.top - gap - margin;
-    const useTop = placement === "top"
-      ? above >= panelElement.scrollHeight || above >= below
-      : below < panelElement.scrollHeight && above > below;
+    const useTop = placement === "more-space"
+      ? above > below
+      : placement === "top"
+        ? above >= panelElement.scrollHeight || above >= below
+        : below < panelElement.scrollHeight && above > below;
     const available = Math.min(window.innerHeight - margin * 2, Math.max(0, useTop ? above : below));
     const height = Math.min(panelElement.offsetHeight, available);
     const desiredTop = useTop ? rect.top - height - gap : rect.bottom + gap;
