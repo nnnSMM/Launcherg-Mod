@@ -99,6 +99,21 @@ describe('rand', () => {
 });
 
 describe('localStorageWritable', () => {
+    it('復元時は書き戻さず、同じオブジェクトを更新した場合も保存する', () => {
+        localStorage.setItem('settings', '{"enabled":false}');
+        const write = vi.spyOn(Storage.prototype, 'setItem');
+        try {
+            const store = localStorageWritable('settings', { enabled: true });
+            expect(get(store).enabled).toBe(false);
+            expect(write).not.toHaveBeenCalled();
+            store.update(value => { value.enabled = true; return value; });
+            expect(write).toHaveBeenCalledOnce();
+            expect(write).toHaveBeenCalledWith('settings', '{"enabled":true}');
+        } finally {
+            write.mockRestore();
+        }
+    });
+
     beforeEach(() => {
         localStorage.clear();
     });

@@ -46,8 +46,15 @@ export const writeLocalStorageJson = <T>(key: string, value: T) => {
 };
 
 export const localStorageWritable = <T>(key: string, initialValue: T) => {
-  const store = writable<T>(readLocalStorageJson(key, initialValue));
-  store.subscribe((value) => writeLocalStorageJson(key, value));
+  const stored = readLocalStorageJson<T | undefined>(key, undefined);
+  const store = writable<T>(stored === undefined ? initialValue : stored);
+  // Svelte immediately delivers the initial value. Only persist it if missing
+  // or invalid, avoiding a synchronous round trip for every restored setting.
+  let restored = stored !== undefined;
+  store.subscribe((value) => {
+    if (!restored) writeLocalStorageJson(key, value);
+    restored = false;
+  });
   return store;
 };
 

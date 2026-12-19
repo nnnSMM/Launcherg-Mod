@@ -14,8 +14,8 @@
   import SearchInput from "@/components/Sidebar/SearchInput.svelte";
   import { query } from "@/store/query";
   import ImportPopover from "@/components/Sidebar/ImportPopover.svelte";
-  import ImportAutomatically from "@/components/Sidebar/ImportAutomatically.svelte";
-  import ImportManually from "@/components/Sidebar/ImportManually.svelte";
+  import { loadComponentWithDeadline } from "@/lib/componentLoader";
+  import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import {
     commandSaveMainWindowState,
     commandUpsertCollectionElement,
@@ -32,7 +32,6 @@
   import { theme, type AppTheme } from "@/store/theme";
   import UpdateBadge from "@/components/Update/UpdateBadge.svelte";
   import UpdateDialog from "@/components/Update/UpdateDialog.svelte";
-  import QrCode from "@/components/Work/QRCode.svelte";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
 
@@ -83,6 +82,12 @@
   let isOpenImportAutomatically = false;
   let isOpenImportManually = false;
   let isOpenMobileCompanion = false;
+  const loadAutomaticImport = () => loadComponentWithDeadline(
+    () => import("@/components/Sidebar/ImportAutomatically.svelte"), "component.automaticImport");
+  const loadManualImport = () => loadComponentWithDeadline(
+    () => import("@/components/Sidebar/ImportManually.svelte"), "component.manualImport");
+  const loadQrCode = () => loadComponentWithDeadline(
+    () => import("@/components/Work/QRCode.svelte"), "component.qrCode");
   let closeButton: HTMLButtonElement;
   let closeHover: "normal" | "closing" | "suppressed" = "normal";
   $: closeHoverClass = closeHover === "normal"
@@ -132,23 +137,34 @@
   onMount(() => {
     const openImport = () => addButton?.click();
     window.addEventListener("launcherg-open-import", openImport);
-    const setup = async () => {
-      isMaximized = await appWindow.isMaximized();
-      return appWindow.onResized(() => {
-        void appWindow
-          .isMaximized()
-          .then((nextIsMaximized) => {
-            isMaximized = nextIsMaximized;
-          })
-          .catch((error) => reportError("window.resize", error));
-      });
+    let disposed = false;
+    let checking = false;
+    let resized = false;
+    const refreshMaximized = async () => {
+      if (disposed) return;
+      if (checking) {
+        resized = true;
+        return;
+      }
+      checking = true;
+      do {
+        resized = false;
+        try {
+          const next = await appWindow.isMaximized();
+          if (!disposed && !resized) isMaximized = next;
+        } catch (error) {
+          if (!disposed) reportError("window.resize", error);
+        }
+      } while (!disposed && resized);
+      checking = false;
     };
 
     const cleanup = manageAsyncCleanup(
-      setup(),
+      appWindow.onResized(refreshMaximized),
       (error) => reportError("window.resize.listen", error),
     );
-    return () => { cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
+    void refreshMaximized();
+    return () => { disposed = true; cleanup(); window.removeEventListener("launcherg-open-import", openImport); };
   });
 
   async function saveMainWindowStateIfNeeded() {
@@ -349,17 +365,29 @@
 {/if}
 
 {#if isOpenImportAutomatically}
-  <ImportAutomatically bind:isOpen={isOpenImportAutomatically} />
+  {#await loadAutomaticImport() then { default: ImportAutomatically }}
+    <ImportAutomatically bind:isOpen={isOpenImportAutomatically} />
+  {:catch error}
+    <LoadFailure {error} scope="component.automaticImport" />
+  {/await}
 {/if}
 {#if isOpenImportManually}
-  <ImportManually
-    bind:isOpen={isOpenImportManually}
-    on:confirm={(e) => importManually(e.detail)}
-    on:cancel={() => (isOpenImportManually = false)}
-  />
+  {#await loadManualImport() then { default: ImportManually }}
+    <ImportManually
+      bind:isOpen={isOpenImportManually}
+      on:confirm={(e) => importManually(e.detail)}
+      on:cancel={() => (isOpenImportManually = false)}
+    />
+  {:catch error}
+    <LoadFailure {error} scope="component.manualImport" />
+  {/await}
 {/if}
 {#if isOpenMobileCompanion}
-  <QrCode bind:isOpen={isOpenMobileCompanion} />
+  {#await loadQrCode() then { default: QrCode }}
+    <QrCode bind:isOpen={isOpenMobileCompanion} />
+  {:catch error}
+    <LoadFailure {error} scope="component.qrCode" />
+  {/await}
 {/if}
 {#if variant === "main"}
   <UpdateDialog designed getAnchor={updateAnchor} />
