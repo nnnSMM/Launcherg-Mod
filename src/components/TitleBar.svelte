@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DiscordSettings from "@/components/DiscordSettings.svelte";
+  import { discordPresence } from "@/store/discordPresence";
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount } from "svelte";
@@ -50,6 +52,18 @@
 
   const appWindow = getCurrentWindow();
   const isDemoBuild = __PUBLIC_DEMO_BUILD__;
+  const presence = !isDemoBuild && variant === "main" ? discordPresence : null;
+  let discordOpen = false;
+  $: { $location; discordOpen = false; }
+  $: discord = $presence?.status;
+  $: discordProblem = $presence?.loadFailed || discord?.saveFailed || discord?.recovery ||
+    discord?.connection === "clearUnconfirmed" || (discord?.enabled &&
+      ["disconnected", "rejected", "settingsUnavailable"].includes(discord.connection));
+  $: discordOn = discord?.available && discord.enabled && !discordProblem;
+  $: discordConnected = discordOn && discord?.connection === "connected";
+  $: discordTooltip = discordProblem ? "Discord連携の状態を確認" : !discord ? "Discord連携"
+    : !discord.available ? "Discord連携は利用できません" : discordConnected ? "Discordに接続済み"
+    : discordOn ? "Discord連携はオンです" : "Discord連携はオフです";
   const navLabels = {
     back: "\u623b\u308b",
     forward: "\u9032\u3080",
@@ -87,7 +101,7 @@
       arrow: false,
       delay: [320, 50],
       onShow() {
-        if (node.matches('[data-standard-add][aria-expanded="true"]')) return false;
+        if (node.matches(':is([data-standard-add], [data-discord])[aria-expanded="true"]')) return false;
       },
       offset: [0, 6],
     } satisfies Partial<TippyOption>);
@@ -270,6 +284,19 @@
       {/if}
       <div class="titlebar-actions flex items-center h-full shrink-0 px-1.5" class:titlebar-right={side === "right"}>
         {#if variant === "main"}
+          {#if side === "right" && !isDemoBuild}
+            <APopover bind:open={discordOpen} focusOptions panelClass="right-0 discord-panel">
+              <button slot="button" data-titlebar-action data-discord type="button" aria-label="Discord連携"
+                aria-expanded={discordOpen} use:titlebarTooltipAction={discordTooltip}
+                class="bar-button discord-button" class:active={discordOn} class:connected={discordConnected}
+                class:attention={discordProblem}>
+                <span class="i-iconoir-discord" aria-hidden="true"></span>
+                <span class="discord-label">Discord</span>
+                <span class="status-dot" aria-hidden="true"></span>
+              </button>
+              <DiscordSettings panel compact />
+            </APopover>
+          {/if}
           {#each regions[side] as action (action)}
             {#if action === "add"}
               <APopover bind:open={isOpenImportPanel} focusOptions panelClass="right-0 import-panel" let:close>
@@ -379,6 +406,34 @@
   .bar-button:disabled { opacity: .32; }
   .bar-button:enabled:hover { color: rgb(var(--color-text-primary)); background: rgb(var(--color-bg-tertiary)); }
   .bar-button:enabled:active { background: rgb(var(--color-bg-button-hover)); }
+  .bar-button.discord-button {
+    width: auto;
+    gap: 6px;
+    padding-inline: 9px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .discord-button .i-iconoir-discord { font-size: 20px; }
+  .discord-button[aria-expanded="true"] {
+    color: var(--highlight, rgb(var(--color-text-link)));
+    background: var(--selection, rgba(var(--color-accent-accent), .12));
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--color-text-tertiary)); }
+  .active .status-dot { background: var(--highlight, rgb(var(--color-text-link))); }
+  .connected .status-dot { background: rgb(var(--color-accent-success)); }
+  .attention .status-dot { background: rgb(var(--color-accent-warning)); }
+  @media(max-width:900px) {
+    .bar-button.discord-button { padding: 0; width: 32px; position: relative; }
+    .discord-label { display: none; }
+    .status-dot {
+      position: absolute;
+      top: 3px;
+      right: 2px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+  }
   .reverse :global(svg) { transform: scaleX(-1); }
 
   .main-bar { height: 56px; background: rgb(var(--color-bg-secondary)); }
@@ -426,7 +481,7 @@
     .main-bar .bar-content { padding-right: 102px; }
   }
   @media(max-width:570px) {
-    .main-bar .bar-center { width: calc(100% - 108px); }
+    .main-bar .bar-center { width: calc(100% - 141px); }
     .main-bar .titlebar-right { position: absolute; top: 41px; right: 0; height: 46px; padding: 0 9px 0 0; }
     .main-bar .titlebar-right :global(.relative:has([data-standard-add])) { position: fixed; right: 110px; top: 7px; }
   }

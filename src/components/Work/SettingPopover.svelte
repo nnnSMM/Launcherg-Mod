@@ -289,15 +289,13 @@
       <strong>Discord連携</strong>
     </header>
     <div class="space-y-1">
-      <fieldset disabled={!discord || saving} aria-label="このゲームの共有方法">
+      <fieldset aria-busy={saving} disabled={!discord || saving} aria-label="このゲームの共有方法">
         <OptionButton text="作品名と表紙を共有" showIcon selected={discord?.mode === "auto"} on:click={() => void saveDiscord("auto")} />
         <OptionButton text="匿名で共有" showIcon selected={discord?.mode === "anonymous"} on:click={() => void saveDiscord("anonymous")} />
         <OptionButton text="送信しない" showIcon selected={discord?.mode === "off"} on:click={() => void saveDiscord("off")} />
       </fieldset>
-      {#if saving}
-        <p role="status" class="text-body2">保存中…</p>
-      {:else if discord && !discord.enabled}
-        <p class="text-body2">「設定」でDiscord連携をオンにすると反映されます。</p>
+      {#if discord && !discord.enabled}
+        <p class="text-body2">画面上部の「Discord」で連携をオンにすると反映されます。</p>
       {:else if discord?.mode === "auto" && !discord.canShare}
         <p class="text-body2">この作品名はDiscordに表示できません。</p>
       {:else if discord?.mode === "anonymous"}

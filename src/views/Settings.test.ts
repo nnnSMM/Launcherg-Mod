@@ -100,6 +100,7 @@ describe("Settings lifecycle", () => {
     toggle.click();
     toggle.click();
     await vi.waitFor(() => expect(toggle.disabled).toBe(true));
+    expect(document.querySelector(".discord-settings")?.textContent).not.toContain("保存中");
     expect(mocks.invoke.mock.calls.filter(([name]) => name === "discord_presence_set_enabled")).toEqual([
       ["discord_presence_set_enabled", { enabled: true, revision: 3, resume: false }],
     ]);
