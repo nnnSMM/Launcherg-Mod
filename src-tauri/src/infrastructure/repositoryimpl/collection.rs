@@ -13,6 +13,8 @@ use crate::domain::{
 };
 
 pub(crate) const DISCORD_ENABLED: &str = "discord_presence_enabled";
+// An older "true" only authorized anonymous automatic sharing.
+const DISCORD_AUTO_SHARE: &str = "auto_share";
 pub(crate) const DISCORD_GUARD: &str = "discord_presence_run_guard";
 
 fn registration_upsert(new: &NewCollectionElement) -> Query<'_, Sqlite, SqliteArguments<'_>> {
@@ -47,7 +49,7 @@ impl RepositoryImpl<CollectionElement> {
         let mut guard = None;
         for (key, value) in records {
             if key == DISCORD_ENABLED {
-                enabled = value.as_deref() == Some("true");
+                enabled = value.as_deref() == Some(DISCORD_AUTO_SHARE);
             } else {
                 guard = Some(value.unwrap_or_default());
             }
@@ -58,7 +60,7 @@ impl RepositoryImpl<CollectionElement> {
     pub(crate) async fn save_discord_enabled(&self, enabled: bool, guard: Option<&str>) -> anyhow::Result<()> {
         let mut tx = self.pool.0.begin().await?;
         query("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-            .bind(DISCORD_ENABLED).bind(if enabled { "true" } else { "false" }).execute(&mut tx).await?;
+            .bind(DISCORD_ENABLED).bind(if enabled { DISCORD_AUTO_SHARE } else { "false" }).execute(&mut tx).await?;
         if let Some(guard) = guard {
             query("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
                 .bind(DISCORD_GUARD).bind(guard).execute(&mut tx).await?;

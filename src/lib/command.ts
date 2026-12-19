@@ -48,7 +48,7 @@ const invoke = async <T>(cmd: string, args?: InvokeArgs): Promise<T> => {
   }
 };
 
-export type DiscordMode = "auto" | "share" | "anonymous" | "off";
+export type DiscordMode = "auto" | "anonymous" | "off";
 
 export type DiscordPresenceStatus = {
   enabled: boolean;
@@ -66,7 +66,7 @@ export type DiscordWorkSettings = {
   token: { gameId: number; registration: number; revision: number };
   mode: DiscordMode;
   canShare: boolean;
-  approvalCurrent: boolean;
+  enabled: boolean;
   failedMode: DiscordMode | null;
 };
 

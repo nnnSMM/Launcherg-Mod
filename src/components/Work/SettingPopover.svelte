@@ -12,6 +12,7 @@
   export let gameId: number;
 
   let discord: DiscordWorkSettings | undefined;
+  const modeLabels: Record<DiscordMode, string> = { auto: "自動", anonymous: "匿名", off: "送信なし" };
   let saving = false;
   let disposed = false;
   let errorMessage = "";
@@ -26,15 +27,8 @@
     }
   }
 
-  async function changeDiscord(select: HTMLSelectElement) {
-    if (!discord || saving) return;
-    const mode = select.value as DiscordMode;
-    select.value = discord.mode;
-    await saveDiscord(mode);
-  }
-
   async function saveDiscord(mode: DiscordMode) {
-    if (!discord || saving) return;
+    if (!discord || saving || (mode === discord.mode && !discord.failedMode)) return;
     saving = true;
     errorMessage = "";
     try { await commandSetDiscordWorkMode(discord.token, mode); }
@@ -295,21 +289,20 @@
       <strong>Discord連携</strong>
     </header>
     <div class="space-y-1">
-      <label class="text-body2 flex flex-col gap-1">
-        Discordでの共有
-        <select class="rounded bg-bg-secondary text-text-primary p-1" disabled={!discord || saving}
-          value={discord?.mode ?? "auto"} on:change={(event) => void changeDiscord(event.currentTarget)}>
-          <option value="auto">自動</option>
-          <option value="share" disabled={!discord?.canShare}>作品名とアイコンを共有</option>
-          <option value="anonymous">匿名で共有</option>
-          <option value="off">送信しない</option>
-        </select>
-      </label>
-      {#if discord?.mode === "share" && (!discord.approvalCurrent || !discord.canShare)}
-        <p class="text-body2">現在は匿名で共有します。</p>
+      <fieldset disabled={!discord || saving} aria-label="このゲームの共有方法">
+        <OptionButton text="作品名とアイコンを共有" showIcon selected={discord?.mode === "auto"} on:click={() => void saveDiscord("auto")} />
+        <OptionButton text="匿名で共有" showIcon selected={discord?.mode === "anonymous"} on:click={() => void saveDiscord("anonymous")} />
+        <OptionButton text="送信しない" showIcon selected={discord?.mode === "off"} on:click={() => void saveDiscord("off")} />
+      </fieldset>
+      {#if saving}
+        <p role="status" class="text-body2">保存中…</p>
+      {:else if discord && !discord.enabled}
+        <p class="text-body2">「設定」→「Discord連携」で有効にすると反映されます。</p>
+      {:else if discord?.mode === "auto" && !discord.canShare}
+        <p class="text-body2">この作品名はDiscordに表示できません。</p>
+      {:else if discord?.mode === "anonymous"}
+        <p class="text-body2">「ゲームをプレイ中」とだけ表示します。</p>
       {/if}
-      <p class="text-body2">手動で共有すると、ゲーム独自の活動表示と重複する場合があります。</p>
-      {#if saving}<p role="status" class="text-body2">設定を確認中</p>{/if}
       {#if discord?.failedMode}
         <p role="status" class="text-body2">設定の保存に失敗したため送信は停止しています。</p>
         <Button text="保存を再試行" disabled={saving} on:click={() => { if (discord?.failedMode) void saveDiscord(discord.failedMode); }} />
@@ -357,7 +350,8 @@
     <button type="button" class="color-row" bind:this={discordNavigation} on:click={toggleSharing}>
       <span class="i-material-symbols-share-outline text-lg"></span>
       Discord連携
-      <span class="i-material-symbols-chevron-right-rounded ml-auto"></span>
+      <small>{discord?.failedMode ? "保存失敗" : !discord ? "" : !discord.enabled ? "オフ" : modeLabels[discord.mode]}</small>
+      <span class="i-material-symbols-chevron-right-rounded"></span>
     </button>
   {/if}
   <OptionButton
@@ -383,7 +377,8 @@
 
 <style>
   .sharing { width: min(260px, calc(100vw - 18px)); padding: 6px 10px 12px; overflow-wrap: anywhere; }
-  .sharing select { width: 100%; min-width: 0; }
+  .sharing fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+  .sharing p { padding: 0 8px; color: rgb(var(--color-text-secondary)); }
   .sharing, .editor, .color-row { color: rgb(var(--color-text-primary)); font-size: 13px; }
   .editor { width: 260px; padding: 8px 10px 12px; }
   header, footer, button, label, .dot { display: flex; align-items: center; }

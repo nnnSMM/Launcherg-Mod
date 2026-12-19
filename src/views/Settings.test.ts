@@ -93,6 +93,7 @@ describe("Settings lifecycle", () => {
 
   it.each([true, false])("確認中の二重送信を防ぎ、確認結果を表示する（承認 %s）", async accepted => {
     const { component, answer } = await openDiscord(true);
+    expect(document.body.textContent).toContain("ゲームごとの設定は不要");
     const enable = findButton("有効にする")!;
     enable.click();
     enable.click();
@@ -125,17 +126,39 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
+  it("作品ごとに確認画面なしで匿名に変更し、自動共有に戻せる", async () => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    const token = { gameId: 12, registration: 7, revision: 9 };
+    let mode = "auto";
+    mocks.invoke.mockImplementation(async (command: string, args: { mode: string }) => {
+      if (command === "discord_presence_game") return { token, enabled: true, mode, canShare: true };
+      if (command === "discord_presence_set_game") mode = args.mode;
+    });
+    const popover = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+    findButton("Discord連携")!.click();
+    const active = (text: string) => expect(findButton(text)?.getAttribute("aria-pressed")).toBe("true");
+    await vi.waitFor(() => active("作品名とアイコンを共有"));
+    findButton("匿名で共有")!.click();
+    await vi.waitFor(() => active("匿名で共有"));
+    findButton("作品名とアイコンを共有")!.click();
+    await vi.waitFor(() => active("作品名とアイコンを共有"));
+    expect(mocks.invoke.mock.calls.filter(([name]) => name === "discord_presence_set_game")).toEqual([
+      ["discord_presence_set_game", { token, mode: "anonymous" }],
+      ["discord_presence_set_game", { token, mode: "auto" }],
+    ]);
+    popover.$destroy();
+  });
+
   it("作品メニューでは現在の作品トークンで失敗したモードだけを再試行できる", async () => {
     vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
     const token = { gameId: 12, registration: 7, revision: 9 };
     mocks.invoke.mockImplementation(async (command: string) => command === "discord_presence_game" ? {
-      token, title: "作品名", mode: "off", canShare: false, approvalCurrent: false, failedMode: "off",
+      token, enabled: true, mode: "off", canShare: false, failedMode: "off",
     } : null);
     const popover = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+    findButton("Discord連携")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("保存を再試行"));
-    const select = document.querySelector("select")!;
-    expect(select.value).toBe("off");
-    expect(select.querySelector<HTMLOptionElement>('option[value="share"]')?.disabled).toBe(true);
+    expect(findButton("送信しない")?.getAttribute("aria-pressed")).toBe("true");
     const retry = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("保存を再試行"));
     retry?.click();
     expect(mocks.invoke).toHaveBeenCalledWith("discord_presence_set_game", { token, mode: "off" });

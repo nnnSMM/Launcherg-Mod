@@ -53,7 +53,7 @@ fn default_discord_application_and_anonymous_artwork() {
 }
 
 #[test]
-fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() {
+fn auto_shares_valid_titles_for_all_origins_and_respects_privacy_overrides() {
     use PresenceOrigin::*;
     use TrackingPhase::*;
     let tracker = PauseManager::new();
@@ -62,7 +62,7 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
     for origin in [Ordinary, Store, Unresolved] {
         for phase in [Launching, Discovering, LaunchUncertain, Tracking, Finishing] {
             for clock in [None, Some(now), Some(now - FRESHNESS)] {
-                for mode in [Mode::Auto, Mode::Share, Mode::Anonymous, Mode::Off] {
+                for mode in [Mode::Auto, Mode::Anonymous, Mode::Off] {
                     for blocked in [false, true] {
                         for title in ["作品 A", "作品 B", "X", "\n", "C:\\Secret"] {
                             let selected = PresenceSelection {
@@ -82,17 +82,17 @@ fn product_policy_uses_only_owned_fresh_activity_and_the_reviewed_exact_title() 
                                 icon: Some("https://files.catbox.moe/abc123.png".into()),
                                 title: title.to_owned(),
                                 mode,
-                                approved_title: Some("作品 A".into()),
                             };
                             let actual = payload(selected, &work, now);
+                            let named = mode == Mode::Auto && matches!(title, "作品 A" | "作品 B");
                             let visible = phase == Tracking
                                 && clock == Some(now)
                                 && !blocked
                                 && mode != Mode::Off
-                                && (mode != Mode::Auto || origin == Ordinary);
+                                && (mode != Mode::Auto || named || origin == Ordinary);
                             if !visible {
                                 assert_eq!(actual, None);
-                            } else if mode == Mode::Share && title == "作品 A" {
+                            } else if named {
                                 let activity = actual.as_ref().unwrap().activity();
                                 assert_eq!(
                                     activity["assets"],
@@ -343,7 +343,7 @@ async fn worker_stays_off_then_clears_exactly_once_when_the_cached_observation_e
     reply(&mut pipe, json!({"cmd":"DISPATCH", "evt":"READY"})).await;
     let set = read_request(&mut pipe, 1).await;
     assert_eq!(set["args"]["pid"], std::process::id());
-    assert_eq!(set["args"]["activity"]["details"], "ゲームをプレイ中");
+    assert_eq!(set["args"]["activity"]["details"], "作品 A");
     acknowledge(&mut pipe, &set).await;
 
     time::sleep(Duration::from_millis(100)).await;
@@ -432,7 +432,6 @@ async fn authorization_of_b_checks_a_privacy_revision_under_the_same_boundary() 
         icon: None,
         title: "test game".into(),
         mode: Mode::Auto,
-        approved_title: None,
     };
     let a_cache = Some(LoadedWork {
         key: a_key,
@@ -711,4 +710,51 @@ async fn icon_grant_expires_when_game_or_registration_changes() {
     assert!(!service.icon_allowed(stamp));
     drop(change);
     assert!(!service.icon_allowed(stamp));
+}
+
+#[tokio::test]
+async fn global_consent_covers_new_games_without_a_per_game_dialog() {
+    let (_root, service) = fixture().await;
+    let repo = &service.repository;
+    sqlx::query(
+        "INSERT INTO app_settings (key, value) VALUES ('discord_presence_enabled', 'true')",
+    )
+    .execute(&*repo.pool.0)
+    .await
+    .unwrap();
+    assert!(!repo.discord_run_settings().await.unwrap().0);
+    assert!(!service.work_view(1).await.unwrap().enabled);
+    service.set_enabled(true, 0, false).await.unwrap();
+    assert!(repo.discord_run_settings().await.unwrap().0);
+    assert!(service.work_view(1).await.unwrap().enabled);
+    repo.upsert_collection_element(&NewCollectionElement::new(
+        Id::new(2),
+        "新しい作品".into(),
+        Some("b.exe".into()),
+        None,
+        None,
+    ))
+    .await
+    .unwrap();
+    let (owner, process) = game(&service.tracker, 2, PresenceOrigin::Store);
+    for mode in [Mode::Auto, Mode::Anonymous, Mode::Off, Mode::Auto] {
+        let view = service.work_view(2).await.unwrap();
+        if view.mode != mode {
+            service.set_work(view.token, mode).await.unwrap();
+        }
+        observe(&service.tracker, owner, process, Instant::now());
+        let key = service.evaluate(&None).load.unwrap().0;
+        let cache = Some(LoadedWork {
+            key,
+            work: Some(service.read_work(2).await.unwrap()),
+        });
+        let desired = service.evaluate(&cache).desired.map(|d| d.payload);
+        match mode {
+            Mode::Auto => assert!(
+                matches!(desired, Some(Payload::Named { title, .. }) if title == "新しい作品")
+            ),
+            Mode::Anonymous => assert_eq!(desired, Some(Payload::Anonymous)),
+            Mode::Off => assert_eq!(desired, None),
+        }
+    }
 }

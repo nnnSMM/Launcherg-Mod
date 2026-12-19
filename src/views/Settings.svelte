@@ -407,12 +407,12 @@
             <p role="status">このビルドには有効なDiscord Application IDが設定されていないため、共有を開始できません。</p>
             <p>開発環境では LAUNCHERG_DISCORD_APPLICATION_ID を設定してアプリを再ビルドしてください。</p>
           {:else if !discord.enabled && !discord.recovery && !discord.saveFailed && !discord.saving}
-            <p>有効にすると、対象のゲームをプレイしている間だけDiscordに活動を表示します。</p>
+            <p>一度有効にすれば、プレイ中に自動で共有します。ゲームごとの設定は不要です。</p>
           {/if}
           {#if discord.saving}
             <p role="status">送信を停止して設定を保存しています…</p>
           {:else if discord.recovery}
-            <p role="status">共有内容の変更または前回終了時の保存状態により停止しています。各作品の共有設定を確認してから再開してください。</p>
+            <p role="status">前回の設定を確認できなかったため、共有を停止しています。</p>
           {:else if discord.saveFailed}
             <p role="alert">設定の保存に失敗しました。送信は停止しています。</p>
           {:else if discord.guardedWrites}
@@ -439,14 +439,12 @@
           {/if}
         </div>
         {#if discordError}<p role="alert">{discordError}</p>{/if}
-        <h3>共有する内容</h3>
-        <p>自動共有では作品名を伏せます。Steam・DMMの作品や入手元を判別できない作品は自動共有しません。</p>
         {#if discord?.available}
-          <p>「作品名とアイコンを共有」を選んだゲームは、登録アイコンをCatboxに自動でアップロードします。匿名共有ではアップロードしません。</p>
-          <p>画像はURLを知る人なら誰でも閲覧できます。アイコンを変更しても、共有を停止しても、アップロード済みの画像は削除されません。</p>
+          <h3>共有する内容</h3>
+          <p>プレイ中の作品名・アイコン・経過時間を表示します。Steam・DMMや今後追加するゲームも対象です。</p>
+          <p>作品名を表示するときは、登録アイコンをCatboxに公開します。URLを知る人は誰でも閲覧でき、共有停止後もアップロード済みの画像は削除されません。</p>
+          <p>作品ページの歯車 →「Discord連携」で、そのゲームだけ「匿名で共有」または「送信しない」に変更できます。</p>
         {/if}
-        <p>作品ごとの設定は、作品詳細の「その他の操作」から「Discordでの共有」を開いて変更できます。ゲーム独自の連携と重複する場合は「送信しない」を選んでください。</p>
-        <p>Discord側のアクティビティ共有設定も適用されます。</p>
       </section>
     {:else}
     {#if showHelp}

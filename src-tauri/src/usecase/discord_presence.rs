@@ -53,17 +53,17 @@ type Repository = RepositoryImpl<CollectionElement>;
 pub(crate) enum Mode {
     #[default]
     Auto,
-    Share,
     Anonymous,
     Off,
 }
 
 impl Mode {
-    fn from_db(mode: Option<&str>) -> anyhow::Result<Self> {
+    fn from_db(mode: Option<&str>, approved: Option<&str>, title: &str) -> anyhow::Result<Self> {
         Ok(match mode {
             None => Self::Auto,
-            Some("share") => Self::Share,
-            Some("anonymous") => Self::Anonymous,
+            // Old per-game grants are now covered by global sharing.
+            Some("share") if approved == Some(title) => Self::Auto,
+            Some("share" | "anonymous") => Self::Anonymous,
             Some("off") => Self::Off,
             _ => anyhow::bail!("Discordの作品設定を読み取れません"),
         })
@@ -72,7 +72,6 @@ impl Mode {
     fn as_db(self) -> Option<&'static str> {
         match self {
             Self::Auto => None,
-            Self::Share => Some("share"),
             Self::Anonymous => Some("anonymous"),
             Self::Off => Some("off"),
         }
@@ -91,11 +90,9 @@ pub(crate) struct WorkToken {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkView {
     token: WorkToken,
-    #[serde(skip_serializing)]
-    title: String,
+    enabled: bool,
     mode: Mode,
     can_share: bool,
-    approval_current: bool,
     failed_mode: Option<Mode>,
 }
 
@@ -103,16 +100,11 @@ struct WorkSettings {
     icon: Option<String>,
     title: String,
     mode: Mode,
-    approved_title: Option<String>,
 }
 
 impl WorkSettings {
     fn can_share(&self) -> bool {
         eligible_title(&self.title)
-    }
-
-    fn approval_current(&self) -> bool {
-        self.can_share() && self.approved_title.as_deref() == Some(&self.title)
     }
 }
 
@@ -409,9 +401,8 @@ impl DiscordPresence {
         })?;
         Ok(WorkSettings {
             icon: None,
+            mode: Mode::from_db(mode.as_deref(), approved_title.as_deref(), &title)?,
             title,
-            mode: Mode::from_db(mode.as_deref())?,
-            approved_title,
         })
     }
 
@@ -448,14 +439,14 @@ impl DiscordPresence {
     pub(crate) async fn work_view(&self, game_id: i32) -> anyhow::Result<WorkView> {
         let _guards = self.collection.acquire_game_mutations([game_id]).await?;
         let work = self.read_work(game_id).await?;
+        let token = self.token(game_id);
+        let settings = self.state();
         Ok(WorkView {
-            token: self.token(game_id),
+            token,
             can_share: work.can_share(),
-            approval_current: work.approval_current(),
-            title: work.title,
+            enabled: settings.permits() && self.application_id.is_some(),
             mode: work.mode,
-            failed_mode: self
-                .state()
+            failed_mode: settings
                 .works
                 .get(&game_id)
                 .and_then(|scope| scope.failed_mode),
@@ -468,42 +459,12 @@ impl DiscordPresence {
         mode: Mode,
     ) -> anyhow::Result<()> {
         let game_id = token.game_id;
-        let approved = if mode == Mode::Share {
-            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-            let view = self.work_view(game_id).await?;
-            anyhow::ensure!(
-                view.token == token && view.can_share,
-                "作品の共有設定を開き直してください"
-            );
-            let (accepted, answer) = oneshot::channel();
-            let app = self
-                .app
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("共有を確認できません"))?;
-            app.dialog().message(format!(
-                "Discordに公開する作品名\n\n{}\n\n作品名と経過時間をDiscordに表示し、登録アイコンをCatboxに自動で公開します。アイコンを変更すると新しい画像も対象になります。共有停止後も画像は残ります。公開する権利があり、全年齢向けに公開できる作品名と画像に限ってください。",
-                view.title,
-            )).title("Discordに作品名とアイコンを共有").kind(MessageDialogKind::Warning)
-                .ok_button_label("作品名とアイコンを共有").cancel_button_label("キャンセル")
-                .show(move |confirmed| { let _ = accepted.send(confirmed); });
-            if !answer.await.unwrap_or(false) {
-                return Ok(());
-            }
-            Some(view.title)
-        } else {
-            None
-        };
         let guards = self.collection.acquire_game_mutations([game_id]).await?;
         anyhow::ensure!(
             self.token(game_id) == token,
             "作品が変更されました。設定を開き直してください"
         );
-        let work = self.read_work(game_id).await?;
-        anyhow::ensure!(
-            mode != Mode::Share
-                || (work.can_share() && approved.as_deref() == Some(work.title.as_str())),
-            "共有する作品名が変わりました。設定を開き直してください"
-        );
+        self.read_work(game_id).await?;
         let admission = self.admission.lock().await;
         let (ticket, previous, done) = {
             let mut settings = self.state();
@@ -519,10 +480,9 @@ impl DiscordPresence {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
-            let title = (mode == Mode::Share).then_some(work.title.as_str());
             let result = service
                 .repository
-                .save_discord_game(game_id, mode.as_db(), title)
+                .save_discord_game(game_id, mode.as_db(), None)
                 .await;
             {
                 let mut settings = service.state();
@@ -680,8 +640,7 @@ fn payload(selected: PresenceSelection, work: &WorkSettings, now: Instant) -> Op
     }
     match work.mode {
         Mode::Off => None,
-        Mode::Auto if selected.origin != PresenceOrigin::Ordinary => None,
-        Mode::Share if work.approval_current() => {
+        Mode::Auto if work.can_share() => {
             let clock = selected.clock?;
             let time = if clock.running {
                 PlayTime::Running(clock.start)
@@ -695,6 +654,8 @@ fn payload(selected: PresenceSelection, work: &WorkSettings, now: Instant) -> Op
                 time,
             })
         }
+        // Keep the original anonymous fallback for unsupported titles.
+        Mode::Auto if selected.origin != PresenceOrigin::Ordinary => None,
         _ => Some(Payload::Anonymous),
     }
 }
