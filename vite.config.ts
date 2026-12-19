@@ -62,6 +62,11 @@ export default defineConfig(async () => ({
     host: process.env.VITE_DEV_SERVER_HOST || "localhost",
     port: 1420,
     strictPort: true,
+    // Keep generated trees out of the initial scan so UnoCSS can resolve the
+    // entry promptly. The app still watches source assets in src-tauri/icons.
+    watch: {
+      ignored: ["**/src-tauri/target/**", "**/.audit/**", "**/dist/**", "**/docs/demo/**"],
+    },
   },
   // to make use of `TAURI_DEBUG` and other env variables
   // https://tauri.studio/v1/api/config#buildconfig.beforedevcommand
