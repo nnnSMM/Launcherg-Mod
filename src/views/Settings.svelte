@@ -596,23 +596,35 @@
 </div>
 
 <style>
-  .settings-switch, .discord-heading, .discord-actions {
+  .discord-heading, .discord-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 12px;
   }
-  .settings-switch { margin-top: 18px; gap: 20px; }
-  .settings-switch button {
-    padding: 0;
-    background: none;
-    font-size: 14px;
-    font-weight: 400;
-    color: rgb(var(--color-text-tertiary));
+  .settings-switch {
+    display: inline-grid;
+    grid-template-columns: repeat(2, 1fr);
+    margin-top: 18px;
+    padding: 3px;
+    gap: 2px;
+    border: 1px solid var(--color-border-primary);
+    border-radius: 9px;
+    background: rgb(var(--color-bg-tertiary));
   }
-  .settings-switch button:hover { background: none; color: rgb(var(--color-text-primary)); }
-  .settings-switch button[aria-pressed="true"] { color: rgb(var(--color-text-primary)); font-weight: 700; }
-  .settings-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  .settings-switch button {
+    padding: 0 14px;
+    border-radius: 6px;
+    background: transparent;
+    font-weight: 600;
+    color: rgb(var(--color-text-secondary));
+  }
+  .settings-switch button[aria-pressed="true"] {
+    color: var(--focus);
+    background: rgb(var(--color-bg-secondary));
+    box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  }
+  .settings-switch button:focus-visible { outline: 2px solid var(--focus); }
   .discord-settings { max-width: 720px; margin-top: 26px; overflow-wrap: anywhere; }
   .discord-heading h2 { font-size: 17px; font-weight: 650; }
   .discord-heading span { font-size: 13px; padding: 2px 10px; border-radius: 12px; background: rgb(var(--color-bg-tertiary)); }
