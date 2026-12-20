@@ -2254,6 +2254,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             return self.recheck_uncertain_launch(handle, element_id).await;
         }
 
+        let requested_at = Instant::now();
         let game_guards = self.acquire_game_mutations([element_id]).await?;
         let element = self.get_element_by_element_id(&Id::new(element_id)).await?;
         let Some((owner, owner_guard)) = self.pause_manager.begin_tracking(element_id) else {
@@ -2265,7 +2266,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         drop(owner_guard);
         drop(game_guards);
         crate::interface::logic::prepare_pause_overlay((*handle).clone());
-        self.launch_reserved(handle, element, element_id, owner, false).await
+        self.launch_reserved(handle, element, element_id, owner, false, requested_at).await
     }
 
     async fn recheck_uncertain_launch(&self, handle: Arc<AppHandle>, game_id: i32) -> anyhow::Result<()> {
@@ -2297,6 +2298,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         }
         // Keep registration stable while resolving the approved retry. The new
         // reservation receives a new owner, invalidating every old observer.
+        let requested_at = Instant::now();
         let guards = self.acquire_game_mutations([game_id]).await?;
         let current = self.get_element_by_element_id(&Id::new(game_id)).await?;
         let current_path = registered_launch_path(&current)?;
@@ -2315,7 +2317,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         drop(guards);
         drop(confirmation);
-        self.launch_reserved(handle, current, game_id, owner, true).await
+        self.launch_reserved(handle, current, game_id, owner, true, requested_at).await
     }
 
     fn monitor_for(&self, handle: Arc<AppHandle>, game_id: i32, owner: TrackingOwner) -> Arc<GameProcessMonitor<R>> {
@@ -2341,6 +2343,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
 
     async fn launch_reserved(
         &self, handle: Arc<AppHandle>, element: CollectionElement, element_id: i32, owner: TrackingOwner, confirmed_retry: bool,
+        requested_at: Instant,
     ) -> anyhow::Result<()> {
         use crate::interface::logic::focus_tracking_game;
         let _ = handle.emit("tracking-state-changed", ());
@@ -2405,10 +2408,20 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     ProcessLaunch::ResumeDmm { path, until }
                 }
             };
+            let handed_off = Instant::now();
+            let dmm = matches!(&launch, ProcessLaunch::VerifiedExecutable { exact_body: true, .. });
+            if dmm {
+                log::info!("DMM player dispatched session={} request_to_dispatch_ms={}",
+                    owner.session_id(), (handed_off - requested_at).as_millis());
+            }
             let tracking = std::panic::AssertUnwindSafe(async {
                 if let Some((tree, started_at, already_running)) =
                     monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
                 {
+                    if dmm {
+                        log::info!("DMM game window detected session={} dispatch_to_detection_ms={}",
+                            owner.session_id(), handed_off.elapsed().as_millis());
+                    }
                     if already_running {
                         focus_tracking_game(&this.pause_manager, element_id);
                     }

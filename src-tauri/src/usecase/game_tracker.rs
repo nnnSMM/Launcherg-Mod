@@ -1220,7 +1220,9 @@ pub async fn launch_game(
             None => {}
         }
         if let Some(dmm) = dmm {
+            let verification = Instant::now();
             let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare).await?;
+            let verification_ms = verification.elapsed().as_millis();
             let snapshot = shared_snapshot(true).await?;
             if let Some(process) = probe_exact_executable(&snapshot, &dmm.scope.executable)? {
                 require_game_window(&process)?;
@@ -1237,6 +1239,7 @@ pub async fn launch_game(
                 pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(dmm.scope.clone())),
                 "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
             );
+            log::info!("DMM player spawn requested session={} verification_ms={verification_ms}", owner.session_id());
             tauri::async_runtime::spawn_blocking(move || dmm.open(player))
                 .await
                 .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))??;
@@ -2383,6 +2386,42 @@ mod tests {
             processes[1].exe = path.into();
             assert_eq!(screenshot_parent(&processes, foreground), None);
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "read-only timing sample; run alone with LAUNCHERG_DMM_EXE and LAUNCHERG_DMM_DB"]
+    async fn sample_saved_dmm_preflight_without_launching() -> anyhow::Result<()> {
+        use crate::infrastructure::repositoryimpl::driver::{Db, SHORTCUT_DB};
+        let path = std::env::var("LAUNCHERG_DMM_EXE")?;
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(std::env::var("LAUNCHERG_DMM_DB")?)
+            .read_only(true);
+        let db = Db(Arc::new(sqlx::SqlitePool::connect_with(options).await?));
+        assert!(SHORTCUT_DB.set(db).is_ok());
+        for prepared in [false, true, false, true] {
+            if prepared {
+                VerifiedDmmPlayer::prepare_after_save().await;
+            }
+            let start = Instant::now();
+            assert!(probe_registered_process(&path, false, None).await?.is_none());
+            let registered = Instant::now();
+            let exe = PathBuf::from(&path);
+            let launch = tokio::task::spawn_blocking(move || resolve_dmm_executable_launch(&exe))
+                .await??.context("missing DMM launch")?;
+            let resolved = Instant::now();
+            let _player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare).await??;
+            let verified = Instant::now();
+            let snapshot = shared_snapshot(true).await?;
+            let refreshed = Instant::now();
+            assert!(probe_exact_executable(&snapshot, &launch.scope.executable)?.is_none());
+            let exact = Instant::now();
+            ensure_clear_install_directories(&snapshot, &[launch.scope.install_dir])?;
+            eprintln!("prepared={prepared} registered={:?} resolve={:?} verify={:?} snapshot={:?} exact={:?} directories={:?} total={:?}",
+                registered - start, resolved - registered, verified - resolved, refreshed - verified,
+                exact - refreshed, exact.elapsed(), start.elapsed());
+        }
+        Ok(())
     }
 
     #[cfg(windows)]

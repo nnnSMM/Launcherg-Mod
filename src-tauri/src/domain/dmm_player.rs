@@ -8,6 +8,7 @@ use std::{
     },
     path::{Component, Path, PathBuf, Prefix},
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -23,7 +24,7 @@ use windows::{
                 WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
             },
         },
-        Storage::FileSystem::FILE_SHARE_READ,
+        Storage::FileSystem::{FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO, FILE_SHARE_READ},
         System::Com::CoTaskMemFree,
         UI::Shell::{
             FOLDERID_CommonStartMenu, FOLDERID_Desktop, FOLDERID_PublicDesktop, FOLDERID_StartMenu,
@@ -39,7 +40,43 @@ use winreg::{
 pub(crate) struct VerifiedDmmPlayer {
     path: PathBuf,
     // Keep the verified image open without write or delete sharing until CreateProcess returns.
-    _file: File,
+    file: File,
+}
+
+// Cover the short interval between saving the shortcut and pressing Play.
+// Never keep a verification result after releasing its write/delete guard.
+const READY_FOR: Duration = Duration::from_secs(8);
+struct Preparation {
+    expires: Instant,
+    player: Option<VerifiedDmmPlayer>,
+}
+
+static READY: std::sync::Mutex<Option<Preparation>> = std::sync::Mutex::new(None);
+
+fn preparation() -> std::sync::MutexGuard<'static, Option<Preparation>> {
+    READY.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn file_id(file: &File) -> Option<FILE_ID_INFO> {
+    let mut info = FILE_ID_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle() as isize),
+            FileIdInfo,
+            std::ptr::addr_of_mut!(info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+        .ok()?;
+    }
+    (info.FileId.Identifier != [0; 16]).then_some(info)
+}
+
+impl Preparation {
+    fn matches(&self, path: &Path, file: &File) -> bool {
+        let Some(player) = &self.player else { return false };
+        player.path == path && Instant::now() < self.expires
+            && file_id(file).is_some_and(|id| Some(id) == file_id(&player.file))
+    }
 }
 
 pub(super) fn shortcut_folders() -> Vec<PathBuf> {
@@ -146,7 +183,7 @@ unsafe fn signer_is_exnoa(state: HANDLE) -> bool {
     text.iter().copied().eq("EXNOA LLC".encode_utf16())
 }
 
-fn verified_official_player() -> Option<VerifiedDmmPlayer> {
+fn verified_official_player(prepared: Option<Preparation>) -> Option<VerifiedDmmPlayer> {
     let key = RegKey::predef(HKEY_CLASSES_ROOT)
         .open_subkey(r"dmmgameplayer\shell\open\command")
         .ok()?;
@@ -167,6 +204,11 @@ fn verified_official_player() -> Option<VerifiedDmmPlayer> {
         .share_mode(FILE_SHARE_READ.0)
         .open(&path)
         .ok()?;
+    // Always re-read both protocol registrations and open the current image
+    // before relinquishing the handle used by the background verification.
+    if prepared.as_ref().is_some_and(|ready| ready.matches(&path, &file)) {
+        return Some(VerifiedDmmPlayer { path, file });
+    }
     (publisher_is_exnoa(&path, &file)
         && super::windows::version_fields_match(
             &path,
@@ -175,12 +217,43 @@ fn verified_official_player() -> Option<VerifiedDmmPlayer> {
                 ("InternalName", "DMMGamePlayer"),
             ],
         ))
-    .then_some(VerifiedDmmPlayer { path, _file: file })
+    .then_some(VerifiedDmmPlayer { path, file })
 }
 
 impl VerifiedDmmPlayer {
+    pub(crate) async fn prepare_after_save() {
+        let expires = Instant::now() + READY_FOR;
+        {
+            let mut slot = preparation();
+            if slot.as_ref().is_some_and(|ready| Instant::now() < ready.expires) {
+                return;
+            }
+            *slot = Some(Preparation { expires, player: None });
+        }
+        // Never make Play wait behind speculative I/O. If Play already took
+        // this slot, discard the late result without retaining its file lock.
+        let player = tokio::task::spawn_blocking(|| verified_official_player(None)).await;
+        let mut slot = preparation();
+        if slot.as_ref().map(|ready| ready.expires) != Some(expires) {
+            return;
+        }
+        let Ok(Some(player)) = player else {
+            *slot = None;
+            return;
+        };
+        *slot = Some(Preparation { expires, player: Some(player) });
+        tokio::spawn(async move {
+            tokio::time::sleep_until(expires.into()).await;
+            let mut slot = preparation();
+            if slot.as_ref().is_some_and(|ready| ready.expires == expires) {
+                *slot = None;
+            }
+        });
+    }
+
     pub(crate) fn prepare() -> anyhow::Result<Self> {
-        verified_official_player().ok_or_else(|| anyhow::anyhow!("STORE_LAUNCHER_UNAVAILABLE"))
+        let prepared = preparation().take();
+        verified_official_player(prepared).ok_or_else(|| anyhow::anyhow!("STORE_LAUNCHER_UNAVAILABLE"))
     }
 
     pub(super) fn open(self, uri: &str) -> anyhow::Result<()> {
@@ -228,8 +301,26 @@ mod tests {
     }
 
     #[test]
+    fn prepared_player_requires_live_guard_same_path_and_same_file() {
+        let path = std::env::current_exe().unwrap();
+        let current = File::open(&path).unwrap();
+        let other = File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+        let mut ready = Preparation { expires: Instant::now() + READY_FOR, player: None };
+        assert!(!ready.matches(&path, &current));
+        ready.player = Some(VerifiedDmmPlayer {
+            file: File::open(&path).unwrap(),
+            path: path.clone(),
+        });
+        assert!(ready.matches(&path, &current));
+        assert!(!ready.matches(&path, &other));
+        assert!(!ready.matches(Path::new("another.exe"), &current));
+        ready.expires = Instant::now();
+        assert!(!ready.matches(&path, &current));
+    }
+
+    #[test]
     #[ignore = "verifies the installed Windows protocol handler and publisher without launching"]
     fn installed_protocol_handler_has_official_signature() {
-        assert!(verified_official_player().is_some());
+        assert!(verified_official_player(None).is_some());
     }
 }

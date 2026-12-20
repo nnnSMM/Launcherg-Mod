@@ -2833,9 +2833,14 @@ pub(crate) async fn manage_dmm_shortcut(
     let Some(path) = game.and_then(|game| game.exe_path) else {
         return Ok(None);
     };
-    Ok(tauri::async_runtime::spawn_blocking(move || {
+    let saving = !matches!(action, crate::domain::dmm_shortcut::ShortcutAction::Status);
+    let result = tauri::async_runtime::spawn_blocking(move || {
         crate::domain::dmm_shortcut::manage_shortcut(std::path::Path::new(&path), action)
-    }).await.map_err(anyhow::Error::from)??)
+    }).await.map_err(anyhow::Error::from)??;
+    if saving && result == Some(true) {
+        tokio::spawn(crate::domain::dmm_player::VerifiedDmmPlayer::prepare_after_save());
+    }
+    Ok(result)
 }
 
 #[tauri::command]
