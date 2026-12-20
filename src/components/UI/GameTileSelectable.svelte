@@ -140,6 +140,7 @@
 </script>
 
 <button
+  data-cover-zoom
   class="bulk-game-tile p-0 rounded-lg border-2 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-primary
          focus-visible:ring-accent-accent flex flex-col items-center
          hover:scale-102 hover:shadow-md"

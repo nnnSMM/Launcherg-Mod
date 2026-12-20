@@ -60,6 +60,7 @@
 <div class={`w-full h-full ${containerClass}`}>
   <slot name="info" />
   <div
+    data-cover-zoom
     use:tooltipAction
     class="hover:scale-[1.025] hover:shadow-md focus-within:scale-105 focus-within:shadow-md transition-all cursor-pointer w-full h-full relative hover:z-10"
   >

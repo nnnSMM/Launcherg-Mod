@@ -40,9 +40,29 @@ export function coverSize(sw: number, sh: number, w: number, h: number, fit: str
   return [Math.max(1, Math.round(sw * ratio)), Math.max(1, Math.round(sh * ratio))];
 }
 
+// CSS transforms don't trigger ResizeObserver. Target the final scale once,
+// instead of decoding and resampling for every intermediate frame.
+function zoomScale(element: HTMLElement) {
+  const transition = element.getAnimations?.().find(animation =>
+    "transitionProperty" in animation && animation.transitionProperty === "transform");
+  const effect = transition?.effect;
+  const target = effect && "getKeyframes" in effect
+    ? (effect as KeyframeEffect).getKeyframes().at(-1)?.transform : null;
+  const transform = typeof target === "string" ? target : getComputedStyle(element).transform;
+  if (!transform || transform === "none") return 1;
+  try {
+    const matrix = new DOMMatrixReadOnly(transform);
+    return Math.max(1, Math.hypot(matrix.a, matrix.b));
+  } catch {
+    // Relative translations can only be resolved after the transition ends.
+    return 1;
+  }
+}
+
 // Keep src as the original for lazy loading, fallback and existing error handlers.
 export function sharpCover(img: HTMLImageElement, game: Cover) {
   if (typeof Worker === "undefined" || typeof ResizeObserver === "undefined") return;
+  const zoom = img.closest<HTMLElement>("[data-cover-zoom]") ?? img;
   let source = game.thumbnail;
   let version = game.updatedAt;
   let sw = 0, sh = 0;
@@ -64,14 +84,23 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
     showOriginal();
   }
 
+  function display(blob: Blob) {
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    img.srcset = url + " 1x";
+  }
+
   function schedule() {
+    if (!sw || !sh) return;
     const size = coverSize(sw, sh, img.clientWidth, img.clientHeight,
-      getComputedStyle(img).objectFit, window.devicePixelRatio);
+      getComputedStyle(img).objectFit, window.devicePixelRatio * zoomScale(zoom));
     if (!size) return reset();
     const next = JSON.stringify([source, version, ...size]);
     if (key === next) return;
     key = next;
     clearTimeout(timer);
+    const cached = cache.get(next);
+    if (cached) return display(cached);
     timer = setTimeout(() => {
       // Serialize large decodes and discard work for recycled virtual-list cells.
       queue = queue.then(async () => {
@@ -87,14 +116,23 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
           remember(next, blob);
         }
         if (key !== next) return;
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(blob);
-        img.srcset = url + " 1x";
+        display(blob);
       }).catch(() => {
         // Keep the failed key so restoring src cannot start a load/retry loop.
         if (key === next) showOriginal();
       });
     }, 80);
+  }
+
+  function onZoom(event: TransitionEvent) {
+    if (event.target !== zoom || event.propertyName !== "transform") return;
+    // Keep the larger bitmap until the return animation has finished.
+    if (event.type === "transitionrun" && zoomScale(zoom) === 1) {
+      clearTimeout(timer);
+      key = "";
+      return;
+    }
+    schedule();
   }
 
   function loaded() {
@@ -106,6 +144,9 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
 
   const observer = new ResizeObserver(schedule);
   observer.observe(img);
+  zoom.addEventListener("transitionrun", onZoom);
+  zoom.addEventListener("transitionend", onZoom);
+  zoom.addEventListener("transitioncancel", onZoom);
   img.addEventListener("load", loaded);
   window.addEventListener("resize", schedule);
   loaded();
@@ -120,6 +161,9 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
     },
     destroy() {
       observer.disconnect();
+      zoom.removeEventListener("transitionrun", onZoom);
+      zoom.removeEventListener("transitionend", onZoom);
+      zoom.removeEventListener("transitioncancel", onZoom);
       img.removeEventListener("load", loaded);
       window.removeEventListener("resize", schedule);
       source = "";

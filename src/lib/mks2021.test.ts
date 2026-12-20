@@ -35,19 +35,41 @@ describe("MKS2021", () => {
     expect(coverSize(800, 400, 0, 200, "contain", 1)).toBeUndefined();
   });
 
-  it("restores the original after a failed resize without retrying on load", async () => {
+  it("uses the final hover scale, restores cached pixels and falls back on resize failure", async () => {
     vi.useFakeTimers();
+    const sizes: number[] = [];
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("Worker", class {
       onmessage!: (event: { data: Blob }) => void;
-      postMessage() { this.onmessage({ data: new Blob(["png"]) }); }
+      postMessage({ width }: { width: number }) {
+        sizes.push(width);
+        this.onmessage({ data: new Blob(["png"]) });
+      }
     });
     vi.stubGlobal("URL", class extends URL {
       static createObjectURL() { return "blob:test"; }
       static revokeObjectURL() {}
     });
-    vi.mocked(readFile).mockResolvedValueOnce(new Uint8Array(1)).mockRejectedValueOnce(new Error());
+    vi.mocked(readFile).mockResolvedValueOnce(new Uint8Array(1))
+      .mockResolvedValueOnce(new Uint8Array(1)).mockRejectedValueOnce(new Error());
     const img = document.createElement("img");
+    const button = document.createElement("button");
+    button.dataset.coverZoom = "";
+    button.append(img);
+    let scale = 1;
+    vi.stubGlobal("DOMMatrixReadOnly", class {
+      a: number;
+      b = 0;
+      constructor(transform: string) { this.a = Number(transform.slice(6, -1)); }
+    });
+    Object.defineProperty(button, "getAnimations", { value: () => [{
+      transitionProperty: "transform",
+      effect: { getKeyframes: () => [{ transform: "scale(1)" }, { transform: `scale(${scale})` }] },
+    }] });
+    const hover = (value: number) => {
+      scale = value;
+      button.dispatchEvent(Object.assign(new Event("transitionrun"), { propertyName: "transform" }));
+    };
     let width = 100;
     Object.defineProperties(img, {
       naturalWidth: { value: 800 }, naturalHeight: { value: 400 },
@@ -57,13 +79,20 @@ describe("MKS2021", () => {
     const action = sharpCover(img, { thumbnail: "cover.png", updatedAt: "1" });
     await vi.advanceTimersByTimeAsync(100);
     expect(img.srcset).toBe("blob:test 1x");
+    hover(1.02);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sizes).toEqual([100, 102]);
+    hover(1);
+    button.dispatchEvent(Object.assign(new Event("transitionend"), { propertyName: "transform" }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(readFile).toHaveBeenCalledTimes(2);
     width = 200;
     window.dispatchEvent(new Event("resize"));
     await vi.advanceTimersByTimeAsync(100);
     expect(img.srcset).toBe("");
     img.dispatchEvent(new Event("load"));
     await vi.advanceTimersByTimeAsync(100);
-    expect(readFile).toHaveBeenCalledTimes(2);
+    expect(readFile).toHaveBeenCalledTimes(3);
     action?.destroy();
   });
 });
