@@ -1153,6 +1153,24 @@ export const getDlsiteDescriptionHtmlFromDocument = (
   doc: Document,
   sourceUrl?: string
 ) => {
+  // New product pages split the story, features and characters into separate sections.
+  let introduction: string | undefined;
+  for (const section of doc.querySelectorAll("section.c-productContent")) {
+    const heading = section.querySelector(".headline__title")?.textContent;
+    const body = section.querySelector(":scope > .c-productContent__text");
+    if (!heading || !body || !findStoryHeadingMatch(heading, DLSITE_STORY_START_HEADINGS)) continue;
+    const story = extractStorySectionHtml(body.innerHTML, {
+      baseUrl: sourceUrl,
+      startHeadings: [],
+      allowFallbackFromStart: true,
+      removeImages: true,
+    });
+    if (!story) continue;
+    if (findStoryHeadingMatch(heading, STORY_START_HEADINGS)) return story;
+    introduction ??= story;
+  }
+  if (introduction) return introduction;
+
   const html =
     doc.querySelector<HTMLElement>('[itemprop="description"]')?.innerHTML ?? "";
   return extractStorySectionHtml(html, {
@@ -1178,7 +1196,10 @@ const getDlsiteDescriptionResult = (
     source: "dlsite",
     sourceUrl,
     title: cleanDescription(doc.querySelector("#work_name")?.textContent),
-    brand: cleanDescription(doc.querySelector(".maker_name a")?.textContent),
+    brand: cleanDescription(
+      doc.querySelector(".maker_name a")?.textContent ??
+      doc.querySelector('a.breadcrumb__label[href*="/circle/profile/=/maker_id/"]')?.textContent
+    ),
     descriptionHtml,
   };
 };

@@ -714,6 +714,31 @@ describe("scrapeWork", () => {
       expect(getDlsiteDescriptionFromDocument(doc)).toContain(dlsiteStory);
     });
 
+    it("9-nine- のDLsite商品ページからストーリー欄だけを取り込む", async () => {
+      const section = (heading: string, body: string) => `
+        <section class="c-productContent">
+          <div class="headline"><h3 class="headline__title"><span>${heading}</span></h3></div>
+          <div class="c-productContent__text">${body}</div>
+        </section>`;
+      const html = `
+        <h1 id="work_name">9-nine-</h1>
+        <a class="breadcrumb__label" href="/soft/circle/profile/=/maker_id/VG02984.html">ぱれっと</a>
+        ${section("作品紹介", "収録内容の紹介")}
+        ${section("ストーリー", `${dlsiteStory}<br>物語の続きです。<img src="sample.jpg">`)}
+        ${section("登場キャラクター", "登場人物の紹介")}`;
+      vi.mocked(tauriHttpPluginFetch).mockResolvedValueOnce(new Response(html));
+      const result = await fetchFromDlsite({
+        title: "9-nine-",
+        brandName: "ぱれっと",
+        externalIds: { dlsiteId: "VJ014408", dlsiteDomain: "soft" },
+      });
+      expect(result?.sourceUrl).toBe(createDlsiteDetailUrl("VJ014408", "soft"));
+      expect(result?.brand).toBe("ぱれっと");
+      expect(result?.descriptionHtml).toContain(dlsiteStory);
+      expect(result?.descriptionHtml).toContain("物語の続きです。");
+      expect(result?.descriptionHtml).not.toMatch(/収録内容|登場人物|<img/);
+    });
+
     it("does not save DLsite body text when no story heading exists", () => {
       const doc = new DOMParser().parseFromString(
         `<div itemprop="description"><p>${dlsiteStory}</p></div>`,
