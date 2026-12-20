@@ -1,5 +1,5 @@
 import { readFile } from "@tauri-apps/plugin-fs";
-import { animateCover } from "./coverMotion";
+import { animateCover, coverCanvas } from "./coverMotion";
 import type { CollectionElement } from "./types";
 
 type Cover = Pick<CollectionElement, "thumbnail" | "updatedAt">;
@@ -9,7 +9,7 @@ let cachedBytes = 0;
 let worker: Worker | undefined;
 let queue = Promise.resolve();
 
-async function render(path: string, width: number, height: number, motion?: number[]) {
+async function render(path: string, width: number, height: number, motion?: number[], sourceStep?: number) {
   const bytes = await readFile(path);
   const renderer = worker ??= new Worker(new URL("./cover.worker.ts", import.meta.url), { type: "module" });
   return new Promise<{ still: Blob; moving: Blob | null } | null>((resolve) => {
@@ -19,7 +19,7 @@ async function render(path: string, width: number, height: number, motion?: numb
       worker = undefined;
       resolve(null);
     };
-    renderer.postMessage({ bytes, width, height, motion }, [bytes.buffer]);
+    renderer.postMessage({ bytes, width, height, motion, sourceStep }, [bytes.buffer]);
   });
 }
 
@@ -100,15 +100,48 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
     img.srcset = url + " 1x";
   }
 
+  async function displayZoomed(blob: Blob, expected: string) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      if (key !== expected || moving || !img.isConnected) return;
+      const canvas = coverCanvas(img);
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas unavailable");
+      context.drawImage(bitmap, 0, 0);
+      endMotion();
+      const opacity = img.style.opacity;
+      img.after(canvas);
+      img.style.opacity = "0";
+      stopMotion = () => {
+        canvas.remove();
+        img.style.opacity = opacity;
+      };
+    } finally {
+      bitmap.close();
+    }
+  }
+
   function schedule() {
     if (!sw || !sh) return;
     const { clientWidth, clientHeight } = img;
-    const fit = getComputedStyle(img).objectFit;
+    const { objectFit: fit, objectPosition } = getComputedStyle(img);
     const dimensions = (scale: number) => coverSize(sw, sh, clientWidth, clientHeight,
       fit, window.devicePixelRatio * scale);
     const scale = zoomScale(zoom);
-    const size = dimensions(scale);
-    if (!size) return reset();
+    const full = dimensions(scale);
+    if (!full) return reset();
+    // Resample the visible rectangle in one pass. Rounding the full artwork
+    // first would shift the crop and let the browser interpolate it again.
+    const dpr = window.devicePixelRatio * (zoom === img ? 1 : scale);
+    const width = Math.round(clientWidth * dpr), height = Math.round(clientHeight * dpr);
+    const zoomed = scale > 1;
+    const viewport = objectPosition === "50% 50%" && (fit === "cover" || (zoomed && fit === "contain"))
+      && width * height <= 1_000_000 && typeof createImageBitmap === "function";
+    const size = viewport ? [width, height] : full;
+    const step = viewport ? (fit === "cover" ? Math.min : Math.max)(sw / width, sh / height)
+      / (zoom === img ? scale : 1) : undefined;
     const motion = dimensions(1.5);
     const motionKey = motion && JSON.stringify([source, version, ...motion]);
     if (moving) {
@@ -116,13 +149,20 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
       if (frame) display(frame);
       else showOriginal();
     }
-    const next = JSON.stringify([source, version, ...size]);
+    const next = JSON.stringify([source, version, ...size, step]);
+    const present = (blob: Blob) => {
+      if (viewport && zoomed) {
+        void displayZoomed(blob, next).catch(() => {
+          if (key === next && !moving) showOriginal();
+        });
+      } else display(blob);
+    };
     if (key === next) return;
     key = next;
     clearTimeout(timer);
     const cached = cache.get(next);
     if (cached) {
-      if (!moving) display(cached);
+      if (!moving) present(cached);
       return;
     }
     // Limit extra work to animated covers and small previews.
@@ -135,7 +175,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
         if (key !== next) return;
         let blob = cache.get(next);
         if (!blob) {
-          const result = await render(source, size[0], size[1], prepare ? motion : undefined);
+          const result = await render(source, size[0], size[1], prepare ? motion : undefined, step);
           if (!result) {
             if (key === next) showOriginal();
             return;
@@ -145,7 +185,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
           remember(next, blob);
         }
         if (key !== next || moving) return;
-        display(blob);
+        present(blob);
       }).catch(() => {
         // Keep the failed key so restoring src cannot start a load/retry loop.
         if (key === next) showOriginal();
@@ -155,8 +195,8 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
 
   function onZoom(event: TransitionEvent) {
     if (event.target !== zoom || event.propertyName !== "transform") return;
-    endMotion();
     moving = event.type === "transitionrun";
+    if (moving) endMotion();
     // Recheck the exact endpoint even if it was evicted during the animation.
     if (!moving) key = "";
     schedule();
@@ -165,7 +205,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
   function loaded() {
     if (moving && url && img.currentSrc === url && !stopMotion) {
       try {
-        stopMotion = animateCover(img, zoom, sw, sh);
+        stopMotion = animateCover(img, zoom, sw, sh, () => moving);
       } catch { /* The 1.5x image remains visible without WebGL. */ }
     }
     if (url || !source || !img.complete || img.src.endsWith("/dummy_thumbnail.svg")) return;

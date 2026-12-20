@@ -14,10 +14,12 @@ export function mks2021(distance: number) {
   }
 }
 
-function axis(source: number, target: number) {
-  const step = source / target;
+function axis(source: number, target: number, step = source / target) {
   return Array.from({ length: target }, (_, i) => {
-    const center = (i + 0.5) * step - 0.5;
+    const center = (i + 0.5 - target / 2) * step + (source - 1) / 2;
+    if (center < -0.5 || center >= source - 0.5) {
+      return { start: 0, weights: new Float32Array(0) };
+    }
     const start = Math.max(0, Math.ceil(center - step * 4.5));
     const end = Math.min(source, Math.floor(center + step * 4.5) + 1);
     const weights = new Float32Array(end - start);
@@ -31,10 +33,10 @@ function axis(source: number, target: number) {
 }
 
 // Keep premultiplied colours and negative lobes in float until both passes finish.
-export function resizeCover(source: ImageData, width: number, height: number) {
+export function resizeCover(source: ImageData, width: number, height: number, sourceStep?: number) {
   const { data, width: sw, height: sh } = source;
-  const columns = axis(sw, width);
-  const rows = axis(sh, height);
+  const columns = axis(sw, width, sourceStep);
+  const rows = axis(sh, height, sourceStep);
   const temp = new Float32Array(width * sh * 4);
   for (let y = 0; y < sh; y++) {
     for (let x = 0; x < width; x++) {

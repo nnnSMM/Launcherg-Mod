@@ -77,14 +77,27 @@ function createRenderer() {
 
 let renderer: ReturnType<typeof createRenderer> | undefined;
 
+// The canvas is a sibling so the image's CSS transform cannot resample it.
+export function coverCanvas(img: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  const width = img.offsetWidth, height = img.offsetHeight;
+  canvas.width = Math.round(width * window.devicePixelRatio);
+  canvas.height = Math.round(height * window.devicePixelRatio);
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.style.cssText = `pointer-events:none;position:absolute;left:${img.offsetLeft}px;top:${img.offsetTop}px;width:${width}px;height:${height}px;border-radius:${getComputedStyle(img).borderRadius}`;
+  return canvas;
+}
+
 // Keep the raster grid fixed while the underlying CSS transition drives the zoom.
-export function animateCover(img: HTMLImageElement, zoom: HTMLElement, sw: number, sh: number) {
+export function animateCover(
+  img: HTMLImageElement, zoom: HTMLElement, sw: number, sh: number, isMoving: () => boolean,
+) {
   if (typeof OffscreenCanvas === "undefined" || !img.isConnected) return;
   const style = getComputedStyle(img);
   const top = style.objectPosition === "50% 0%";
   if ((!top && style.objectPosition !== "50% 50%") ||
       !["cover", "contain"].includes(style.objectFit)) return;
-  const canvas = document.createElement("canvas");
+  const canvas = coverCanvas(img);
   const target = canvas.getContext("bitmaprenderer");
   if (!target) return;
   if (renderer === undefined) renderer = createRenderer();
@@ -102,10 +115,6 @@ export function animateCover(img: HTMLImageElement, zoom: HTMLElement, sw: numbe
   }
   const fit = style.objectFit === "cover" ? Math.max : Math.min;
   const width = img.offsetWidth, height = img.offsetHeight;
-  canvas.width = Math.round(width * window.devicePixelRatio);
-  canvas.height = Math.round(height * window.devicePixelRatio);
-  canvas.setAttribute("aria-hidden", "true");
-  canvas.style.cssText = `pointer-events:none;position:absolute;left:${img.offsetLeft}px;top:${img.offsetTop}px;width:${width}px;height:${height}px;border-radius:${style.borderRadius}`;
   const draw = () => {
     try {
       if (!img.isConnected || gl.isContextLost()) return stop();
@@ -128,7 +137,8 @@ export function animateCover(img: HTMLImageElement, zoom: HTMLElement, sw: numbe
         img.after(canvas);
         img.style.opacity = "0";
       }
-      frame = requestAnimationFrame(draw);
+      // Keep the last frame visible while the exact still is being decoded.
+      if (isMoving()) frame = requestAnimationFrame(draw);
     } catch {
       stop();
     }
