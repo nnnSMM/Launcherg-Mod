@@ -1,4 +1,5 @@
 import { readFile } from "@tauri-apps/plugin-fs";
+import { animateCover } from "./coverMotion";
 import type { CollectionElement } from "./types";
 
 type Cover = Pick<CollectionElement, "thumbnail" | "updatedAt">;
@@ -69,9 +70,16 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
   let key = "";
   let url = "";
   let moving = false;
+  let stopMotion: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout>;
 
+  function endMotion() {
+    stopMotion?.();
+    stopMotion = undefined;
+  }
+
   function showOriginal() {
+    endMotion();
     if (url) {
       img.removeAttribute("srcset");
       URL.revokeObjectURL(url);
@@ -86,6 +94,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
   }
 
   function display(blob: Blob) {
+    endMotion();
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(blob);
     img.srcset = url + " 1x";
@@ -146,6 +155,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
 
   function onZoom(event: TransitionEvent) {
     if (event.target !== zoom || event.propertyName !== "transform") return;
+    endMotion();
     moving = event.type === "transitionrun";
     // Recheck the exact endpoint even if it was evicted during the animation.
     if (!moving) key = "";
@@ -153,6 +163,11 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
   }
 
   function loaded() {
+    if (moving && url && img.currentSrc === url && !stopMotion) {
+      try {
+        stopMotion = animateCover(img, zoom, sw, sh);
+      } catch { /* The 1.5x image remains visible without WebGL. */ }
+    }
     if (url || !source || !img.complete || img.src.endsWith("/dummy_thumbnail.svg")) return;
     sw = img.naturalWidth;
     sh = img.naturalHeight;

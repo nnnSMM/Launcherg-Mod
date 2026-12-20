@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { mks2021, resizeCover } from "./mks2021";
 import { coverSize, sharpCover } from "./sharpCover";
+import { animateCover } from "./coverMotion";
 import { readFile } from "@tauri-apps/plugin-fs";
 
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
+vi.mock("./coverMotion", () => ({ animateCover: vi.fn() }));
 
 describe("MKS2021", () => {
   it("uses the symmetric nine-tap kernel including its negative lobes", () => {
@@ -73,7 +75,12 @@ describe("MKS2021", () => {
       button.dispatchEvent(Object.assign(new Event("transitionrun"), { propertyName: "transform" }));
     };
     let width = 100;
+    const stop = vi.fn();
+    vi.mocked(animateCover).mockReturnValueOnce(stop).mockImplementationOnce(() => {
+      throw new Error("WebGL unavailable");
+    });
     Object.defineProperties(img, {
+      currentSrc: { get: () => img.srcset.split(" ")[0] },
       naturalWidth: { value: 800 }, naturalHeight: { value: 400 },
       clientWidth: { get: () => width }, clientHeight: { value: 200 },
       complete: { value: true },
@@ -83,12 +90,17 @@ describe("MKS2021", () => {
     expect(img.srcset).toBe("blob:100 1x");
     hover(1.02);
     expect(img.srcset).toBe("blob:150 1x");
+    img.dispatchEvent(new Event("load"));
+    expect(animateCover).toHaveBeenCalledWith(img, button, 800, 400);
     await vi.advanceTimersByTimeAsync(100);
     expect(sizes).toEqual([100, 102]);
     expect(img.srcset).toBe("blob:150 1x");
     button.dispatchEvent(Object.assign(new Event("transitionend"), { propertyName: "transform" }));
     expect(img.srcset).toBe("blob:102 1x");
+    expect(stop).toHaveBeenCalledTimes(1);
     hover(1);
+    img.dispatchEvent(new Event("load"));
+    expect(animateCover).toHaveBeenCalledTimes(2);
     expect(img.srcset).toBe("blob:150 1x");
     button.dispatchEvent(Object.assign(new Event("transitionend"), { propertyName: "transform" }));
     expect(img.srcset).toBe("blob:100 1x");
