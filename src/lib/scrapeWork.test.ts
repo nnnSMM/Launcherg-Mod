@@ -739,9 +739,43 @@ describe("scrapeWork", () => {
       expect(result?.descriptionHtml).not.toMatch(/収録内容|登場人物|<img/);
     });
 
+    it.each([
+      ["ENCORE! Plus!", "あらすじ"],
+      ["ユリアリス", "■あらすじ"],
+    ])("%s の画像付きあらすじ欄から本文だけを取り込む", (_, heading) => {
+      const doc = new DOMParser().parseFromString(`
+        <section class="c-productContent">
+          <div class="headline"><h3 class="headline__title"><span>${heading}</span></h3></div>
+          <div class="c-productContent__image c-productContent__image--over">
+            <div class="c-productContent__file"><a>サンプル画像</a></div>
+            <div class="c-productContent__text">${dlsiteStory}<br>あの日の続き。</div>
+          </div>
+        </section>
+        <section class="c-productContent">
+          <h3 class="headline__title">登場人物</h3>
+          <div class="c-productContent__text">人物紹介です。</div>
+        </section>`, "text/html");
+
+      expect(getDlsiteDescriptionFromDocument(doc)).toBe(`${dlsiteStory}\nあの日の続き。`);
+    });
+
+    it("アインシュタインより愛を込めての予告ページで本文中の見出しを区切りにする", () => {
+      const doc = new DOMParser().parseFromString(`
+        <section class="c-productContent">
+          <div class="c-productContent__text">予告です。<br>■ストーリー<br>
+            ${dlsiteStory}<br><br>夏の一日。<br>■コンセプト<br>企画の紹介です。<br>
+            ■キャラクター<br>人物紹介です。</div>
+        </section>`, "text/html");
+
+      expect(getDlsiteDescriptionFromDocument(doc)).toBe(`${dlsiteStory}\n\n夏の一日。`);
+    });
+
     it("does not save DLsite body text when no story heading exists", () => {
       const doc = new DOMParser().parseFromString(
-        `<div itemprop="description"><p>${dlsiteStory}</p></div>`,
+        `<section class="c-productContent">
+          <div class="c-productContent__text">ストーリー重視のゲームです。<br>体験版を配信中です。</div>
+        </section>
+        <div itemprop="description"><p>${dlsiteStory}</p></div>`,
         "text/html",
       );
 

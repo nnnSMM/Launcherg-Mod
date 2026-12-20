@@ -1156,17 +1156,22 @@ export const getDlsiteDescriptionHtmlFromDocument = (
   // New product pages split the story, features and characters into separate sections.
   let introduction: string | undefined;
   for (const section of doc.querySelectorAll("section.c-productContent")) {
-    const heading = section.querySelector(".headline__title")?.textContent;
-    const body = section.querySelector(":scope > .c-productContent__text");
-    if (!heading || !body || !findStoryHeadingMatch(heading, DLSITE_STORY_START_HEADINGS)) continue;
+    const heading = section.querySelector(".headline__title")?.textContent?.trim();
+    const body = section.querySelector(
+      ":scope > .c-productContent__text, :scope > .c-productContent__image > .c-productContent__text"
+    );
+    if (!body || (heading && !findStoryHeadingMatch(heading, DLSITE_STORY_START_HEADINGS))) continue;
+
+    // Some announcement pages put the heading on its own line inside the text.
     const story = extractStorySectionHtml(body.innerHTML, {
       baseUrl: sourceUrl,
-      startHeadings: [],
-      allowFallbackFromStart: true,
+      startHeadings: heading ? [] : STORY_START_HEADINGS,
+      allowFallbackFromStart: !!heading,
+      acceptStartBlock: (_block, _index, _blocks, match) => match.isHeadingOnly,
       removeImages: true,
     });
     if (!story) continue;
-    if (findStoryHeadingMatch(heading, STORY_START_HEADINGS)) return story;
+    if (!heading || findStoryHeadingMatch(heading, STORY_START_HEADINGS)) return story;
     introduction ??= story;
   }
   if (introduction) return introduction;
