@@ -6,7 +6,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { manageAsyncCleanup } from "@/lib/asyncCleanup";
   import { sidebarCollectionElements } from "@/store/sidebarCollectionElements";
-  import { launchGame, startingGameIds } from "@/store/startProcessMap";
+  import { dmmShortcutGuideId, launchGame, startingGameIds } from "@/store/startProcessMap";
   import { trackingState } from "@/store/trackingState";
   import { formatLastPlayed, formatPlayTime, localStorageWritable, readLocalStorageJson } from "@/lib/utils";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -63,6 +63,8 @@
     settingsOpen = false;
     settingsButton?.focus({ preventScroll: true });
   };
+
+  $: if (settingsOpen && $dmmShortcutGuideId !== null) closeSettings();
 
   const chooseSize = (value: string) => {
     sizePreference.set(value);
@@ -275,7 +277,7 @@
   };
 
   const handleKey = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if ($dmmShortcutGuideId !== null || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.key.startsWith("Arrow") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
       && event.target instanceof HTMLElement && mode.contains(event.target)) {
       const next = arrowTarget(event.target, event.key);

@@ -1593,7 +1593,7 @@ pub async fn launch_shortcut_game(
                 .play_game_and_track(handle.clone().into(), game_id)
                 .await;
             if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
-                super::shortcut::show_store_shortcut_required(&handle);
+                super::shortcut::show_store_shortcut_required(&handle, game_id);
                 return Ok(());
             }
             launch?;
@@ -1973,7 +1973,7 @@ pub async fn play_game(
         .play_game_and_track(handle.clone().into(), element_id)
         .await;
     if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
-        super::shortcut::show_store_shortcut_required(&handle);
+        super::shortcut::show_store_shortcut_required(&handle, element_id);
         return Ok(());
     }
     launch?;

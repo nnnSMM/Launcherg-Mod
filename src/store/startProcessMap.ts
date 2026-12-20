@@ -1,4 +1,4 @@
-import { commandGetTrackingState, commandPlayGame, type TrackingSession } from "@/lib/command";
+import { commandGetTrackingState, commandPlayGame, commandTakeDmmGuide, type TrackingSession } from "@/lib/command";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { reportError, trackingNotice } from "@/lib/errors";
 import { showInfoToast } from "@/lib/toast";
@@ -6,6 +6,7 @@ import { derived, get, writable } from "svelte/store";
 import { trackingState } from "@/store/trackingState";
 
 const pendingStarts = writable(new Map<number, Promise<void>>());
+export const dmmShortcutGuideId = writable<number | null>(null);
 let refreshAfterPlay: (() => Promise<void>) | undefined;
 const isStarting = ({ phase }: TrackingSession) => phase === "launching" || phase === "discovering";
 
@@ -82,13 +83,27 @@ export const listenForTrackingState = () => {
     else unlisteners.push(unsubscribe);
   };
 
+  const receiveGuide = async () => {
+    if (disposed) return;
+    try {
+      const id = await commandTakeDmmGuide();
+      if (!disposed && id != null) dmmShortcutGuideId.set(id);
+    } catch (error) {
+      if (!disposed) reportError("tracking.guide", error);
+    }
+  };
+
   refreshAfterPlay = refresh;
   void Promise.all([
     add(listen("tracking-state-changed", refresh)),
     add(listen<[number, string]>("game-launch-notice", ({ payload: [id, code] }) => {
+      if (code === "DMM_SHORTCUT_GUIDE") {
+        void receiveGuide();
+        return;
+      }
       const message = trackingNotice(code);
       if (message) showInfoToast(id > 0 ? `作品 #${id}  ${message}` : message);
-    })),
+    })).then(receiveGuide),
   ]).catch((error) => {
     if (!disposed) reportError("tracking.subscribe", error);
   }).then(refresh);

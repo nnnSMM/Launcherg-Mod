@@ -4,7 +4,8 @@
   import { routes, type RouteLoadingData } from "@/router/route";
   import { initialize, routeLoaded, syncSelectedToLocation } from "@/store/tabs";
   import { onMount } from "svelte";
-  import { listenForTrackingState } from "@/store/startProcessMap";
+  import { dmmShortcutGuideId, listenForTrackingState } from "@/store/startProcessMap";
+  import DmmShortcutGuide from "@/components/Work/DmmShortcutGuide.svelte";
   import { setupHistoryTracker } from "@/lib/historyTrack";
   import { backgroundState } from "@/store/background";
   import { location, replace } from "svelte-spa-router";
@@ -413,6 +414,15 @@
         {/await}
       {/if}
       <InitializationOverlay />
+      {#if $dmmShortcutGuideId !== null}
+        {#key $dmmShortcutGuideId}
+          <DmmShortcutGuide
+            gameId={$dmmShortcutGuideId}
+            gameName={$sidebarCollectionElements.find(game => game.id === $dmmShortcutGuideId)?.gamename}
+            on:close={() => dmmShortcutGuideId.set(null)}
+          />
+        {/key}
+      {/if}
     </div>
   </main>
 {/if}

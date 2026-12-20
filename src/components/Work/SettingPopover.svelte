@@ -8,7 +8,7 @@
   import { commandDiscordWorkSettings, commandSetDiscordWorkMode, type DiscordMode, type DiscordWorkSettings } from "@/lib/command";
   import { getFriendlyErrorMessage } from "@/lib/errors";
   import { commandDmmShortcut } from "@/lib/command";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { updateDmmShortcut } from "@/lib/dmmShortcut";
 
   export let canOpenFolder = true;
   export let gameId: number;
@@ -36,32 +36,12 @@
     if (dmmBusy) return;
     dmmBusy = true;
     dmmMessage = "";
-    try {
-      const file = manual ? await open({
-        title: "この作品のDMM公式ショートカットを選択",
-        filters: [{ name: "インターネット ショートカット", extensions: ["url"] }],
-        multiple: false,
-      }) : null;
-      if (disposed || (manual && !file)) return;
-      const path = typeof file === "string" ? file : file?.path;
-      if (manual && !path) return;
-      const saved = await commandDmmShortcut(gameId, path ? { select: path } : "search");
-      if (saved) {
-        dmmSaved = true;
-        dmmMessage = "起動URLを保存しました。";
-      } else if (saved === null) {
-        dmmSaved = false;
-        dmmMessage = "DMMのインストール情報と登録先を確認してください。";
-      } else {
-        dmmMessage = manual
-          ? "この作品の公式ショートカットと確認できませんでした。"
-          : "デスクトップとスタートメニューで特定できませんでした。手動で指定してください。";
-      }
-    } catch {
-      dmmMessage = "ショートカットを更新できませんでした。もう一度お試しください。";
-    } finally {
-      dmmBusy = false;
+    const result = await updateDmmShortcut(gameId, manual, () => disposed);
+    if (result && !disposed) {
+      dmmSaved = result.saved ?? dmmSaved;
+      dmmMessage = result.message;
     }
+    dmmBusy = false;
   }
 
   async function loadDiscord() {

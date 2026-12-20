@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   playGame: vi.fn(),
   getTrackingState: vi.fn(),
+  takeGuide: vi.fn().mockResolvedValue(null),
   listen: vi.fn(),
   showInfoToast: vi.fn(),
 }));
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/command", () => ({
   commandPlayGame: mocks.playGame,
   commandGetTrackingState: mocks.getTrackingState,
+  commandTakeDmmGuide: mocks.takeGuide,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -19,6 +21,7 @@ vi.mock("@/lib/toast", () => ({ showInfoToast: mocks.showInfoToast }));
 import type { TrackingState } from "@/lib/command";
 import { trackingState } from "./trackingState";
 import {
+  dmmShortcutGuideId,
   launchGame,
   listenForTrackingState,
   startProcessMap,
@@ -178,7 +181,7 @@ it("本体検出の通知が途切れても待機を解消し、再試行可能�
   }
 });
 
-it("ゲーム追加時にも既存の通知で公式ショートカットを案内する", async () => {
+it("購読開始前の起動案内を回収し、ゲーム追加時はトーストだけを表示する", async () => {
   let notify: ((event: { payload: [number, string] }) => void) | undefined;
   mocks.showInfoToast.mockClear();
   mocks.listen.mockImplementation(async (
@@ -197,15 +200,23 @@ it("ゲーム追加時にも既存の通知で公式ショートカットを案�
     sessions: [],
   } satisfies TrackingState);
   const previousLaunchRequests = mocks.playGame.mock.calls.length;
+  mocks.takeGuide.mockResolvedValueOnce(6);
   const dispose = listenForTrackingState();
   try {
-    await vi.waitFor(() => expect(notify).toBeDefined());
+    await vi.waitFor(() => expect(get(dmmShortcutGuideId)).toBe(6));
+    dmmShortcutGuideId.set(null);
     notify?.({ payload: [7, "STORE_SHORTCUT_REQUIRED"] });
     expect(mocks.showInfoToast).toHaveBeenCalledWith(
       expect.stringContaining("起動にはDMM公式ショートカットが必要です"),
     );
+    expect(get(dmmShortcutGuideId)).toBeNull();
+    mocks.takeGuide.mockResolvedValueOnce(7);
+    notify?.({ payload: [7, "DMM_SHORTCUT_GUIDE"] });
+    await vi.waitFor(() => expect(get(dmmShortcutGuideId)).toBe(7));
+    expect(mocks.showInfoToast).toHaveBeenCalledTimes(1);
     expect(mocks.playGame).toHaveBeenCalledTimes(previousLaunchRequests);
   } finally {
+    dmmShortcutGuideId.set(null);
     dispose();
   }
 });

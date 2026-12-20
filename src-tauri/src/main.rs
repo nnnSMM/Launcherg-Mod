@@ -120,6 +120,7 @@ fn main() {
     tauri::Builder::default()
         .manage(command::ScreenshotNotifications::default())
         .manage(interface::shortcut::ScreenshotShortcut::default())
+        .manage(interface::shortcut::PendingDmmGuide::default())
         .manage(lan_companion::LanCompanion::default())
         .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
         .plugin(
@@ -425,6 +426,7 @@ fn main() {
             command::hide_tray_menu,
             command::quit_app,
             launch_mode::get_launch_request,
+            interface::shortcut::take_dmm_guide,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import type { CollectionElement } from "@/lib/types";
 import { trackingState } from "@/store/trackingState";
+import { dmmShortcutGuideId } from "@/store/startProcessMap";
 
 const mocks = await vi.hoisted(async () => {
   const { writable } = await import("svelte/store");
@@ -347,6 +348,22 @@ describe("big picture touch flow", () => {
     await openSettings();
     expect([...document.querySelectorAll('button')].find((button) => button.textContent === "小さめ")?.getAttribute('aria-pressed')).toBe("true");
   });
+  it("DMMの案内中はEscapeでBig Pictureを終了しない", async () => {
+    component = new BigPicture({ target: document.body });
+    await openSettings();
+    dmmShortcutGuideId.set(7);
+    try {
+      await tick();
+      expect(document.querySelector<HTMLDialogElement>("dialog")!.open).toBe(false);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await tick();
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(mocks.restoreFullscreen).not.toHaveBeenCalled();
+    } finally {
+      dmmShortcutGuideId.set(null);
+    }
+  });
+
   it("dismisses settings with close, backdrop or Escape without exiting the mode", async () => {
     component = new BigPicture({ target: document.body });
     await tick();

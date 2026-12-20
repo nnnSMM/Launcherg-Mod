@@ -458,6 +458,8 @@ export type TrackingState = {
   activeProcessId: number | null;
 };
 
+export const commandTakeDmmGuide = () => invoke<number | null>("take_dmm_guide");
+
 export const commandGetTrackingState = async () => {
   return await invoke<TrackingState>("get_tracking_state");
 };

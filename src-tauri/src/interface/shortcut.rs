@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
 
@@ -26,7 +26,34 @@ impl ScreenshotShortcut {
     }
 }
 
-pub(super) fn show_store_shortcut_required(app_handle: &AppHandle) {
+// A tray launch can precede the main webview's event subscription.
+#[derive(Default)]
+pub(crate) struct PendingDmmGuide(std::sync::Mutex<Option<i32>>);
+
+#[tauri::command]
+pub(crate) fn take_dmm_guide(state: tauri::State<'_, PendingDmmGuide>) -> Option<i32> {
+    state.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+pub(super) fn show_store_shortcut_required(app_handle: &AppHandle, game_id: i32) {
+    // Tray and hotkey launches may start with the library hidden.
+    if let Some(window) = app_handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        if window.show().is_ok() {
+            let _ = window.set_focus();
+            let state = app_handle.state::<PendingDmmGuide>();
+            let mut pending = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            *pending = Some(game_id);
+            if app_handle
+                .emit_to("main", "game-launch-notice", (game_id, "DMM_SHORTCUT_GUIDE"))
+                .is_ok()
+            {
+                return;
+            }
+            *pending = None;
+        }
+    }
+    // Keep instructions available if the main window cannot be shown.
     app_handle
         .dialog()
         .message(concat!(
@@ -88,7 +115,7 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
                             .await
                         {
                             if e.is::<StoreShortcutRequired>() {
-                                show_store_shortcut_required(&app_handle);
+                                show_store_shortcut_required(&app_handle, game_id);
                             } else {
                                 eprintln!("Error playing game: {}", e);
                             }

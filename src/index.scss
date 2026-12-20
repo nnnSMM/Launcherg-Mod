@@ -1221,7 +1221,8 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
     .CodeMirror pre { font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-size: 15px; line-height: 1.85; }
   }
 }
-body:has(.desktop-shell) [data-design-dialog] {
+body:has(.desktop-shell) [data-design-dialog],
+body:has(.big-picture-shell) [data-design-dialog]:has(.dmm-shortcut-guide) {
   --color-accent-success: 51, 105, 220;
   --color-bg-success-hover: 37, 88, 193;
   --color-bg-success-disabled: rgba(51, 105, 220, .3);
