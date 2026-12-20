@@ -16,16 +16,22 @@ it("固定バーでは上に戻るボタンをその他の操作とお気に入�
   component.$on("scrollToTop", scrollToTop);
   const tools = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".work-tools button"));
   try {
+    const play = document.querySelector<HTMLButtonElement>(".work-launch button")!;
+    play.focus();
     expect(tools().map(button => button.getAttribute("aria-label"))).toEqual([
       "その他の操作", "お気に入りに追加",
     ]);
     component.$set({ sticky: true });
     await tick();
+    expect(document.activeElement).toBe(play);
     expect(tools().map(button => button.getAttribute("aria-label"))).toEqual([
       "ページ上部へ戻る", "その他の操作", "お気に入りに追加",
     ]);
     tools()[0].click();
     expect(scrollToTop).toHaveBeenCalledOnce();
+    component.$set({ sticky: false });
+    await tick();
+    expect(document.querySelector(".work-launch button")).toBe(play);
   } finally {
     component.$destroy();
   }

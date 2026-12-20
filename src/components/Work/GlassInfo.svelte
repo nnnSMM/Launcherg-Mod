@@ -48,7 +48,8 @@
                     if (isDestroyed || version !== observerVersion || !entry) return;
                     stuckWorkId = shouldStickActionBar(entry) ? currentWorkId : null;
                 },
-                { root: observedScrollRoot },
+                // Keep the marker below the fold in range even when scrolling straight to the end.
+                { root: observedScrollRoot, rootMargin: `0px 0px ${window.screen.height}px 0px` },
             );
             observer.observe(node);
         };
@@ -260,19 +261,20 @@
 >
     <div
         use:observeActionBarThreshold={work.id}
-        class="pointer-events-none h-9 w-full -mb-9"
+        class="pointer-events-none h-px w-full -mb-px"
         aria-hidden="true"
     />
     <div class="max-w-[1440px] mx-auto space-y-8">
         <div
-            class={`work-actions ${isActionBarStuck ? "sticky top-1.5" : "relative"} z-50 h-9 min-w-0`}
+            class="work-actions sticky top-1.5 z-50 h-9 min-w-0"
+            class:pinned={isActionBarStuck}
             aria-label="作品操作"
         >
-            <div
-                class={`flex items-center ${isActionBarStuck
-                    ? "absolute -inset-y-1.5 -left-4 -right-4 border-b border-border-primary bg-bg-primary/90 px-5 shadow-lg backdrop-blur-xl sm:-left-6 sm:-right-6 sm:px-7 lg:-left-8 lg:-right-8 lg:px-10"
-                    : "h-full px-1 lg:px-2"}`}
-            >
+            <span
+                aria-hidden="true"
+                class="work-bar-backdrop absolute -z-1 -inset-y-1.5 -inset-x-4 sm:-inset-x-6 lg:-inset-x-8 border-b border-border-primary bg-bg-primary/90 shadow-lg backdrop-blur-xl"
+            />
+            <div class="work-action-content flex items-center h-full pl-1 lg:pl-2">
                 <Actions
                     id={work.id}
                     sticky={isActionBarStuck}
@@ -424,6 +426,17 @@
 </div>
 
 <style>
+    .work-bar-backdrop {
+        opacity: 0;
+        pointer-events: none;
+    }
+    .pinned .work-bar-backdrop {
+        opacity: 1;
+        pointer-events: auto;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        .work-bar-backdrop { transition: opacity 150ms ease-out; }
+    }
     .work-metric {
         padding: 6px 10px;
         font-variant-numeric: tabular-nums;

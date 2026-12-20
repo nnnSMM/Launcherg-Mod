@@ -172,6 +172,7 @@
       class:gap-2={!sticky}
     >
       <div
+        class="work-launch"
         class:contents={!sticky}
         class:min-w-0={sticky}
         class:shrink-0={sticky}
@@ -207,7 +208,7 @@
       </div>
 
       {#if sticky}
-        <div class="min-w-0 flex flex-1 items-center gap-2">
+        <div class="work-bar-title min-w-0 flex flex-1 items-center gap-2">
           <img
             src={stickyImageSrc}
             alt=""
@@ -226,7 +227,7 @@
       {/if}
 
       <div
-        class={sticky ? "work-tools" : "work-tools mr-1 lg:mr-2"}
+        class="work-tools mr-1 lg:mr-2"
         class:contents={!sticky}
         class:flex={sticky}
         class:shrink-0={sticky}
@@ -288,3 +289,14 @@
   <DeleteElement bind:isOpen={isOpenDelete} {element} />
   <OtherInformation bind:isOpen={isOpenOtherInformation} {element} />
 {/if}
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    .work-bar-title, .work-tools > :global([aria-label="ページ上部へ戻る"]) {
+      animation: reveal 150ms ease-out;
+    }
+  }
+  @keyframes reveal {
+    from { opacity: 0; }
+  }
+</style>
