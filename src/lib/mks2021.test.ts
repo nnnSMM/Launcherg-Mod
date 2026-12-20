@@ -35,19 +35,20 @@ describe("MKS2021", () => {
     expect(coverSize(800, 400, 0, 200, "contain", 1)).toBeUndefined();
   });
 
-  it("uses the final hover scale, restores cached pixels and falls back on resize failure", async () => {
+  it("keeps a supersampled cover throughout both transitions and restores exact endpoints", async () => {
     vi.useFakeTimers();
     const sizes: number[] = [];
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("Worker", class {
-      onmessage!: (event: { data: Blob }) => void;
-      postMessage({ width }: { width: number }) {
+      onmessage!: (event: { data: { still: Blob; moving: Blob | null } }) => void;
+      postMessage({ width, motion }: { width: number; motion?: number[] }) {
         sizes.push(width);
-        this.onmessage({ data: new Blob(["png"]) });
+        const png = (w: number) => new Blob([new Uint8Array(w)]);
+        this.onmessage({ data: { still: png(width), moving: motion ? png(motion[0]) : null } });
       }
     });
     vi.stubGlobal("URL", class extends URL {
-      static createObjectURL() { return "blob:test"; }
+      static createObjectURL(blob: Blob) { return "blob:" + blob.size; }
       static revokeObjectURL() {}
     });
     vi.mocked(readFile).mockResolvedValueOnce(new Uint8Array(1))
@@ -55,6 +56,7 @@ describe("MKS2021", () => {
     const img = document.createElement("img");
     const button = document.createElement("button");
     button.dataset.coverZoom = "";
+    button.style.transitionDuration = "180ms";
     button.append(img);
     let scale = 1;
     vi.stubGlobal("DOMMatrixReadOnly", class {
@@ -78,12 +80,18 @@ describe("MKS2021", () => {
     });
     const action = sharpCover(img, { thumbnail: "cover.png", updatedAt: "1" });
     await vi.advanceTimersByTimeAsync(100);
-    expect(img.srcset).toBe("blob:test 1x");
+    expect(img.srcset).toBe("blob:100 1x");
     hover(1.02);
+    expect(img.srcset).toBe("blob:150 1x");
     await vi.advanceTimersByTimeAsync(100);
     expect(sizes).toEqual([100, 102]);
-    hover(1);
+    expect(img.srcset).toBe("blob:150 1x");
     button.dispatchEvent(Object.assign(new Event("transitionend"), { propertyName: "transform" }));
+    expect(img.srcset).toBe("blob:102 1x");
+    hover(1);
+    expect(img.srcset).toBe("blob:150 1x");
+    button.dispatchEvent(Object.assign(new Event("transitionend"), { propertyName: "transform" }));
+    expect(img.srcset).toBe("blob:100 1x");
     await vi.advanceTimersByTimeAsync(100);
     expect(readFile).toHaveBeenCalledTimes(2);
     width = 200;

@@ -1,6 +1,6 @@
 import { resizeCover } from "./mks2021";
 
-self.onmessage = async ({ data: { bytes, width, height } }) => {
+self.onmessage = async ({ data: { bytes, width, height, motion } }) => {
   try {
     const image = await createImageBitmap(new Blob([bytes]));
     const canvas = new OffscreenCanvas(image.width, image.height);
@@ -9,10 +9,16 @@ self.onmessage = async ({ data: { bytes, width, height } }) => {
     ctx.drawImage(image, 0, 0);
     image.close();
     const source = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    canvas.width = width;
-    canvas.height = height;
-    ctx.putImageData(resizeCover(source, width, height), 0, 0);
-    self.postMessage(await canvas.convertToBlob({ type: "image/png" }));
+    const encode = async (w: number, h: number) => {
+      canvas.width = w;
+      canvas.height = h;
+      ctx.putImageData(resizeCover(source, w, h), 0, 0);
+      return canvas.convertToBlob({ type: "image/png" });
+    };
+    const still = await encode(width, height);
+    // Reuse the decoded original, never resize the small still a second time.
+    const moving = motion ? await encode(motion[0], motion[1]).catch(() => null) : null;
+    self.postMessage({ still, moving });
   } catch {
     self.postMessage(null);
   }

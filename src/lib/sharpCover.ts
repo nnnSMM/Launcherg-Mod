@@ -8,17 +8,17 @@ let cachedBytes = 0;
 let worker: Worker | undefined;
 let queue = Promise.resolve();
 
-async function render(path: string, width: number, height: number) {
+async function render(path: string, width: number, height: number, motion?: number[]) {
   const bytes = await readFile(path);
   const renderer = worker ??= new Worker(new URL("./cover.worker.ts", import.meta.url), { type: "module" });
-  return new Promise<Blob | null>((resolve) => {
+  return new Promise<{ still: Blob; moving: Blob | null } | null>((resolve) => {
     renderer.onmessage = event => resolve(event.data);
     renderer.onerror = () => {
       renderer.terminate();
       worker = undefined;
       resolve(null);
     };
-    renderer.postMessage({ bytes, width, height }, [bytes.buffer]);
+    renderer.postMessage({ bytes, width, height, motion }, [bytes.buffer]);
   });
 }
 
@@ -68,6 +68,7 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
   let sw = 0, sh = 0;
   let key = "";
   let url = "";
+  let moving = false;
   let timer: ReturnType<typeof setTimeout>;
 
   function showOriginal() {
@@ -92,30 +93,49 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
 
   function schedule() {
     if (!sw || !sh) return;
-    const size = coverSize(sw, sh, img.clientWidth, img.clientHeight,
-      getComputedStyle(img).objectFit, window.devicePixelRatio * zoomScale(zoom));
+    const { clientWidth, clientHeight } = img;
+    const fit = getComputedStyle(img).objectFit;
+    const dimensions = (scale: number) => coverSize(sw, sh, clientWidth, clientHeight,
+      fit, window.devicePixelRatio * scale);
+    const scale = zoomScale(zoom);
+    const size = dimensions(scale);
     if (!size) return reset();
+    const motion = dimensions(1.5);
+    const motionKey = motion && JSON.stringify([source, version, ...motion]);
+    if (moving) {
+      const frame = motionKey && cache.get(motionKey);
+      if (frame) display(frame);
+      else showOriginal();
+    }
     const next = JSON.stringify([source, version, ...size]);
     if (key === next) return;
     key = next;
     clearTimeout(timer);
     const cached = cache.get(next);
-    if (cached) return display(cached);
+    if (cached) {
+      if (!moving) display(cached);
+      return;
+    }
+    // Limit extra work to animated covers and small previews.
+    const prepare = (scale === 1 || moving) && motion && motionKey && motionKey !== next && !cache.has(motionKey)
+      && motion[0] * motion[1] <= 1_000_000
+      && getComputedStyle(zoom).transitionDuration.split(",").some(t => parseFloat(t) > 0);
     timer = setTimeout(() => {
       // Serialize large decodes and discard work for recycled virtual-list cells.
       queue = queue.then(async () => {
         if (key !== next) return;
         let blob = cache.get(next);
         if (!blob) {
-          const result = await render(source, size[0], size[1]);
+          const result = await render(source, size[0], size[1], prepare ? motion : undefined);
           if (!result) {
             if (key === next) showOriginal();
             return;
           }
-          blob = result;
+          if (motionKey && result.moving && !cache.has(motionKey)) remember(motionKey, result.moving);
+          blob = result.still;
           remember(next, blob);
         }
-        if (key !== next) return;
+        if (key !== next || moving) return;
         display(blob);
       }).catch(() => {
         // Keep the failed key so restoring src cannot start a load/retry loop.
@@ -126,12 +146,9 @@ export function sharpCover(img: HTMLImageElement, game: Cover) {
 
   function onZoom(event: TransitionEvent) {
     if (event.target !== zoom || event.propertyName !== "transform") return;
-    // Keep the larger bitmap until the return animation has finished.
-    if (event.type === "transitionrun" && zoomScale(zoom) === 1) {
-      clearTimeout(timer);
-      key = "";
-      return;
-    }
+    moving = event.type === "transitionrun";
+    // Recheck the exact endpoint even if it was evicted during the animation.
+    if (!moving) key = "";
     schedule();
   }
 
