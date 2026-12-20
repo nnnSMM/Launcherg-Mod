@@ -1195,7 +1195,7 @@ pub async fn launch_game(
         let (dmm, steam, origin) = tokio::task::spawn_blocking(move || {
             let (dmm, membership) = inspect_dmm_executable(&candidate, classify);
             let dmm_found = matches!(dmm, Ok(Some(_)));
-            let steam = (membership == DmmMembership::Unmatched)
+            let steam = membership.can_check_steam()
                 .then(|| resolve_steam_launch(&candidate)).flatten();
             let origin = if classify {
                 executable_origin(&candidate, membership, dmm_found, steam.is_some())
@@ -1358,7 +1358,7 @@ fn shortcut_origin(steam: bool, dmm: bool, install: &Option<SteamInstall>) -> Pr
 
 fn path_origin(steam: bool, dmm: DmmMembership) -> PresenceOrigin {
     match (steam, dmm) {
-        (_, DmmMembership::Ambiguous) | (true, DmmMembership::Registered) => PresenceOrigin::Unresolved,
+        (_, DmmMembership::Ambiguous | DmmMembership::Incomplete) | (true, DmmMembership::Registered) => PresenceOrigin::Unresolved,
         (true, _) | (_, DmmMembership::Registered) => PresenceOrigin::Store,
         _ => PresenceOrigin::Ordinary,
     }
@@ -1570,14 +1570,16 @@ pub(super) async fn probe_registered_process_for_owner(
                         }
                     }
                     let steam = (steamapps_ancestor(&registered).is_none()
-                        && dmm_membership(&registered) == DmmMembership::Unmatched)
+                        && dmm_membership(&registered).can_check_steam())
                         .then(|| resolve_steam_launch(&registered)).flatten();
                     (None, steam.map(|launch| launch.executable))
                 }).await?;
             }
             let alternate = installed_body.as_deref().or(steam_body.as_deref());
-            let (process, installed) = probe_game_copies(&snapshot, &target, alternate)?;
-            dmm |= installed && installed_body.is_some();
+            let (process, _) = probe_game_copies(&snapshot, &target, alternate)?;
+            // A running DMM body still needs a game window when the official
+            // shortcut has been removed, including when both paths coincide.
+            dmm |= installed_body.is_some();
             process
         }
         None => None,
