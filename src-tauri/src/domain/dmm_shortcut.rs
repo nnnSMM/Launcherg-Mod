@@ -317,24 +317,6 @@ fn resolve_body(registered: &Path, entries: &[Installation]) -> (PathBuf, DmmMem
     (registered.to_owned(), direct)
 }
 
-fn file_digest(path: &Path, expected_size: u64) -> anyhow::Result<ring::digest::Digest> {
-    let mut file = fs::File::open(path)?;
-    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut buffer = vec![0; 128 * 1024];
-    let mut total = 0;
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        anyhow::ensure!(total <= expected_size, "DMM executable changed");
-        hash.update(&buffer[..n]);
-    }
-    anyhow::ensure!(total == expected_size, "DMM executable changed");
-    Ok(hash.finish())
-}
-
 fn copied_body(registered: &Path, entries: &[Installation]) -> anyhow::Result<Option<PathBuf>> {
     let name = registered.file_name().ok_or_else(|| anyhow::anyhow!("Missing EXE name"))?;
     let size = registered.metadata()?.len();
@@ -358,9 +340,9 @@ fn copied_body(registered: &Path, entries: &[Installation]) -> anyhow::Result<Op
             }
             let expected = match &digest {
                 Some(hash) => hash,
-                None => digest.insert(file_digest(registered, size)?),
+                None => digest.insert(super::file::file_digest(registered, size)?),
             };
-            if file_digest(&candidate, size)?.as_ref() != expected.as_ref() {
+            if super::file::file_digest(&candidate, size)?.as_ref() != expected.as_ref() {
                 continue;
             }
             anyhow::ensure!(found.is_none(), "Ambiguous DMM executable");

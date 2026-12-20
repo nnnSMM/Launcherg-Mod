@@ -2276,7 +2276,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let element = self.get_element_by_element_id(&Id::new(game_id)).await?;
         let path = registered_launch_path(&element)?;
         if let Some(running) =
-            probe_registered_process_for_owner(path, true, self.pause_manager.dmm_launch_scope(previous), Some((&self.pause_manager, previous))).await?
+            probe_registered_process_for_owner(path, true, self.pause_manager.store_launch_scope(previous), Some((&self.pause_manager, previous))).await?
         {
             self.attach_running_game(handle, game_id, previous, running);
             return Ok(());
@@ -2304,7 +2304,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             return Ok(());
         }
         if let Some(running) = probe_registered_process_for_owner(
-            current_path, true, self.pause_manager.dmm_launch_scope(previous), Some((&self.pause_manager, previous)),
+            current_path, true, self.pause_manager.store_launch_scope(previous), Some((&self.pause_manager, previous)),
         ).await? {
             drop(guards);
             self.attach_running_game(handle, game_id, previous, running);
@@ -2352,7 +2352,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 let path = registered_launch_path(&element)?;
                 std::fs::metadata(path).map_err(anyhow::Error::from)?;
                 if let Some(existing) = probe_registered_process_for_owner(
-                    path, confirmed_retry, this.pause_manager.dmm_launch_scope(owner), Some((&this.pause_manager, owner)),
+                    path, confirmed_retry, this.pause_manager.store_launch_scope(owner), Some((&this.pause_manager, owner)),
                 ).await? {
                     return Ok(LaunchResult::Local(existing));
                 }
@@ -2392,7 +2392,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                         this.pause_manager.mark_uncertain(owner, *until);
                     } else if error.to_string().starts_with("LAUNCH_RESULT_UNCERTAIN") {
                         this.pause_manager.mark_uncertain(owner, Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
-                    } else if confirmed_retry && (this.pause_manager.dmm_launch_scope(owner).is_some()
+                    } else if confirmed_retry && (this.pause_manager.store_launch_scope(owner).is_some()
                         || error.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")
                         || error.to_string().starts_with("LAUNCH_CANDIDATE_AMBIGUOUS")) {
                         this.pause_manager.mark_uncertain(owner, Instant::now());
@@ -3387,7 +3387,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let observation = if missing {
             Err(anyhow::anyhow!("LAUNCH_SCOPE_UNAVAILABLE: 元のショートカットが消失しています"))
         } else {
-            probe_registered_process(path, true, self.pause_manager.dmm_launch_scope(owner)).await
+            probe_registered_process(path, true, self.pause_manager.store_launch_scope(owner)).await
         };
         match observation {
             Ok(None) => {}

@@ -580,7 +580,27 @@ pub fn find_steam_game_install_dir(app_id: u32) -> SteamInstall {
 }
 
 
+pub(super) fn file_digest(path: &Path, expected_size: u64) -> anyhow::Result<ring::digest::Digest> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = vec![0; 128 * 1024];
+    let mut total = 0;
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        anyhow::ensure!(total <= expected_size, "DMM executable changed");
+        hash.update(&buffer[..n]);
+    }
+    anyhow::ensure!(total == expected_size, "DMM executable changed");
+    Ok(hash.finish())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SteamLaunch {
+    pub registered_executable: PathBuf,
     pub app_id: u32,
     pub executable: PathBuf,
     pub client: PathBuf,
@@ -615,9 +635,46 @@ pub(crate) fn steamapps_ancestor(executable: &Path) -> Option<&Path> {
     })?.parent()
 }
 
-pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
-    let executable = executable.canonicalize().ok()?;
-    let steamapps = steamapps_ancestor(&executable)?;
+fn copied_steam_executable(
+    registered: &Path,
+    libraries: &[PathBuf],
+    options: Vec<(u32, String)>,
+) -> Option<(u32, PathBuf)> {
+    let name = registered.file_name()?;
+    let size = registered.metadata().ok()?.len();
+    let mut digest = None;
+    let mut matched = None;
+    for (id, value) in options {
+        if !Path::new(&value).file_name().is_some_and(|file| file.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let SteamInstall::Matched(install) = find_steam_game_install_dir_in_libraries(id, libraries) else {
+            return None;
+        };
+        let candidate = super::steam_appinfo::executable_in(&install, &value)?;
+        if candidate.metadata().ok()?.len() != size {
+            continue;
+        }
+        let expected = match &digest {
+            Some(hash) => hash,
+            None => digest.insert(file_digest(registered, size).ok()?),
+        };
+        if file_digest(&candidate, size).ok()?.as_ref() != expected.as_ref() {
+            continue;
+        }
+        if matched.is_some() {
+            return None;
+        }
+        matched = Some((id, candidate));
+    }
+    matched
+}
+
+pub(crate) fn resolve_steam_launch(registered: &Path) -> Option<SteamLaunch> {
+    let registered = registered.canonicalize().ok()?;
+    if !registered.extension()?.eq_ignore_ascii_case("exe") || !registered.is_file() {
+        return None;
+    }
     let client = steam_client_root()?;
     let locations = fs::read_to_string(client.join("steamapps").join("libraryfolders.vdf")).ok()?;
     let mut libraries = parse_steam_library_paths(&locations);
@@ -625,6 +682,25 @@ pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
         return None;
     }
     libraries.push(client.clone());
+    let copied = if steamapps_ancestor(&registered).is_none() {
+        let mut ids = std::collections::BTreeSet::new();
+        for library in &libraries {
+            for entry in fs::read_dir(library.join("steamapps")).ok()? {
+                let name = entry.ok()?.file_name();
+                if let Some(id) = name.to_str()?.strip_prefix("appmanifest_")
+                    .and_then(|name| name.strip_suffix(".acf"))
+                {
+                    ids.insert(id.parse().ok()?);
+                }
+            }
+        }
+        let options = super::steam_appinfo::installed_executables(&client, ids).ok()?;
+        Some(copied_steam_executable(&registered, &libraries, options)?)
+    } else {
+        None
+    };
+    let executable = copied.as_ref().map_or(&registered, |(_, path)| path);
+    let steamapps = steamapps_ancestor(executable)?;
     if !libraries.iter().any(|root| root.join("steamapps").canonicalize().ok().as_deref() == Some(steamapps)) {
         return None;
     }
@@ -632,19 +708,24 @@ pub(crate) fn resolve_steam_launch(executable: &Path) -> Option<SteamLaunch> {
         steam_install_dir(steamapps, *id).is_ok_and(|directory| executable.starts_with(directory))
     });
     let app_id = matching.next()?;
-    if matching.next().is_some() {
+    if matching.next().is_some() || copied.as_ref().is_some_and(|(id, _)| *id != app_id) {
         return None;
     }
     let SteamInstall::Matched(install) = find_steam_game_install_dir_in_libraries(app_id, &libraries) else {
         return None;
     };
     let standard = super::steam_appinfo::cached_executable(&client, app_id).ok()??;
-    if super::steam_appinfo::executable_in(&install, &standard)? != executable ||
+    if super::steam_appinfo::executable_in(&install, &standard)? != *executable ||
         !super::steam_appinfo::without_user_override(&client, app_id).ok()?
     {
         return None;
     }
-    Some(SteamLaunch { app_id, executable, client })
+    Some(SteamLaunch {
+        app_id,
+        executable: executable.clone(),
+        registered_executable: registered,
+        client,
+    })
 }
 
 fn prepare_generated_steam_shortcut(config: &Path, app_id: u32) -> anyhow::Result<PathBuf> {
@@ -1292,6 +1373,63 @@ mod tests {
         assert_eq!(prepare_generated_steam_shortcut(&temp.0, 42).unwrap(), path);
         assert_eq!(steam_shortcut_tracking_id(&read_internet_shortcut(path.to_str().unwrap()).unwrap()), Some(42));
         assert!(prepare_generated_steam_shortcut(&temp.0, 0).is_err());
+    }
+
+    #[test]
+    fn steam_copy_requires_one_standard_body_with_matching_name_size_and_content() {
+        let temp = TempDir::new("steam-copy");
+        let library = temp.0.join("Steam");
+        let steamapps = library.join("steamapps");
+        let libraries = [library];
+        let registered = temp.0.join("Game.exe");
+        fs::write(&registered, b"game").unwrap();
+        let install = |id: u32| {
+            let dir = steamapps.join(format!("common/Title{id}/bin"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(steamapps.join(format!("appmanifest_{id}.acf")),
+                format!("\"appid\" \"{id}\"\n\"installdir\" \"Title{id}\"")).unwrap();
+            dir.join("Game.exe")
+        };
+        let first = install(42);
+        let second = install(77);
+        let resolve = || copied_steam_executable(&registered, &libraries, vec![
+            (42, "bin/Game.exe".into()), (77, "bin/Game.exe".into()),
+        ]);
+        fs::write(&first, b"fake").unwrap();
+        fs::write(&second, b"longer").unwrap();
+        assert!(resolve().is_none());
+        fs::write(&first, b"game").unwrap();
+        assert_eq!(resolve(), Some((42, first.canonicalize().unwrap())));
+        assert!(copied_steam_executable(&registered, &libraries, vec![(42, "Other.exe".into())]).is_none());
+        fs::write(&second, b"game").unwrap();
+        assert!(resolve().is_none());
+    }
+
+    #[test]
+    #[ignore = "checks a temporary copy of a local Steam EXE without launching it"]
+    fn inspect_local_steam_copy_without_launching() {
+        let temp = TempDir::new("steam-copy-local");
+        let libraries = steam_libraries();
+        let original = libraries.iter()
+            .flat_map(|root| installed_app_ids(&root.join("steamapps")))
+            .filter_map(|id| {
+                let SteamInstall::Matched(dir) = find_steam_game_install_dir_in_libraries(id, &libraries) else {
+                    return None;
+                };
+                let body = steam_standard_executable(id, &dir)?;
+                let launch = resolve_steam_launch(&body)?;
+                Some((body.metadata().ok()?.len(), launch))
+            })
+            .min_by_key(|(size, _)| *size).expect("one eligible Steam game").1;
+        let copy = temp.0.join(original.executable.file_name().unwrap());
+        fs::copy(&original.executable, &copy).unwrap();
+        let launch = resolve_steam_launch(&copy).expect("verified copy");
+        assert_eq!(launch.app_id, original.app_id);
+        assert_eq!(launch.executable, original.executable);
+        assert_eq!(launch.registered_executable, copy.canonicalize().unwrap());
+        assert_ne!(launch.executable, launch.registered_executable);
+        let shortcut = prepare_generated_steam_shortcut(&temp.0, launch.app_id).unwrap();
+        assert_eq!(steam_shortcut_tracking_id(&fs::read_to_string(shortcut).unwrap()), Some(launch.app_id));
     }
 
     #[test]

@@ -9,8 +9,14 @@ use serde::Serialize;
 use tauri_plugin_global_shortcut::Shortcut;
 use tokio::time::Instant;
 
-use crate::domain::dmm_shortcut::DmmLaunchScope;
+use crate::domain::{dmm_shortcut::DmmLaunchScope, file::SteamLaunch};
 use tokio::sync::watch;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StoreLaunchScope {
+    Dmm(DmmLaunchScope),
+    Steam(SteamLaunch),
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct PauseTransition {
@@ -164,7 +170,7 @@ struct Session {
     transitions: VecDeque<PauseTransition>,
     probe: Arc<tokio::sync::Notify>,
     retry_after: Option<Instant>,
-    dmm_launch_scope: Option<DmmLaunchScope>,
+    store_launch_scope: Option<StoreLaunchScope>,
     confirming_retry: bool,
     changing_registration: bool,
     presence_origin: PresenceOrigin,
@@ -445,7 +451,7 @@ impl PauseManager {
                 transitions: VecDeque::new(),
                 probe: Arc::new(tokio::sync::Notify::new()),
                 retry_after: None,
-                dmm_launch_scope: None,
+                store_launch_scope: None,
                 confirming_retry: false,
                 changing_registration: false,
                 presence_origin: PresenceOrigin::Unresolved,
@@ -467,19 +473,19 @@ impl PauseManager {
         Some(entry.probe.clone())
     }
 
-    pub(crate) fn dmm_launch_scope(&self, owner: TrackingOwner) -> Option<DmmLaunchScope> {
+    pub(crate) fn store_launch_scope(&self, owner: TrackingOwner) -> Option<StoreLaunchScope> {
         lock(&self.state)
             .sessions
             .get(&owner.0)
             .filter(|session| session.owner == owner)?
-            .dmm_launch_scope
+            .store_launch_scope
             .clone()
     }
 
-    pub(crate) fn remember_dmm_launch_scope(
+    pub(crate) fn remember_store_launch_scope(
         &self,
         owner: TrackingOwner,
-        scope: &DmmLaunchScope,
+        scope: StoreLaunchScope,
     ) -> bool {
         let _guard = self.transition();
         let mut state = lock(&self.state);
@@ -491,8 +497,8 @@ impl PauseManager {
         }) else {
             return false;
         };
-        let recorded = session.dmm_launch_scope.get_or_insert_with(|| scope.clone());
-        &*recorded == scope
+        let recorded = session.store_launch_scope.get_or_insert_with(|| scope.clone());
+        *recorded == scope
     }
 
     pub fn request_uncertain_probe(&self, game_id: i32) {
@@ -590,7 +596,7 @@ impl PauseManager {
                 // for recovery of a missing registration and for all other launches.
                 && session
                     .retry_after
-                    .is_some_and(|after| session.dmm_launch_scope.is_some() || Instant::now() >= after)
+                    .is_some_and(|after| matches!(session.store_launch_scope, Some(StoreLaunchScope::Dmm(_))) || Instant::now() >= after)
         })?;
         session.confirming_retry = true;
         Some(RetryConfirmation {
@@ -645,7 +651,8 @@ impl PauseManager {
         {
             return None;
         }
-        Some((session.dmm_launch_scope.as_ref()?.executable.clone(), until))
+        let StoreLaunchScope::Dmm(scope) = session.store_launch_scope.as_ref()? else { return None };
+        Some((scope.executable.clone(), until))
     }
 
     pub(crate) fn begin_uncertain_registration(
@@ -1075,7 +1082,7 @@ mod uncertain_launch_tests {
             product_id: "synthetic".into(),
             game_type: "GMAIN".into(),
         };
-        assert!(registry.remember_dmm_launch_scope(owner, &scope));
+        assert!(registry.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(scope.clone())));
         registry.set_phase(owner, TrackingPhase::Discovering);
         assert!(registry.begin_retry_confirmation(owner).is_none());
         registry.mark_uncertain(owner, Instant::now() + Duration::from_secs(750));
@@ -1092,6 +1099,29 @@ mod uncertain_launch_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn steam_copy_keeps_both_paths_and_app_id_without_enabling_early_dmm_retry() {
+        let registry = PauseManager::new();
+        let owner = registry.begin_tracking(42).unwrap().0;
+        let mut launch = SteamLaunch {
+            registered_executable: "D:/Library/Game.exe".into(),
+            executable: "C:/Steam/steamapps/common/Title/Game.exe".into(),
+            app_id: 77,
+            client: "C:/Steam".into(),
+        };
+        let scope = StoreLaunchScope::Steam(launch.clone());
+        assert!(registry.remember_store_launch_scope(owner, scope.clone()));
+        registry.mark_uncertain(owner, Instant::now() + Duration::from_secs(60));
+        assert!(registry.begin_retry_confirmation(owner).is_none());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        let consent = registry.begin_retry_confirmation(owner).unwrap();
+        let retry = registry.reserve_retry(&consent).unwrap();
+        assert_eq!(registry.store_launch_scope(retry), Some(scope));
+        assert!(registry.pending_dmm_discovery(retry).is_none());
+        launch.app_id = 78;
+        assert!(!registry.remember_store_launch_scope(retry, StoreLaunchScope::Steam(launch)));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn dmm_scope_stays_with_the_uncertain_request_across_retry() {
         let registry = PauseManager::new();
         let original = registry.begin_tracking(42).unwrap().0;
@@ -1102,7 +1132,7 @@ mod uncertain_launch_tests {
             product_id: "synthetic-game".into(),
             game_type: "GMAIN".into(),
         };
-        assert!(registry.remember_dmm_launch_scope(original, &scope));
+        assert!(registry.remember_store_launch_scope(original, StoreLaunchScope::Dmm(scope.clone())));
         assert!(registry.pending_dmm_discovery(original).is_none());
         let deadline = Instant::now() + Duration::from_secs(750);
         registry.mark_uncertain(original, deadline);
@@ -1115,16 +1145,16 @@ mod uncertain_launch_tests {
         );
         tokio::time::advance(Duration::from_secs(750)).await;
         assert!(registry.pending_dmm_discovery(replacement).is_none());
-        assert_eq!(registry.dmm_launch_scope(replacement), Some(scope.clone()));
-        assert!(registry.dmm_launch_scope(original).is_none());
-        assert!(!registry.remember_dmm_launch_scope(original, &scope));
+        assert_eq!(registry.store_launch_scope(replacement), Some(StoreLaunchScope::Dmm(scope.clone())));
+        assert!(registry.store_launch_scope(original).is_none());
+        assert!(!registry.remember_store_launch_scope(original, StoreLaunchScope::Dmm(scope.clone())));
         let mut changed = scope.clone();
         changed.executable = changed.install_dir.join("Other.exe");
-        assert!(!registry.remember_dmm_launch_scope(replacement, &changed));
+        assert!(!registry.remember_store_launch_scope(replacement, StoreLaunchScope::Dmm(changed.clone())));
         changed = scope.clone();
         changed.product_id = "other-game".into();
-        assert!(!registry.remember_dmm_launch_scope(replacement, &changed));
-        assert!(registry.remember_dmm_launch_scope(replacement, &scope));
+        assert!(!registry.remember_store_launch_scope(replacement, StoreLaunchScope::Dmm(changed.clone())));
+        assert!(registry.remember_store_launch_scope(replacement, StoreLaunchScope::Dmm(scope.clone())));
     }
 
     #[tokio::test(start_paused = true)]

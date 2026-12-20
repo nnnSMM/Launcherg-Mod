@@ -93,7 +93,15 @@ fn verified_binary(hash: &[u8], bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn legacy_record(bytes: &[u8], app_id: u32) -> Result<(&[u8], Option<Vec<&str>>)> {
+    let (mut records, table) = legacy_records(bytes, &BTreeSet::from([app_id]))?;
+    Ok((records.remove(&app_id).context("Steam app is missing from its cache")?, table))
+}
+
+type LegacyRecords<'a> = (HashMap<u32, &'a [u8]>, Option<Vec<&'a str>>);
+
+fn legacy_records<'a>(bytes: &'a [u8], ids: &BTreeSet<u32>) -> Result<LegacyRecords<'a>> {
     let mut file = Reader(bytes);
     let version = file.number()?;
     ensure!(
@@ -114,7 +122,7 @@ fn legacy_record(bytes: &[u8], app_id: u32) -> Result<(&[u8], Option<Vec<&str>>)
     } else {
         None
     };
-    let mut result = None;
+    let mut records = HashMap::new();
     loop {
         let id = file.number()?;
         if id == 0 {
@@ -122,8 +130,8 @@ fn legacy_record(bytes: &[u8], app_id: u32) -> Result<(&[u8], Option<Vec<&str>>)
         }
         let size = file.number()? as usize;
         let entry = file.take(size)?;
-        if id == app_id {
-            ensure!(result.is_none(), "Duplicate Steam app record");
+        if ids.contains(&id) {
+            ensure!(!records.contains_key(&id), "Duplicate Steam app record");
             let mut entry = Reader(entry);
             ensure!(entry.number()? == 2, "Steam app metadata unavailable");
             entry.take(36)?; // Timestamp, opaque fields and change number.
@@ -131,17 +139,14 @@ fn legacy_record(bytes: &[u8], app_id: u32) -> Result<(&[u8], Option<Vec<&str>>)
                 let hash = entry.take(20)?;
                 verified_binary(hash, entry.0)?;
             }
-            result = Some(entry.0);
+            records.insert(id, entry.0);
         }
     }
     ensure!(
         file.0.is_empty(),
         "Unexpected bytes after Steam app records"
     );
-    Ok((
-        result.context("Steam app is missing from its cache")?,
-        table,
-    ))
+    Ok((records, table))
 }
 
 fn shard_record(bytes: &[u8], app_id: u32) -> Result<(&[u8], Vec<&str>)> {
@@ -367,28 +372,51 @@ fn standard_executable<'a>(
     }))
 }
 
-pub(super) fn cached_executable(client: &Path, app_id: u32) -> Result<Option<String>> {
+// A copied EXE has no AppID. Parse the potentially large legacy cache and its
+// string table once per lookup, even when several libraries share that cache.
+pub(super) fn installed_executables(
+    client: &Path,
+    ids: BTreeSet<u32>,
+) -> Result<Vec<(u32, String)>> {
     let cache = client.join("appcache");
     let shards = cache.join("appinfo");
-    let file = shards.join(format!("appinfo_{:02X}.vdf", shard_index(app_id)));
-    if shards.try_exists()? {
-        // A client can leave the old file behind during migration. A present shard
-        // must validate on its own. Missing shards can fall back during migration.
-        match bounded_file(&file, MAX_SHARD) {
-            Ok(bytes) => {
-                let (data, table) = shard_record(&bytes, app_id)?;
-                return Ok(standard_executable(data, Some(&table), app_id)?.map(str::to_owned));
+    let mut legacy = BTreeSet::new();
+    let mut result = Vec::new();
+    let mut groups = HashMap::<u8, Vec<u32>>::new();
+    for id in ids {
+        groups.entry(shard_index(id)).or_default().push(id);
+    }
+    for (index, group) in groups {
+        let file = shards.join(format!("appinfo_{index:02X}.vdf"));
+        // During migration only absent shards may fall back to the legacy cache.
+        if !file.try_exists()? {
+            legacy.extend(group);
+            continue;
+        }
+        let bytes = bounded_file(&file, MAX_SHARD)?;
+        for id in group {
+            let (data, table) = shard_record(&bytes, id)?;
+            if let Some(value) = standard_executable(data, Some(&table), id)? {
+                result.push((id, value.to_owned()));
             }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
-            Err(error) => return Err(error),
         }
     }
-    let bytes = bounded_file(&cache.join("appinfo.vdf"), MAX_CACHE)?;
-    let (data, table) = legacy_record(&bytes, app_id)?;
-    Ok(standard_executable(data, table.as_deref(), app_id)?.map(str::to_owned))
+    if !legacy.is_empty() {
+        let bytes = bounded_file(&cache.join("appinfo.vdf"), MAX_CACHE)?;
+        let (records, table) = legacy_records(&bytes, &legacy)?;
+        ensure!(records.len() == legacy.len(), "Incomplete Steam app cache");
+        for (id, record) in records {
+            if let Some(value) = standard_executable(record, table.as_deref(), id)? {
+                result.push((id, value.to_owned()));
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn cached_executable(client: &Path, app_id: u32) -> Result<Option<String>> {
+    Ok(installed_executables(client, BTreeSet::from([app_id]))?
+        .pop().map(|(_, value)| value))
 }
 
 /// Inspect structure and the presence of launch overrides without decoding their content.

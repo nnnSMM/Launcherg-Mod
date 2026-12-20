@@ -27,7 +27,7 @@ use crate::{
         dmm_player::VerifiedDmmPlayer,
         dmm_shortcut::{
             dmm_membership, inspect_dmm_executable, registered_dmm_executable_scope,
-            resolve_explicit_dmm_shortcut, DmmLaunchScope, DmmMembership,
+            resolve_explicit_dmm_shortcut, DmmMembership,
         },
         file::{
             find_steam_game_install_dir, get_exe_path_from_lnk, get_internet_shortcut_value,
@@ -44,7 +44,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use super::collection::CollectionUseCase;
 use super::pause_manager::{
-    PauseManager, PauseTransition, PresenceClock, PresenceOrigin, ProcessKey, TrackingOwner, TrackingPhase,
+    PauseManager, PauseTransition, PresenceClock, PresenceOrigin, ProcessKey, StoreLaunchScope, TrackingOwner, TrackingPhase,
 };
 use crate::infrastructure::util::{atomic_move_no_clobber, get_save_root_abs_dir};
 #[cfg(test)]
@@ -1191,7 +1191,8 @@ pub async fn launch_game(
         let (dmm, steam, origin) = tokio::task::spawn_blocking(move || {
             let (dmm, membership) = inspect_dmm_executable(&candidate, classify);
             let dmm_found = matches!(dmm, Ok(Some(_)));
-            let steam = resolve_steam_launch(&candidate);
+            let steam = (membership == DmmMembership::Unmatched)
+                .then(|| resolve_steam_launch(&candidate)).flatten();
             let origin = if classify {
                 executable_origin(&candidate, membership, dmm_found, steam.is_some())
             } else if dmm_found || steam.is_some() {
@@ -1207,11 +1208,16 @@ pub async fn launch_game(
             (Some(_), Some(_)) => (None, None),
             unambiguous => unambiguous,
         };
-        if let Some(previous) = pause_manager.dmm_launch_scope(owner) {
-            anyhow::ensure!(
+        match pause_manager.store_launch_scope(owner) {
+            Some(StoreLaunchScope::Dmm(previous)) => anyhow::ensure!(
                 dmm.as_ref().is_some_and(|launch| launch.scope == previous),
                 "LAUNCH_SCOPE_UNAVAILABLE: DMMの公式ショートカットを再確認できません"
-            );
+            ),
+            Some(StoreLaunchScope::Steam(previous)) => anyhow::ensure!(
+                steam.as_ref() == Some(&previous),
+                "LAUNCH_SCOPE_UNAVAILABLE: Steamの起動先を再確認できません"
+            ),
+            None => {}
         }
         if let Some(dmm) = dmm {
             let player = tokio::task::spawn_blocking(VerifiedDmmPlayer::prepare).await?;
@@ -1228,7 +1234,7 @@ pub async fn launch_game(
             let executable = dmm.scope.executable.clone();
             let player = player?;
             anyhow::ensure!(
-                pause_manager.remember_dmm_launch_scope(owner, &dmm.scope),
+                pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(dmm.scope.clone())),
                 "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
             );
             tauri::async_runtime::spawn_blocking(move || dmm.open(player))
@@ -1242,7 +1248,10 @@ pub async fn launch_game(
         }
         if let Some(steam) = steam {
             let snapshot = shared_snapshot(true).await?;
-            if let Some(process) = probe_exact_executable(&snapshot, &steam.executable)? {
+            let (running, _) = probe_game_copies(
+                &snapshot, &steam.registered_executable, Some(&steam.executable),
+            )?;
+            if let Some(process) = running {
                 return Ok(LaunchResult::Local(ProcessLaunch::Existing {
                     process,
                     exact_body: false,
@@ -1254,6 +1263,12 @@ pub async fn launch_game(
                 .map(ProcessIdentity::key)
                 .collect();
             let directory = app.path().app_config_dir()?;
+            if steam.registered_executable != steam.executable {
+                anyhow::ensure!(
+                    pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Steam(steam.clone())),
+                    "LAUNCH_SCOPE_UNAVAILABLE: Steamの起動予約が変更されました"
+                );
+            }
             tauri::async_runtime::spawn_blocking(move || {
                 open_generated_steam_shortcut(&directory, &steam.client, steam.app_id)
             })
@@ -1346,17 +1361,22 @@ fn executable_origin(path: &Path, mut membership: DmmMembership, dmm: bool, stea
 pub(super) async fn probe_registered_process(
     path: &str,
     recheck: bool,
-    previous_dmm_scope: Option<DmmLaunchScope>,
+    previous_scope: Option<StoreLaunchScope>,
 ) -> anyhow::Result<Option<ProcessLaunch>> {
-    probe_registered_process_for_owner(path, recheck, previous_dmm_scope, None).await
+    probe_registered_process_for_owner(path, recheck, previous_scope, None).await
 }
 
 pub(super) async fn probe_registered_process_for_owner(
     path: &str,
     recheck: bool,
-    previous_dmm_scope: Option<DmmLaunchScope>,
+    previous_scope: Option<StoreLaunchScope>,
     presence: Option<(&PauseManager, TrackingOwner)>,
 ) -> anyhow::Result<Option<ProcessLaunch>> {
+    let (previous_dmm_scope, previous_steam) = match previous_scope {
+        Some(StoreLaunchScope::Dmm(scope)) => (Some(scope), None),
+        Some(StoreLaunchScope::Steam(scope)) => (None, Some(scope)),
+        None => (None, None),
+    };
     let classify = presence.is_some_and(|(manager, _)| manager.resolve_presence_origin());
     let mut origin = PresenceOrigin::Unresolved;
     let mut evidence_path = None;
@@ -1368,6 +1388,7 @@ pub(super) async fn probe_registered_process_for_owner(
     // During PLAYER updates the user may start the registered copy manually.
     // Recheck both paths before retrying, even if the DMM config is unavailable.
     let mut installed_body = previous_dmm_scope.as_ref().map(|scope| scope.executable.clone());
+    let mut steam_body = previous_steam.as_ref().map(|scope| scope.executable.clone());
     let mut dmm = scoped_dmm;
     let mut special_link = false;
     let registered_exe = Path::new(path)
@@ -1432,6 +1453,16 @@ pub(super) async fn probe_registered_process_for_owner(
             Some(PathBuf::from(path))
         };
         match executable.map(|exe| exe.canonicalize()).transpose() {
+            current if previous_steam.as_ref().is_some_and(|scope| {
+                current.as_ref().ok().and_then(Option::as_ref) != Some(&scope.registered_executable)
+            }) => {
+                let snapshot = shared_snapshot(true).await?;
+                if let Some(body) = &steam_body {
+                    anyhow::ensure!(probe_exact_executable(&snapshot, body)?.is_none(),
+                        "LAUNCH_CANDIDATE_AMBIGUOUS: 前回のSteam起動先が稼働中です");
+                }
+                anyhow::bail!("LAUNCH_SCOPE_UNAVAILABLE: 前回のSteam起動先と登録実体が一致しません");
+            }
             Ok(Some(canonical))
                 if previous_dmm_scope
                     .as_ref()
@@ -1448,7 +1479,7 @@ pub(super) async fn probe_registered_process_for_owner(
                     origin = PresenceOrigin::Store;
                     None
                 } else {
-                    if recheck && !scoped_dmm && registered_exe {
+                    if recheck && !scoped_dmm && registered_exe && previous_steam.is_none() {
                         let executable = canonical.clone();
                         if let Some(target) = tokio::task::spawn_blocking(move || {
                             registered_dmm_executable_scope(&executable)
@@ -1513,17 +1544,26 @@ pub(super) async fn probe_registered_process_for_owner(
         Some(target) => {
             // With no outstanding PLAYER request, resolve a possible second path.
             // Avoid hashing games on the common path where neither process exists.
-            if registered_exe && !recheck && !scoped_dmm && snapshot.processes.iter().any(|p| {
+            if registered_exe && !scoped_dmm && steam_body.is_none() && (recheck || snapshot.processes.iter().any(|p| {
                 p.exe.file_name().zip(target.file_name())
                     .is_some_and(|(name, expected)| name.eq_ignore_ascii_case(expected))
-            }) {
+            })) {
                 let registered = target.clone();
-                installed_body = tokio::task::spawn_blocking(move || {
-                    registered_dmm_executable_scope(&registered).and_then(|scope| scope.executable)
+                (installed_body, steam_body) = tokio::task::spawn_blocking(move || {
+                    if !recheck {
+                        if let Some(scope) = registered_dmm_executable_scope(&registered) {
+                            return (scope.executable, None);
+                        }
+                    }
+                    let steam = (steamapps_ancestor(&registered).is_none()
+                        && dmm_membership(&registered) == DmmMembership::Unmatched)
+                        .then(|| resolve_steam_launch(&registered)).flatten();
+                    (None, steam.map(|launch| launch.executable))
                 }).await?;
             }
-            let (process, installed) = probe_game_copies(&snapshot, &target, installed_body.as_deref())?;
-            dmm |= installed;
+            let alternate = installed_body.as_deref().or(steam_body.as_deref());
+            let (process, installed) = probe_game_copies(&snapshot, &target, alternate)?;
+            dmm |= installed && installed_body.is_some();
             process
         }
         None => None,
@@ -1539,7 +1579,9 @@ pub(super) async fn probe_registered_process_for_owner(
         return Ok(None);
     }
     if let Some(process) = found.as_ref() {
-        if !dmm && registered_exe {
+        if steam_body.is_some() {
+            origin = PresenceOrigin::Store;
+        } else if !dmm && registered_exe {
             let path = PathBuf::from(path);
             (dmm, origin) = tokio::task::spawn_blocking(move || {
                 let (launch, membership) = inspect_dmm_executable(&path, classify);
@@ -1603,7 +1645,7 @@ fn probe_game_copies(
         if let Some(process) = probe_exact_executable(snapshot, body)? {
             anyhow::ensure!(
                 registered.is_none(),
-                "LAUNCH_CANDIDATE_AMBIGUOUS: 登録先とDMMインストール先の両方でゲームが起動しています"
+                "LAUNCH_CANDIDATE_AMBIGUOUS: 登録先とストアのインストール先の両方でゲームが起動しています"
             );
             return Ok((Some(process), true));
         }
@@ -1725,8 +1767,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let (notice_after, notice) = config.discovery_notice(
             &launch,
             self.pause_manager
-                .dmm_launch_scope(self.tracking_owner)
-                .is_some(),
+                .store_launch_scope(self.tracking_owner)
+                .is_some_and(|scope| matches!(scope, StoreLaunchScope::Dmm(_))),
         );
         let mut requested = false;
         let mut attempt = 0;
@@ -2430,6 +2472,39 @@ mod tests {
             .unknown
             .insert(24, (install.join("removed.exe"), "removed.exe".into()));
         assert!(ensure_clear_install_directories(&snapshot, &directory).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn steam_copy_tracks_installed_process_under_library_id_only_once() {
+        let root = std::env::temp_dir().join(format!("steam-process-{}", uuid::Uuid::new_v4()));
+        let game = root.join("steamapps/common/Title");
+        fs::create_dir_all(&game).unwrap();
+        let registered = root.join("Game.exe");
+        let installed = game.join("Game.exe");
+        fs::write(&registered, b"game").unwrap();
+        fs::write(&installed, b"game").unwrap();
+        let mut body = identity(20, None, 30);
+        body.exe = installed.canonicalize().unwrap();
+        let snapshot = ProcessSnapshot {
+            observed_at: Instant::now(),
+            processes: vec![identity(10, None, 10), body.clone()],
+            unknown: Default::default(),
+        };
+        let (running, is_installed) = probe_game_copies(
+            &snapshot, &registered.canonicalize().unwrap(), Some(&body.exe),
+        ).unwrap();
+        assert!(is_installed);
+        let mut tree = ProcessTree::new(running.unwrap());
+        tree.refresh(&snapshot.processes, &ProcessSearchConfig::default());
+        let manager = PauseManager::new();
+        let owner = manager.begin_tracking(42).unwrap().0;
+        let other = manager.begin_tracking(77).unwrap().0;
+        let key = tree.selected_key().unwrap();
+        assert_eq!(key, body.key());
+        assert!(manager.claim_process(owner, key));
+        assert!(!manager.claim_process(other, key));
+        assert_eq!(manager.session_for_process(key).unwrap().game_id, 42);
         fs::remove_dir_all(root).unwrap();
     }
 
