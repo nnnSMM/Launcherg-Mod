@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-19
+updated: 2026-12-20
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-20 DMM公式ショートカットの保存と再指定
+
+- EXE登録時と起動時に、従来のGMAIN・吉里吉里本体の照合を通った起動URLをSQLiteに保存する。正規化した本体パスをキーとし、毎回URL内の商品ID・種別と現在のインストール先を再照合する。元の .url を削除しても利用でき、不一致なら従来の探索へ戻る。
+- 対象作品の歯車から保存値を使わず再検索するか、別の場所の .url を指定できる。失敗時は保存値を保持する。登録パス、公式プレイヤーの署名確認、直接起動の条件は変更しない。
 
 ## 2026-12-19 プレイ時間の一時停止と再開
 

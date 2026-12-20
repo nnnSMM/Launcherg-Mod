@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  open: vi.fn(),
   reportError: vi.fn(),
   showErrorToast: vi.fn(),
   mountCleanups: [] as Array<() => void>,
 }));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
 
 vi.mock("svelte", async () => {
   const actual = await vi.importActual<typeof import("svelte")>("svelte");
@@ -150,6 +153,30 @@ describe("Settings lifecycle", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("discord_presence_retry");
     expect(mocks.invoke).not.toHaveBeenCalledWith("discord_presence_set_enabled", expect.anything());
     component.$destroy();
+  });
+
+  it("DMMの再検索と手動指定で登録先を変えず、キャンセルと不一致では保存状態を維持する", async () => {
+    vi.stubGlobal("__PUBLIC_DEMO_BUILD__", false);
+    mocks.invoke.mockImplementation(async (command, args) =>
+      command === "manage_dmm_shortcut" ? args.action === "search" : null);
+    const menu = new SettingPopover({ target: document.body, props: { gameId: 12 } });
+    const entry = () => Array.from(document.querySelectorAll("button"))
+      .find(button => button.textContent?.includes("DMM公式ショートカット"));
+    await vi.waitFor(() => expect(entry()?.textContent).toContain("未保存"));
+    entry()!.click();
+    await vi.waitFor(() => expect(findButton("再検索")).toBeDefined());
+    findButton("再検索")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("保存しました"));
+    mocks.open.mockResolvedValueOnce(null).mockResolvedValueOnce({ path: "D:/other.url", size: 128 });
+    findButton("手動で指定")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("作成した .url"));
+    findButton("手動で指定")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("確認できません"));
+    expect(document.body.textContent).toContain("保存済み");
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "manage_dmm_shortcut"))
+      .toEqual(["status", "search", { select: "D:/other.url" }].map(action =>
+        ["manage_dmm_shortcut", { id: 12, action }]));
+    menu.$destroy();
   });
 
   it("作品ごとに確認画面なしで匿名に変更し、自動共有に戻せる", async () => {

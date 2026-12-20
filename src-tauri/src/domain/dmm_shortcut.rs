@@ -5,6 +5,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use crate::infrastructure::repositoryimpl::driver::{Db, SHORTCUT_DB};
 
 #[derive(Deserialize)]
 struct DmmConfigFile {
@@ -102,15 +103,12 @@ impl DmmInstallations {
         path: &Path,
         folders: impl FnOnce() -> Vec<PathBuf>,
     ) -> bool {
-        if !is_dmm_executable_path(path) || !self.0.iter().any(is_player_required_edition) {
+        if !is_dmm_executable_path(path) || self.0.is_empty() {
             return false;
         }
         let Some(executable) = canonical_dmm_executable(path) else {
             return false;
         };
-        if !has_known_required_dmm_executable_name(&executable) {
-            return false;
-        }
         resolve_installed_dmm_executable(&executable, &self.0, folders)
             .is_err_and(|error| error.is::<StoreShortcutRequired>())
     }
@@ -155,7 +153,10 @@ fn parse_play_link(contents: &str) -> Option<PlayLink<'_>> {
         }
     }
 
-    let uri = url?;
+    parse_play_uri(url?, icon_file)
+}
+
+fn parse_play_uri<'a>(uri: &'a str, icon_file: Option<&'a str>) -> Option<PlayLink<'a>> {
     let (scheme, route) = uri.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("dmmgameplayer") {
         return None;
@@ -370,7 +371,7 @@ fn resolve_installed_dmm_executable(
         return Ok(None);
     };
     let launch = is_kirikiri_game(executable)
-        .then(|| find_launch_in_shortcut_folders(executable, entries, folders()))
+        .then(|| cached_or_discover(SHORTCUT_DB.get(), executable, entries, folders))
         .flatten();
 
     let official_required = is_player_required_edition(entry)
@@ -408,13 +409,116 @@ fn dmm_executable_installation<'a>(
     .then_some((directory, entry))
 }
 
+fn matching_launch(
+    link: PlayLink<'_>,
+    executable: &Path,
+    entries: &[Installation],
+) -> Option<DmmExecutableLaunch> {
+    let PlayLink { uri, product_id, game_type, .. } = link;
+    let target = select_target(link, entries)?;
+    if target.executable.as_deref() != Some(executable) {
+        return None;
+    }
+    Some(DmmExecutableLaunch {
+        scope: DmmLaunchScope {
+            executable: executable.to_path_buf(),
+            install_dir: target.install_dir,
+            product_id: product_id.to_owned(),
+            game_type: game_type.to_owned(),
+        },
+        uri: uri.to_owned(),
+    })
+}
+
+fn read_matching_shortcut(
+    path: &str,
+    executable: &Path,
+    entries: &[Installation],
+) -> Option<DmmExecutableLaunch> {
+    if !super::file::is_internet_shortcut(path) || !Path::new(path).is_file() {
+        return None;
+    }
+    let contents = super::file::read_internet_shortcut_with_limit(path, 16 * 1024).ok()?;
+    matching_launch(parse_play_link(&contents)?, executable, entries)
+}
+
+fn restore_launch(
+    (dir, uri): &(String, String),
+    executable: &Path,
+    entries: &[Installation],
+) -> Option<DmmExecutableLaunch> {
+    let link = parse_play_uri(uri, executable.to_str())?;
+    let launch = matching_launch(link, executable, entries)?;
+    (launch.scope.install_dir == Path::new(dir)).then_some(launch)
+}
+
+fn cached_or_discover(
+    db: Option<&Db>,
+    executable: &Path,
+    entries: &[Installation],
+    folders: impl FnOnce() -> Vec<PathBuf>,
+) -> Option<DmmExecutableLaunch> {
+    let previous = db.and_then(|db| db.dmm_shortcut(executable.to_str()?).ok());
+    if let Some(launch) = previous.as_ref().and_then(Option::as_ref)
+        .and_then(|row| restore_launch(row, executable, entries))
+    {
+        return Some(launch);
+    }
+    let launch = find_launch_in_shortcut_folders(executable, entries, folders())?;
+    // A failed cache read/write must never prevent a verified launch.
+    if let (Some(db), Some(old), Some(exe), Some(dir)) =
+        (db, previous, executable.to_str(), launch.scope.install_dir.to_str())
+    {
+        let _ = db.save_dmm_shortcut(exe, dir, &launch.uri, Some(&old.unwrap_or_default()));
+    }
+    Some(launch)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ShortcutAction {
+    Status,
+    Search,
+    Select(String),
+}
+
+pub(crate) fn manage_shortcut(path: &Path, action: ShortcutAction) -> anyhow::Result<Option<bool>> {
+    if !is_dmm_executable_path(path) {
+        return Ok(None);
+    }
+    let entries = DmmInstallations::read_current();
+    let Some(executable) = canonical_dmm_executable(path) else {
+        return Ok(None);
+    };
+    if dmm_executable_installation(&executable, &entries.0).is_none() || !is_kirikiri_game(&executable) {
+        return Ok(None);
+    }
+    let db = SHORTCUT_DB.get().ok_or_else(|| anyhow::anyhow!("DMM_CACHE_UNAVAILABLE"))?;
+    let exe = executable.to_str().ok_or_else(|| anyhow::anyhow!("DMM_INVALID_PATH"))?;
+    let launch = match action {
+        ShortcutAction::Status => {
+            return Ok(Some(db.dmm_shortcut(exe)?.as_ref()
+                .and_then(|row| restore_launch(row, &executable, &entries.0)).is_some()));
+        }
+        ShortcutAction::Search => find_launch_in_shortcut_folders(
+            &executable, &entries.0, super::dmm_player::shortcut_folders(),
+        ),
+        ShortcutAction::Select(file) => read_matching_shortcut(&file, &executable, &entries.0),
+    };
+    let Some(launch) = launch else {
+        return Ok(Some(false));
+    };
+    let dir = launch.scope.install_dir.to_str().ok_or_else(|| anyhow::anyhow!("DMM_INVALID_PATH"))?;
+    db.save_dmm_shortcut(exe, dir, &launch.uri, None)?;
+    Ok(Some(true))
+}
+
 fn find_launch_in_shortcut_folders(
     executable: &Path,
     entries: &[Installation],
     folders: impl IntoIterator<Item = PathBuf>,
 ) -> Option<DmmExecutableLaunch> {
     const MAX_ENTRIES_PER_FOLDER: usize = 512;
-    const MAX_SHORTCUT_BYTES: usize = 16 * 1024;
     let mut chosen: Option<DmmExecutableLaunch> = None;
     for folder in folders {
         let Ok(folder) = folder.canonicalize() else {
@@ -450,38 +554,13 @@ fn find_launch_in_shortcut_folders(
             let Some(path_string) = path.to_str().filter(|_| path.starts_with(&folder)) else {
                 continue;
             };
-            let Ok(contents) =
-                super::file::read_internet_shortcut_with_limit(path_string, MAX_SHORTCUT_BYTES)
-            else {
+            let Some(candidate) = read_matching_shortcut(path_string, executable, entries) else {
                 continue;
             };
-            let Some(link) = parse_play_link(&contents) else {
-                continue;
-            };
-            let uri = link.uri;
-            let product_id = link.product_id;
-            let game_type = link.game_type;
-            let Some(target) = select_target(link, entries) else {
-                continue;
-            };
-            if target.executable.as_deref() != Some(executable) {
-                continue;
+            if chosen.as_ref().is_some_and(|current| current.uri != candidate.uri) {
+                return None;
             }
-            if let Some(current) = &chosen {
-                if current.uri != uri {
-                    return None;
-                }
-            } else {
-                chosen = Some(DmmExecutableLaunch {
-                    scope: DmmLaunchScope {
-                        executable: executable.to_path_buf(),
-                        install_dir: target.install_dir,
-                        product_id: product_id.to_owned(),
-                        game_type: game_type.to_owned(),
-                    },
-                    uri: uri.to_owned(),
-                });
-            }
+            chosen = Some(candidate);
         }
     }
     chosen
@@ -577,6 +656,51 @@ mod tests {
             target.executable.is_some(),
             "no supported game executable was identified"
         );
+    }
+
+    #[test]
+    fn saved_shortcut_survives_removal_and_requires_the_same_installation() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1).enable_all().build().unwrap();
+        let _guard = runtime.enter();
+        let pool = runtime.block_on(sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1).connect("sqlite::memory:")).unwrap();
+        runtime.block_on(sqlx::query(include_str!("../migrations/V20__dmm_shortcuts.sql"))
+            .execute(&pool)).unwrap();
+        let db = Db(std::sync::Arc::new(pool));
+        let root = std::env::temp_dir().join(format!("dmm-cache-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("game.exe");
+        fs::write(&exe, []).unwrap();
+        let exe = exe.canonicalize().unwrap();
+        let file = root.join("game.url");
+        let contents = format!("{LINK}IconFile={}", exe.display());
+        fs::write(&file, &contents).unwrap();
+        let mut entries = parse_installations(serde_json::json!({"contents":[{
+            "productId":"synthetic_title","gameType":"GMAIN","detail":{"installed":true,"path":root}
+        }]}).to_string().as_bytes()).unwrap();
+        let first = cached_or_discover(Some(&db), &exe, &entries, || vec![root.clone()]).unwrap();
+        fs::remove_file(&file).unwrap();
+        let restored = cached_or_discover(Some(&db), &exe, &entries, || panic!("unexpected scan")).unwrap();
+        assert_eq!(first.uri, restored.uri);
+        let row = db.dmm_shortcut(exe.to_str().unwrap()).unwrap().unwrap();
+        assert!(restore_launch(&(String::new(), row.1.clone()), &exe, &entries).is_none());
+        assert!(restore_launch(&(row.0, "https://example.com".into()), &exe, &entries).is_none());
+        entries[0].product_id = Some(serde_json::json!("other"));
+        assert!(cached_or_discover(Some(&db), &exe, &entries, Vec::new).is_none());
+        fs::write(&file, &contents).unwrap();
+        assert!(read_matching_shortcut(file.to_str().unwrap(), &exe, &entries).is_none());
+        fs::write(&file, contents.replace("synthetic_title", "other")).unwrap();
+        let updated = cached_or_discover(Some(&db), &exe, &entries, || vec![root.clone()]).unwrap();
+        assert_eq!(updated.scope.product_id, "other");
+        assert_eq!(cached_or_discover(Some(&db), &exe, &entries, Vec::new).unwrap().uri, updated.uri);
+        let manual = updated.uri.replace("/abcd/", "/wxyz/");
+        let dir = updated.scope.install_dir.to_str().unwrap();
+        db.save_dmm_shortcut(exe.to_str().unwrap(), dir, &manual, None).unwrap();
+        let stale = (dir.to_owned(), updated.uri.clone());
+        db.save_dmm_shortcut(exe.to_str().unwrap(), dir, &updated.uri, Some(&stale)).unwrap();
+        assert_eq!(cached_or_discover(Some(&db), &exe, &entries, Vec::new).unwrap().uri, manual);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -415,6 +415,7 @@ fn main() {
             command::delete_screenshots,
             command::update_screenshots_order,
             command::update_collection_element_path,
+            command::manage_dmm_shortcut,
             command::delete_collection_element_logical,
             command::show_main_window,
             command::save_main_window_state,

@@ -7,6 +7,8 @@
   import Button from "@/components/UI/Button.svelte";
   import { commandDiscordWorkSettings, commandSetDiscordWorkMode, type DiscordMode, type DiscordWorkSettings } from "@/lib/command";
   import { getFriendlyErrorMessage } from "@/lib/errors";
+  import { commandDmmShortcut } from "@/lib/command";
+  import { open } from "@tauri-apps/plugin-dialog";
 
   export let canOpenFolder = true;
   export let gameId: number;
@@ -17,6 +19,50 @@
   let disposed = false;
   let errorMessage = "";
   const isPublicDemo = __PUBLIC_DEMO_BUILD__;
+
+  let dmmSaved: boolean | null = null;
+  let dmmOpen = false;
+  let dmmBusy = false;
+  let dmmMessage = "";
+  let dmmNavigation: HTMLButtonElement;
+
+  async function toggleDmm() {
+    dmmOpen = !dmmOpen;
+    await tick();
+    dmmNavigation?.focus();
+  }
+
+  async function updateDmm(manual: boolean) {
+    if (dmmBusy) return;
+    dmmBusy = true;
+    dmmMessage = "";
+    try {
+      const file = manual ? await open({
+        title: "この作品のDMM公式ショートカットを選択",
+        filters: [{ name: "インターネット ショートカット", extensions: ["url"] }],
+        multiple: false,
+      }) : null;
+      if (disposed || (manual && !file)) return;
+      const path = typeof file === "string" ? file : file?.path;
+      if (manual && !path) return;
+      const saved = await commandDmmShortcut(gameId, path ? { select: path } : "search");
+      if (saved) {
+        dmmSaved = true;
+        dmmMessage = "起動URLを保存しました。";
+      } else if (saved === null) {
+        dmmSaved = false;
+        dmmMessage = "DMMのインストール情報と登録先を確認してください。";
+      } else {
+        dmmMessage = manual
+          ? "この作品の公式ショートカットと確認できませんでした。"
+          : "デスクトップとスタートメニューで特定できませんでした。手動で指定してください。";
+      }
+    } catch {
+      dmmMessage = "ショートカットを更新できませんでした。もう一度お試しください。";
+    } finally {
+      dmmBusy = false;
+    }
+  }
 
   async function loadDiscord() {
     try {
@@ -40,7 +86,14 @@
   }
 
   onMount(() => {
-    if (!isPublicDemo) void loadDiscord();
+    if (!isPublicDemo) {
+      void loadDiscord();
+      if (canOpenFolder) {
+        void commandDmmShortcut(gameId, "status").then(saved => {
+          if (!disposed) dmmSaved = saved;
+        }).catch(() => { /* Keep unrelated actions available. */ });
+      }
+    }
     return () => { disposed = true; };
   });
 
@@ -280,6 +333,21 @@
     </footer>
     {#if failed}<p role="alert">色を保存できませんでした。</p>{/if}
   </div>
+{:else if dmmOpen}
+  <div class="sharing" role="group" aria-label="DMM公式ショートカット">
+    <header>
+      <button type="button" bind:this={dmmNavigation} on:click={toggleDmm} aria-label="その他の操作に戻る">
+        <span class="i-material-symbols-chevron-left-rounded text-lg"></span>
+      </button>
+      <strong>DMM公式ショートカット</strong>
+    </header>
+    <p>起動URLは{dmmSaved ? "保存済み" : "未保存"}です。</p>
+    <fieldset disabled={dmmBusy} aria-busy={dmmBusy}>
+      <OptionButton text="再検索" icon="i-material-symbols-search-rounded" on:click={() => void updateDmm(false)} />
+      <OptionButton text="手動で指定" icon="i-material-symbols-folder-open-outline-rounded" on:click={() => void updateDmm(true)} />
+    </fieldset>
+    <p role="status">{dmmBusy ? "確認中…" : dmmMessage || "DMM GAMES PLAYERで作成した .url を使用します。"}</p>
+  </div>
 {:else if sharing}
   <div class="sharing" role="group" aria-label="Discord連携">
     <header>
@@ -336,6 +404,14 @@
       dispatcher("selectChange");
     }}
   />
+  {#if dmmSaved != null}
+    <button type="button" class="color-row" bind:this={dmmNavigation} on:click={toggleDmm}>
+      <span class="i-material-symbols-link-rounded text-lg"></span>
+      DMM公式ショートカット
+      <small>{dmmSaved ? "保存済み" : "未保存"}</small>
+      <span class="i-material-symbols-chevron-right-rounded"></span>
+    </button>
+  {/if}
   {#if colors}
     <button type="button" class="color-row" bind:this={navigation} on:click={toggleEditor}>
       <span class="dot" style:background={swatch}></span>

@@ -493,6 +493,11 @@ export const commandUpdateScreenshotsOrder = async (
   return await invoke<void>("update_screenshots_order", { updates });
 };
 
+export const commandDmmShortcut = (
+  id: number,
+  action: "status" | "search" | { select: string },
+) => invoke<boolean | null>("manage_dmm_shortcut", { id, action });
+
 export const commandUpdateCollectionElementPath = async (
   id: number,
   path: string

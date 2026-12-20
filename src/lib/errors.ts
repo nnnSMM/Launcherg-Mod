@@ -31,7 +31,7 @@ export const getErrorDetail = (error: unknown): string => {
 const trackingNotices: ReadonlyMap<string, string> = new Map([
   ["SCREENSHOT_KEY_UNAVAILABLE", "撮影キーを登録できません。競合するアプリを終了するか、設定で撮影キーを変更してください。プレイ中は自動で再試行します。"],
   ["SCREENSHOT_KEY_READY", "撮影キーが使えるようになりました。"],
-  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーで対象作品のショートカットを作成してからPlayしてください。自動で見つからない場合は、パス再設定から選択してください。"],
+  ["STORE_SHORTCUT_REQUIRED", "公式ランチャーで対象作品のショートカットを作成してからPlayしてください。DMM作品で自動検出できない場合は、歯車の「DMM公式ショートカット」から手動で指定できます。"],
   ["STORE_LAUNCHER_UNAVAILABLE", "公式ランチャーのインストールと起動状態を確認してください。"],
   ["STORE_LAUNCH_FAILED", "公式ショートカットを開けませんでした。ランチャーの状態を確認してください。"],
   ["STORE_GAME_NOT_DETECTED", "ゲーム本体を確認できませんでした。公式ランチャーの状態を確認してください。"],

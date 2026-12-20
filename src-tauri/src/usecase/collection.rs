@@ -1679,7 +1679,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         handle: &Arc<AppHandle>,
         operation_id: &str,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<i32>> {
         let _operation_guard = self
             .replacement_operation_coordinator
             .acquire(operation_id)
@@ -1700,7 +1700,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 return Err(error);
             }
             self.release_replacement(operation_id).await;
-            return Ok(false);
+            return Ok(None);
         }
         if operation.state != "pending" {
             anyhow::bail!("Unknown replacement operation state {}", operation.state);
@@ -1807,7 +1807,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             self.wake_recovery_worker();
         }
         self.release_replacement(operation_id).await;
-        Ok(true)
+        Ok(Some(operation.target_id))
     }
 
     async fn register_staged_removals(&self, staged: &StagedRemovals) -> anyhow::Result<()> {

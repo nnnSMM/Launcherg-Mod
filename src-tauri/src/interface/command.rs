@@ -482,6 +482,25 @@ async fn notify_missing_dmm_shortcuts(
                 .then(|| (game.id.value, path.clone()))
         })
         .collect();
+    check_registered_dmm_shortcuts(handle, modules, executables, dmm_installations).await;
+}
+
+async fn check_updated_dmm_shortcut(handle: &AppHandle, modules: &Modules, id: i32) {
+    if let Ok(Some(game)) = modules.collection_use_case()
+        .get_collection_element_registration(&Id::new(id)).await
+    {
+        if let Some(path) = game.exe_path {
+            check_registered_dmm_shortcuts(handle, modules, vec![(id, path)], None).await;
+        }
+    }
+}
+
+async fn check_registered_dmm_shortcuts(
+    handle: &AppHandle,
+    modules: &Modules,
+    executables: Vec<(i32, String)>,
+    dmm_installations: Option<DmmInstallations>,
+) {
     if executables.is_empty() {
         return;
     }
@@ -1861,10 +1880,13 @@ pub async fn finalize_collection_element_replacement(
     modules: State<'_, Arc<Modules>>,
     operation_id: String,
 ) -> Result<bool, CommandError> {
-    Ok(modules
-        .collection_use_case()
-        .finalize_collection_element_replacement(&Arc::new(handle), &operation_id)
-        .await?)
+    let target = modules.collection_use_case()
+        .finalize_collection_element_replacement(&Arc::new(handle.clone()), &operation_id)
+        .await?;
+    if let Some(id) = target {
+        check_updated_dmm_shortcut(&handle, modules.inner(), id).await;
+    }
+    Ok(target.is_some())
 }
 
 #[tauri::command]
@@ -2804,6 +2826,22 @@ pub async fn update_screenshots_order(
 }
 
 #[tauri::command]
+pub(crate) async fn manage_dmm_shortcut(
+    modules: State<'_, Arc<Modules>>,
+    id: i32,
+    action: crate::domain::dmm_shortcut::ShortcutAction,
+) -> Result<Option<bool>, CommandError> {
+    let game = modules.collection_use_case()
+        .get_collection_element_registration(&Id::new(id)).await?;
+    let Some(path) = game.and_then(|game| game.exe_path) else {
+        return Ok(None);
+    };
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::domain::dmm_shortcut::manage_shortcut(std::path::Path::new(&path), action)
+    }).await.map_err(anyhow::Error::from)??)
+}
+
+#[tauri::command]
 pub async fn update_collection_element_path(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,
@@ -2814,6 +2852,7 @@ pub async fn update_collection_element_path(
         .collection_use_case()
         .update_collection_element_path(&Id::new(id), path)
         .await?;
+    check_updated_dmm_shortcut(&handle, modules.inner(), id).await;
     let _ = handle.emit("tracking-state-changed", ());
     Ok(())
 }

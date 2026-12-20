@@ -13,6 +13,31 @@ use crate::infrastructure::util::get_save_root_abs_dir;
 #[derive(Clone)]
 pub struct Db(pub(crate) Arc<Pool<Sqlite>>);
 
+// The synchronous Windows shortcut resolver runs on blocking workers.
+pub(crate) static SHORTCUT_DB: std::sync::OnceLock<Db> = std::sync::OnceLock::new();
+
+impl Db {
+    pub(crate) fn dmm_shortcut(&self, exe: &str) -> sqlx::Result<Option<(String, String)>> {
+        tokio::runtime::Handle::current().block_on(
+            sqlx::query_as("SELECT install_dir, uri FROM dmm_shortcuts WHERE executable = ?")
+                .bind(exe)
+                .fetch_optional(self.0.as_ref()),
+        )
+    }
+
+    pub(crate) fn save_dmm_shortcut(&self, exe: &str, dir: &str, uri: &str, previous: Option<&(String, String)>) -> sqlx::Result<()> {
+        tokio::runtime::Handle::current().block_on(
+            sqlx::query("INSERT INTO dmm_shortcuts (executable, install_dir, uri) VALUES (?, ?, ?)
+                ON CONFLICT(executable) DO UPDATE SET install_dir = excluded.install_dir, uri = excluded.uri
+                WHERE ? OR (dmm_shortcuts.install_dir = ? AND dmm_shortcuts.uri = ?)")
+                .bind(exe).bind(dir).bind(uri).bind(previous.is_none())
+                .bind(previous.map(|row| &row.0)).bind(previous.map(|row| &row.1))
+                .execute(self.0.as_ref()),
+        )?;
+        Ok(())
+    }
+}
+
 const DB_FILE: &str = "launcherg_sqlite.db3";
 
 mod embedded {
@@ -51,7 +76,9 @@ impl Db {
             .run(&mut conf)
             .with_context(|| format!("Failed to migrate SQLite database: {db_filename}"))?;
 
-        Ok(Db(Arc::new(pool)))
+        let db = Db(Arc::new(pool));
+        let _ = SHORTCUT_DB.set(db.clone());
+        Ok(db)
     }
 }
 
@@ -89,7 +116,7 @@ mod tests {
         let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(&filename);
 
         let first_report = migration_runner().run(&mut config).unwrap();
-        assert_eq!(first_report.applied_migrations().len(), 19);
+        assert_eq!(first_report.applied_migrations().len(), 20);
 
         let second_report = migration_runner().run(&mut config).unwrap();
         assert!(second_report.applied_migrations().is_empty());
@@ -131,7 +158,7 @@ mod tests {
             .map(Migration::version)
             .collect();
 
-        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+        assert_eq!(applied_versions, vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
     }
 
     #[tokio::test]
