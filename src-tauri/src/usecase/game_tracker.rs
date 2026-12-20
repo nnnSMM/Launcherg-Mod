@@ -1071,6 +1071,7 @@ pub async fn launch_game(
     element: &CollectionElement,
     pause_manager: &PauseManager,
     owner: TrackingOwner,
+    requested_at: Instant,
 ) -> anyhow::Result<LaunchResult> {
     let path_str = registered_launch_path(element)?.to_owned();
     if is_internet_shortcut(&path_str) {
@@ -1125,6 +1126,8 @@ pub async fn launch_game(
         } else {
             None
         };
+        log::info!("Launch dispatch session={} route=url dmm={dmm} steam={steam} request_ms={}",
+            owner.session_id(), requested_at.elapsed().as_millis());
         let shell = tauri::async_runtime::spawn_blocking(move || {
             if dmm_target.is_some() {
                 anyhow::ensure!(
@@ -1188,6 +1191,7 @@ pub async fn launch_game(
     if !is_link {
         let candidate = path.to_path_buf();
         let classify = pause_manager.resolve_presence_origin();
+        let resolution = Instant::now();
         let (dmm, steam, origin) = tokio::task::spawn_blocking(move || {
             let (dmm, membership) = inspect_dmm_executable(&candidate, classify);
             let dmm_found = matches!(dmm, Ok(Some(_)));
@@ -1203,6 +1207,7 @@ pub async fn launch_game(
             (dmm, steam.filter(|target| steam_handler_matches(&target.client)), origin)
         })
         .await?;
+        log::info!("Launch store check session={} resolution_ms={}", owner.session_id(), resolution.elapsed().as_millis());
         pause_manager.set_presence_origin(owner, origin);
         let (dmm, steam) = match (dmm?, steam) {
             (Some(_), Some(_)) => (None, None),
@@ -1239,7 +1244,8 @@ pub async fn launch_game(
                 pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(dmm.scope.clone())),
                 "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
             );
-            log::info!("DMM player spawn requested session={} verification_ms={verification_ms}", owner.session_id());
+            log::info!("Launch dispatch session={} route=dmm_player verification_ms={verification_ms} request_ms={}",
+                owner.session_id(), requested_at.elapsed().as_millis());
             tauri::async_runtime::spawn_blocking(move || dmm.open(player))
                 .await
                 .map_err(|_| anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN"))??;
@@ -1272,6 +1278,8 @@ pub async fn launch_game(
                     "LAUNCH_SCOPE_UNAVAILABLE: Steamの起動予約が変更されました"
                 );
             }
+            log::info!("Launch dispatch session={} route=steam request_ms={}",
+                owner.session_id(), requested_at.elapsed().as_millis());
             tauri::async_runtime::spawn_blocking(move || {
                 open_generated_steam_shortcut(&directory, &steam.client, steam.app_id)
             })
@@ -1291,6 +1299,9 @@ pub async fn launch_game(
             }));
         }
     }
+    let route = if is_link { "lnk" } else { "exe" };
+    log::info!("Launch dispatch session={} route={route} request_ms={}",
+        owner.session_id(), requested_at.elapsed().as_millis());
     let launched = if is_link {
         let shortcut = path_str.clone();
         tauri::async_runtime::spawn_blocking(move || open_shell_shortcut(&shortcut))
@@ -1777,6 +1788,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let mut attempt = 0;
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
+        let mut logged_dmm_process = false;
         let (mut tree, search, directory) = match launch {
             ProcessLaunch::Existing { process, exact_body } => {
                 if let Ok(snapshot) = shared_snapshot(true).await {
@@ -1865,6 +1877,8 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 return None;
             }
             if !uncertain && elapsed >= notice_after {
+                log::info!("Launch still waiting session={} elapsed_ms={} notice={notice}",
+                    self.tracking_owner.session_id(), elapsed.as_millis());
                 uncertain = true;
                 self.pause_manager
                     .mark_uncertain(self.tracking_owner, discovery_end);
@@ -1900,6 +1914,11 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                         .is_some_and(|(_, _, exact_body)| *exact_body);
                     tree = candidate.and_then(|process| {
                         if exact_body {
+                            if !logged_dmm_process {
+                                log::info!("Launch DMM process observed session={} discovery_ms={}",
+                                    self.tracking_owner.session_id(), search_start.elapsed().as_millis());
+                                logged_dmm_process = true;
+                            }
                             require_game_window(&process).ok()?;
                             Some(ProcessTree::exact_body(process))
                         } else {

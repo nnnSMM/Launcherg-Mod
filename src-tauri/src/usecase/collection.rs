@@ -2350,22 +2350,39 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         let this = self.clone();
         supervise_game_launch(|accepted| async move {
             let monitor = this.monitor_for(handle.clone(), element_id, owner);
+            let session = owner.session_id();
+            log::info!("Launch reserved session={session} retry={confirmed_retry} request_ms={}", requested_at.elapsed().as_millis());
             let launch = std::panic::AssertUnwindSafe(async {
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
                 let path = registered_launch_path(&element)?;
-                std::fs::metadata(path).map_err(anyhow::Error::from)?;
+                std::fs::metadata(path).inspect_err(|error| {
+                    log::info!("Launch path unavailable session={session} kind={:?}", error.kind());
+                })?;
+                let probe = Instant::now();
                 if let Some(existing) = probe_registered_process_for_owner(
                     path, confirmed_retry, this.pause_manager.store_launch_scope(owner), Some((&this.pause_manager, owner)),
                 ).await? {
                     return Ok(LaunchResult::Local(existing));
                 }
+                log::info!("Launch probe complete session={session} probe_ms={} request_ms={}",
+                    probe.elapsed().as_millis(), requested_at.elapsed().as_millis());
                 anyhow::ensure!(!this.pause_manager.is_shutting_down(), "アプリの終了処理中です");
-                launch_game(&handle, &element, &this.pause_manager, owner).await
+                launch_game(&handle, &element, &this.pause_manager, owner, requested_at).await
             });
             use futures::FutureExt;
             let result = launch.catch_unwind().await.unwrap_or_else(|_| {
                 Err(anyhow::anyhow!("LAUNCH_RESULT_UNCERTAIN: 前回の起動要求が残っている可能性があります"))
             });
+            let handed_off = Instant::now();
+            let outcome = match &result {
+                Ok(LaunchResult::Local(ProcessLaunch::Existing { .. })) => "existing",
+                Ok(LaunchResult::Local(_)) => "dispatched",
+                Ok(LaunchResult::InternetShortcut | LaunchResult::UntrackedStore(_)) => "untracked",
+                Err(error) if error.is::<crate::domain::dmm_shortcut::StoreShortcutRequired>() => "shortcut_required",
+                Err(_) => "error",
+            };
+            log::info!("Launch result session={session} outcome={outcome} request_ms={}",
+                (handed_off - requested_at).as_millis());
             let launch = match result {
                 Ok(LaunchResult::Local(launch)) => {
                     this.pause_manager.set_phase(owner, TrackingPhase::Discovering);
@@ -2408,24 +2425,21 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     ProcessLaunch::ResumeDmm { path, until }
                 }
             };
-            let handed_off = Instant::now();
-            let dmm = matches!(&launch, ProcessLaunch::VerifiedExecutable { exact_body: true, .. });
-            if dmm {
-                log::info!("DMM player dispatched session={} request_to_dispatch_ms={}",
-                    owner.session_id(), (handed_off - requested_at).as_millis());
-            }
+            let waits_for_window = matches!(&launch,
+                ProcessLaunch::VerifiedExecutable { exact_body: true, .. } | ProcessLaunch::ResumeDmm { .. });
             let tracking = std::panic::AssertUnwindSafe(async {
                 if let Some((tree, started_at, already_running)) =
                     monitor.find_game_process(launch, &ProcessSearchConfig::default()).await
                 {
-                    if dmm {
-                        log::info!("DMM game window detected session={} dispatch_to_detection_ms={}",
-                            owner.session_id(), handed_off.elapsed().as_millis());
-                    }
+                    let detected = if waits_for_window { "game_window" } else { "process" };
+                    log::info!("Launch detected session={session} target={detected} result_to_detection_ms={}",
+                        handed_off.elapsed().as_millis());
                     if already_running {
                         focus_tracking_game(&this.pause_manager, element_id);
                     }
                     monitor.monitor_process(tree, started_at).await;
+                } else {
+                    log::info!("Launch discovery ended session={session} no_detection_ms={}", handed_off.elapsed().as_millis());
                 }
             });
             if tracking.catch_unwind().await.is_err() {
