@@ -587,6 +587,18 @@
     ]
   },
   {
+    "path": "src/components/Work/DmmLaunchWait.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
+    "path": "src/components/Work/DmmShortcutGuide.svelte",
+    "areas": [
+      "host-shell"
+    ]
+  },
+  {
     "path": "src/components/Work/GlassInfo.svelte",
     "areas": [
       "work-overview"
