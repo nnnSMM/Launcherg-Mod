@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub mod all_game_cache;
 pub mod collection;
 pub mod distance;
+pub(crate) mod dmm_cancel;
 #[cfg(windows)]
 pub(crate) mod dmm_player;
 pub(crate) mod dmm_shortcut;

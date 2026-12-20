@@ -24,7 +24,7 @@ use super::game_tracker::{
     launch_game, registered_launch_path, GameProcessMonitor, LaunchResult,
     probe_registered_process, probe_registered_process_for_owner, LATE_DISCOVERY_LIMIT, ProcessLaunch, ProcessSearchConfig,
 };
-use super::pause_manager::{PauseManager, PresenceRegistrationGuard, TrackingOwner, TrackingPhase, UncertainRegistration};
+use super::pause_manager::{PauseManager, PresenceRegistrationGuard, TrackingOwner, UncertainRegistration};
 use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
@@ -2385,7 +2385,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                 (handed_off - requested_at).as_millis());
             let launch = match result {
                 Ok(LaunchResult::Local(launch)) => {
-                    this.pause_manager.set_phase(owner, TrackingPhase::Discovering);
+                    let dmm_wait_until = matches!(&launch, ProcessLaunch::VerifiedExecutable { exact_body: true, .. })
+                        .then(|| Instant::now() + ProcessSearchConfig::default().search_timeout + LATE_DISCOVERY_LIMIT);
+                    this.pause_manager.start_discovery(owner, dmm_wait_until);
                     let _ = handle.emit("tracking-state-changed", ());
                     let _ = accepted.send(Ok(()));
                     launch

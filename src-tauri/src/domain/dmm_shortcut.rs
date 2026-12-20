@@ -296,6 +296,19 @@ pub(crate) struct DmmLaunchScope {
     pub game_type: String,
 }
 
+impl DmmShortcutTarget {
+    pub(crate) fn shortcut_scope(&self, path: &str, contents: &str) -> Option<DmmLaunchScope> {
+        let link = parse_play_link(contents)?;
+        Some(DmmLaunchScope {
+            registered_executable: PathBuf::from(path),
+            executable: self.executable.clone()?,
+            install_dir: self.install_dir.clone(),
+            product_id: link.product_id.to_owned(),
+            game_type: link.game_type.to_owned(),
+        })
+    }
+}
+
 impl DmmExecutableLaunch {
     pub(crate) fn open(self, player: super::dmm_player::VerifiedDmmPlayer) -> anyhow::Result<()> {
         player.open(&self.uri)

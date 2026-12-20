@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { dmmShortcutGuideId, listenForTrackingState } from "@/store/startProcessMap";
   import DmmShortcutGuide from "@/components/Work/DmmShortcutGuide.svelte";
+  import DmmLaunchWait from "@/components/Work/DmmLaunchWait.svelte";
   import { setupHistoryTracker } from "@/lib/historyTrack";
   import { backgroundState } from "@/store/background";
   import { location, replace } from "svelte-spa-router";
@@ -414,6 +415,7 @@
         {/await}
       {/if}
       <InitializationOverlay />
+      <DmmLaunchWait />
       {#if $dmmShortcutGuideId !== null}
         {#key $dmmShortcutGuideId}
           <DmmShortcutGuide

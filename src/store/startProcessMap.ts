@@ -1,4 +1,4 @@
-import { commandGetTrackingState, commandPlayGame, commandTakeDmmGuide, type TrackingSession } from "@/lib/command";
+import { commandCancelDmmWait, commandGetTrackingState, commandPlayGame, commandTakeDmmGuide, type TrackingSession } from "@/lib/command";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { reportError, trackingNotice } from "@/lib/errors";
 import { showInfoToast } from "@/lib/toast";
@@ -52,6 +52,9 @@ export const launchGame = (
   pendingStarts.set(pending);
   return request;
 };
+
+export const cancelDmmWait = (session: TrackingSession) =>
+  commandCancelDmmWait(session.gameId, session.sessionId).finally(refreshAfterPlay);
 
 export const listenForTrackingState = () => {
   let disposed = false;

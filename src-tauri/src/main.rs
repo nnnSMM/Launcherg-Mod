@@ -405,6 +405,7 @@ fn main() {
             command::restore_foreground_window,
             command::get_pause_state,
             command::get_tracking_state,
+            command::cancel_dmm_wait,
             command::get_game_screenshots,
             command::get_all_screenshots,
             command::get_screenshot_games,

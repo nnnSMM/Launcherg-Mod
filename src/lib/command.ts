@@ -444,6 +444,7 @@ export const commandGetPauseState = async () => {
 export type TrackingSession = {
   gameId: number;
   sessionId: string;
+  canCancelDmmWait?: boolean;
   processId: number | null;
   phase: "launching" | "discovering" | "launchUncertain" | "tracking" | "finishing";
   isPaused: boolean;
@@ -459,6 +460,9 @@ export type TrackingState = {
 };
 
 export const commandTakeDmmGuide = () => invoke<number | null>("take_dmm_guide");
+
+export const commandCancelDmmWait = (gameId: number, sessionId: string) =>
+  invoke<boolean>("cancel_dmm_wait", { gameId, sessionId });
 
 export const commandGetTrackingState = async () => {
   return await invoke<TrackingState>("get_tracking_state");

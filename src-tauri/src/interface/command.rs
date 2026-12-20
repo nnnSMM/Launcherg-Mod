@@ -2682,6 +2682,21 @@ pub async fn get_pause_state(modules: State<'_, Arc<Modules>>) -> Result<bool, C
 }
 
 #[tauri::command]
+pub fn cancel_dmm_wait(
+    handle: AppHandle,
+    modules: State<'_, Arc<Modules>>,
+    game_id: i32,
+    session_id: String,
+) -> bool {
+    let cancelled = modules.pause_manager().cancel_dmm_wait(game_id, &session_id);
+    if cancelled {
+        let _ = handle.emit("tracking-state-changed", ());
+        log::info!("DMM wait cancelled manually session={session_id}");
+    }
+    cancelled
+}
+
+#[tauri::command]
 pub async fn get_tracking_state(
     handle: AppHandle,
     modules: State<'_, Arc<Modules>>,

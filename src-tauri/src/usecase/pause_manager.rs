@@ -111,6 +111,7 @@ struct SessionSnapshot {
     process_id: Option<u32>,
     phase: TrackingPhase,
     is_paused: bool,
+    can_cancel_dmm_wait: bool,
 }
 
 /// Keeps ownership and pause transitions stable for synchronous platform operations.
@@ -170,6 +171,7 @@ struct Session {
     transitions: VecDeque<PauseTransition>,
     probe: Arc<tokio::sync::Notify>,
     retry_after: Option<Instant>,
+    dmm_wait_until: Option<Instant>,
     store_launch_scope: Option<StoreLaunchScope>,
     confirming_retry: bool,
     changing_registration: bool,
@@ -451,6 +453,7 @@ impl PauseManager {
                 transitions: VecDeque::new(),
                 probe: Arc::new(tokio::sync::Notify::new()),
                 retry_after: None,
+                dmm_wait_until: None,
                 store_launch_scope: None,
                 confirming_retry: false,
                 changing_registration: false,
@@ -507,6 +510,51 @@ impl PauseManager {
                 session.probe.notify_one();
             }
         }
+    }
+
+    pub(crate) fn start_discovery(&self, owner: TrackingOwner, dmm_wait_until: Option<Instant>) {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        let Some(session) = state.sessions.get_mut(&owner.0).filter(|session| {
+            session.owner == owner && session.phase == TrackingPhase::Launching
+        }) else { return };
+        session.phase = TrackingPhase::Discovering;
+        session.dmm_wait_until = dmm_wait_until;
+        state.revision += 1;
+        state.presence_changed();
+    }
+
+    // A manual cancellation cannot withdraw a request already delivered to
+    // DMM. Unlock Play, but keep observing it and recheck before any retry.
+    pub(crate) fn cancel_dmm_wait(&self, game_id: i32, session_id: &str) -> bool {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        let Some(session) = state.sessions.get_mut(&game_id).filter(|session| {
+            session.owner.session_id() == session_id && session.phase == TrackingPhase::Discovering
+                && session.process.is_none() && session.dmm_wait_until.is_some()
+        }) else { return false };
+        session.phase = TrackingPhase::LaunchUncertain;
+        session.retry_after = session.dmm_wait_until;
+        session.probe.notify_one();
+        state.revision += 1;
+        state.presence_changed();
+        true
+    }
+
+    pub(crate) fn release_rejected_dmm(&self, owner: TrackingOwner) -> bool {
+        let _guard = self.transition();
+        let mut state = lock(&self.state);
+        if !state.sessions.get(&owner.0).is_some_and(|session| {
+            session.owner == owner && session.dmm_wait_until.is_some() && session.process.is_none()
+                && !session.changing_registration && !session.confirming_retry
+                && matches!(session.phase, TrackingPhase::Discovering | TrackingPhase::LaunchUncertain)
+        }) {
+            return false;
+        }
+        state.sessions.remove(&owner.0);
+        state.revision += 1;
+        state.presence_changed();
+        true
     }
 
     pub(crate) fn mark_uncertain(&self, owner: TrackingOwner, retry_after: Instant) {
@@ -591,7 +639,7 @@ impl PauseManager {
                 && session.phase == TrackingPhase::LaunchUncertain
                 && !session.confirming_retry
                 && !session.changing_registration
-                // For an EXE resolved through the official DMM shortcut, Play rechecks
+                // For a verified DMM target, Play rechecks
                 // the original game before and after consent. Keep the full deadline
                 // for recovery of a missing registration and for all other launches.
                 && session
@@ -626,6 +674,7 @@ impl PauseManager {
         let session = state.sessions.get_mut(&owner.0)?;
         session.owner = next;
         session.phase = TrackingPhase::Launching;
+        session.dmm_wait_until = None;
         // Retain the old deadline while preparing the retry. A failed handoff
         // must not stop discovery of a game launched by the original request.
         session.confirming_retry = false;
@@ -864,6 +913,7 @@ impl PauseManager {
                 process_id: session.process.map(|process| process.pid),
                 phase: session.phase,
                 is_paused: session.paused,
+                can_cancel_dmm_wait: session.phase == TrackingPhase::Discovering && session.dmm_wait_until.is_some(),
             })
             .collect();
         sessions.sort_unstable_by_key(|session| session.game_id);
@@ -1070,6 +1120,53 @@ mod tests {
 mod uncertain_launch_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn manual_dmm_cancel_unlocks_only_the_matching_wait_and_accepts_a_late_body() {
+        let manager = PauseManager::new();
+        let owner = manager.begin_tracking(42).unwrap().0;
+        let other = manager.begin_tracking(43).unwrap().0;
+        let deadline = Instant::now() + Duration::from_secs(780);
+        assert!(manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(DmmLaunchScope {
+            registered_executable: "C:/Desktop/Game.url".into(),
+            install_dir: "C:/Games/Example".into(),
+            executable: "C:/Games/Example/Game.exe".into(),
+            product_id: "synthetic".into(),
+            game_type: "AMAIN".into(),
+        })));
+        manager.start_discovery(owner, Some(deadline));
+        manager.start_discovery(other, None);
+        assert!(manager.snapshot().sessions[0].can_cancel_dmm_wait);
+        assert!(!manager.cancel_dmm_wait(43, &other.session_id()));
+        assert!(!manager.cancel_dmm_wait(42, &other.session_id()));
+        assert!(manager.cancel_dmm_wait(42, &owner.session_id()));
+        assert!(!manager.snapshot().sessions[0].can_cancel_dmm_wait);
+        assert!(!manager.cancel_dmm_wait(42, &owner.session_id()));
+        assert!(manager.can_discover(owner));
+        assert!(!manager.uncertainty_expired(owner));
+        let consent = manager.begin_retry_confirmation(owner).unwrap();
+        assert!(manager.claim_process(owner, ProcessKey { pid: 50, created_at: 100 }));
+        assert!(manager.reserve_retry(&consent).is_none());
+        assert!(!manager.cancel_dmm_wait(42, &owner.session_id()));
+        assert!(!manager.release_rejected_dmm(owner));
+        assert!(manager.tracking_game_guard(42, Some(50)).is_some());
+    }
+
+    #[test]
+    fn rejected_dmm_launch_releases_only_its_own_reservation() {
+        let manager = PauseManager::new();
+        let owner = manager.begin_tracking(42).unwrap().0;
+        let deadline = Instant::now() + Duration::from_secs(780);
+        manager.start_discovery(owner, Some(deadline));
+        assert!(manager.release_rejected_dmm(owner));
+        assert!(!manager.claim_process(owner, ProcessKey { pid: 11, created_at: 100 }));
+        assert!(manager.snapshot().sessions.is_empty());
+        let next = manager.begin_tracking(42).unwrap().0;
+        manager.start_discovery(next, Some(deadline));
+        assert!(!manager.cancel_dmm_wait(42, &owner.session_id()));
+        assert!(!manager.release_rejected_dmm(owner));
+        assert!(manager.can_discover(next));
+    }
 
     #[test]
     fn verified_dmm_retry_keeps_searching_and_a_late_game_wins_over_consent() {

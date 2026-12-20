@@ -24,6 +24,7 @@ use crate::{
     domain::repository::repositories::RepositoriesExt,
     domain::{
         collection::CollectionElement,
+        dmm_cancel::DmmCancelWatch,
         dmm_player::VerifiedDmmPlayer,
         dmm_shortcut::{
             dmm_membership, inspect_dmm_executable, registered_dmm_executable_scope,
@@ -950,6 +951,7 @@ pub enum ProcessLaunch {
         path: PathBuf,
         previous: std::collections::HashSet<ProcessKey>,
         exact_body: bool,
+        cancel_watch: Option<DmmCancelWatch>,
     },
     ResumeDmm {
         path: PathBuf,
@@ -1093,6 +1095,13 @@ pub async fn launch_game(
             _ => None,
         };
         let dmm_target = dmm.then(|| resolve_explicit_dmm_shortcut(&contents)).flatten();
+        let scope = dmm_target.as_ref().and_then(|target| target.shortcut_scope(&path_str, &contents));
+        if let Some(previous) = pause_manager.store_launch_scope(owner) {
+            anyhow::ensure!(
+                matches!(previous, StoreLaunchScope::Dmm(ref prior) if Some(prior) == scope.as_ref()),
+                "LAUNCH_SCOPE_UNAVAILABLE: 前回のDMM起動先と一致しません"
+            );
+        }
         if let Some(target) = &dmm_target {
             preferred = target.executable.clone();
         }
@@ -1126,6 +1135,14 @@ pub async fn launch_game(
         } else {
             None
         };
+        if let Some(scope) = scope {
+            anyhow::ensure!(
+                pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(scope)),
+                "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
+            );
+        }
+        let cancel_watch = dmm_target.as_ref().and_then(|target| target.executable.as_deref())
+            .and_then(DmmCancelWatch::start);
         log::info!("Launch dispatch session={} route=url dmm={dmm} steam={steam} request_ms={}",
             owner.session_id(), requested_at.elapsed().as_millis());
         let shell = tauri::async_runtime::spawn_blocking(move || {
@@ -1159,6 +1176,7 @@ pub async fn launch_game(
                     path,
                     previous,
                     exact_body,
+                    cancel_watch,
                 }));
             }
             if let Some(SteamInstall::Matched(install_dir)) = target {
@@ -1244,6 +1262,7 @@ pub async fn launch_game(
                 pause_manager.remember_store_launch_scope(owner, StoreLaunchScope::Dmm(dmm.scope.clone())),
                 "LAUNCH_SCOPE_UNAVAILABLE: DMMの起動予約が変更されました"
             );
+            let cancel_watch = DmmCancelWatch::start(&executable);
             log::info!("Launch dispatch session={} route=dmm_player verification_ms={verification_ms} request_ms={}",
                 owner.session_id(), requested_at.elapsed().as_millis());
             tauri::async_runtime::spawn_blocking(move || dmm.open(player))
@@ -1253,6 +1272,7 @@ pub async fn launch_game(
                 path: executable,
                 previous,
                 exact_body: true,
+                cancel_watch,
             }));
         }
         if let Some(steam) = steam {
@@ -1296,6 +1316,7 @@ pub async fn launch_game(
                 path: steam.executable,
                 previous,
                 exact_body: false,
+                cancel_watch: None,
             }));
         }
     }
@@ -1424,8 +1445,15 @@ pub(super) async fn probe_registered_process_for_owner(
             url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("steam"))
         });
         origin = shortcut_origin(steam, dmm, &None);
+        let target = dmm.then(|| resolve_explicit_dmm_shortcut(&contents)).flatten();
+        if let Some(prior) = &previous_dmm_scope {
+            anyhow::ensure!(
+                target.as_ref().and_then(|game| game.shortcut_scope(path, &contents)).as_ref() == Some(prior),
+                "LAUNCH_SCOPE_UNAVAILABLE: 前回のDMM起動先と一致しません"
+            );
+        }
         if dmm {
-            resolve_explicit_dmm_shortcut(&contents).and_then(|target| {
+            target.and_then(|target| {
                 scoped_dmm = true;
                 possible_directories.push(target.install_dir);
                 target.executable
@@ -1784,12 +1812,14 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             &launch,
             self.pause_manager
                 .store_launch_scope(self.tracking_owner)
-                .is_some_and(|scope| matches!(scope, StoreLaunchScope::Dmm(_))),
+                .is_some_and(|scope| matches!(scope, StoreLaunchScope::Dmm(game)
+                    if !is_internet_shortcut(&game.registered_executable.to_string_lossy()))),
         );
         let mut requested = false;
         let mut attempt = 0;
         let probe = self.pause_manager.probe_signal(self.tracking_owner)?;
         let mut verified = None;
+        let mut cancel_watch = None;
         let mut logged_dmm_process = false;
         let (mut tree, search, directory) = match launch {
             ProcessLaunch::Existing { process, exact_body } => {
@@ -1836,7 +1866,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 path,
                 previous,
                 exact_body,
+                cancel_watch: watch,
             } => {
+                cancel_watch = watch;
                 verified = Some((path, previous, exact_body));
                 (None, None, None)
             }
@@ -1868,9 +1900,22 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
             } => (None, None, Some((install_dir, previous))),
         };
 
+        let rejected = async move {
+            if let Some(watch) = cancel_watch {
+                if watch.cancelled().await {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::pin!(rejected);
+        let mut checked_rejection = false;
         loop {
             if !self.pause_manager.can_discover(self.tracking_owner) {
                 return None;
+            }
+            if !uncertain && self.pause_manager.uncertain_owner(self.element_id) == Some(self.tracking_owner) {
+                uncertain = true;
             }
             let elapsed = search_start.elapsed();
             if self.pause_manager.is_shutting_down() {
@@ -1944,16 +1989,24 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
                 }
             }
             requested = false;
-            if uncertain {
-                tokio::select! {
-                    _ = probe.notified() => {
-                        requested = true;
+            let delay = if uncertain { config.search_interval } else { delay };
+            tokio::select! {
+                _ = probe.notified() => requested = true,
+                _ = tokio::time::sleep(delay) => attempt += 1,
+                _ = &mut rejected, if !checked_rejection && !logged_dmm_process => {
+                    checked_rejection = true;
+                    // A real game always wins over log evidence, even if its
+                    // window has not yet appeared. Never release on probe errors.
+                    if let (Some((path, _, true)), Ok(snapshot)) = (&verified, shared_snapshot(true).await) {
+                        if matches!(probe_exact_executable(&snapshot, path), Ok(None))
+                            && self.pause_manager.release_rejected_dmm(self.tracking_owner)
+                        {
+                            log::info!("DMM elevation cancelled session={}", self.tracking_owner.session_id());
+                            let _ = self.handle.emit("tracking-state-changed", ());
+                            return None;
+                        }
                     }
-                    _ = tokio::time::sleep(config.search_interval) => {}
                 }
-            } else {
-                attempt += 1;
-                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -2972,6 +3025,7 @@ mod tests {
             path: "C:/Games/Example/Game.exe".into(),
             previous: Default::default(),
             exact_body,
+            cancel_watch: None,
         };
         assert_eq!(
             config.discovery_notice(&launch(true), true),
@@ -2985,6 +3039,22 @@ mod tests {
             config.discovery_notice(&launch(false), false),
             (config.search_timeout, "STORE_GAME_NOT_DETECTED")
         );
+    }
+
+    #[tokio::test]
+    async fn swapped_dmm_url_is_rejected_before_retry_or_attachment() {
+        let path = std::env::temp_dir().join(format!("dmm-retry-{}.url", uuid::Uuid::new_v4()));
+        fs::write(&path, "[InternetShortcut]\r\nURL=https://example.invalid/\r\n").unwrap();
+        let previous = StoreLaunchScope::Dmm(crate::domain::dmm_shortcut::DmmLaunchScope {
+            registered_executable: path.clone(),
+            executable: "C:/Games/Example/Game.exe".into(),
+            install_dir: "C:/Games/Example".into(),
+            product_id: "synthetic".into(),
+            game_type: "AMAIN".into(),
+        });
+        let probe = probe_registered_process(path.to_str().unwrap(), true, Some(previous)).await;
+        fs::remove_file(path).unwrap();
+        assert!(probe.is_err_and(|e| e.to_string().starts_with("LAUNCH_SCOPE_UNAVAILABLE")));
     }
 
     #[test]
