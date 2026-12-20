@@ -47,8 +47,10 @@
       <div class="max-w-[1440px] mx-auto">
         <div class="work-actions flex items-center gap-2">
           <div class="play"></div>
-          <Skeleton width="24px" height="24px" className="mx-1" />
-          <Skeleton width="22px" height="22px" className="rounded-full mx-1" />
+          <div class="work-tools flex items-center gap-2 mr-1 lg:mr-2">
+            <Skeleton width="24px" height="24px" className="mx-1.5" />
+            <Skeleton width="22px" height="22px" className="rounded-full mx-1.75" />
+          </div>
         </div>
         <div aria-label="作品情報">
           <div class="work-metrics flex items-center gap-6">

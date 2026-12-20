@@ -10,6 +10,27 @@ vi.mock("@/store/sidebarCollectionElements", async () => ({
   ]),
 }));
 
+it("固定バーでは上に戻るボタンをその他の操作とお気に入りの左に置く", async () => {
+  const component = new Actions({ target: document.body, props: { id: 7 } });
+  const scrollToTop = vi.fn();
+  component.$on("scrollToTop", scrollToTop);
+  const tools = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".work-tools button"));
+  try {
+    expect(tools().map(button => button.getAttribute("aria-label"))).toEqual([
+      "その他の操作", "お気に入りに追加",
+    ]);
+    component.$set({ sticky: true });
+    await tick();
+    expect(tools().map(button => button.getAttribute("aria-label"))).toEqual([
+      "ページ上部へ戻る", "その他の操作", "お気に入りに追加",
+    ]);
+    tools()[0].click();
+    expect(scrollToTop).toHaveBeenCalledOnce();
+  } finally {
+    component.$destroy();
+  }
+});
+
 it.each([false, true])("検出前とプレイ中は起動できず、計測の一時停止中も表示を維持する (sticky=%s)", async (sticky) => {
   const update = (phase: "launching" | "discovering" | "tracking", isPaused = false) => trackingState.set({
     revision: 1, isTracking: true, isPaused: false, activeGameId: 3, activeProcessId: 10,

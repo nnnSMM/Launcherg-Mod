@@ -159,13 +159,13 @@
 
 {#if element}
   <div
-    class="w-full min-w-0 flex sm:flex-row sm:items-center"
+    class="work-action-layout w-full min-w-0 flex sm:flex-row sm:items-center"
     class:items-center={sticky}
     class:flex-col={!sticky}
     class:gap-2={!sticky}
   >
     <div
-      class="min-w-0 flex items-center"
+      class="work-action-row min-w-0 flex items-center"
       class:w-full={sticky}
       class:gap-5={sticky}
       class:flex-wrap={!sticky}
@@ -226,12 +226,21 @@
       {/if}
 
       <div
+        class={sticky ? "work-tools" : "work-tools mr-1 lg:mr-2"}
         class:contents={!sticky}
         class:flex={sticky}
         class:shrink-0={sticky}
         class:items-center={sticky}
         class:gap-2={sticky}
       >
+        {#if sticky}
+          <ButtonCancel
+            icon="i-material-symbols-arrow-upward-rounded"
+            iconClass="h-5 w-5"
+            ariaLabel="ページ上部へ戻る"
+            on:click={() => dispatch("scrollToTop")}
+          />
+        {/if}
         <APopover focusOptions let:close centered placement="more-space">
           <ButtonCancel
             icon="i-material-symbols-settings-rounded"
@@ -254,14 +263,6 @@
           />
           {/key}
         </APopover>
-        {#if sticky}
-          <ButtonCancel
-            icon="i-material-symbols-arrow-upward-rounded"
-            iconClass="h-5 w-5"
-            ariaLabel="ページ上部へ戻る"
-            on:click={() => dispatch("scrollToTop")}
-          />
-        {/if}
         <ButtonCancel
           icon={isLike
             ? "i-material-symbols-favorite-rounded"

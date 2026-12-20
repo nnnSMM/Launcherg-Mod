@@ -1159,11 +1159,17 @@ html[data-theme="light"] body:has(.desktop-shell) :is(.glass-menu-surface, .upda
       button[aria-selected="true"], > span.current { font-weight: 650; border-color: var(--highlight); }
     }
     @container work (min-width: 840px) {
-      .work-information > div > div[aria-label="作品情報"] { margin: 0 0 0 auto; padding: 0; grid-column: 2; grid-row: 1; }
+      .work-information > div > div[aria-label="作品情報"] { margin: 0; padding: 0; grid-column: 2; grid-row: 1; }
       .work-information > div:has(.work-actions) {
         display: grid;
-        grid-template-columns: minmax(270px, auto) 1fr;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 16px;
         align-items: center;
+        reading-flow: grid-rows;
+        > .work-actions:not(.sticky) {
+          &, &.relative > div, .work-action-layout, .work-action-row { display: contents; }
+          .work-tools { display: flex; align-items: center; gap: 8px; grid-column: 3; grid-row: 1; }
+        }
         > .work-actions.sticky { grid-column: 1 / -1; grid-row: 1; }
         > :not(.work-actions, [aria-label="作品情報"]) { grid-column: 1 / -1; }
       }
