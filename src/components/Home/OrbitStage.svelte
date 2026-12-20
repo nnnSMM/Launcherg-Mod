@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { createEventDispatcher } from "svelte";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -26,7 +27,7 @@
 {#if featured}
   {#key featured.id}
     <section class="orbit-stage" aria-label={shortcut ? "ショートカットのゲーム" : "前回遊んだゲーム"}>
-      <img class="orbit-stage-art" src={cover(featured)} alt="" on:error={fallback} />
+      <img use:sharpCover={featured} class="orbit-stage-art" src={cover(featured)} alt="" on:error={fallback} />
       <div class="orbit-stage-copy">
         <span class="orbit-stage-label">{shortcut ? "ショートカット" : "つづきから"}</span>
         <h2><a href={workPath(featured.id, featured.gamename)} use:link>{featured.gamename}</a></h2>
@@ -59,7 +60,7 @@
       {#each recent as element (element.id)}
         <div class="embla__slide orbit-recent-item">
           <a href={workPath(element.id, element.gamename)} use:link>
-            <img src={cover(element)} alt="" loading="lazy" on:error={fallback} />
+            <img use:sharpCover={element} src={cover(element)} alt="" loading="lazy" on:error={fallback} />
             <span><strong>{element.gamename}</strong><small>{formatLastPlayed(element.lastPlayAt)}</small></span>
           </a>
           <button type="button" aria-label={`${element.gamename}を起動`} disabled={startingIds.has(element.id) || !(element.exePath || element.lnkPath)} on:click={() => dispatch("play", { id: element.id })}>

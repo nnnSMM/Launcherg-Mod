@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { createEventDispatcher } from "svelte";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -29,7 +30,7 @@
     <section class="atelier-feature" aria-label={shortcut ? "ショートカットのゲーム" : "前回遊んだゲーム"}>
       <div class="atelier-section-label"><span>{shortcut ? "ショートカット" : "つづきから"}</span><span>{featured.brandname}</span></div>
       <a class="atelier-feature-art" href={workPath(featured.id, featured.gamename)} use:link aria-label={`${featured.gamename}の詳細`}>
-        <img src={cover(featured)} alt={featured.gamename} on:error={fallback} />
+        <img use:sharpCover={featured} src={cover(featured)} alt={featured.gamename} on:error={fallback} />
       </a>
       <div class="atelier-feature-copy">
         <h2><a href={workPath(featured.id, featured.gamename)} use:link>{featured.gamename}</a></h2>
@@ -53,7 +54,7 @@
           <div class="atelier-recent-item">
             <span class="atelier-recent-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
             <a class="atelier-recent-link" href={workPath(element.id, element.gamename)} use:link>
-              <img src={cover(element)} alt="" loading="lazy" on:error={fallback} />
+              <img use:sharpCover={element} src={cover(element)} alt="" loading="lazy" on:error={fallback} />
               <span><strong>{element.gamename}</strong><small>{formatLastPlayed(element.lastPlayAt)}</small></span>
             </a>
             {#if element.exePath || element.lnkPath}

@@ -1,0 +1,69 @@
+import { describe, expect, it, vi } from "vitest";
+import { mks2021, resizeCover } from "./mks2021";
+import { coverSize, sharpCover } from "./sharpCover";
+import { readFile } from "@tauri-apps/plugin-fs";
+
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
+
+describe("MKS2021", () => {
+  it("uses the symmetric nine-tap kernel including its negative lobes", () => {
+    for (const sign of [-1, 1]) {
+      [577, 0, 0, 0, -0.5].forEach((v, i) => expect(mks2021(i * sign)).toBeCloseTo(v / 576, 10));
+      [338, -58, 10, -2, 0].forEach((v, i) =>
+        expect(mks2021((i + 0.5) * sign)).toBeCloseTo(v / 576, 10));
+    }
+  });
+
+  it("preserves flat colour at boundaries and ignores transparent RGB", () => {
+    vi.stubGlobal("ImageData", class {
+      data: Uint8ClampedArray;
+      constructor(public width: number, public height: number) {
+        this.data = new Uint8ClampedArray(width * height * 4);
+      }
+    });
+    const source = new ImageData(9, 7);
+    for (let i = 0; i < source.data.length; i += 4) source.data.set([28, 101, 231, 180], i);
+    expect([...resizeCover(source, 3, 2).data]).toEqual(Array(6).fill([28, 101, 231, 180]).flat());
+    source.data.set([255, 0, 0, 0], 4 * 31);
+    expect([...resizeCover(source, 1, 1).data.slice(0, 3)]).toEqual([28, 101, 231]);
+  });
+
+  it("accounts for crop, letterboxing and physical pixels without upscaling", () => {
+    expect(coverSize(800, 400, 100, 100, "cover", 1.25)).toEqual([250, 125]);
+    expect(coverSize(800, 400, 100, 100, "contain", 2)).toEqual([200, 100]);
+    expect(coverSize(800, 400, 200, 200, "cover", 2)).toBeUndefined();
+    expect(coverSize(800, 400, 0, 200, "contain", 1)).toBeUndefined();
+  });
+
+  it("restores the original after a failed resize without retrying on load", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("Worker", class {
+      onmessage!: (event: { data: Blob }) => void;
+      postMessage() { this.onmessage({ data: new Blob(["png"]) }); }
+    });
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL() { return "blob:test"; }
+      static revokeObjectURL() {}
+    });
+    vi.mocked(readFile).mockResolvedValueOnce(new Uint8Array(1)).mockRejectedValueOnce(new Error());
+    const img = document.createElement("img");
+    let width = 100;
+    Object.defineProperties(img, {
+      naturalWidth: { value: 800 }, naturalHeight: { value: 400 },
+      clientWidth: { get: () => width }, clientHeight: { value: 200 },
+      complete: { value: true },
+    });
+    const action = sharpCover(img, { thumbnail: "cover.png", updatedAt: "1" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(img.srcset).toBe("blob:test 1x");
+    width = 200;
+    window.dispatchEvent(new Event("resize"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(img.srcset).toBe("");
+    img.dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(readFile).toHaveBeenCalledTimes(2);
+    action?.destroy();
+  });
+});

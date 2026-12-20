@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { link } from "svelte-spa-router";
   import type { CollectionElement } from "@/lib/types";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -69,7 +70,7 @@
       class="w-full h-full block"
     >
       {#if collectionElement.thumbnail}
-        <img
+        <img use:sharpCover={collectionElement}
           decoding="async"
           class="rounded w-full h-full"
           class:object-contain={objectFit === "contain"}

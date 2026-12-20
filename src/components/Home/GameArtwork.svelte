@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import type { CollectionElement } from "@/lib/types";
   export let game: CollectionElement;
@@ -9,7 +10,7 @@
 </script>
 
 {#if src && failed !== src}
-  <img {src} alt="" loading="lazy" decoding="async" on:error={() => failed = src} />
+  <img use:sharpCover={game} {src} alt="" loading="lazy" decoding="async" on:error={() => failed = src} />
 {:else}
   <span class="fallback" aria-hidden="true">{Array.from(game.gamename.trim())[0] || "–"}</span>
 {/if}

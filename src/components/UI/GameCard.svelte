@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import type { CollectionElement } from "@/lib/types";
   import { formatLastPlayed, formatPlayTime } from "@/lib/utils";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -29,7 +30,7 @@
   >
     <div class="game-card-image w-full h-full bg-bg-secondary">
       {#if collectionElement.thumbnail}
-        <img
+        <img use:sharpCover={collectionElement}
           {src}
           alt={collectionElement.gamename}
           class="game-card-art w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 group-focus-within:scale-110"

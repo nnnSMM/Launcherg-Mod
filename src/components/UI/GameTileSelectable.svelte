@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { playStatusLabel } from "@/lib/playStatus";
   import type {
     CollectionElement,
@@ -175,6 +176,7 @@
       </div>
     {:else}
       <img
+        use:sharpCover={game}
         src={thumbnailSrc}
         alt=""
         class="w-full h-full object-cover"

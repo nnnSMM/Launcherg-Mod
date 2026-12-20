@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { createEventDispatcher } from "svelte";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -34,7 +35,7 @@
           {#each recent as element (element.id)}
             <div class="index-history-item" class:chosen={selected?.id === element.id}>
               <button type="button" class="index-preview-choice" aria-label={`${element.gamename}をプレビュー`} aria-pressed={selected?.id === element.id} on:click={() => selectedId = element.id}>
-                <img src={cover(element)} alt="" loading="lazy" on:error={fallback} />
+                <img use:sharpCover={element} src={cover(element)} alt="" loading="lazy" on:error={fallback} />
                 <span><strong>{element.gamename}</strong><small>{formatLastPlayed(element.lastPlayAt)}</small></span>
               </button>
               <a class="index-history-detail" href={workPath(element.id, element.gamename)} use:link aria-label={`${element.gamename}の詳細`}><span class="i-material-symbols-arrow-outward-rounded" aria-hidden="true" /></a>
@@ -65,7 +66,7 @@
             </div>
             {#if !(selected.exePath || selected.lnkPath)}<p class="index-path-hint">詳細画面で実行ファイルを登録すると起動できます。</p>{/if}
           </div>
-          <a class="index-preview-art" href={workPath(selected.id, selected.gamename)} use:link aria-label={`${selected.gamename}のカバーから詳細を開く`}><img src={cover(selected)} alt={selected.gamename} on:error={fallback} /></a>
+          <a class="index-preview-art" href={workPath(selected.id, selected.gamename)} use:link aria-label={`${selected.gamename}のカバーから詳細を開く`}><img use:sharpCover={selected} src={cover(selected)} alt={selected.gamename} on:error={fallback} /></a>
         </section>
       {/key}
     {/if}

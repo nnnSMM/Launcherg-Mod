@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { createEventDispatcher } from "svelte";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -23,7 +24,7 @@
     <p role="alert">作品を読み込めませんでした：{error}</p>
   {:else if selected}
     {#key selected.id}
-      <img src={cover(selected)} alt="" on:error={fallback} />
+      <img use:sharpCover={selected} src={cover(selected)} alt="" on:error={fallback} />
       <div class="session-player-copy">{#if resume}<small class="resume-caption">最後にプレイ · {formatLastPlayed(selected.lastPlayAt)}</small>{/if}<h2><a href={workPath(selected.id, selected.gamename)} use:link>{selected.gamename}</a></h2><p>{selected.brandname} <span>累計 {formatPlayTime(selected.totalPlayTimeSeconds)}</span></p>{#if !(selected.exePath || selected.lnkPath)}<p>詳細画面で実行ファイルを登録してください。</p>{/if}</div>
       <div class="session-player-actions"><a href={workPath(selected.id, selected.gamename)} use:link>詳細を開く</a><button type="button" class="session-primary-play" disabled={startingIds.has(selected.id) || !(selected.exePath || selected.lnkPath)} on:click={() => selected && dispatch("play", { id: selected.id })}><span class="i-material-symbols-play-arrow-rounded" aria-hidden="true" />{startingIds.has(selected.id) ? "起動中…" : "プレイする"}</button></div>
     {/key}

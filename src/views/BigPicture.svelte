@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onMount, tick } from "svelte";
   import { push } from "svelte-spa-router";
@@ -357,7 +358,7 @@
     <div class="game-detail">
       <img class="detail-backdrop" src={cover(selected)} alt="" aria-hidden="true" on:error={(e) => { if (selected) failedCover(e, selected); }} />
       <div class="detail-body">
-        <div class="detail-cover"><img src={cover(selected)} alt={selected.gamename} on:error={(e) => { if (selected) failedCover(e, selected); }} /></div>
+        <div class="detail-cover"><img use:sharpCover={selected} src={cover(selected)} alt={selected.gamename} on:error={(e) => { if (selected) failedCover(e, selected); }} /></div>
         <div class="detail-info">
           <p class="brand-label">{selected.brandname || "ライブラリ"}</p>
           <h1 tabindex="-1">{selected.gamename}</h1>
@@ -390,7 +391,7 @@
                 on:click={(event) => selectGame(game.id, event.detail === 0)}>
                 <div class="tile-cover">
                   {#if continueGame?.id === game.id}<span class="resume-badge">つづきから</span>{/if}
-                  <img src={cover(game)} alt="" loading="lazy" decoding="async" on:error={(e) => failedCover(e, game)} />
+                  <img use:sharpCover={game} src={cover(game)} alt="" loading="lazy" decoding="async" on:error={(e) => failedCover(e, game)} />
                   {#if game.likeAt}<span class="liked-badge i-material-symbols-favorite-rounded" aria-label="お気に入り" />{/if}
                   {#if !canPlayInBigPicture(game)}<span class="unavailable-badge">起動先未登録</span>{/if}
                 </div>

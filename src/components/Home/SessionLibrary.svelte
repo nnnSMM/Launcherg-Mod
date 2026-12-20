@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { createEventDispatcher, tick } from "svelte";
   import { link } from "svelte-spa-router";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -71,7 +72,7 @@
       <div class="session-posters">
         {#each pageElements as element (element.id)}
           <article class="session-poster">
-            <a class="session-poster-art" href={workPath(element.id, element.gamename)} use:link aria-label={`${element.gamename}の詳細を開く`}><img src={cover(element)} alt="" loading="lazy" on:error={fallback} /></a>
+            <a class="session-poster-art" href={workPath(element.id, element.gamename)} use:link aria-label={`${element.gamename}の詳細を開く`}><img use:sharpCover={element} src={cover(element)} alt="" loading="lazy" on:error={fallback} /></a>
             <p class="session-poster-brand">{element.brandname}</p>
             <h2><a href={workPath(element.id, element.gamename)} use:link>{element.gamename}</a></h2>
             <p class="session-poster-record">{formatPlayTime(element.totalPlayTimeSeconds)}<span>{element.lastPlayAt ? formatLastPlayed(element.lastPlayAt) : "未プレイ"}</span></p>

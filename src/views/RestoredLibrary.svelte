@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpCover } from "@/lib/sharpCover";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { link } from "svelte-spa-router";
   import { workPath } from "@/lib/routeHelper";
@@ -236,6 +237,7 @@
               style="width: {imageWidth}px;"
             >
               <img
+                use:sharpCover={heroGame}
                 src={heroGame.thumbnail
                   ? `${convertFileSrc(heroGame.thumbnail)}?v=${heroGame.updatedAt}`
                   : "/images/dummy_thumbnail.svg"}
