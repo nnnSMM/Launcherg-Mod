@@ -1069,6 +1069,7 @@ mod uncertain_launch_tests {
         let registry = PauseManager::new();
         let owner = registry.begin_tracking(42).unwrap().0;
         let scope = DmmLaunchScope {
+            registered_executable: "C:/Games/Example/Game.exe".into(),
             install_dir: "C:/Games/Example".into(),
             executable: "C:/Games/Example/Game.exe".into(),
             product_id: "synthetic".into(),
@@ -1095,6 +1096,7 @@ mod uncertain_launch_tests {
         let registry = PauseManager::new();
         let original = registry.begin_tracking(42).unwrap().0;
         let scope = DmmLaunchScope {
+            registered_executable: "C:/Library/Example/Game.exe".into(),
             install_dir: "C:/Games/Dmm/Example".into(),
             executable: "C:/Games/Dmm/Example/Game.exe".into(),
             product_id: "synthetic-game".into(),

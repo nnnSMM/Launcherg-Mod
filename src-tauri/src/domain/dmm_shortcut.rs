@@ -109,7 +109,8 @@ impl DmmInstallations {
         let Some(executable) = canonical_dmm_executable(path) else {
             return false;
         };
-        resolve_installed_dmm_executable(&executable, &self.0, folders)
+        let (body, _) = resolve_body(&executable, &self.0);
+        resolve_installed_dmm_executable(&body, &self.0, folders)
             .is_err_and(|error| error.is::<StoreShortcutRequired>())
     }
 }
@@ -204,14 +205,14 @@ pub(crate) struct DmmShortcutTarget {
     pub executable: Option<PathBuf>,
 }
 
-fn select_target(link: PlayLink<'_>, entries: &[Installation]) -> Option<DmmShortcutTarget> {
+fn unique_install_dir(product_id: &str, game_type: &str, entries: &[Installation]) -> Option<PathBuf> {
     let mut matching = entries.iter().filter(|entry| {
         entry
             .product_id
             .as_ref()
             .and_then(serde_json::Value::as_str)
-            == Some(link.product_id)
-            && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some(link.game_type)
+            == Some(product_id)
+            && entry.game_type.as_ref().and_then(serde_json::Value::as_str) == Some(game_type)
     });
     let entry = matching.next()?;
     if matching.next().is_some() {
@@ -230,6 +231,11 @@ fn select_target(link: PlayLink<'_>, entries: &[Installation]) -> Option<DmmShor
         return None;
     }
 
+    Some(install_dir)
+}
+
+fn select_target(link: PlayLink<'_>, entries: &[Installation]) -> Option<DmmShortcutTarget> {
+    let install_dir = unique_install_dir(link.product_id, link.game_type, entries)?;
     let executable = link.icon_file.filter(|path| !path.chars().any(char::is_control))
         .map(Path::new)
         .filter(|path| path.is_absolute() && matches!(
@@ -261,6 +267,7 @@ pub(crate) struct DmmExecutableLaunch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DmmLaunchScope {
+    pub registered_executable: PathBuf,
     pub executable: PathBuf,
     pub install_dir: PathBuf,
     pub product_id: String,
@@ -273,7 +280,7 @@ impl DmmExecutableLaunch {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DmmMembership {
     Unmatched,
     Registered,
@@ -291,7 +298,83 @@ fn membership(executable: &Path, entries: &[Installation]) -> DmmMembership {
 }
 
 pub(crate) fn dmm_membership(executable: &Path) -> DmmMembership {
-    membership(executable, &DmmInstallations::read_current().0)
+    resolve_body(executable, &DmmInstallations::read_current().0).1
+}
+
+// Always prefer an actual installation path. A copied game may only borrow
+// the official launch target when exactly one installed body matches.
+fn resolve_body(registered: &Path, entries: &[Installation]) -> (PathBuf, DmmMembership) {
+    let direct = membership(registered, entries);
+    if direct == DmmMembership::Unmatched && !entries.is_empty()
+        && is_dmm_executable_path(registered) && is_kirikiri_game(registered)
+    {
+        match copied_body(registered, entries) {
+            Ok(Some(body)) => return (body, DmmMembership::Registered),
+            Err(_) => return (registered.to_owned(), DmmMembership::Ambiguous),
+            Ok(None) => {}
+        }
+    }
+    (registered.to_owned(), direct)
+}
+
+fn file_digest(path: &Path, expected_size: u64) -> anyhow::Result<ring::digest::Digest> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = vec![0; 128 * 1024];
+    let mut total = 0;
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        anyhow::ensure!(total <= expected_size, "DMM executable changed");
+        hash.update(&buffer[..n]);
+    }
+    anyhow::ensure!(total == expected_size, "DMM executable changed");
+    Ok(hash.finish())
+}
+
+fn copied_body(registered: &Path, entries: &[Installation]) -> anyhow::Result<Option<PathBuf>> {
+    let name = registered.file_name().ok_or_else(|| anyhow::anyhow!("Missing EXE name"))?;
+    let size = registered.metadata()?.len();
+    let mut digest = None;
+    let mut found = None;
+    let mut remaining = 32_768usize;
+    for entry in entries {
+        let Some(dir) = existing_directory(&entry.detail.path) else { continue };
+        for item in walkdir::WalkDir::new(&dir).follow_links(false) {
+            anyhow::ensure!(remaining > 0, "Incomplete DMM search");
+            remaining -= 1;
+            let item = item?;
+            if !item.file_type().is_file() || !item.file_name().eq_ignore_ascii_case(name)
+                || item.metadata()?.len() != size
+            {
+                continue;
+            }
+            let candidate = item.path().canonicalize()?;
+            if !candidate.starts_with(&dir) || !is_dmm_executable_path(&candidate) {
+                continue;
+            }
+            let expected = match &digest {
+                Some(hash) => hash,
+                None => digest.insert(file_digest(registered, size)?),
+            };
+            if file_digest(&candidate, size)?.as_ref() != expected.as_ref() {
+                continue;
+            }
+            anyhow::ensure!(found.is_none(), "Ambiguous DMM executable");
+            found = Some(candidate);
+        }
+    }
+    let Some(body) = found else { return Ok(None) };
+    let Some((directory, entry)) = dmm_executable_installation(&body, entries) else {
+        return Ok(None);
+    };
+    let id = entry.product_id.as_ref().and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty()).ok_or_else(|| anyhow::anyhow!("Missing DMM product"))?;
+    anyhow::ensure!(unique_install_dir(id, "GMAIN", entries) == Some(directory), "Ambiguous DMM product");
+    Ok(Some(body))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -319,15 +402,19 @@ pub(crate) fn inspect_dmm_executable(
     let Ok(executable) = path.canonicalize() else {
         return (Ok(None), DmmMembership::Unmatched);
     };
-    let membership = if classify { membership(&executable, &installations.0) } else { DmmMembership::Unmatched };
     if !is_dmm_executable_path(path) || super::file::steamapps_ancestor(&executable).is_some() {
+        let membership = if classify { membership(&executable, &installations.0) } else { DmmMembership::Unmatched };
         return (Ok(None), membership);
     }
-    let launch = resolve_installed_dmm_executable(
-        &executable,
+    let (body, membership) = resolve_body(&executable, &installations.0);
+    let mut launch = resolve_installed_dmm_executable(
+        &body,
         &installations.0,
         super::dmm_player::shortcut_folders,
     );
+    if let Ok(Some(launch)) = &mut launch {
+        launch.scope.registered_executable = executable;
+    }
     (launch, membership)
 }
 
@@ -383,14 +470,18 @@ fn resolve_installed_dmm_executable(
     Ok(launch)
 }
 
-pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<PathBuf> {
+pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<DmmShortcutTarget> {
     if super::file::steamapps_ancestor(executable).is_some() {
         return None;
     }
     let config = dmm_config_path()?;
     let entries = read_installations(&config).ok()?;
-    let (directory, _) = dmm_executable_installation(executable, &entries)?;
-    is_kirikiri_game(executable).then_some(directory)
+    let (body, _) = resolve_body(executable, &entries);
+    let (directory, _) = dmm_executable_installation(&body, &entries)?;
+    is_kirikiri_game(&body).then_some(DmmShortcutTarget {
+        install_dir: directory,
+        executable: Some(body),
+    })
 }
 
 fn dmm_executable_installation<'a>(
@@ -421,6 +512,7 @@ fn matching_launch(
     }
     Some(DmmExecutableLaunch {
         scope: DmmLaunchScope {
+            registered_executable: executable.to_path_buf(),
             executable: executable.to_path_buf(),
             install_dir: target.install_dir,
             product_id: product_id.to_owned(),
@@ -490,6 +582,7 @@ pub(crate) fn manage_shortcut(path: &Path, action: ShortcutAction) -> anyhow::Re
     let Some(executable) = canonical_dmm_executable(path) else {
         return Ok(None);
     };
+    let (executable, _) = resolve_body(&executable, &entries.0);
     if dmm_executable_installation(&executable, &entries.0).is_none() || !is_kirikiri_game(&executable) {
         return Ok(None);
     }
@@ -590,6 +683,63 @@ mod tests {
 
     const LINK: &str =
         "[InternetShortcut]\r\nURL=dmmgameplayer://play/GMAIN/synthetic_title/abcd/win\r\n";
+
+    #[test]
+    fn copied_executable_requires_unique_name_size_digest_and_product() {
+        let root = std::env::temp_dir().join(format!("dmm-copy-{}", uuid::Uuid::new_v4()));
+        let first = root.join("first");
+        let second = root.join("second");
+        fs::create_dir_all(first.join("bin")).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let registered = root.join("Game.exe");
+        let installed = first.join("bin").join("Game.exe");
+        let duplicate = second.join("Game.exe");
+        let catalog = |id: &str| parse_installations(serde_json::json!({"contents":[
+            {"productId":"synthetic_title","gameType":"GMAIN","detail":{"installed":true,"path":first}},
+            {"productId":id,"gameType":"GMAIN","detail":{"installed":true,"path":second}}
+        ]}).to_string().as_bytes()).unwrap();
+        let entries = catalog("other");
+        fs::write(&registered, b"game").unwrap();
+        fs::write(first.join("Other.exe"), b"game").unwrap();
+        fs::write(&installed, b"larger").unwrap();
+        assert!(copied_body(&registered, &entries).unwrap().is_none());
+        fs::write(&installed, b"fake").unwrap();
+        assert!(copied_body(&registered, &entries).unwrap().is_none());
+        fs::write(&installed, b"game").unwrap();
+        let body = copied_body(&registered, &entries).unwrap().unwrap();
+        assert_eq!(body, installed.canonicalize().unwrap());
+        let link = format!("{LINK}IconFile={}", installed.display());
+        let launch = matching_launch(parse_play_link(&link).unwrap(), &body, &entries).unwrap();
+        assert_eq!(launch.scope.executable, body);
+        assert!(copied_body(&registered, &catalog("synthetic_title")).is_err());
+        fs::write(&duplicate, b"game").unwrap();
+        assert!(copied_body(&registered, &entries).is_err());
+        assert_eq!(resolve_body(&body, &entries), (body, DmmMembership::Registered));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires an installed DMM game and a separate registered copy"]
+    fn local_dmm_copy_matches_installed_body_without_launching() {
+        let registered = PathBuf::from(std::env::var_os("LAUNCHERG_DMM_COPY").unwrap())
+            .canonicalize().unwrap();
+        let installed = PathBuf::from(std::env::var_os("LAUNCHERG_DMM_BODY").unwrap())
+            .canonicalize().unwrap();
+        assert_ne!(registered, installed);
+        let entries = DmmInstallations::read_current();
+        assert_eq!(membership(&registered, &entries.0), DmmMembership::Unmatched);
+        assert_eq!(resolve_body(&registered, &entries.0), (installed.clone(), DmmMembership::Registered));
+        assert!(is_kirikiri_game(&installed));
+        let (launch, membership) = inspect_dmm_executable(&registered, true);
+        assert_eq!(membership, DmmMembership::Registered);
+        if let Some(launch) = launch.unwrap() {
+            assert_eq!(launch.scope.registered_executable, registered);
+            assert_eq!(launch.scope.executable, installed);
+            println!("Verified official shortcut");
+        } else {
+            println!("No matching official shortcut in discovery folders");
+        }
+    }
 
     #[test]
     fn only_unambiguous_observed_play_routes_provide_a_product() {

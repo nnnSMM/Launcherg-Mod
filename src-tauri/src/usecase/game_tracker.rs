@@ -1365,6 +1365,9 @@ pub(super) async fn probe_registered_process_for_owner(
         .map(|scope| scope.install_dir.clone())
         .collect();
     let mut scoped_dmm = previous_dmm_scope.is_some();
+    // During PLAYER updates the user may start the registered copy manually.
+    // Recheck both paths before retrying, even if the DMM config is unavailable.
+    let mut installed_body = previous_dmm_scope.as_ref().map(|scope| scope.executable.clone());
     let mut dmm = scoped_dmm;
     let mut special_link = false;
     let registered_exe = Path::new(path)
@@ -1432,7 +1435,7 @@ pub(super) async fn probe_registered_process_for_owner(
             Ok(Some(canonical))
                 if previous_dmm_scope
                     .as_ref()
-                    .is_some_and(|scope| scope.executable != canonical) =>
+                    .is_some_and(|scope| scope.registered_executable != canonical) =>
             {
                 let snapshot = shared_snapshot(true).await?;
                 ensure_clear_install_directories(&snapshot, &possible_directories)?;
@@ -1447,14 +1450,15 @@ pub(super) async fn probe_registered_process_for_owner(
                 } else {
                     if recheck && !scoped_dmm && registered_exe {
                         let executable = canonical.clone();
-                        if let Some(directory) = tokio::task::spawn_blocking(move || {
+                        if let Some(target) = tokio::task::spawn_blocking(move || {
                             registered_dmm_executable_scope(&executable)
                         })
                         .await?
                         {
                             dmm = true;
                             scoped_dmm = true;
-                            possible_directories.push(directory);
+                            installed_body = target.executable;
+                            possible_directories.push(target.install_dir);
                         }
                     }
                     Some(canonical)
@@ -1506,7 +1510,22 @@ pub(super) async fn probe_registered_process_for_owner(
     }
     let snapshot = shared_snapshot(true).await?;
     let found = match resolved {
-        Some(target) => probe_exact_executable(&snapshot, &target)?,
+        Some(target) => {
+            // With no outstanding PLAYER request, resolve a possible second path.
+            // Avoid hashing games on the common path where neither process exists.
+            if registered_exe && !recheck && !scoped_dmm && snapshot.processes.iter().any(|p| {
+                p.exe.file_name().zip(target.file_name())
+                    .is_some_and(|(name, expected)| name.eq_ignore_ascii_case(expected))
+            }) {
+                let registered = target.clone();
+                installed_body = tokio::task::spawn_blocking(move || {
+                    registered_dmm_executable_scope(&registered).and_then(|scope| scope.executable)
+                }).await?;
+            }
+            let (process, installed) = probe_game_copies(&snapshot, &target, installed_body.as_deref())?;
+            dmm |= installed;
+            process
+        }
         None => None,
     };
     if found.is_none() {
@@ -1572,6 +1591,24 @@ fn require_game_window(process: &ProcessIdentity) -> anyhow::Result<()> {
         "LAUNCH_CANDIDATE_AMBIGUOUS: 起動済みの本体候補のウィンドウを確認できません"
     );
     Ok(())
+}
+
+fn probe_game_copies(
+    snapshot: &ProcessSnapshot,
+    target: &Path,
+    installed: Option<&Path>,
+) -> anyhow::Result<(Option<ProcessIdentity>, bool)> {
+    let registered = probe_exact_executable(snapshot, target)?;
+    if let Some(body) = installed.filter(|body| *body != target) {
+        if let Some(process) = probe_exact_executable(snapshot, body)? {
+            anyhow::ensure!(
+                registered.is_none(),
+                "LAUNCH_CANDIDATE_AMBIGUOUS: 登録先とDMMインストール先の両方でゲームが起動しています"
+            );
+            return Ok((Some(process), true));
+        }
+    }
+    Ok((registered, false))
 }
 
 fn probe_exact_executable(
@@ -2393,6 +2430,46 @@ mod tests {
             .unknown
             .insert(24, (install.join("removed.exe"), "removed.exe".into()));
         assert!(ensure_clear_install_directories(&snapshot, &directory).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copied_game_tracks_only_the_running_body_and_rejects_two_active_copies() {
+        let root = std::env::temp_dir().join(format!("dmm-process-{}", uuid::Uuid::new_v4()));
+        let make_body = |folder: &str, pid| {
+            let dir = root.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("Game.exe");
+            fs::write(&path, b"game").unwrap();
+            let mut process = identity(pid, None, 30);
+            process.exe = path.canonicalize().unwrap();
+            process
+        };
+        let registered = make_body("library", 20);
+        let installed = make_body("dmm", 21);
+        let helper = identity(22, Some(21), 31);
+        let mut snapshot = ProcessSnapshot {
+            observed_at: Instant::now(),
+            processes: vec![installed.clone(), helper.clone()],
+            unknown: Default::default(),
+        };
+        let probe = |snapshot: &ProcessSnapshot| {
+            probe_game_copies(snapshot, &registered.exe, Some(&installed.exe))
+        };
+        let (process, is_dmm) = probe(&snapshot).unwrap();
+        assert!(is_dmm);
+        let mut tree = ProcessTree::exact_body(process.unwrap());
+        let config = ProcessSearchConfig::default();
+        tree.refresh(&snapshot.processes, &config);
+        assert_eq!(tree.selected_key(), Some(installed.key()));
+        snapshot.processes.push(registered.clone());
+        assert!(probe(&snapshot).is_err());
+        snapshot.processes.remove(0);
+        tree.refresh(&snapshot.processes, &config);
+        assert_eq!(tree.selected_key(), None);
+        let (direct, is_dmm) = probe(&snapshot).unwrap();
+        assert!(!is_dmm);
+        assert_eq!(direct.unwrap().key(), registered.key());
         fs::remove_dir_all(root).unwrap();
     }
 
