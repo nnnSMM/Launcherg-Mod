@@ -29,8 +29,14 @@ impl ScreenshotShortcut {
 pub(super) fn show_store_shortcut_required(app_handle: &AppHandle) {
     app_handle
         .dialog()
-        .message("公式ランチャーで対象作品のショートカットを作成し、再度起動してください。自動で見つからない場合は、パス再設定から選択してください。")
-        .title("公式ショートカットが必要です")
+        .message(concat!(
+            "この作品の公式ショートカットを確認できなかったため、起動を中止しました。\n\n",
+            "1. DMM GAMES PLAYERの「マイゲーム」で、作品の「︙」を開きます。\n",
+            "2. 「ショートカット作成」を選びます。\n",
+            "3. Launchergに戻り、もう一度「プレイ」を押します。\n\n",
+            "見つからない場合は、作品の歯車 →「DMM公式ショートカット」→「手動で指定」で、作成した .url を選んでください。"
+        ))
+        .title("DMM公式ショートカットが必要です")
         .kind(MessageDialogKind::Info)
         .show(|_| {});
 }

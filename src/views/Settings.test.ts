@@ -165,8 +165,10 @@ describe("Settings lifecycle", () => {
     await vi.waitFor(() => expect(entry()?.textContent).toContain("未保存"));
     entry()!.click();
     await vi.waitFor(() => expect(findButton("再検索")).toBeDefined());
+    expect(document.body.textContent).toContain("「マイゲーム」で作品の「︙」→「ショートカット作成」");
     findButton("再検索")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("保存しました"));
+    expect(document.body.textContent).not.toContain("「ショートカット作成」");
     mocks.open.mockResolvedValueOnce(null).mockResolvedValueOnce({ path: "D:/other.url", size: 128 });
     findButton("手動で指定")!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("作成した .url"));

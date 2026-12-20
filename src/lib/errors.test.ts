@@ -40,10 +40,10 @@ describe("getFriendlyErrorMessage", () => {
     expect(message).not.toContain("ショートカット");
   });
 
-  it("公式ショートカットを作成してからPlayするよう案内する", () => {
+  it("DMMのマイゲームで公式ショートカットを作成する手順を案内する", () => {
     expect(
       getFriendlyErrorMessage("STORE_SHORTCUT_REQUIRED", "起動失敗"),
-    ).toContain("ショートカットを作成してからPlay");
+    ).toContain("「マイゲーム」→ 作品の「︙」→「ショートカット作成」");
   });
 
   it("ストアの確認不能とゲーム本体候補の曖昧さを区別する", () => {

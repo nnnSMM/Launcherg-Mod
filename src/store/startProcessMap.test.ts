@@ -202,7 +202,7 @@ it("ゲーム追加時にも既存の通知で公式ショートカットを案�
     await vi.waitFor(() => expect(notify).toBeDefined());
     notify?.({ payload: [7, "STORE_SHORTCUT_REQUIRED"] });
     expect(mocks.showInfoToast).toHaveBeenCalledWith(
-      expect.stringContaining("ショートカットを作成してからPlay"),
+      expect.stringContaining("起動にはDMM公式ショートカットが必要です"),
     );
     expect(mocks.playGame).toHaveBeenCalledTimes(previousLaunchRequests);
   } finally {

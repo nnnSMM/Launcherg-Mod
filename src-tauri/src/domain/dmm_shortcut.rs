@@ -439,17 +439,27 @@ fn resolve_installed_dmm_executable(
     let Some((directory, entry)) = dmm_executable_installation(executable, entries) else {
         return Ok(None);
     };
-    let launch = is_kirikiri_game(executable)
-        .then(|| cached_or_discover(SHORTCUT_DB.get(), executable, entries, folders))
-        .flatten();
-
-    let official_required = is_player_required_edition(entry)
+    if is_kirikiri_game(executable) {
+        return required_shortcut(SHORTCUT_DB.get(), executable, entries, folders).map(Some);
+    }
+    // Keep the confirmed edition protected even if version metadata is unreadable.
+    if is_player_required_edition(entry)
         && executable.parent() == Some(directory.as_path())
-        && has_known_required_dmm_executable_name(executable);
-    if launch.is_none() && official_required {
+        && has_known_required_dmm_executable_name(executable)
+    {
         return Err(StoreShortcutRequired.into());
     }
-    Ok(launch)
+    Ok(None)
+}
+
+fn required_shortcut(
+    db: Option<&Db>,
+    executable: &Path,
+    entries: &[Installation],
+    folders: impl FnOnce() -> Vec<PathBuf>,
+) -> anyhow::Result<DmmExecutableLaunch> {
+    cached_or_discover(db, executable, entries, folders)
+        .ok_or_else(|| StoreShortcutRequired.into())
 }
 
 pub(crate) fn registered_dmm_executable_scope(executable: &Path) -> Option<DmmShortcutTarget> {
@@ -714,12 +724,13 @@ mod tests {
         assert!(is_kirikiri_game(&installed));
         let (launch, membership) = inspect_dmm_executable(&registered, true);
         assert_eq!(membership, DmmMembership::Registered);
-        if let Some(launch) = launch.unwrap() {
-            assert_eq!(launch.scope.registered_executable, registered);
-            assert_eq!(launch.scope.executable, installed);
-            println!("Verified official shortcut");
-        } else {
-            println!("No matching official shortcut in discovery folders");
+        match launch {
+            Ok(Some(launch)) => {
+                assert_eq!(launch.scope.registered_executable, registered);
+                assert_eq!(launch.scope.executable, installed);
+            }
+            Err(error) => assert!(error.is::<StoreShortcutRequired>()),
+            Ok(None) => panic!("A DMM copy must never fall back to direct launch"),
         }
     }
 
@@ -807,19 +818,22 @@ mod tests {
         let exe = exe.canonicalize().unwrap();
         let file = root.join("game.url");
         let contents = format!("{LINK}IconFile={}", exe.display());
-        fs::write(&file, &contents).unwrap();
         let mut entries = parse_installations(serde_json::json!({"contents":[{
             "productId":"synthetic_title","gameType":"GMAIN","detail":{"installed":true,"path":root}
         }]}).to_string().as_bytes()).unwrap();
-        let first = cached_or_discover(Some(&db), &exe, &entries, || vec![root.clone()]).unwrap();
+        assert!(required_shortcut(Some(&db), &exe, &entries, || vec![root.clone()])
+            .is_err_and(|error| error.is::<StoreShortcutRequired>()));
+        fs::write(&file, &contents).unwrap();
+        let first = required_shortcut(Some(&db), &exe, &entries, || vec![root.clone()]).unwrap();
         fs::remove_file(&file).unwrap();
-        let restored = cached_or_discover(Some(&db), &exe, &entries, || panic!("unexpected scan")).unwrap();
+        let restored = required_shortcut(Some(&db), &exe, &entries, || panic!("unexpected scan")).unwrap();
         assert_eq!(first.uri, restored.uri);
         let row = db.dmm_shortcut(exe.to_str().unwrap()).unwrap().unwrap();
         assert!(restore_launch(&(String::new(), row.1.clone()), &exe, &entries).is_none());
         assert!(restore_launch(&(row.0, "https://example.com".into()), &exe, &entries).is_none());
         entries[0].product_id = Some(serde_json::json!("other"));
-        assert!(cached_or_discover(Some(&db), &exe, &entries, Vec::new).is_none());
+        assert!(required_shortcut(Some(&db), &exe, &entries, Vec::new)
+            .is_err_and(|error| error.is::<StoreShortcutRequired>()));
         fs::write(&file, &contents).unwrap();
         assert!(read_matching_shortcut(file.to_str().unwrap(), &exe, &entries).is_none());
         fs::write(&file, contents.replace("synthetic_title", "other")).unwrap();
@@ -885,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_official_link_blocks_only_the_confirmed_dmm_edition_and_main_exe() {
+    fn missing_engine_metadata_keeps_the_known_edition_guard_and_excludes_tools() {
         let root =
             std::env::temp_dir().join(format!("launcherg-dmm-required-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -935,7 +949,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "checks the locally installed Kinsenka DMM edition; requires LAUNCHERG_DMM_VERIFY_SHORTCUT"]
+    #[ignore = "checks a local DMM game without a shortcut; requires LAUNCHERG_DMM_BODY"]
+    fn local_dmm_game_without_shortcut_stops_before_direct_launch() {
+        let exe = PathBuf::from(std::env::var_os("LAUNCHERG_DMM_BODY").unwrap());
+        let (launch, membership) = inspect_dmm_executable(&exe, false);
+        assert_eq!(membership, DmmMembership::Registered);
+        assert!(launch.is_err_and(|error| error.is::<StoreShortcutRequired>()));
+        assert!(DmmInstallations::read_current().registration_needs_shortcut(&exe));
+    }
+
+    #[test]
+    #[ignore = "checks a local DMM edition; requires LAUNCHERG_DMM_VERIFY_SHORTCUT"]
     fn confirmed_dmm_edition_requires_its_official_shortcut() {
         let path = std::env::var("LAUNCHERG_DMM_VERIFY_SHORTCUT").expect("set the shortcut path");
         let contents =

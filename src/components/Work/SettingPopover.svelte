@@ -342,11 +342,14 @@
       <strong>DMM公式ショートカット</strong>
     </header>
     <p>起動URLは{dmmSaved ? "保存済み" : "未保存"}です。</p>
+    {#if !dmmSaved}
+      <p>起動には公式ショートカットが必要です。DMM GAMES PLAYERの「マイゲーム」で作品の「︙」→「ショートカット作成」を選び、ここで「再検索」を押してください。</p>
+    {/if}
     <fieldset disabled={dmmBusy} aria-busy={dmmBusy}>
       <OptionButton text="再検索" icon="i-material-symbols-search-rounded" on:click={() => void updateDmm(false)} />
       <OptionButton text="手動で指定" icon="i-material-symbols-folder-open-outline-rounded" on:click={() => void updateDmm(true)} />
     </fieldset>
-    <p role="status">{dmmBusy ? "確認中…" : dmmMessage || "DMM GAMES PLAYERで作成した .url を使用します。"}</p>
+    <p role="status">{dmmBusy ? "確認中…" : dmmMessage || (dmmSaved ? "DMM GAMES PLAYERで作成した .url を使用します。" : "見つからない場合は「手動で指定」で .url を選んでください。")}</p>
   </div>
 {:else if sharing}
   <div class="sharing" role="group" aria-label="Discord連携">

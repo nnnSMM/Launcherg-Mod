@@ -1964,7 +1964,6 @@ pub async fn get_store_import_dirs() -> Result<Vec<String>, CommandError> {
 #[tauri::command]
 pub async fn play_game(
     handle: AppHandle,
-    window: WebviewWindow,
     modules: State<'_, Arc<Modules>>,
     element_id: i32,
     _is_admin: Option<bool>,
@@ -1973,9 +1972,7 @@ pub async fn play_game(
         .collection_use_case()
         .play_game_and_track(handle.clone().into(), element_id)
         .await;
-    if window.label() == "tray_menu"
-        && launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>())
-    {
+    if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
         super::shortcut::show_store_shortcut_required(&handle);
         return Ok(());
     }
