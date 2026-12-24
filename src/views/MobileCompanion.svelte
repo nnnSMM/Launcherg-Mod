@@ -2044,6 +2044,11 @@
     color: var(--error);
   }
 
+  .content, .recent-strip, textarea { scrollbar-width: none; }
+  .content::-webkit-scrollbar,
+  .recent-strip::-webkit-scrollbar,
+  textarea::-webkit-scrollbar { display: none; }
+
   .content {
     flex: 1;
     min-height: 0;
@@ -2223,7 +2228,6 @@
     display: flex;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
-    scrollbar-width: none;
     padding: 12px 0 20px;
     border-bottom: 1px solid var(--color-border-primary);
   }
