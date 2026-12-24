@@ -2435,6 +2435,7 @@ pub async fn read_memo_image(
 #[tauri::command]
 pub async fn save_fullscreen_screenshot(
     handle: AppHandle,
+    mobile_capture: Option<(String, String)>,
     modules: State<'_, Arc<Modules>>,
     work_id: i32,
     session_id: Option<String>,
@@ -2443,7 +2444,14 @@ pub async fn save_fullscreen_screenshot(
     if session_id.is_some_and(|id| id != target.session.owner.session_id()) {
         return Err(anyhow::anyhow!("撮影対象の追跡セッションが変更されました").into());
     }
-    Ok(capture_tracking_game(handle, &modules, target, true).await?)
+    let path = capture_tracking_game(handle.clone(), &modules, target, true).await?;
+    if let Some((token, id)) = mobile_capture {
+        let file = path.clone();
+        if let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(file)).await {
+            handle.state::<crate::lan_companion::LanCompanion>().publish_capture(&token, id, bytes);
+        }
+    }
+    Ok(path)
 }
 
 fn tracking_capture_target(

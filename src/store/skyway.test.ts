@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  capture: vi.fn(),
+  launch: vi.fn(),
+  tracking: vi.fn(),
   contextCreate: vi.fn(),
   roomFindOrCreate: vi.fn(),
   createDataStream: vi.fn(),
@@ -13,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   readThumbnail: vi.fn(),
   readMemoImage: vi.fn(),
   sidebarRefetch: vi.fn(),
-  sidebarValue: vi.fn((): { thumbnail: string; icon: string }[] => []),
+  sidebarValue: vi.fn((): { id?: number; exePath?: string; thumbnail: string; icon: string }[] => []),
   invoke: vi.fn(),
   listen: vi.fn(),
 }));
@@ -35,13 +38,14 @@ vi.mock("../store/memoState", () => ({
   memo: { update: vi.fn() },
 }));
 
+vi.mock("@/store/startProcessMap", () => ({launchGame: mocks.launch}));
 vi.mock("@/lib/command", () => ({
-  commandSaveFullscreenScreenshot: vi.fn(),
+  commandSaveFullscreenScreenshot: mocks.capture,
   commandSendRightClick: vi.fn(),
   commandSendRightClickForTrackingGame: vi.fn(),
   commandReadMemoImage: mocks.readMemoImage,
   commandTogglePauseTracking: vi.fn(),
-  commandGetTrackingState: vi.fn(),
+  commandGetTrackingState: mocks.tracking,
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -133,6 +137,50 @@ const createConnectionFixture = (publications: any[] = []) => {
 };
 
 describe("skyWay connection ownership", () => {
+  it("LANからは登録済みの起動先を通常権限で一度だけ起動する", async () => {
+    mocks.invoke.mockResolvedValue({url: "http://192.168.1.3/companion.html#/companion?lanToken=test"});
+    mocks.listen.mockResolvedValue(vi.fn());
+    mocks.sidebarValue.mockReturnValue([{id: 1, exePath: "game.exe", thumbnail: "", icon: ""}]);
+    mocks.tracking.mockResolvedValue({sessions: []});
+    const {skyWay} = await import("./skyway");
+    await skyWay.connectLan();
+    const send = (gameId: number) => mocks.listen.mock.calls[0][1]({payload: {token: "test",
+      data: JSON.stringify({type: "launch_game", gameId, requestId: "a".repeat(32), isAdmin: true})}});
+    const replies = () => mocks.invoke.mock.calls.filter(([name]) => name === "send_lan_companion");
+    send(2);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(mocks.launch).not.toHaveBeenCalled();
+    send(1);
+    send(1);
+    await vi.waitFor(() => expect(replies()).toHaveLength(3));
+    expect(mocks.launch).toHaveBeenCalledWith(1, false);
+    expect(replies().some(([, {packet}]) => JSON.parse(packet.text).error?.includes("ゲームを検出できません"))).toBe(true);
+    mocks.tracking.mockResolvedValue({sessions: [{gameId: 1, phase: "tracking"}]});
+    send(1);
+    await vi.waitFor(() => expect(replies()).toHaveLength(4));
+    expect(mocks.launch).toHaveBeenCalledOnce();
+    skyWay.cleanup();
+    mocks.sidebarValue.mockReturnValue([]);
+  });
+
+  it("LAN撮影はPCの追跡セッションと撮影IDを紐付け、保存先パスを返さない", async () => {
+    mocks.invoke.mockResolvedValue({url: "http://192.168.1.3/companion.html#/companion?lanToken=test"});
+    mocks.listen.mockResolvedValue(vi.fn());
+    mocks.sidebarValue.mockReturnValueOnce([{id: 1, thumbnail: "", icon: ""}]);
+    mocks.tracking.mockResolvedValue({sessions: [{gameId: 1, phase: "tracking", sessionId: "session", processId: 42}]});
+    mocks.capture.mockResolvedValue("private.png");
+    const {skyWay} = await import("./skyway");
+    await skyWay.connectLan();
+    const requestId = "b".repeat(32);
+    const data = JSON.stringify({type: "take_screenshot", gameId: 1, cursorLine: 0, requestId});
+    mocks.listen.mock.calls[0][1]({payload: {token: "test", data}});
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("send_lan_companion", expect.anything()));
+    expect(mocks.capture).toHaveBeenCalledWith(1, "session", ["test", requestId]);
+    const response = mocks.invoke.mock.calls.find(([name]) => name === "send_lan_companion")![1];
+    expect(JSON.parse(response.packet.text)).toEqual({type: "screenshot_result", gameId: 1, requestId, ok: true});
+    skyWay.cleanup();
+  });
+
   it("LANでは一覧の表紙だけを変換し、画像がない場合もスマホに応答する", async () => {
     mocks.invoke.mockResolvedValue({ url: "http://192.168.1.3/companion.html#/companion?lanToken=test" });
     mocks.listen.mockResolvedValue(vi.fn());

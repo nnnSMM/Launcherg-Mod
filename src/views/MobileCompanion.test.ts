@@ -289,6 +289,67 @@ describe("MobileCompanion connection and drafts", () => {
     expect(document.querySelector(".connect-content:not(.hidden) .connect-card.offline")).not.toBeNull();
   });
 
+  it("LANで起動を検知してから操作画面を開き、撮影したPNGだけを保存できる", async () => {
+    let source!: { onopen(): void; onmessage(event: {data: string}): void; onerror(): void };
+    vi.stubGlobal("EventSource", class {
+      constructor() { source = this as unknown as typeof source; }
+      close() {}
+    });
+    const request = vi.fn().mockResolvedValue({ok: true});
+    vi.stubGlobal("fetch", request);
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:preview";
+      static revokeObjectURL = revoke;
+    });
+    window.history.replaceState(null, "", "/companion.html#/companion?lanToken=secret&mode=library");
+    component = new MobileCompanion({ target: document.body });
+    await flush();
+    source.onopen();
+    const emit = async (message: unknown) => {
+      source.onmessage({data: JSON.stringify({text: JSON.stringify(message)})});
+      await flush();
+    };
+    const last = () => JSON.parse(request.mock.calls.at(-1)![1].body);
+    await emit({type: "library_response", games: [game(1), {...game(2), lastPlayAt: "2026-12-01"}]});
+    const button = document.querySelector<HTMLButtonElement>(".recent-card .launch-button")!;
+    button.click();
+    await tick();
+    expect(button.disabled).toBe(true);
+    const launch = last();
+    expect(launch).toMatchObject({type: "launch_game", gameId: 2});
+    await emit({...launch, type: "launch_result", error: "起動失敗"});
+    expect(button.disabled).toBe(false);
+    expect(document.querySelector(".toast-line")?.textContent).toContain("起動失敗");
+    await select(1);
+    document.querySelector<HTMLButtonElement>(".detail-panel .launch-button")!.click();
+    await emit({...last(), type: "launch_result"});
+    expect(document.querySelector(".controller-game")).toBeNull();
+    await emit({type: "control_status", isTracking: true, isPaused: false, activeGameId: 1});
+    expect(document.querySelector(".controller-content:not(.hidden) .controller-game")?.textContent).toBe("Game 1");
+    document.querySelector<HTMLButtonElement>(".shutter-button")!.click();
+    const capture = last();
+    expect(capture.type).toBe("take_screenshot");
+    request.mockResolvedValueOnce({ok: true, blob: async () => new Blob(["png"], {type: "image/png"})});
+    await emit({type: "screenshot_result", gameId: 1, ok: true, requestId: capture.requestId});
+    expect(request).toHaveBeenCalledWith("/screenshot", expect.objectContaining({
+      headers: {Authorization: "Bearer secret", "X-Capture-Id": capture.requestId},
+    }));
+    const link = document.querySelector<HTMLAnchorElement>(".capture-preview a")!;
+    expect(link.href).toBe("blob:preview");
+    expect(link.download).toMatch(/\.png$/);
+    const syncCount = () => request.mock.calls.filter(([, options]) =>
+      options.body && JSON.parse(options.body).type === "library_request").length;
+    const before = syncCount();
+    await emit({type: "control_status", isTracking: false, isPaused: false, activeGameId: null});
+    await emit({type: "control_status", isTracking: false, isPaused: false, activeGameId: null});
+    expect(syncCount()).toBe(before + 1);
+    await emit({type: "library_response", games: [{...game(2), lastPlayAt: "2026-12-01"}, {...game(1), lastPlayAt: "2026-12-24"}]});
+    expect(document.querySelector(".recent-game .game-title")?.textContent).toBe("Game 1");
+    source.onerror();
+    expect(revoke).toHaveBeenCalledWith("blob:preview");
+  });
+
   it("LAN HTTPでは外部認証なしで接続し、メモを保存できる", async () => {
     class LanEvents {
       onopen: (()=>void) | null = null;

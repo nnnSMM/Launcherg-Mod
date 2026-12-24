@@ -20,7 +20,10 @@ export type InitResponseMessage = {
   gameId: number;
   initialMemo: MemoMessage;
 };
+export type LaunchRequest = { type: "launch_game"; gameId: number; requestId: string };
+export type LaunchResult = { type: "launch_result"; gameId: number; requestId: string; error?: string };
 export type TakeScreenshotMessage = {
+  requestId?: string;
   type: "take_screenshot";
   gameId: number;
   cursorLine: number;
@@ -37,6 +40,7 @@ export type ScreenshotResultMessage = {
   gameId: number;
   ok: boolean;
   imagePath?: string;
+  requestId?: string;
   error?: string;
 };
 export type ControlStatusMessage = {
@@ -89,6 +93,7 @@ export type LocalMessage =
   | MemoAckMessage
   | InitResponseMessage
   | LibraryResponseMessage
+  | LaunchResult
   | ScreenshotResultMessage
   | ControlStatusMessage
   | ThumbnailUnavailableMessage
@@ -99,6 +104,7 @@ export type RemoteMessage =
   | InitMessage
   | LibraryRequestMessage
   | ThumbnailRequestMessage
+  | LaunchRequest
   | TakeScreenshotMessage
   | ControlStatusRequestMessage
   | PauseToggleMessage;
@@ -137,8 +143,11 @@ export const isRemoteMessage = (value: unknown): value is RemoteMessage => {
       return true;
     case "pause_toggle":
       return true;
+    case "launch_game":
+      return isGameId(value.gameId) && typeof value.requestId === "string" && /^[a-f0-9]{32}$/.test(value.requestId);
     case "take_screenshot":
       return (
+        (value.requestId === undefined || (typeof value.requestId === "string" && /^[a-f0-9]{32}$/.test(value.requestId))) &&
         isGameId(value.gameId) &&
         Number.isSafeInteger(value.cursorLine) && (value.cursorLine as number) >= 0 &&
         (value.hideText === undefined || typeof value.hideText === "boolean")

@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-20
+updated: 2026-12-24
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,10 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-24 スマホからの起動と撮影画像の保存
+
+QRによるLAN接続中は最近のプレイと詳細から登録済み作品を通常権限で起動できる。PCの追跡で対象作品を確認してから操作画面に移る。ゲーム内の文字送りなどはPC側に残す。表紙の転送上限を超えるPNGも保存できるよう、スマホから撮影した最新の1枚だけを接続トークンと撮影IDで一度取得できるようにした。画像は表紙キャッシュに残さない。
 
 ## 2026-12-20 ホームと一覧の表紙縮小
 

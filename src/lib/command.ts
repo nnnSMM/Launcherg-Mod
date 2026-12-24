@@ -364,8 +364,8 @@ export const commandSaveScreenshotByPid = async (
   });
 };
 
-export const commandSaveFullscreenScreenshot = async (workId: number, sessionId?: string) => {
-  return await invoke<string>("save_fullscreen_screenshot", { workId, ...(sessionId === undefined ? {} : { sessionId }) });
+export const commandSaveFullscreenScreenshot = async (workId: number, sessionId?: string, mobileCapture?: [string, string]) => {
+  return await invoke<string>("save_fullscreen_screenshot", { workId, ...(mobileCapture ? { mobileCapture } : {}), ...(sessionId === undefined ? {} : { sessionId }) });
 };
 
 export const commandSendRightClick = async () => {

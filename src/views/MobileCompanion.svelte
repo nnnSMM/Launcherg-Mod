@@ -9,6 +9,8 @@
     RoomPublication,
   } from "@skyway-sdk/room";
   import type {
+    LaunchRequest,
+    LaunchResult,
     InitMessage,
     LibraryRequestMessage,
     LibraryResponseMessage,
@@ -48,6 +50,7 @@
     | "installed";
 
   type MobileOutgoingMessage =
+    | LaunchRequest
     | PingMessage
     | InitMessage
     | MemoMessage
@@ -58,6 +61,7 @@
     | PauseToggleMessage;
 
   type PcMessage =
+    | LaunchResult
     | PingMessage
     | MemoMessage
     | MemoAckMessage
@@ -165,6 +169,43 @@
   let activeGameId: number | null = null;
   let activeProcessId: number | null = null;
   let lastActionText = "";
+  let pendingLaunch: LaunchRequest | null = null;
+  let captureId = "";
+  let preview: { gameId: number; url: string; name: string } | null = null;
+  let previewDialog: HTMLDialogElement;
+  let previewFetch: AbortController | undefined;
+  const newRequestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,"0")).join("");
+
+  const clearPreview = () => {
+    previewFetch?.abort();
+    previewFetch = undefined;
+    if (preview) URL.revokeObjectURL(preview.url);
+    preview = null;
+  };
+
+  const receiveCapture = async (gameId: number, id: string) => {
+    const controller = new AbortController();
+    previewFetch = controller;
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch("/screenshot", {
+        headers: { Authorization: `Bearer ${lanToken}`, "X-Capture-Id": id },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      if (!blob.size || blob.type !== "image/png") throw new Error();
+      if (previewFetch !== controller || controller.signal.aborted) return;
+      preview = { gameId, url: URL.createObjectURL(blob), name: `Launcherg-${Date.now()}.png` };
+      lastActionText = "PCに保存しました";
+    } catch {
+      if (previewFetch === controller) lastActionText = "PCに保存しましたが、プレビューを取得できませんでした";
+    } finally {
+      clearTimeout(timeout);
+      if (previewFetch === controller) previewFetch = undefined;
+    }
+  };
   let cachedAt: string | null = null;
   let didReceiveLibrary = false;
   let didSelectGameManually = false;
@@ -545,8 +586,12 @@
           typeof value.totalChunkLength === "number" &&
           typeof value.mimeType === "string"
         );
+      case "launch_result":
+        return typeof value.gameId === "number" && typeof value.requestId === "string" &&
+          (value.error === undefined || typeof value.error === "string");
       case "screenshot_result":
         return (
+          (value.requestId === undefined || typeof value.requestId === "string") &&
           typeof value.gameId === "number" &&
           typeof value.ok === "boolean" &&
           (typeof value.imagePath === "string" ||
@@ -690,6 +735,10 @@
     activeProcessId = null;
     isTogglingPause = false;
     isSendingScreenshot = false;
+    captureId = "";
+    clearPreview();
+    if (pendingLaunch) lastActionText = "PCとの接続が切れたため、起動状態を確認できません";
+    pendingLaunch = null;
     if (pendingMemo) lastActionText = "メモの同期を確認できませんでした（PC未接続）";
     finishPendingMemo();
     lifecycleTimers.forEach((timer) => clearTimeout(timer));
@@ -848,6 +897,23 @@
     requestControlStatus();
   };
 
+  const launch = (game: RemoteGameSummary) => {
+    if (isTracking && activeGameId === game.id) {
+      selectGame(game, "controller");
+      return;
+    }
+    if (!lanToken || !game.installed || pendingLaunch || isTracking || !didReceiveLibrary) return;
+    const request: LaunchRequest = { type: "launch_game", gameId: game.id, requestId: newRequestId() };
+    if (!sendMessage(request)) return;
+    pendingLaunch = request;
+    lastActionText = `「${game.title}」をPCで起動中…`;
+    setLifecycleTimeout(() => {
+      if (pendingLaunch !== request) return;
+      pendingLaunch = null;
+      lastActionText = "起動を確認できませんでした。PCの画面をご確認ください";
+    }, 60000);
+  };
+
   const openController = () => {
     activeView = "controller";
     const target = activeGame ?? selectedGame ?? playingGames[0] ?? games[0];
@@ -895,7 +961,12 @@
       libraryRetryTimer = undefined;
     }
 
+    const previousRecentId = recentGames[0]?.id;
     games = sortGames(nextGames);
+    if (games.find(game => game.lastPlayAt)?.id !== previousRecentId) {
+      recentIndex = 0;
+      if (recentStrip) recentStrip.scrollLeft = 0;
+    }
     cachedAt = syncedAt;
     saveLibraryCache(games, syncedAt);
 
@@ -964,12 +1035,30 @@
       return;
     }
 
+    if (message.type === "launch_result") {
+      if (!pendingLaunch || pendingLaunch.requestId !== message.requestId || pendingLaunch.gameId !== message.gameId) return;
+      if (message.error) {
+        pendingLaunch = null;
+        lastActionText = message.error;
+      } else {
+        requestControlStatus();
+      }
+      return;
+    }
+
     if (message.type === "control_status") {
       if (currentConnection) currentConnection.lastControlResponseAt = Date.now();
       isPaused = message.isPaused;
       isTogglingPause = false;
+      const ended = lanToken && didReceiveLibrary && isTracking && message.isTracking === false;
       isTracking = message.isTracking ?? false;
+      if (ended) sendMessage({ type: "library_request" });
       activeProcessId = message.activeProcessId ?? null;
+      if (isTracking && pendingLaunch && message.activeGameId === pendingLaunch.gameId) {
+        pendingLaunch = null;
+        lastActionText = "";
+        activeView = "controller";
+      }
       adoptActiveGame(message.activeGameId ?? null);
       if (message.isTracking === false) {
         statusText = "PC接続中 / ゲーム未検知";
@@ -983,8 +1072,15 @@
     }
 
     if (message.type === "screenshot_result") {
-      if (message.gameId !== selectedGameId) return;
+      if (lanToken && (!captureId || message.requestId !== captureId)) return;
+      captureId = "";
       isSendingScreenshot = false;
+      if (message.gameId !== selectedGameId) return;
+      if (message.ok && lanToken && message.requestId) {
+        lastActionText = "PCに保存しました。プレビューを取得中…";
+        void receiveCapture(message.gameId, message.requestId);
+        return;
+      }
       lastActionText = message.ok
         ? "スクリーンショットを保存しました"
         : message.error || "スクリーンショットの保存に失敗しました";
@@ -1197,18 +1293,26 @@
 
   const takeScreenshot = (hideText = false) => {
     if (!dataStream || selectedGameId === null) return;
+    if (isSendingScreenshot) return;
+    const id = newRequestId();
+    captureId = id;
     isSendingScreenshot = true;
-    sendMessage({
+    clearPreview();
+    if (!sendMessage({
       type: "take_screenshot",
+      ...(lanToken ? { requestId: id } : {}),
       gameId: selectedGameId,
       cursorLine: Math.max(0, memoText.split("\n").length - 1),
       hideText,
-    });
+    })) return;
     lastActionText = hideText
       ? "文字消しスクショをPCに要求しました"
       : "スクリーンショットをPCに要求しました";
     setLifecycleTimeout(() => {
+      if (captureId !== id) return;
+      captureId = "";
       isSendingScreenshot = false;
+      lastActionText = "撮影結果を確認できませんでした";
     }, 12000);
   };
 
@@ -1227,7 +1331,7 @@
     if (!connection || connectionState !== "connected" || selectedGameId === null || pendingMemo) return;
     const gameId = selectedGameId;
     const text = memoText;
-    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,"0")).join("");
+    const requestId = newRequestId();
     memoDrafts.set(gameId, { text, dirty: true });
     const timer = setTimeout(() => {
       if (pendingMemo?.requestId !== requestId || !isCurrentConnection(connection)) return;
@@ -1326,6 +1430,7 @@
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     void releaseWakeLock();
 
+    clearPreview();
     cleanupRegistry.dispose();
     cardObserver?.disconnect();
     Object.values(imageUrlsByPath).forEach(url => URL.revokeObjectURL(url));
@@ -1368,7 +1473,7 @@
           <div class="recent-header">
             <h2>
               <button type="button" aria-expanded={recentExpanded} on:click={() => recentExpanded = !recentExpanded}>
-                最近のプレイ <span class:closed={!recentExpanded}><LibraryIcon name="down" /></span>
+                {lanToken ? "続きから遊ぶ" : "最近のプレイ"} <span class:closed={!recentExpanded}><LibraryIcon name="down" /></span>
               </button>
             </h2>
             {#if recentExpanded && recentGames.length > 1}
@@ -1384,16 +1489,27 @@
             on:scroll={() => recentIndex = Math.round(recentStrip.scrollLeft / (recentStrip.clientWidth || 1))}>
             {#each recentGames as game (game.id)}
               {@const thumbnail = imageUrlsByPath[game.thumbnailPath?.trim() ?? ""]}
-              <button type="button" class="recent-game" data-game-id={game.id} use:observeCover on:click={() => selectGame(game)}>
-                <span class="game-thumb">
-                  {#if thumbnail}<img src={thumbnail} alt="" />{:else}<span aria-hidden="true">{Array.from(game.title)[0]}</span>{/if}
-                </span>
-                <span class="game-card-body">
-                  <span class="game-title">{game.title}</span>
-                  <span class="game-meta">{formatLastPlay(game.lastPlayAt)} ・ {formatPlayTime(game.totalPlayTimeSeconds)}</span>
-                </span>
-                <span class="open-detail"><LibraryIcon name="next" /></span>
-              </button>
+              <div class="recent-card">
+                <button type="button" class="recent-game" data-game-id={game.id} use:observeCover on:click={() => selectGame(game)}>
+                  <span class="game-thumb">
+                    {#if thumbnail}<img src={thumbnail} alt="" />{:else}<span aria-hidden="true">{Array.from(game.title)[0]}</span>{/if}
+                  </span>
+                  <span class="game-card-body">
+                    <span class="game-title">{game.title}</span>
+                    <span class="game-meta">{formatLastPlay(game.lastPlayAt)} ・ {formatPlayTime(game.totalPlayTimeSeconds)}</span>
+                  </span>
+                  <span class="open-detail"><LibraryIcon name="next" /></span>
+                </button>
+                {#if lanToken}
+                  <button type="button" class="primary-action launch-button"
+                    disabled={!game.installed || connectionState !== "connected" || !didReceiveLibrary || !!pendingLaunch || (isTracking && activeGameId !== game.id)}
+                    on:click={() => launch(game)}>
+                    {connectionState !== "connected" ? "PC未接続" : !game.installed ? "未導入" :
+                      pendingLaunch?.gameId === game.id ? "起動中…" :
+                      isTracking ? (activeGameId === game.id ? "コントローラーを開く" : "別のゲームをプレイ中") : "PCで起動"}
+                  </button>
+                {/if}
+              </div>
             {/each}
           </div>
         </section>
@@ -1516,6 +1632,16 @@
             <div class="detail-brand">{selectedGame.brandName || "ブランド未設定"}</div>
           </div>
         </div>
+
+        {#if lanToken}
+          <button type="button" class="primary-action launch-button"
+            disabled={!selectedGame.installed || connectionState !== "connected" || !didReceiveLibrary || !!pendingLaunch || (isTracking && activeGameId !== selectedGame.id)}
+            on:click={() => selectedGame && launch(selectedGame)}>
+            {connectionState !== "connected" ? "PC未接続" : !selectedGame.installed ? "未導入" :
+              pendingLaunch?.gameId === selectedGame.id ? "起動中…" :
+              isTracking ? (activeGameId === selectedGame.id ? "コントローラーを開く" : "別のゲームをプレイ中") : "PCで起動"}
+          </button>
+        {/if}
 
         <div class="detail-stats">
           <div>
@@ -1664,6 +1790,20 @@
             <span style="font-size: 11px;">文字消しスクショ</span>
           </button>
         </div>
+
+        {#if preview && preview.gameId === selectedGameId}
+          <div class="capture-preview">
+            <button type="button" aria-label="撮影画像を拡大" on:click={() => previewDialog.showModal()}>
+              <img src={preview.url} alt="撮影したスクリーンショット" />
+            </button>
+            <a href={preview.url} download={preview.name}>画像を保存</a>
+          </div>
+          <dialog class="capture-dialog" bind:this={previewDialog}>
+            <img src={preview.url} alt="撮影したスクリーンショットの拡大表示" />
+            <p>画像の長押しでも保存できます</p>
+            <button type="button" class="secondary-full-action" on:click={() => previewDialog.close()}>閉じる</button>
+          </dialog>
+        {/if}
 
         <section class="memo-preview" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
           <div class="section-head">
@@ -2068,11 +2208,25 @@
     padding: 12px 0 20px;
     border-bottom: 1px solid var(--color-border-primary);
   }
-  .recent-game {
+  .recent-card {
     flex: 0 0 100%;
     min-width: 0;
-    text-align: left;
     scroll-snap-align: start;
+  }
+  .launch-button { width: 100%; min-height: 46px; margin-top: 12px; }
+  .launch-button:disabled { opacity: 0.55; }
+  .capture-preview { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+  .capture-preview button { width: 42%; padding: 0; background: transparent; }
+  .capture-preview img { display: block; width: 100%; max-height: 90px; object-fit: contain; border-radius: 6px; }
+  .capture-preview a { color: inherit; text-decoration: underline; padding: 12px; font-weight: 700; }
+  .capture-dialog { width: 96%; margin: auto; padding: 12px; background: var(--surface); color: inherit; border: 0; border-radius: 12px; }
+  .capture-dialog::backdrop { background: rgba(0,0,0,.75); }
+  .capture-dialog img { width: 100%; max-height: 72dvh; object-fit: contain; -webkit-touch-callout: default; }
+  .capture-dialog p { text-align: center; margin: 12px 0; font-size: 13px; }
+  .recent-game {
+    width: 100%;
+    min-width: 0;
+    text-align: left;
     gap: 14px;
     color: inherit;
     background: transparent;

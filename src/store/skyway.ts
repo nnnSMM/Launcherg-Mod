@@ -7,6 +7,8 @@ import {
   type LocalStream,
   type RemoteRoomMember,
 } from "@skyway-sdk/room";
+import { launchGame } from "@/store/startProcessMap";
+import { readLocalStorageJson } from "@/lib/utils";
 import { memo } from "../store/memoState";
 import { fetch } from "@tauri-apps/plugin-http";
 import {
@@ -46,6 +48,8 @@ const createSkyWay = () => {
     cleanupRegistry: ReturnType<typeof createCleanupRegistry>;
     abortController: AbortController;
     authToken?: string;
+    lanToken?: string;
+    launching?: boolean;
     dataStream?: { write: (data: string | ArrayBuffer) => void };
     imageSendQueue: Promise<void>;
     sentImagePathSet: Set<string>;
@@ -351,6 +355,35 @@ const createSkyWay = () => {
               sendMessage(response, connection);
             }
             break;
+          case "launch_game": {
+            if (!connection.lanToken) return;
+            const { gameId, requestId } = message;
+            const reply = (error?: string) => sendMessage({ type: "launch_result", gameId, requestId, error }, connection);
+            if (connection.launching) return reply("PCで起動処理中です");
+            connection.launching = true;
+            try {
+              const state = await commandGetTrackingState();
+              ensureConnectionIsActive(connection);
+              const game = sidebarCollectionElements.value().find(entry => entry.id === gameId);
+              if (!game?.exePath && !game?.lnkPath) return reply("起動先が登録されていません");
+              if (state.sessions.length) return reply("PCで起動中のゲームを確認してください");
+              if (readLocalStorageJson<Record<number, boolean>>("play-admin-cache", {})?.[gameId]) {
+                return reply("管理者権限を使う作品はPCから起動してください");
+              }
+              await launchGame(gameId, false);
+              ensureConnectionIsActive(connection);
+              const after = await commandGetTrackingState();
+              const detectable = after.sessions.some(session => session.gameId === gameId &&
+                (session.phase === "launching" || session.phase === "discovering" || session.phase === "tracking"));
+              reply(detectable ? undefined : "起動を依頼しましたが、ゲームを検出できません。PCの画面をご確認ください");
+            } catch (error) {
+              reportError("lan.launch", error);
+              reply("起動できませんでした。PCで起動先を確認してください");
+            } finally {
+              connection.launching = false;
+            }
+            break;
+          }
           case "take_screenshot": {
             let hiddenTextProcessId: number | undefined;
             let sessionId: string | undefined;
@@ -369,6 +402,7 @@ const createSkyWay = () => {
               const imagePath = await commandSaveFullscreenScreenshot(
                 message.gameId,
                 sessionId,
+                connection.lanToken && message.requestId ? [connection.lanToken, message.requestId] : undefined,
               );
               ensureConnectionIsActive(connection);
               sendMessage(
@@ -376,7 +410,7 @@ const createSkyWay = () => {
                   type: "screenshot_result",
                   gameId: message.gameId,
                   ok: true,
-                  imagePath,
+                  ...(connection.lanToken ? { requestId: message.requestId } : { imagePath }),
                 },
                 connection,
               );
@@ -391,6 +425,7 @@ const createSkyWay = () => {
                 {
                   type: "screenshot_result",
                   gameId: message.gameId,
+                  requestId: message.requestId,
                   ok: false,
                   error,
                 },
@@ -622,7 +657,7 @@ const createSkyWay = () => {
         if (!isActiveConnection(connection) || event.payload.token !== token) return;
         const message = parseRemoteMessage(event.payload.data);
         if (!message) return;
-        if ("gameId" in message && !sidebarCollectionElements.value().some(game => game.id === message.gameId)) return;
+        if (message.type !== "launch_game" && "gameId" in message && !sidebarCollectionElements.value().some(game => game.id === message.gameId)) return;
         if (message.type === "library_request") connection.sentImagePathSet.clear();
         void handleRemoteData(connection, event.payload.data).catch(error => reportError("lan.message", error));
       });
@@ -633,6 +668,7 @@ const createSkyWay = () => {
       const parsed = new URL(url);
       const params = new URLSearchParams(parsed.hash.split("?")[1]);
       token = params.get("lanToken") ?? "";
+      connection.lanToken = token;
       connection.cleanupRegistry.add(() => { void invoke("stop_lan_companion",{token}).catch(error => reportError("lan.stop", error)); });
       ensureConnectionIsActive(connection);
       let sendQueue = Promise.resolve();

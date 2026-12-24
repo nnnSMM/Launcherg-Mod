@@ -26,6 +26,59 @@ struct Runtime {
     host: String,
     active: AtomicBool,
     messages: broadcast::Sender<String>,
+    screenshot: Mutex<Option<(String, Vec<u8>)>>,
+}
+
+impl LanCompanion {
+    pub(crate) fn publish_capture(&self, token: &str, id: String, png: Vec<u8>) {
+        if let Ok(session) = self.0.lock() {
+            if let Some(session) = session.as_ref().filter(|s| s.runtime.token == token) {
+                if let Ok(mut slot) = session.runtime.screenshot.lock() {
+                    *slot = Some((id, png));
+                }
+            }
+        }
+    }
+}
+
+fn take_capture(slot: &mut Option<(String, Vec<u8>)>, id: &str) -> Option<Vec<u8>> {
+    if slot.as_ref()?.0 != id {
+        return None;
+    }
+    slot.take().map(|(_, png)| png)
+}
+
+async fn screenshot(State(runtime): State<Arc<Runtime>>, headers: HeaderMap) -> Response {
+    if !authorized(&runtime, &headers, bearer(&headers)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(id) = headers.get("x-capture-id").and_then(|v| v.to_str().ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let png = runtime
+        .screenshot
+        .lock()
+        .ok()
+        .and_then(|mut slot| take_capture(&mut slot, id));
+    match png {
+        Some(bytes) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("")
 }
 #[derive(Deserialize)]
 struct Credentials {
@@ -113,11 +166,7 @@ async fn receive(
     headers: HeaderMap,
     body: String,
 ) -> StatusCode {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
+    let token = bearer(&headers);
     if !authorized(&runtime, &headers, token) {
         return StatusCode::FORBIDDEN;
     }
@@ -199,9 +248,11 @@ pub async fn start_lan_companion(
         host: host.clone(),
         active: AtomicBool::new(true),
         messages,
+        screenshot: Mutex::new(None),
     });
     let (stop, stopped) = oneshot::channel();
     let router = Router::new()
+        .route("/screenshot", get(screenshot))
         .route("/message", post(receive))
         .route("/events", get(events))
         .fallback(page)
@@ -257,6 +308,13 @@ pub fn send_lan_companion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_matching_capture_can_be_taken_once() {
+        let mut slot = Some(("latest".to_owned(), vec![1, 2]));
+        assert_eq!(take_capture(&mut slot, "older"), None);
+        assert_eq!(take_capture(&mut slot, "latest"), Some(vec![1, 2]));
+        assert_eq!(take_capture(&mut slot, "latest"), None);
+    }
     #[test]
     fn supports_lan_and_vpn_without_public_interfaces() {
         for address in [
