@@ -35,18 +35,21 @@
     | "shortcutGame"
     | "shortcutKey"
     | "pauseShortcutKey"
-    | "screenshotShortcutKey";
+    | "screenshotShortcutKey"
+    | "memoShortcutKey";
   type SaveState = "saved" | "saving" | "error";
   type KeyAction = Exclude<SettingKey, "shortcutGame">;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
     { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。初期設定は F1 です。", example: "例: F1" },
+    { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを別ウィンドウで編集します。初期設定は Ctrl+Shift+M です。", example: "例: Ctrl+Shift+M" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {
     shortcutKey: "",
     pauseShortcutKey: "",
     screenshotShortcutKey: "F1",
+    memoShortcutKey: "Ctrl+Shift+M",
   };
   let recording: KeyAction | null = null;
   let unsupported = false;
@@ -60,12 +63,14 @@
     shortcutKey: "",
     pauseShortcutKey: "",
     screenshotShortcutKey: "",
+    memoShortcutKey: "",
   };
   let saveStates: Record<SettingKey, SaveState> = {
     shortcutGame: "saved",
     shortcutKey: "saved",
     pauseShortcutKey: "saved",
     screenshotShortcutKey: "saved",
+    memoShortcutKey: "saved",
   };
   const saveTimers: Partial<Record<SettingKey, ReturnType<typeof setTimeout>>> = {};
   const queuedWrites: Partial<Record<SettingKey, number>> = {};
@@ -74,6 +79,7 @@
     shortcutKey: 0,
     pauseShortcutKey: 0,
     screenshotShortcutKey: 0,
+    memoShortcutKey: 0,
   };
 
   const setSaveState = (key: SettingKey, state: SaveState) => {
@@ -102,6 +108,9 @@
       case "pauseShortcutKey":
         await commandUpdatePauseShortcutRegistration(String(value) || null);
         break;
+      case "memoShortcutKey":
+        await commandSetAppSetting("memo_shortcut_key", String(value));
+        break;
       case "screenshotShortcutKey":
         await commandUpdateScreenshotShortcutRegistration(String(value) || null);
         break;
@@ -113,6 +122,7 @@
     shortcutKey: "ショートカットキーの保存に失敗しました",
     pauseShortcutKey: "一時停止ショートカットキーの保存に失敗しました",
     screenshotShortcutKey: "スクリーンショット用ショートカットキーの保存に失敗しました",
+    memoShortcutKey: "プレイメモのキーを保存できませんでした",
   };
 
   const persistSetting = async (
@@ -205,6 +215,9 @@
           savedScreenshotShortcutKey && savedScreenshotShortcutKey !== "F12"
             ? savedScreenshotShortcutKey
             : "F1";
+        const memoKey = await commandGetAppSetting("memo_shortcut_key");
+        if (disposed) return;
+        shortcuts.memoShortcutKey = memoKey ?? "Ctrl+Shift+M";
         savedValues = {
           shortcutGame: selectedGameId,
           ...shortcuts,

@@ -120,6 +120,7 @@ fn main() {
     tauri::Builder::default()
         .manage(command::ScreenshotNotifications::default())
         .manage(interface::shortcut::ScreenshotShortcut::default())
+        .manage(interface::shortcut::MemoShortcut::default())
         .manage(interface::shortcut::PendingDmmGuide::default())
         .manage(lan_companion::LanCompanion::default())
         .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
@@ -168,6 +169,10 @@ fn main() {
         .plugin(main_window_state::init())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                // Let the native close finish after window-state has captured the memo size.
+                if window.label().starts_with("play_memo_") {
+                    return;
+                }
                 // Ephemeral screenshot windows must release their WebView resources on close.
                 // Persistent windows (main, overlay, tray_menu) keep their existing hide behavior.
                 if should_destroy_window_on_close(window.label()) {

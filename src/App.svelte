@@ -29,6 +29,7 @@
   import InitializationOverlay from "@/components/UI/InitializationOverlay.svelte";
   import LoadFailure from "@/components/UI/LoadFailure.svelte";
   import RouteLoading from "@/components/UI/RouteLoading.svelte";
+  import { receiveMemoStorage } from "@/store/memoState";
   import { theme } from "@/store/theme";
   const isPublicDemoBuild = __PUBLIC_DEMO_BUILD__;
   const isStandalonePublicPwa = isPublicDemoBuild && isStandalonePwa();
@@ -41,6 +42,10 @@
   let isMounted = false;
   let isLaunchModeReady = !isTauriRuntime;
   let overlayComponentPromise: Promise<ComponentModule> | null = null;
+  const memoGame = /^play_memo_(-?\d+)$/.exec(windowLabel);
+  const playMemo = memoGame
+    ? loadComponentWithDeadline(() => import("@/views/PlayMemo.svelte"), "component.playMemo")
+    : null;
   let screenshotWindowComponentPromise: Promise<ComponentModule> | null = null;
   let trayMenuComponentPromise: Promise<ComponentModule> | null = null;
   let landingComponentPromise: Promise<ComponentModule> | null = null;
@@ -233,9 +238,12 @@
   };
 
   onMount(() => {
-    const syncTheme = (event: StorageEvent) => theme.onStorage(event);
+    const syncStorage = (event: StorageEvent) => {
+      theme.onStorage(event);
+      if (windowLabel === "main") receiveMemoStorage(event);
+    };
     if (!isCompanionRoute) {
-      window.addEventListener("storage", syncTheme);
+      window.addEventListener("storage", syncStorage);
       void theme.initialize().catch((error) => {
         reportError("startup.theme", error);
       });
@@ -311,7 +319,7 @@
       isMounted = false;
       window.removeEventListener("keydown", handleKeydown);
       if (!isCompanionRoute) {
-        window.removeEventListener("storage", syncTheme);
+        window.removeEventListener("storage", syncStorage);
         document.removeEventListener("focusin", handleFocusIn);
         window.removeEventListener("scroll", preventScroll);
       }
@@ -338,6 +346,12 @@
     <svelte:component this={module.default} />
   {:catch error}
     <LoadFailure {error} scope="component.overlay" />
+  {/await}
+{:else if memoGame && playMemo}
+  {#await playMemo then module}
+    <svelte:component this={module.default} gameId={Number(memoGame[1])} />
+  {:catch error}
+    <LoadFailure {error} scope="component.playMemo" />
   {/await}
 {:else if windowLabel === "screenshot_window" && screenshotWindowComponentPromise}
   {#await screenshotWindowComponentPromise then module}

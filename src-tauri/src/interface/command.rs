@@ -5,7 +5,7 @@ use super::{
         collection::{CollectionElement, ProgressLivePayload, ProgressPayload},
     },
     module::{Modules, ModulesExt},
-    shortcut::ScreenshotShortcut,
+    shortcut::{MemoShortcut, ScreenshotShortcut},
 };
 use crate::{
     domain::{
@@ -619,6 +619,13 @@ mod tests {
             Some("Ctrl+Shift+L".to_string())
         );
         assert_eq!(normalize_shortcut_key(Some("   ".to_string())), None);
+    }
+
+    #[test]
+    fn memo_shortcut_distinguishes_default_and_disabled() {
+        assert_eq!(memo_shortcut(None).unwrap(), Some("Control+Shift+M".parse().unwrap()));
+        assert_eq!(memo_shortcut(Some("")).unwrap(), None);
+        assert_eq!(memo_shortcut(Some(" F3 ")).unwrap(), Some("F3".parse().unwrap()));
     }
 
     #[test]
@@ -1292,6 +1299,7 @@ pub async fn update_shortcut_registration(
 
     let state = handle.state::<ScreenshotShortcut>();
     let _screenshot = state.binding.read().await;
+    check_memo_conflict(&modules, new_shortcut).await?;
     if new_shortcut.is_some() {
         ensure_shortcut_not_reserved(
             new_shortcut,
@@ -1376,6 +1384,7 @@ pub async fn update_pause_shortcut_registration(
         "launch shortcut",
     )?;
 
+    check_memo_conflict(&modules, new_shortcut).await?;
     let screenshot_key = match screenshot.active {
         Some(key) => Some(key),
         None => {
@@ -1419,7 +1428,57 @@ async fn saved_screenshot_shortcut(modules: &Modules) -> Result<Shortcut, Comman
     parse_screenshot_shortcut(&key, None)
 }
 
-async fn set_screenshot_binding(
+const MEMO_KEY: &str = "memo_shortcut_key";
+
+fn memo_shortcut(value: Option<&str>) -> anyhow::Result<Option<Shortcut>> {
+    // An explicit empty string disables the key.
+    parse_shortcut_key(Some(value.unwrap_or("Ctrl+Shift+M")))
+}
+
+async fn check_memo_conflict(modules: &Modules, key: Option<Shortcut>) -> Result<(), CommandError> {
+    let saved = modules.collection_use_case().get_app_setting(MEMO_KEY.into()).await?;
+    ensure_shortcut_not_reserved(key, memo_shortcut(saved.as_deref())?, None, "memo shortcut")
+}
+
+async fn bind_memo(
+    handle: &AppHandle,
+    modules: &Modules,
+    change: Option<String>,
+) -> Result<(), CommandError> {
+    // Serialize against all other shortcut settings, including changes while idle.
+    let state = handle.state::<ScreenshotShortcut>();
+    let _guard = state.binding.write().await;
+    let memo = handle.state::<MemoShortcut>();
+    let mut binding = memo.0.write().await;
+    let collection = modules.collection_use_case();
+    let configured = match &change {
+        Some(value) => Some(value.clone()),
+        None => collection.get_app_setting(MEMO_KEY.into()).await?,
+    };
+    let key = memo_shortcut(configured.as_deref())?;
+    if key.is_some() {
+        for setting in ["pause_shortcut_key", "shortcut_key"] {
+            let other = collection.get_app_setting(setting.into()).await?;
+            ensure_shortcut_not_reserved(
+                key, parse_shortcut_key(other.as_deref()).ok().flatten(),
+                configured.as_deref(), setting,
+            )?;
+        }
+        ensure_shortcut_not_reserved(
+            key, Some(saved_screenshot_shortcut(modules).await?),
+            configured.as_deref(), "screenshot shortcut",
+        )?;
+    }
+    let requested = if modules.pause_manager().has_tracking_session() { key } else { None };
+    set_gameplay_binding(handle, &mut binding, requested, async {
+        if let Some(value) = change {
+            collection.set_app_setting(MEMO_KEY.into(), Some(value)).await?;
+        }
+        Ok(())
+    }).await
+}
+
+async fn set_gameplay_binding(
     handle: &AppHandle,
     binding: &mut ShortcutRegistration,
     requested: Option<Shortcut>,
@@ -1458,12 +1517,20 @@ async fn try_screenshot_shortcut(
         )?;
     }
     if modules.pause_manager().has_tracking_session() {
-        set_screenshot_binding(handle, &mut binding, Some(key), async { Ok(()) }).await?;
+        set_gameplay_binding(handle, &mut binding, Some(key), async { Ok(()) }).await?;
     }
     Ok(())
 }
 
-pub(crate) fn prepare_screenshot_shortcut(handle: AppHandle) {
+pub(crate) fn prepare_gameplay_shortcuts(handle: AppHandle) {
+    let app = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let modules = app.state::<Arc<Modules>>();
+        if let Err(error) = bind_memo(&app, &modules, None).await {
+            log::warn!("Failed to register memo shortcut: {error}");
+            let _ = app.emit_to("main", "game-launch-notice", (0, "MEMO_KEY_UNAVAILABLE"));
+        }
+    });
     tauri::async_runtime::spawn(async move {
         let state = handle.state::<ScreenshotShortcut>();
         // Multiple games share one registration and one retry loop.
@@ -1521,7 +1588,7 @@ async fn retry_screenshot_shortcut<F: Future<Output = Result<(), CommandError>>>
     }
 }
 
-pub(crate) async fn release_unused_screenshot_shortcut(handle: &AppHandle) {
+pub(crate) async fn release_unused_gameplay_shortcuts(handle: &AppHandle) {
     let state = handle.state::<ScreenshotShortcut>();
     let mut binding = state.binding.write().await;
     if !handle
@@ -1530,8 +1597,13 @@ pub(crate) async fn release_unused_screenshot_shortcut(handle: &AppHandle) {
         .has_tracking_session()
     {
         state.stopped.notify_waiters();
+        let memo = handle.state::<MemoShortcut>();
+        let mut memo_binding = memo.0.write().await;
+        if let Err(error) = set_gameplay_binding(handle, &mut memo_binding, None, async { Ok(()) }).await {
+            log::warn!("Failed to release memo shortcut: {error}");
+        }
         if let Err(error) =
-            set_screenshot_binding(handle, &mut binding, None, async { Ok(()) }).await
+            set_gameplay_binding(handle, &mut binding, None, async { Ok(()) }).await
         {
             log::warn!("Failed to release screenshot shortcut: {error}");
         }
@@ -1552,6 +1624,7 @@ pub async fn update_screenshot_shortcut_registration(
         .get_app_setting("pause_shortcut_key".to_string())
         .await?;
     let shortcut = parse_screenshot_shortcut(&key, pause.as_deref())?;
+    check_memo_conflict(&modules, Some(shortcut)).await?;
     let launch = modules
         .collection_use_case()
         .get_app_setting("shortcut_key".into())
@@ -1566,7 +1639,7 @@ pub async fn update_screenshot_shortcut_registration(
         .pause_manager()
         .has_tracking_session()
         .then_some(shortcut);
-    set_screenshot_binding(
+    set_gameplay_binding(
         &handle,
         &mut binding,
         requested,
@@ -2018,6 +2091,9 @@ pub async fn set_app_setting(
     key: String,
     value: Option<String>,
 ) -> Result<(), CommandError> {
+    if key == MEMO_KEY {
+        return bind_memo(&app_handle, &modules, Some(value.unwrap_or_default())).await;
+    }
     if key == "screenshot_shortcut_key" {
         return update_screenshot_shortcut_registration(app_handle, modules, value).await;
     }

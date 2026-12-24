@@ -9,7 +9,7 @@
   } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { memo } from "@/store/memoState";
+  import { memo, publishMemo } from "@/store/memoState";
   import { startProcessMap } from "@/store/startProcessMap";
   import { showErrorToast } from "@/lib/toast";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
@@ -44,19 +44,6 @@
     }
   }
   let registeredBgImage: string | null = null;
-  let skyWayImportPromise: Promise<typeof import("@/store/skyway")> | null =
-    null;
-
-  const syncSkyWayMemo = async (
-    workId: number,
-    text: string,
-    isActive: () => boolean,
-  ) => {
-    skyWayImportPromise ??= import("@/store/skyway");
-    const { skyWay } = await skyWayImportPromise;
-    if (!isActive()) return;
-    await skyWay.syncMemo(workId, text);
-  };
 
   $: currentElement = $sidebarCollectionElements.find((e) => e.id === id);
 
@@ -164,6 +151,9 @@
     const isActive = () =>
       !isDestroyed && id === editorId && +params.id === editorId;
     let lastPreview: { target: HTMLElement; text: string } | undefined;
+    const key = `smde_memo-${editorId}`;
+    let saveStatus: HTMLElement;
+    const clock = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit" });
     const easyMDE = new EasyMDE({
       element: node,
       autoDownloadFontAwesome: false,
@@ -180,14 +170,15 @@
       },
       autofocus: false,
       placeholder: "セーブ位置や次の目標などをメモ…",
-      status: ["autosave", "lines", "cursor"],
-      autosave: {
-        enabled: true,
-        delay: 1000,
-        text: "自動保存　",
-        timeFormat: { locale: "ja-JP", format: { hour: "2-digit", minute: "2-digit", second: "2-digit" } },
-        uniqueId: `memo-${editorId}`,
-      },
+      initialValue: localStorage.getItem(key) ?? "",
+      status: [{
+        className: "autosave",
+        defaultValue: (element) => {
+          saveStatus = element;
+          element.textContent = "自動保存";
+        },
+        onUpdate: () => {},
+      }, "lines", "cursor"],
       toolbar: [
         "undo",
         "redo",
@@ -302,42 +293,37 @@
 
     ele?.addEventListener("paste", onPaste);
 
-    const syncTimer = setInterval(() => {
+    // Delayed EasyMDE writes can outlive this editor and overwrite a play memo.
+    const save = () => {
       if (!isActive()) return;
-      const current = easyMDE.value();
-      if ($memo.find((v) => v.workId === editorId)?.value !== current) {
-        memo.update((memos) =>
-          memos.reduce(
-            (acc, cur) => {
-              if (cur.workId !== editorId) acc.push(cur);
-              return acc;
-            },
-            [
-              { workId: editorId, value: current, lastModified: "local" },
-            ] as typeof $memo,
-          ),
-        );
-        void syncSkyWayMemo(editorId, current, isActive).catch((error) => {
-          console.error("Failed to sync memo with SkyWay", error);
-        });
+      const value = easyMDE.value();
+      if (value === (localStorage.getItem(key) ?? "")) return;
+      try {
+        localStorage.setItem(key, value);
+        saveStatus.textContent = "自動保存　" + clock.format(new Date());
+        publishMemo(editorId, value, "local");
+      } catch (error) {
+        saveStatus.textContent = "保存できませんでした";
+        reportError("memo.save", error);
       }
-    }, 1000);
-
+    };
+    easyMDE.codemirror.on("change", save);
     const unsubscribe = memo.subscribe((memos) => {
       if (!isActive()) return;
-      const memo = memos.find((v) => v.workId === editorId);
-      if (memo?.lastModified === "remote" && easyMDE.value() !== memo.value) {
-        easyMDE.value(memo.value);
+      const item = memos.find((v) => v.workId === editorId);
+      if (item?.lastModified === "remote" && easyMDE.value() !== item.value &&
+          item.value === (localStorage.getItem(key) ?? "")) {
+        easyMDE.value(item.value);
       }
     });
     return {
       destroy: () => {
         isDestroyed = true;
+        easyMDE.codemirror.off("change", save);
         cleanupToolbar?.();
         if (editor === easyMDE) editor = null;
         ele?.removeEventListener("paste", onPaste);
         unsubscribe();
-        clearInterval(syncTimer);
         easyMDE.cleanup();
         const wrapper = easyMDE.codemirror.getWrapperElement();
         const container = wrapper.parentElement;

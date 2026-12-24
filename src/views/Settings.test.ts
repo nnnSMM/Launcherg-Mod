@@ -229,6 +229,22 @@ describe("Settings lifecycle", () => {
     return component;
   };
 
+  it("プレイメモの初期キーは撮影キーと重複できず、解除は空文字で保存する", async () => {
+    const component = await openSettings();
+    const input = document.querySelector<HTMLInputElement>("#memoShortcutKey")!;
+    expect(input.value).toBe("Ctrl+Shift+M");
+    input.value = "F1";
+    input.dispatchEvent(new Event("input"));
+    await vi.runAllTimersAsync();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(mocks.invoke).not.toHaveBeenCalledWith("set_app_setting", expect.anything());
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "memo_shortcut_key", value: "" });
+    component.$destroy();
+  });
+
   it("対象ゲームを選択すると起動先を保存し、選択欄にブランドも表示する", async () => {
     const component = await openSettings();
     const select = document.querySelector<HTMLButtonElement>(".ui-select")!;
@@ -327,7 +343,7 @@ describe("Settings lifecycle", () => {
     expect(
       document.querySelector('[aria-label="設定を読み込み中"]'),
     ).not.toBeNull();
-    expect(document.querySelectorAll(".setting")).toHaveLength(4);
+    expect(document.querySelectorAll(".setting")).toHaveLength(5);
     expect(document.querySelector(".shortcut-settings-fields input, .shortcut-settings-fields button")).toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());

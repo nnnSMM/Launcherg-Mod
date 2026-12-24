@@ -18,6 +18,28 @@ pub(crate) struct ScreenshotShortcut {
     pub stopped: tokio::sync::Notify,
 }
 
+#[derive(Default)]
+pub(crate) struct MemoShortcut(pub tokio::sync::RwLock<ShortcutRegistration>);
+
+fn open_play_memo(app: &AppHandle, game_id: i32) -> tauri::Result<()> {
+    let label = format!("play_memo_{game_id}");
+    let window = match app.get_webview_window(&label) {
+        Some(window) => window,
+        None => tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+            .title("プレイメモ")
+            .inner_size(420.0, 360.0)
+            .min_inner_size(260.0, 180.0)
+            .center()
+            .visible(false)
+            .build()?,
+    };
+    if window.is_minimized()? {
+        window.unminimize()?;
+    }
+    window.show()?;
+    window.set_focus()
+}
+
 impl ScreenshotShortcut {
     fn matches(&self, shortcut: Shortcut) -> bool {
         self.binding
@@ -71,11 +93,25 @@ pub(super) fn show_store_shortcut_required(app_handle: &AppHandle, game_id: i32)
 pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
     let modules = app_handle.state::<Arc<Modules>>().inner().clone();
 
-    if app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
+    let memo = app_handle
+        .state::<MemoShortcut>()
+        .0
+        .try_read()
+        .is_ok_and(|binding| binding.active == Some(shortcut));
+    if memo || app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
         if let Some((hwnd, process)) = super::logic::foreground_game_window() {
             let sessions = modules.pause_manager().screenshot_sessions();
             if !sessions.is_empty() {
                 if let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await {
+                    if memo {
+                        if modules.pause_manager().screenshot_sessions().contains(&target.session) {
+                            if let Err(error) = open_play_memo(&app_handle, target.session.game_id) {
+                                log::warn!("Failed to open play memo: {error}");
+                                let _ = app_handle.emit_to("main", "game-launch-notice", (0, "MEMO_OPEN_FAILED"));
+                            }
+                        }
+                        return;
+                    }
                     if let Err(error) =
                         super::command::capture_tracking_game(app_handle, &modules, target, true)
                             .await

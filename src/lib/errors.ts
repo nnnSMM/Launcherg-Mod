@@ -29,6 +29,8 @@ export const getErrorDetail = (error: unknown): string => {
 };
 
 const trackingNotices: ReadonlyMap<string, string> = new Map([
+  ["MEMO_KEY_UNAVAILABLE", "プレイメモのキーを登録できません。ショートカット設定で別のキーを指定してください。"],
+  ["MEMO_OPEN_FAILED", "プレイメモを開けませんでした。"],
   ["SCREENSHOT_KEY_UNAVAILABLE", "撮影キーを登録できません。競合するアプリを終了するか、設定で撮影キーを変更してください。プレイ中は自動で再試行します。"],
   ["SCREENSHOT_KEY_READY", "撮影キーが使えるようになりました。"],
   ["STORE_SHORTCUT_REQUIRED", "起動にはDMM公式ショートカットが必要です。DMM GAMES PLAYERの「マイゲーム」→ 作品の「︙」→「ショートカット作成」を選び、Launchergで「プレイ」を押してください。"],

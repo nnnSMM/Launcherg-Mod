@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: README 利用ガイド更新台帳
 type: maintenance
 status: active
-updated: 2026-12-15
+updated: 2026-12-24
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -21,6 +21,10 @@ links:
 - スクリーンショットが必要な項目は、本文を仮決めせず、ユーザーに画像提供を依頼する。
 - `README.md` へ反映した項目は `status: reflected` に変えるか、履歴として完了日を追記する。
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
+
+## 2026-12-24 未反映
+
+- ゲームを手前にして Ctrl+Shift+M で作品のメモを開く。入力は自動保存され、次回は作品ごとに前の位置と大きさで開く。ショートカット設定で変更・解除できる。
 
 ## 2026-12-15 反映履歴
 

@@ -755,6 +755,12 @@
     ]
   },
   {
+    "path": "src/views/PlayMemo.svelte",
+    "areas": [
+      "host-memo"
+    ]
+  },
+  {
     "path": "src/views/PlayStatusBulkEditor.svelte",
     "areas": [
       "bulk"

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import Memo from "./Memo.svelte";
+import { memo, receiveMemoStorage } from "@/store/memoState";
 import memoSource from "./Memo.svelte?raw";
 
 vi.mock("@/store/sidebarCollectionElements", async () => {
@@ -25,6 +26,46 @@ describe("Memo initial presentation", () => {
   it("recreates the editor when the route changes to another game", () => {
     expect(memoSource).toContain("{#key id}");
     expect(memoSource).toContain("{/key}");
+  });
+
+  it("プレイメモと通常編集を往復しても破棄した画面が追記を上書きしない", async () => {
+    const key = "smde_memo-42";
+    const createRange = document.createRange.bind(document);
+    const measure = vi.spyOn(document, "createRange").mockImplementation(() =>
+      Object.assign(createRange(), {
+        getBoundingClientRect: () => new DOMRect(),
+        getClientRects: () => document.body.getClientRects(),
+      }),
+    );
+    const open = () => new Memo({ target: document.body, props: { params: { id: "42" } } });
+    const editor = () => document.querySelector<HTMLElement & {
+      CodeMirror: { getValue(): string; setValue(value: string): void };
+    }>(".CodeMirror")!.CodeMirror;
+    vi.useFakeTimers();
+    let view: Memo | undefined = open();
+    try {
+      localStorage.setItem(key, "A");
+      receiveMemoStorage(new StorageEvent("storage", { key, newValue: "A" }));
+      expect(editor().getValue()).toBe("A");
+      editor().setValue("B");
+      view.$destroy();
+      expect(localStorage.getItem(key)).toBe("B");
+      view = open();
+      expect(editor().getValue()).toBe("B");
+      localStorage.setItem(key, "C");
+      receiveMemoStorage(new StorageEvent("storage", { key, newValue: "C" }));
+      view.$destroy();
+      view = undefined;
+      localStorage.setItem(key, "CD");
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(localStorage.getItem(key)).toBe("CD");
+    } finally {
+      view?.$destroy();
+      vi.useRealTimers();
+      measure.mockRestore();
+      memo.set([]);
+      localStorage.removeItem(key);
+    }
   });
 
   it("本文を保持して分割とプレビューを切り替え、編集に戻れる", async ({ onTestFinished }) => {
