@@ -59,8 +59,8 @@
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
-    { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。初期設定は F1 です。", example: "例: F1" },
-    { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを開き、もう一度押すと閉じます。初期設定は Ctrl+Shift+M です。", example: "例: Ctrl+Shift+M" },
+    { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。", example: "例: F1" },
+    { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを開き、もう一度押すと閉じます。", example: "例: Ctrl+Shift+M" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {
     shortcutKey: "",
