@@ -169,7 +169,7 @@
         return html;
       },
       autofocus: false,
-      placeholder: "セーブ位置や次の目標などをメモ…",
+      placeholder: "感想や考察、覚えておきたいことをメモ…",
       initialValue: localStorage.getItem(key) ?? "",
       status: [{
         className: "autosave",

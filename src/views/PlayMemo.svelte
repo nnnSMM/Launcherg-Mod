@@ -61,7 +61,7 @@
     {/if}
   </header>
   <textarea bind:this={editor} aria-label="メモの本文" spellcheck="false"
-    placeholder="セーブ位置や次の目標などをメモ…" value={text}
+    placeholder="感想や考察、覚えておきたいことをメモ…" value={text}
     on:input={(event) => save(event.currentTarget.value)} />
   {#if failed}
     <button class="retry" type="button" on:click={() => save(text)}>保存できませんでした。再試行</button>
