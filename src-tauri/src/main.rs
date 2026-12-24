@@ -189,6 +189,10 @@ fn main() {
                     api.prevent_close();
                 }
             }
+            #[cfg(windows)]
+            tauri::WindowEvent::Focused(false) if window.label().starts_with("play_memo_") => {
+                interface::shortcut::reset_memo_taskbar(window.app_handle(), window.label());
+            }
             tauri::WindowEvent::Focused(false) if window.label() == "tray_menu" => {
                 let _ = window.hide();
             }

@@ -21,18 +21,165 @@ pub(crate) struct ScreenshotShortcut {
 #[derive(Default)]
 pub(crate) struct MemoShortcut(pub tokio::sync::RwLock<ShortcutRegistration>);
 
-fn open_play_memo(app: &AppHandle, game_id: i32) -> tauri::Result<()> {
-    let label = format!("play_memo_{game_id}");
-    let window = match app.get_webview_window(&label) {
-        Some(window) => window,
-        None => tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
-            .title("プレイメモ")
-            .inner_size(420.0, 360.0)
-            .min_inner_size(260.0, 180.0)
-            .center()
-            .visible(false)
-            .build()?,
+#[cfg(windows)]
+mod memo_taskbar {
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
+        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        UI::{
+            Shell::{ITaskbarList2, TaskbarList},
+            WindowsAndMessaging::{GetClientRect, GetWindowRect},
+        },
     };
+
+    fn covers_monitor(game: RECT, client: RECT, screen: RECT) -> bool {
+        game.left <= screen.left
+            && game.top <= screen.top
+            && game.right >= screen.right
+            && game.bottom >= screen.bottom
+            && client.right >= screen.right - screen.left
+            && client.bottom >= screen.bottom - screen.top
+    }
+
+    fn fullscreen_on_same_display(game: HWND, memo: HWND) -> bool {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut rect = RECT::default();
+        let mut client = RECT::default();
+        unsafe {
+            let monitor = MonitorFromWindow(game, MONITOR_DEFAULTTONULL);
+            monitor == MonitorFromWindow(memo, MONITOR_DEFAULTTONULL)
+                && GetMonitorInfoW(monitor, &mut info).as_bool()
+                && GetWindowRect(game, &mut rect).is_ok()
+                && GetClientRect(game, &mut client).is_ok()
+                && covers_monitor(rect, client, info.rcMonitor)
+        }
+    }
+
+    // Use the WebView UI thread's COM apartment. Only the memo HWND is marked.
+    pub(super) fn update(window: &tauri::WebviewWindow, game: Option<isize>) {
+        let memo = window.clone();
+        let result = window.run_on_main_thread(move || {
+            let Ok(handle) = memo.hwnd() else { return };
+            let hwnd = HWND(handle.0 as isize);
+            let fullscreen = game.is_some_and(|game| fullscreen_on_same_display(HWND(game), hwnd));
+            let result = unsafe {
+                CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+                    .and_then(|list| {
+                        list.HrInit()?;
+                        list.MarkFullscreenWindow(hwnd, fullscreen)
+                    })
+            };
+            if let Err(error) = result {
+                log::warn!("Failed to update play memo taskbar mode: {error}");
+            }
+        });
+        if let Err(error) = result {
+            log::warn!("Failed to schedule play memo taskbar update: {error}");
+        }
+    }
+
+    #[test]
+    fn only_full_display_game_content_qualifies() {
+        let screen = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        let client = RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        };
+        assert!(covers_monitor(screen, client, screen));
+        assert!(!covers_monitor(
+            screen,
+            RECT {
+                bottom: 1040,
+                ..client
+            },
+            screen
+        ));
+        assert!(!covers_monitor(
+            RECT {
+                left: -1900,
+                ..screen
+            },
+            client,
+            screen
+        ));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn reset_memo_taskbar(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
+        memo_taskbar::update(&window, None);
+    }
+}
+
+fn memo_game_id(label: &str) -> Option<i32> {
+    label.strip_prefix("play_memo_")?.parse().ok()
+}
+
+pub(crate) fn close_play_memos(app: &AppHandle, game: Option<i32>) {
+    for (label, window) in app.webview_windows() {
+        if let Some(id) = memo_game_id(&label) {
+            if game.is_none() || game == Some(id) {
+                if let Err(error) = window.close() {
+                    log::warn!("Failed to close play memo: {error}");
+                }
+            }
+        }
+    }
+}
+
+async fn toggle_play_memo(
+    app: &AppHandle,
+    target: CaptureTarget,
+    game_hwnd: isize,
+) -> tauri::Result<()> {
+    let label = format!("play_memo_{}", target.session.game_id);
+    let window = match app.get_webview_window(&label) {
+        Some(window) if window.is_visible()? && !window.is_minimized()? => return window.close(),
+        Some(window) => window,
+        None => tauri::WebviewWindowBuilder::new(
+            app,
+            label,
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("プレイメモ")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .resizable(true)
+        .focused(false)
+        .inner_size(420.0, 360.0)
+        .min_inner_size(260.0, 180.0)
+        .center()
+        .visible(false)
+        .build()?,
+    };
+    // A game can finish or the key can be disabled before the WebView is registered.
+    let state = app.state::<MemoShortcut>();
+    let binding = state.0.read().await;
+    let manager = app.state::<Arc<Modules>>();
+    if binding.active.is_none()
+        || !manager
+            .pause_manager()
+            .screenshot_sessions()
+            .contains(&target.session)
+    {
+        return window.close();
+    }
+    #[cfg(windows)]
+    memo_taskbar::update(&window, Some(game_hwnd));
     if window.is_minimized()? {
         window.unminimize()?;
     }
@@ -98,16 +245,40 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
         .0
         .try_read()
         .is_ok_and(|binding| binding.active == Some(shortcut));
+    // While typing, the foreground window belongs to Launcherg, not the game.
+    if memo {
+        for (label, window) in app_handle.webview_windows() {
+            let Some(id) = memo_game_id(&label) else {
+                continue;
+            };
+            if window.is_focused().unwrap_or(false) {
+                if let Err(error) = window.close() {
+                    log::warn!("Failed to close play memo: {error}");
+                } else {
+                    super::logic::focus_tracking_game(modules.pause_manager(), id);
+                }
+                return;
+            }
+        }
+    }
     if memo || app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
         if let Some((hwnd, process)) = super::logic::foreground_game_window() {
             let sessions = modules.pause_manager().screenshot_sessions();
             if !sessions.is_empty() {
                 if let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await {
                     if memo {
-                        if modules.pause_manager().screenshot_sessions().contains(&target.session) {
-                            if let Err(error) = open_play_memo(&app_handle, target.session.game_id) {
+                        if modules
+                            .pause_manager()
+                            .screenshot_sessions()
+                            .contains(&target.session)
+                        {
+                            if let Err(error) = toggle_play_memo(&app_handle, target, hwnd).await {
                                 log::warn!("Failed to open play memo: {error}");
-                                let _ = app_handle.emit_to("main", "game-launch-notice", (0, "MEMO_OPEN_FAILED"));
+                                let _ = app_handle.emit_to(
+                                    "main",
+                                    "game-launch-notice",
+                                    (0, "MEMO_OPEN_FAILED"),
+                                );
                             }
                         }
                         return;
@@ -166,6 +337,15 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memo_toggle_targets_only_game_memo_labels() {
+        assert_eq!(memo_game_id("play_memo_42"), Some(42));
+        assert_eq!(memo_game_id("play_memo_-2"), Some(-2));
+        for label in ["main", "overlay", "play_memo_", "play_memo_1_preview"] {
+            assert_eq!(memo_game_id(label), None);
+        }
+    }
 
     #[tokio::test]
     async fn screenshot_binding_only_matches_the_active_registration_without_waiting() {

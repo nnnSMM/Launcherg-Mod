@@ -2400,6 +2400,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
 
     async fn release_shared_controls(&self) {
         if let Some(_guard) = self.pause_manager.current_owner_guard(self.tracking_owner) {
+            crate::interface::shortcut::close_play_memos(&self.handle, Some(self.element_id));
             if !self.pause_manager.has_paused_game_except(None) {
                 if let Err(error) = crate::interface::logic::dismiss_pause_indicator(&self.handle) {
                     log::warn!("Failed to hide pause indicator: {error}");

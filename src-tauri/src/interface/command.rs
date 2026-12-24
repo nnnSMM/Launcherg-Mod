@@ -1475,7 +1475,11 @@ async fn bind_memo(
             collection.set_app_setting(MEMO_KEY.into(), Some(value)).await?;
         }
         Ok(())
-    }).await
+    }).await?;
+    if key.is_none() {
+        super::shortcut::close_play_memos(handle, None);
+    }
+    Ok(())
 }
 
 async fn set_gameplay_binding(

@@ -1,0 +1,9 @@
+{
+  "identifier": "play-memo",
+  "description": "Window controls for the borderless play memo.",
+  "windows": ["play_memo_*"],
+  "permissions": [
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging"
+  ]
+}

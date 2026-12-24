@@ -13,6 +13,7 @@ it("作品ごとの本文を即時保存し、他のウィンドウの変更と�
   const view = new PlayMemo({ target: document.body, props: { gameId: 42 } });
   try {
     const input = document.querySelector("textarea")!;
+    expect(document.querySelector("header button")).toBeNull();
     expect(input.value).toBe("# 前回");
     input.value += "\n次の目標";
     input.dispatchEvent(new Event("input"));
