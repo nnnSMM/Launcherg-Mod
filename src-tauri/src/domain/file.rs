@@ -1063,8 +1063,16 @@ pub fn get_game_candidates_by_exe_path(
     let match_folders = !is_internet_shortcut(filepath);
     let skip_file = is_engine_name(&filename) || matches!(filename.as_str(), "game" | "start");
     let filename = remove_word(&filename);
-    let folder_id =
-        get_path_specific_game_id(grandparent.as_deref(), &parent).filter(|_| match_folders);
+    // Steam版の英語フォルダ名は旧PC版の副題に一致するため、通常の部分一致より先に判定する。
+    let folder_id = if parent == "witch on the holy night"
+        && grandparent.as_deref() == Some("common")
+        && Path::new(filepath).file_name().is_some_and(|name| name.eq_ignore_ascii_case("WoH.exe"))
+        && steamapps_ancestor(Path::new(filepath)).is_some()
+    {
+        Some(35045)
+    } else {
+        get_path_specific_game_id(grandparent.as_deref(), &parent).filter(|_| match_folders)
+    };
     // ファイル名が略称でも、同じ題名で始まる正式名のフォルダがあれば通常の照合を優先する。
     let names_edition = |dir: &str| {
         dir.len() > filename.len()
@@ -1721,6 +1729,21 @@ mod tests {
     fn test_get_game_candidates_bgi_from_exact_derived_parent_folder() {
         let path = r"E:\VisualNovel\枕\サクラノ詩 春ノ雪\BGI.exe";
         assert_eq!(candidate_ids(&BGI_GAMES[..2], path, 0.8, 1), [11396]);
+    }
+
+    #[test]
+    fn witch_on_the_holy_night_selects_steam_edition_only_for_steam_executable() {
+        let games = [
+            (10935, "魔法使いの夜 -witch on the holy night-"),
+            (35045, "魔法使いの夜"),
+        ];
+        let steam = "D:/SteamLibrary/steamapps/common/WITCH ON THE HOLY NIGHT/WoH.exe";
+        assert_eq!(candidate_ids(&games, steam, 0.8, 1), [35045]);
+        assert_eq!(candidate_ids(&games, steam, 0.2, 5), [35045]);
+        let outside = "D:/Games/common/WITCH ON THE HOLY NIGHT/WoH.exe";
+        assert_eq!(candidate_ids(&games, outside, 0.8, 1), [10935]);
+        let original = "D:/Games/魔法使いの夜 -WITCH ON THE HOLY NIGHT-/魔法使いの夜.exe";
+        assert_eq!(candidate_ids(&games, original, 0.8, 1), [10935]);
     }
 
     #[test]
