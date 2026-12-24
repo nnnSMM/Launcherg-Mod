@@ -12,6 +12,11 @@
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import Skeleton from "@/components/UI/Skeleton.svelte";
   import { showErrorToast } from "@/lib/toast";
+  import {
+    DEFAULT_PLAY_MEMO_TRANSPARENCY,
+    PLAY_MEMO_TRANSPARENCY_KEY,
+    readPlayMemoTransparency,
+  } from "@/lib/playMemoTransparency";
   import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
   import {
     commandGetAllElements,
@@ -29,6 +34,18 @@
   let retryLoad: () => void;
   let showHelp = false;
   let width = 0;
+  let memoTransparency = readPlayMemoTransparency();
+
+  function setMemoTransparency(value: number) {
+    try {
+      localStorage.setItem(PLAY_MEMO_TRANSPARENCY_KEY, JSON.stringify(value));
+      memoTransparency = value;
+    } catch (error) {
+      reportError("settings.memoTransparency", error);
+      showErrorToast("プレイメモの透明度を保存できませんでした。");
+      memoTransparency = readPlayMemoTransparency();
+    }
+  }
 
   const AUTO_SAVE_DEBOUNCE_MS = 350;
   type SettingKey =
@@ -458,6 +475,29 @@
             {/if}
           </div>
         {/each}
+        <div class="setting">
+          <div class="description">
+            <h3><label for="memoTransparency">プレイメモの背景透明度</label></h3>
+            <p id="memoTransparencyHelp">右に動かすほどゲーム画面が透けます。文字の濃さは変わりません。</p>
+          </div>
+          {#if isLoading}
+            <Skeleton height="34px" />
+          {:else}
+            <div class="transparency">
+              <input id="memoTransparency" type="range" min="0" max="100" step="1"
+                aria-describedby="memoTransparencyHelp" aria-valuetext={memoTransparency + "%"}
+                value={memoTransparency}
+                on:input={(event) => {
+                  setMemoTransparency(event.currentTarget.valueAsNumber);
+                  event.currentTarget.valueAsNumber = memoTransparency;
+                }} />
+              <output for="memoTransparency">{memoTransparency}%</output>
+              <button type="button" on:click={() => setMemoTransparency(DEFAULT_PLAY_MEMO_TRANSPARENCY)}>
+                初期値に戻す
+              </button>
+            </div>
+          {/if}
+        </div>
         <div class="save-state" role="status" aria-label={isLoading ? "設定を読み込み中" : undefined}>
           {#if isLoading}設定を読み込み中…
           {:else if Object.values(saveStates).includes("saving")}保存中…
@@ -500,6 +540,9 @@
     padding: 22px 0;
   }
   .setting + .setting { border-top: 1px solid var(--color-border-primary); }
+  .transparency { display: flex; gap: 12px; align-items: center; }
+  .transparency input { flex: 1; min-width: 0; height: 34px; accent-color: var(--focus); cursor: pointer; }
+  .transparency output { min-width: 4ch; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
   h3 { font-size: 15px; line-height: 1.55; font-weight: 600; }
   .description p, .instructions p {
     margin: 4px 0 0;

@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { shouldStartTitlebarDrag } from "@/lib/titlebarDrag";
   import { commandGetCollectionElement } from "@/lib/command";
+  import { PLAY_MEMO_TRANSPARENCY_KEY, readPlayMemoTransparency } from "@/lib/playMemoTransparency";
 
   export let gameId: number;
   const key = `smde_memo-${gameId}`;
@@ -10,6 +11,7 @@
   let text = localStorage.getItem(key) ?? "";
   let failed = false;
   let editor: HTMLTextAreaElement;
+  let transparency = readPlayMemoTransparency();
 
   onMount(() => {
     editor.focus();
@@ -38,13 +40,16 @@
   }
 
   function receive(event: StorageEvent) {
+    if (event.key === PLAY_MEMO_TRANSPARENCY_KEY || event.key === null) {
+      transparency = readPlayMemoTransparency();
+    }
     if (!failed && event.key === key) text = localStorage.getItem(key) ?? "";
   }
 </script>
 
 <svelte:window on:storage={receive} on:focus={() => editor?.focus()} />
 
-<section data-design-memo aria-label="プレイメモ">
+<section data-design-memo aria-label="プレイメモ" style:--memo-opacity={(100 - transparency) / 100}>
   <!-- svelte-ignore a11y-no-static-element-interactions -->
   <header on:mousedown={drag}>
     <h1 title={title}>{title}</h1>
@@ -77,8 +82,8 @@
     overflow: hidden;
     color: rgb(var(--ink));
     background:
-      linear-gradient(145deg, #ffffff12, transparent 55%),
-      rgb(var(--glass) / .74);
+      linear-gradient(145deg, rgb(255 255 255 / calc(.095 * var(--memo-opacity))), transparent 55%),
+      rgb(var(--glass) / var(--memo-opacity));
     box-shadow: inset 0 0 0 1px var(--glint), inset 0 1px 0 #ffffff18;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Yu Gothic UI", sans-serif;
   }
@@ -95,7 +100,7 @@
     align-items: center;
     min-height: 46px;
     padding: 0 20px;
-    background: rgb(var(--ink) / .045);
+    background: rgb(var(--ink) / calc(.06 * var(--memo-opacity)));
     box-shadow: inset 0 -1px rgb(var(--ink) / .08);
     cursor: default;
   }

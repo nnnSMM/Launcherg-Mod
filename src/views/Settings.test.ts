@@ -37,6 +37,7 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 import Settings from "./Settings.svelte";
+import { PLAY_MEMO_TRANSPARENCY_KEY } from "@/lib/playMemoTransparency";
 import DiscordSettings from "@/components/DiscordSettings.svelte";
 import SettingPopover from "@/components/Work/SettingPopover.svelte";
 
@@ -229,6 +230,29 @@ describe("Settings lifecycle", () => {
     return component;
   };
 
+  it("背景透明度を入力中に保存し、再表示後も初期値に戻せる", async () => {
+    localStorage.removeItem(PLAY_MEMO_TRANSPARENCY_KEY);
+    let component = await openSettings();
+    const slider = () => document.querySelector<HTMLInputElement>("#memoTransparency")!;
+    try {
+      expect(slider().value).toBe("26");
+      slider().value = "83";
+      slider().dispatchEvent(new Event("input"));
+      expect(localStorage.getItem(PLAY_MEMO_TRANSPARENCY_KEY)).toBe("83");
+      component.$destroy();
+      component = await openSettings();
+      expect(slider().value).toBe("83");
+      expect(document.querySelector("output")?.textContent).toBe("83%");
+      findButton("初期値に戻す")!.click();
+      await vi.runAllTimersAsync();
+      expect(slider().value).toBe("26");
+      expect(localStorage.getItem(PLAY_MEMO_TRANSPARENCY_KEY)).toBe("26");
+    } finally {
+      component.$destroy();
+      localStorage.removeItem(PLAY_MEMO_TRANSPARENCY_KEY);
+    }
+  });
+
   it("プレイメモの初期キーは撮影キーと重複できず、解除は空文字で保存する", async () => {
     const component = await openSettings();
     const input = document.querySelector<HTMLInputElement>("#memoShortcutKey")!;
@@ -343,7 +367,7 @@ describe("Settings lifecycle", () => {
     expect(
       document.querySelector('[aria-label="設定を読み込み中"]'),
     ).not.toBeNull();
-    expect(document.querySelectorAll(".setting")).toHaveLength(5);
+    expect(document.querySelectorAll(".setting")).toHaveLength(6);
     expect(document.querySelector(".shortcut-settings-fields input, .shortcut-settings-fields button")).toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());

@@ -2,10 +2,35 @@ import { expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import PlayMemo from "./PlayMemo.svelte";
+import { PLAY_MEMO_TRANSPARENCY_KEY } from "@/lib/playMemoTransparency";
 import { memo, receiveMemoStorage } from "@/store/memoState";
 
 vi.mock("@/lib/command", () => ({ commandGetCollectionElement: async () => ({ gamename: "作品" }) }));
 vi.mock("@/store/skyway", () => ({ skyWay: { syncMemo: vi.fn() } }));
+
+it("起動時と別ウィンドウの変更時に背景透明度を読み、本文を保持する", async () => {
+  const key = PLAY_MEMO_TRANSPARENCY_KEY;
+  localStorage.setItem(key, "60");
+  const view = new PlayMemo({ target: document.body, props: { gameId: 42 } });
+  try {
+    const opacity = () => document.querySelector<HTMLElement>("[data-design-memo]")!.style.getPropertyValue("--memo-opacity");
+    expect(opacity()).toBe("0.4");
+    const input = document.querySelector("textarea")!;
+    input.value = "メモ";
+    input.dispatchEvent(new Event("input"));
+    for (const [value, expected] of [["0", "1"], ["100", "0"], ["123", "0.74"]]) {
+      localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+      await tick();
+      expect(opacity()).toBe(expected);
+      expect(input.value).toBe("メモ");
+    }
+  } finally {
+    view.$destroy();
+    localStorage.removeItem(key);
+    localStorage.removeItem("smde_memo-42");
+  }
+});
 
 it("作品ごとの本文を即時保存し、他のウィンドウの変更と削除を反映する", async () => {
   const key = "smde_memo-42";
