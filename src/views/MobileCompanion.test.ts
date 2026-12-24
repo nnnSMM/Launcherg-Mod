@@ -154,6 +154,32 @@ describe("MobileCompanion connection and drafts", () => {
     expect(requests()).toEqual(games.map(g => g.thumbnailPath));
   });
 
+  it("詳細とプレイ画面は表紙の実寸を優先し、縦長の表紙はタイトルの横に配置する", async () => {
+    stubImageUrls();
+    await mount();
+    await receive({ type: "library_response", games: [
+      { ...game(1), thumbnailPath: "a.png", thumbnailWidth: 1280, thumbnailHeight: 720 },
+    ] });
+    await select(1);
+    await receive({ type: "image_metadata", key: 1, path: "a.png", mimeType: "image/webp", totalChunkLength: 1 });
+    onData.emit(new Uint8Array([1, 0, 8]).buffer);
+    await tick();
+    expect(document.querySelector(".detail-overview.wide")).not.toBeNull();
+    const img = document.querySelector<HTMLImageElement>(".detail-overview .detail-thumb img")!;
+    Object.defineProperties(img, {
+      currentSrc: {value: "blob:cover"}, naturalWidth: {value: 400}, naturalHeight: {value: 600},
+    });
+    img.dispatchEvent(new Event("load"));
+    await tick();
+    expect(document.querySelector(".detail-overview.wide")).toBeNull();
+    await track(1);
+    document.querySelector<HTMLButtonElement>(".bottom-nav button[aria-label='操作']")!.click();
+    await tick();
+    const header = document.querySelector<HTMLElement>(".controller-header.with-art")!;
+    expect(header.classList.contains("wide")).toBe(false);
+    expect(Number(header.style.getPropertyValue("--cover-ratio"))).toBeCloseTo(2 / 3);
+  });
+
   it("PCで修復中の表紙は次の周期で再取得し、成功済みの表紙は再要求しない", async () => {
     stubImageUrls();
     await mount();

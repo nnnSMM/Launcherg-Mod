@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workHero } from "@/components/Work/workHero";
   import LibraryIcon from "@/components/UI/LibraryIcon.svelte";
   import BrandMark from "@/components/UI/BrandMark.svelte";
   import { onDestroy, onMount, tick } from "svelte";
@@ -411,6 +412,16 @@
       ? null
       : games.find((game) => game.id === selectedGameId) ?? null;
   $: selectedThumbnailUrl = selectedGame ? imageUrlsByPath[selectedGame.thumbnailPath?.trim() ?? ""] : undefined;
+  let measuredCover: { url: string; width: number; height: number } | undefined;
+  const measureCover = (event: Event) => {
+    const img = event.currentTarget as HTMLImageElement;
+    if (img.currentSrc !== selectedThumbnailUrl || !img.naturalWidth) return;
+    measuredCover = { url: img.currentSrc, width: img.naturalWidth, height: img.naturalHeight };
+  };
+  $: coverSize = measuredCover && measuredCover.url === selectedThumbnailUrl ? measuredCover : null;
+  $: hero = workHero(undefined, coverSize?.width || selectedGame?.thumbnailWidth || 0,
+    coverSize?.height || selectedGame?.thumbnailHeight || 0);
+  $: wideCover = !!selectedThumbnailUrl && !hero.framed;
   $: playingGames = games.filter(
     (game) => game.playStatus === PLAY_STATUS.Playing,
   );
@@ -1618,10 +1629,14 @@
           <span class="i-material-symbols:arrow-back-rounded text-[20px]" />
           <span>一覧</span>
         </button>
-        <div class="detail-overview">
+        <div class="detail-overview art-header" class:wide={wideCover} class:with-art={!!selectedThumbnailUrl}
+          style:--cover-ratio={hero.ratio} style:--cover-limit={hero.limit}>
+          {#if selectedThumbnailUrl}
+            <img class="art-backdrop" src={selectedThumbnailUrl} alt="" />
+          {/if}
           <div class="detail-thumb">
             {#if selectedThumbnailUrl}
-              <img src={selectedThumbnailUrl} alt="" />
+              <img src={selectedThumbnailUrl} alt="" on:load={measureCover} />
             {:else}
               <span aria-hidden="true">{Array.from(selectedGame.title)[0]}</span>
             {/if}
@@ -1728,10 +1743,14 @@
   <section class="content controller-content" class:controller-mode={true} class:hidden={activeView !== 'controller'}>
     {#if canControl && selectedGame}
       <section class="controller-panel">
-        <div class="controller-header">
+        <div class="controller-header art-header" class:wide={wideCover} class:with-art={!!selectedThumbnailUrl}
+          style:--cover-ratio={hero.ratio} style:--cover-limit={hero.limit}>
+          {#if selectedThumbnailUrl}
+            <img class="art-backdrop" src={selectedThumbnailUrl} alt="" />
+          {/if}
           <div class="detail-thumb">
             {#if selectedThumbnailUrl}
-              <img src={selectedThumbnailUrl} alt="" />
+              <img src={selectedThumbnailUrl} alt="" on:load={measureCover} />
             {:else}
               <span aria-hidden="true">{Array.from(selectedGame.title)[0]}</span>
             {/if}
@@ -1740,7 +1759,7 @@
             <div class="controller-kicker">プレイ中</div>
             <div class="controller-game">{selectedGame.title}</div>
             <div class="controller-status">
-              {isPaused ? "一時停止中" : "記録中"} ・ {formatPlayTime(selectedGame.totalPlayTimeSeconds)}
+              {isPaused ? "一時停止中" : "記録中"} ・ <span>{formatPlayTime(selectedGame.totalPlayTimeSeconds)}</span>
             </div>
           </div>
           <button
@@ -2367,6 +2386,8 @@
     font-weight: 700;
   }
 
+  .controller-status span { white-space: nowrap; }
+
   .controller-header {
     display: flex;
     justify-content: space-between;
@@ -2426,8 +2447,83 @@
   }
 
   .detail-thumb { aspect-ratio: 4 / 5; }
-  .detail-overview img { object-fit: contain; }
   .controller-header .detail-thumb { flex: 0 0 23%; }
+
+  .art-header.with-art {
+    --art-height: clamp(156px, 26dvh, 280px);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 12px;
+    padding: 12px;
+    gap: 12px;
+    grid-template-columns: 44% minmax(0, 1fr);
+  }
+  .controller-header.with-art {
+    --art-height: clamp(120px, 19dvh, 200px);
+    gap: 10px;
+  }
+  .art-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(18px) saturate(1.2);
+    transform: scale(1.18);
+    opacity: .2;
+    mask-image: linear-gradient(110deg, black, transparent 105%);
+  }
+  .with-art .detail-thumb {
+    width: min(100%, var(--cover-limit, 100%));
+    aspect-ratio: var(--cover-ratio);
+    max-height: var(--art-height);
+    border: 0;
+    background: transparent;
+    justify-self: center;
+  }
+  .controller-header.with-art .detail-thumb { flex: 0 0 min(38%, var(--cover-limit, 100%)); }
+  .with-art .detail-thumb img { object-fit: contain; }
+  .art-header.wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0 12px 12px;
+  }
+  .wide .art-backdrop { mask-image: linear-gradient(black 45%, transparent 110%); opacity: .34; }
+  .art-header.wide .detail-thumb {
+    grid-column: 1 / -1;
+    width: calc(100% + 24px);
+    max-width: none;
+    aspect-ratio: clamp(1.5, var(--cover-ratio), 3);
+  }
+  .detail-overview.wide > div:last-child { grid-column: 1 / -1; }
+  .detail-overview.wide > div:last-child, .wide .controller-header-text {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .wide .detail-title, .wide .controller-game { grid-area: 1 / 1; margin: 0; }
+  .wide .detail-kicker, .wide .controller-kicker {
+    grid-area: 1 / 2;
+    background: var(--selected);
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+  .wide .detail-brand, .wide .controller-status { grid-column: 1 / -1; margin: 0; }
+  .detail-overview.wide { --art-height: clamp(156px, 23dvh, 280px); }
+  .controller-header.wide { --art-height: clamp(120px, 17dvh, 200px); }
+  @media (max-height: 620px) {
+    .art-header.with-art {
+      display: flex;
+      padding: 8px;
+      --art-height: 100px;
+    }
+    .art-header.with-art .detail-thumb { flex: 0 0 38%; width: 38%; }
+    .detail-overview.wide > div:last-child, .wide .controller-header-text { display: block; min-width: 0; }
+    .wide .controller-kicker, .wide .detail-kicker { display: inline-block; margin-bottom: 4px; }
+  }
 
   .detail-stats {
     display: grid;
