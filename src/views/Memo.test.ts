@@ -8,11 +8,68 @@ vi.mock("@/store/sidebarCollectionElements", async () => {
   const { readable } = await import("svelte/store");
   return { sidebarCollectionElements: readable([{ id: 1, gamename: "作品名" }]) };
 });
-vi.mock("@/lib/command", () => ({ commandUploadImage: vi.fn(), commandSaveScreenshotByPid: vi.fn() }));
+const screenshots = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/command", () => ({ commandUploadImage: vi.fn(), commandGetAllScreenshots: screenshots }));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => "tauri-src://" + path }));
 vi.mock("@/store/skyway", () => ({ skyWay: { syncMemo: vi.fn() } }));
 vi.mock("@/lib/toast", () => ({ showErrorToast: vi.fn() }));
 
 describe("Memo initial presentation", () => {
+  it("プレイ後にこの作品と全作品を切り替え、選んだ原画像だけを挿入する", async ({ onTestFinished }) => {
+    const createRange = document.createRange.bind(document);
+    const measure = vi.spyOn(document, "createRange").mockImplementation(() =>
+      Object.assign(createRange(), {
+        getBoundingClientRect: () => new DOMRect(),
+        getClientRects: () => document.body.getClientRects(),
+      }),
+    );
+    const proto = HTMLDialogElement.prototype;
+    const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    const original = Object.getOwnPropertyDescriptor(proto, "showModal");
+    Object.defineProperty(proto, "showModal", {
+      configurable: true, value(this: HTMLDialogElement) { this.open = true; },
+    });
+    const key = "smde_memo-1";
+    onTestFinished(() => {
+      if (original) Object.defineProperty(proto, "showModal", original);
+      else Reflect.deleteProperty(proto, "showModal");
+      focus.mockRestore();
+      measure.mockRestore();
+      localStorage.removeItem(key);
+      memo.set([]);
+    });
+    const shot = { id: 1, gameId: 1, filename: "C:/game-memos/1/a.png", createdAt: "2026-01-01" };
+    const filename = "C:/My Games (PC)/game-memos/2/b.png";
+    screenshots.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      shot, { ...shot, id: 2, gameId: 2, filename, thumbnailFilename: "thumb.jpg" },
+    ]);
+    localStorage.setItem(key, "感想");
+    const view = new Memo({ target: document.body, props: { params: { id: "1" } } });
+    const button = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    const cards = () => document.querySelectorAll<HTMLButtonElement>("dialog .screenshot-card");
+    try {
+      button("スクリーンショットを挿入").click();
+      await vi.waitFor(() => expect(document.querySelector("dialog[open]")?.textContent).toContain("スクリーンショットがありません"));
+      button("閉じる").click();
+      await tick();
+      expect(localStorage.getItem(key)).toBe("感想");
+      button("スクリーンショットを挿入").click();
+      await vi.waitFor(() => expect(cards()).toHaveLength(1));
+      expect(cards()[0].querySelector("img")?.alt).toBe(shot.filename);
+      document.querySelectorAll<HTMLButtonElement>("dialog button[aria-pressed]")[1].click();
+      await tick();
+      expect(cards()).toHaveLength(2);
+      cards()[1].click();
+      await tick();
+      expect(document.querySelector("dialog")).toBeNull();
+      expect(localStorage.getItem(key)).toBe(`感想\n![](<${filename}>)\n`);
+      button("プレビュー").click();
+      await vi.waitFor(() => expect(document.querySelector(".editor-preview-active img")?.getAttribute("src")).toBe("tauri-src://" + filename));
+    } finally {
+      view.$destroy();
+    }
+  });
+
   it("waits for game metadata before changing the background", () => {
     expect(memoSource).toContain("$: bgImage = currentElement");
     expect(memoSource).toMatch(/: null;\s+\$: if \(bgImage\)/);

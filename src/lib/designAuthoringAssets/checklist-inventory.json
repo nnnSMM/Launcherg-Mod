@@ -167,6 +167,7 @@
   {
     "path": "src/components/ScreenshotWindow/ScreenshotGrid.svelte",
     "areas": [
+      "host-memo",
       "screenshot-window"
     ]
   },
@@ -620,6 +621,12 @@
     "path": "src/components/Work/LinkToSidebar.svelte",
     "areas": [
       "work-overview"
+    ]
+  },
+  {
+    "path": "src/components/Work/MemoScreenshotPicker.svelte",
+    "areas": [
+      "host-memo"
     ]
   },
   {

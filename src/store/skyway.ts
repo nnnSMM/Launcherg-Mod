@@ -125,11 +125,11 @@ const createSkyWay = () => {
   };
 
   const getMemoImagePaths = (text: string) => {
-    const regex = /!\[.*?\]\((.*?)\)/g;
+    const regex = /!\[.*?\]\((?:<([^>\r\n]+)>|([^)\r\n]*))\)/g;
     const paths: string[] = [];
     let match: RegExpExecArray | null = null;
     while ((match = regex.exec(text)) !== null) {
-      paths.push(match[1]);
+      paths.push(match[1] ?? match[2]);
     }
 
     return paths;

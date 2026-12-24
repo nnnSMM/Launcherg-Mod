@@ -3,17 +3,13 @@
   import "easymde/dist/easymde.min.css";
   import EasyMDE from "easymde";
   import { readImage } from "@tauri-apps/plugin-clipboard-manager";
-  import {
-    commandSaveScreenshotByPid,
-    commandUploadImage,
-  } from "@/lib/command";
+  import { commandUploadImage } from "@/lib/command";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
   import { memo, publishMemo } from "@/store/memoState";
-  import { startProcessMap } from "@/store/startProcessMap";
-  import { showErrorToast } from "@/lib/toast";
-  import { getFriendlyErrorMessage, reportError } from "@/lib/errors";
-  import { onDestroy } from "svelte";
+  import MemoScreenshotPicker from "@/components/Work/MemoScreenshotPicker.svelte";
+  import { reportError } from "@/lib/errors";
+  import { onDestroy, tick } from "svelte";
   import { parseMarkdown } from "@/lib/markdown";
   import { backgroundState } from "@/store/background";
   import { handleMarkdownClick } from "@/lib/utils";
@@ -34,6 +30,7 @@
   let mode: MemoMode = "edit";
   let width = 0;
   let editor: EasyMDE | null = null;
+  let selectScreenshot: ((path: string) => void) | null = null;
 
   function changeMode(next: MemoMode) {
     if (!editor || next === mode) return;
@@ -215,21 +212,8 @@
         },
         {
           name: "screenshot",
-          action: async () => {
-            if (!isActive()) return;
-            const startProcessId = $startProcessMap[editorId];
-            try {
-              const screenshotPath = await commandSaveScreenshotByPid(
-                editorId,
-                startProcessId,
-              );
-              if (!isActive()) return;
-              insertImage(screenshotPath);
-            } catch (e) {
-              if (!isActive()) return;
-              reportError("memo.screenshot.capture", e);
-              showErrorToast(getFriendlyErrorMessage(e, "スクリーンショットの取得に失敗しました"));
-            }
+          action: () => {
+            if (isActive()) selectScreenshot = insertImage;
           },
           className: "fa fa-desktop",
           title: "スクリーンショットを挿入",
@@ -237,7 +221,8 @@
         "preview",
         "side-by-side",
       ],
-      imagesPreviewHandler: (imagePath) => convertFileSrc(imagePath),
+      // EasyMDE passes the raw Markdown destination, including angle brackets.
+      imagesPreviewHandler: (imagePath) => convertFileSrc(imagePath.replace(/^<([^>]+)>$/, "$1")),
     });
     editor = easyMDE;
     mode = "edit";
@@ -275,19 +260,14 @@
     };
     const insertImage = (imagePath: string) => {
       if (!isActive()) return;
-      const cursor = easyMDE.codemirror.getCursor();
-      const prev = easyMDE.value();
-      const lines = prev.split("\n");
-      const newLines: string[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        newLines.push(lines[i]);
-        if (i === cursor.line) {
-          newLines.push(`![](${imagePath})`);
-          newLines.push("");
-        }
-      }
-      easyMDE.codemirror.setValue(newLines.join("\n"));
-      easyMDE.codemirror.setCursor({ line: cursor.line + 2, ch: 0 });
+      const cm = easyMDE.codemirror;
+      const { line } = cm.getCursor();
+      const ch = cm.getLine(line).length;
+      const path = /[\s()]/.test(imagePath) ? "<" + imagePath + ">" : imagePath;
+      cm.replaceRange((ch ? "\n" : "") + "![](" + path + ")\n", { line, ch });
+      cm.setCursor({ line: line + (ch ? 2 : 1), ch: 0 });
+      // A modal dialog keeps the editor inert until Svelte removes it.
+      void tick().then(() => { if (isActive()) cm.focus(); });
     };
     const ele = node.closest(".EasyMDEContainer") || node.parentElement;
 
@@ -319,6 +299,7 @@
     return {
       destroy: () => {
         isDestroyed = true;
+        if (selectScreenshot === insertImage) selectScreenshot = null;
         easyMDE.codemirror.off("change", save);
         cleanupToolbar?.();
         if (editor === easyMDE) editor = null;
@@ -357,6 +338,15 @@
     <div class="memo-page">
       <textarea id="mde" use:mde />
     </div>
+    {#if selectScreenshot}
+      <MemoScreenshotPicker gameId={id}
+        on:select={(event) => {
+          const insert = selectScreenshot;
+          selectScreenshot = null;
+          insert?.(event.detail);
+        }}
+        on:close={() => selectScreenshot = null} />
+    {/if}
   {/key}
 </div>
 

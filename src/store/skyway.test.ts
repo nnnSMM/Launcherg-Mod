@@ -679,6 +679,11 @@ describe("skyWay connection ownership", () => {
     expect(fixture.localDataStream.write.mock.calls.some(([value]) =>
       typeof value === "string" && value.includes('"image_metadata"') && value.includes(path),
     )).toBe(true);
+    const spaced = "C:/My Games (PC)/game-memos/1/image.png";
+    await skyWay.syncMemo(1, "![](<" + spaced + ">)");
+    expect(mocks.readMemoImage).toHaveBeenCalledWith(1, spaced);
+    await skyWay.syncMemo(1, "![](<C:/My Games (PC)/game-memos/2/image.png>)");
+    expect(mocks.readMemoImage).toHaveBeenCalledTimes(2);
     mocks.readMemoImage.mockRejectedValueOnce(new Error("outside resolved root"));
     await skyWay.syncMemo(1, "![junction](C:/save/game-memos/1/link.png)");
     expect(fixture.localDataStream.write.mock.calls.some(([value]) =>
