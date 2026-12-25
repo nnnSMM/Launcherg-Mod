@@ -43,7 +43,7 @@ it("紹介ページとREADMEから同じYouTubeの紹介動画を開ける", () 
   try {
     const video = document.querySelector<HTMLAnchorElement>('.hero a[href^="https://www.youtube.com/watch"]')!;
     expect(video.textContent).toContain("YouTube");
-    expect(new URL(video.href).searchParams.get("v")).toBe("ugvuFqi5I9c");
+    expect(new URL(video.href).searchParams.get("v")).toBe("swsQemN2Lg0");
     expect(readFileSync("README.md", "utf8")).toContain(`](${video.href})`);
   } finally {
     page.$destroy();
