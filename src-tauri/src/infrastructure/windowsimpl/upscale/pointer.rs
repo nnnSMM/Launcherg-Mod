@@ -1,6 +1,8 @@
 //! Keep Windows in charge of hit testing, focus, capture and button state.
 //! Only the pointer's image is scaled to the output. The real pointer stays
 //! over the source, so even controls in another process get native input.
+mod speed;
+
 use super::overlay::Layout;
 use anyhow::{ensure, Result};
 use std::sync::Mutex;
@@ -35,6 +37,7 @@ struct Capture {
     previous: RECT,
     applied: RECT,
     hidden: bool,
+    speed: Option<speed::Adjustment>,
 }
 
 // The desktop has one pointer. ExitRequested can terminate the process
@@ -44,6 +47,11 @@ static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 pub(crate) fn release_pointer() {
     let mut state = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(capture) = state.take() else { return };
+    if let Some(speed) = capture.speed {
+        if let Err(error) = speed.restore() {
+            log::warn!("Failed to restore mouse speed: {error}");
+        }
+    }
     unsafe {
         if capture.hidden && !MagShowSystemCursor(true).as_bool() {
             log::warn!("Failed to restore the system cursor");
@@ -139,6 +147,7 @@ impl Pointer {
                     previous,
                     applied,
                     hidden: false,
+                    speed: None,
                 });
                 ClipCursor(Some(&applied))?;
                 // Windows can constrain the request to the virtual desktop.
@@ -156,6 +165,12 @@ impl Pointer {
                     "could not hide system cursor"
                 );
                 capture.hidden = true;
+                // Adjust once, after capture succeeded. Keep native input usable
+                // if Windows cannot read or change the pointer settings.
+                match speed::Adjustment::apply(layout) {
+                    Ok(speed) => capture.speed = speed,
+                    Err(error) => log::warn!("Failed to adjust fullscreen mouse speed: {error}"),
+                }
                 actual != layout.client
             };
             if limited {
