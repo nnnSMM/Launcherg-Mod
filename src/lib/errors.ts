@@ -31,8 +31,9 @@ export const getErrorDetail = (error: unknown): string => {
 const trackingNotices: ReadonlyMap<string, string> = new Map([
   ["MEMO_KEY_UNAVAILABLE", "プレイメモのキーを登録できません。ショートカット設定で別のキーを指定してください。"],
   ["MEMO_OPEN_FAILED", "プレイメモを開けませんでした。"],
-  ["UPSCALE_KEY_UNAVAILABLE", "超解像のキーを登録できません。ショートカット設定で別のキーを指定してください。"],
-  ["UPSCALE_FAILED", "超解像を開始または継続できませんでした。ゲームを画面より小さいウィンドウにして、もう一度お試しください。"],
+  ["UPSCALE_KEY_UNAVAILABLE", "超解像のキーを登録できません。自動で再試行します。競合が続く場合は別のキーを指定してください。"],
+  ["UPSCALE_KEY_READY", "超解像のキーが使えるようになりました。"],
+  ["UPSCALE_FAILED", "全画面表示できませんでした。対象のウィンドウを前面にしてもう一度お試しください。"],
   ["UPSCALE_NOT_FOCUSED", "ゲームを前面で確認できませんでした。「5秒後に開始」を押してゲームに切り替えてください。"],
   ["UPSCALE_SESSION_ENDED", "プレイ状況が変わりました。作品画面からもう一度お試しください。"],
   ["UPSCALE_BUSY", "超解像を切り替え中です。少し待ってからもう一度お試しください。"],

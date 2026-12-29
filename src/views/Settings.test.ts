@@ -296,6 +296,7 @@ describe("Settings lifecycle", () => {
 
   it("超解像は未割り当てで始まり、キーの重複を防ぎ、画質とキーを個別に保存する", async () => {
     const component = await openSettings();
+    expect(document.body.textContent).toContain("最前面のウィンドウ");
     const input = document.querySelector<HTMLInputElement>("#upscaleShortcutKey")!;
     expect(input.value).toBe("");
     expect(findButton("標準")?.getAttribute("aria-pressed")).toBe("true");

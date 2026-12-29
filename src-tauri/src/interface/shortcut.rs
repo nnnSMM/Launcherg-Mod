@@ -243,19 +243,6 @@ pub(super) fn show_store_shortcut_required(app_handle: &AppHandle, game_id: i32)
 pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
     let modules = app_handle.state::<Arc<Modules>>().inner().clone();
 
-    let upscale = app_handle.state::<UpscaleShortcut>();
-    let toggle = upscale
-        .binding
-        .try_read()
-        .ok()
-        .and_then(|key| (key.active == Some(shortcut)).then(|| upscale.toggle()));
-    if let Some(start) = toggle {
-        if let Some(active) = start {
-            upscale::start_foreground(&app_handle, modules, active).await;
-        }
-        return;
-    }
-
     let memo = app_handle
         .state::<MemoShortcut>()
         .0

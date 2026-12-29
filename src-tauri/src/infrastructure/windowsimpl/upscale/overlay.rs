@@ -49,13 +49,13 @@ impl Layout {
         let (w, h) = (client.right - client.left, client.bottom - client.top);
         let (sw, sh) = (screen.right - screen.left, screen.bottom - screen.top);
         ensure!(
-            w > 0 && h > 0 && w < sw && h < sh && w <= 8192 && h <= 8192,
-            "game must be smaller than the monitor"
+            w > 0 && h > 0 && sw > 0 && sh > 0 && w <= 8192 && h <= 8192,
+            "invalid monitor or capture dimensions"
         );
         let factor = (sw as f64 / w as f64).min(sh as f64 / h as f64);
         let (dw, dh) = (
-            (w as f64 * factor).round() as i32,
-            (h as f64 * factor).round() as i32,
+            (w as f64 * factor).round().max(1.) as i32,
+            (h as f64 * factor).round().max(1.) as i32,
         );
         let (left, top) = ((sw - dw) / 2, (sh - dh) / 2);
         let content = RECT {

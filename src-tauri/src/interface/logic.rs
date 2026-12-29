@@ -153,6 +153,19 @@ fn game_window(hwnd: HWND) -> bool {
     hwnd.0 != 0 && unsafe { IsWindowVisible(hwnd).as_bool() && GetWindow(hwnd, GW_OWNER).0 == 0 }
 }
 
+// Explicit scaling follows the actual foreground HWND, including owned
+// windows and processes that Launcherg didn't start. No process handle needed.
+#[cfg(windows)]
+pub(crate) fn foreground_window() -> Option<(isize, u32)> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    Some((hwnd.0, window_pid(hwnd)?))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn foreground_window() -> Option<(isize, u32)> {
+    None
+}
+
 #[cfg(windows)]
 pub(crate) fn foreground_game_window() -> Option<(isize, ProcessKey)> {
     let hwnd = unsafe { GetForegroundWindow() };

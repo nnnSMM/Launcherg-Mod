@@ -5,6 +5,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::interface::{
     logic,
@@ -64,6 +65,7 @@ impl Profile {
 pub(crate) struct UpscaleShortcut {
     pub binding: tokio::sync::RwLock<ShortcutRegistration>,
     pub warmup: crate::infrastructure::windowsimpl::upscale::Warmup,
+    pub(crate) stopped: tokio::sync::Notify,
     worker: Mutex<Weak<AtomicBool>>,
     generation: AtomicU64,
 }
@@ -94,6 +96,7 @@ impl UpscaleShortcut {
     }
 
     pub(crate) fn stop(&self) {
+        self.stopped.notify_one();
         self.warmup.cancel();
         let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
         self.generation.fetch_add(1, Ordering::Release);
@@ -103,33 +106,78 @@ impl UpscaleShortcut {
     }
 }
 
-pub(super) async fn start_foreground(
-    app: &AppHandle,
-    modules: Arc<Modules>,
-    active: Arc<AtomicBool>,
-) {
-    let Some((hwnd, process)) = logic::foreground_game_window() else {
-        return;
+// Capture the target in the hotkey callback, before dispatching async work.
+// A late task must never redirect the request to a newly focused window.
+pub(crate) fn handle_key(app: &AppHandle, key: Shortcut) -> bool {
+    let state = app.state::<UpscaleShortcut>();
+    let Some(request) = state
+        .binding
+        .try_read()
+        .ok()
+        .and_then(|binding| (binding.active == Some(key)).then(|| state.toggle()))
+    else {
+        return false;
     };
-    let sessions = modules.pause_manager().screenshot_sessions();
-    let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await else {
-        return;
+    let Some(active) = request else { return true };
+    let Some((hwnd, pid)) = logic::foreground_window() else {
+        log::warn!("Upscale shortcut: no foreground window");
+        let _ = app.emit_to("main", "game-launch-notice", (0, "UPSCALE_FAILED"));
+        return true;
     };
-    start(app, modules, active, target.session, hwnd, process).await;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let modules = app.state::<Arc<Modules>>().inner().clone();
+        start(&app, modules, active, hwnd, Source::Foreground(pid)).await;
+    });
+    true
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Foreground(u32),
+    Tracked(TrackingSession, ProcessKey),
+}
+
+impl Source {
+    fn current(self, hwnd: isize, modules: &Modules) -> bool {
+        match self {
+            Self::Foreground(pid) => logic::foreground_window() == Some((hwnd, pid)),
+            Self::Tracked(session, process) => {
+                modules.pause_manager().session_for_process(session.process) == Some(session)
+                    && logic::foreground_game_window() == Some((hwnd, process))
+            }
+        }
+    }
+
+    async fn profile(self, hwnd: isize, modules: &Modules) -> Option<Profile> {
+        let game_id = match self {
+            Self::Tracked(session, _) => session.game_id,
+            Self::Foreground(pid) => {
+                let sessions = modules.pause_manager().screenshot_sessions();
+                if sessions.is_empty() {
+                    return None;
+                }
+                let process = crate::usecase::game_tracker::query_process_key(pid)?;
+                CaptureTarget::for_shortcut(&sessions, hwnd, process)
+                    .await?
+                    .session
+                    .game_id
+            }
+        };
+        Profile::read(modules, game_id).await.ok()
+    }
 }
 
 async fn start(
     app: &AppHandle,
     modules: Arc<Modules>,
     active: Arc<AtomicBool>,
-    session: TrackingSession,
     hwnd: isize,
-    process: ProcessKey,
+    source: Source,
 ) {
     let collection = modules.collection_use_case();
-    let profile = Profile::read(&modules, session.game_id)
-        .await
-        .unwrap_or_default();
+    // A game match customizes the preset. It never gates an explicit shortcut.
+    let profile = source.profile(hwnd, &modules).await.unwrap_or_default();
     let global = collection
         .get_app_setting("upscale_model".into())
         .await
@@ -146,11 +194,7 @@ async fn start(
     let result = std::thread::Builder::new()
         .name("game-upscale".into())
         .spawn(move || {
-            let current = || {
-                active.load(Ordering::Acquire)
-                    && modules.pause_manager().session_for_process(session.process) == Some(session)
-                    && logic::foreground_game_window() == Some((hwnd, process))
-            };
+            let current = || active.load(Ordering::Acquire) && source.current(hwnd, &modules);
             if !current() {
                 return;
             }
@@ -226,7 +270,14 @@ pub(crate) async fn start_game_upscale(
         if let Some((hwnd, process)) = logic::foreground_game_window() {
             if belongs_to_session(&modules, session, hwnd, process).await {
                 let active = state.reserve(Some(generation)).ok_or("UPSCALE_BUSY")?;
-                start(&handle, modules, active, session, hwnd, process).await;
+                start(
+                    &handle,
+                    modules,
+                    active,
+                    hwnd,
+                    Source::Tracked(session, process),
+                )
+                .await;
                 return Ok(());
             }
         }
@@ -294,7 +345,14 @@ pub(crate) fn on_game_started(handle: AppHandle, owner: TrackingOwner, once: boo
                                 == Some(window.2)
                         {
                             if let Some(active) = state.reserve(Some(generation)) {
-                                start(&handle, modules, active, session, hwnd, process).await;
+                                start(
+                                    &handle,
+                                    modules,
+                                    active,
+                                    hwnd,
+                                    Source::Tracked(session, process),
+                                )
+                                .await;
                             }
                             return;
                         }

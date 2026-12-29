@@ -151,7 +151,20 @@ fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
         layout.map(POINT { x: -240, y: 979 }, true),
         Some(POINT { x: -521, y: 629 })
     );
-    assert!(Layout::fit(screen, screen).is_err());
+    let full = Layout::fit(screen, screen).unwrap();
+    assert_eq!(full.content.right, 1920);
+    assert_eq!(full.content.bottom, 1080);
+    let wide = Layout::fit(
+        screen,
+        RECT {
+            right: 1920,
+            bottom: 1020,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!((wide.content.top, wide.content.bottom), (30, 1050));
+    assert!(Layout::fit(RECT::default(), client).is_err());
     assert!(Layout::fit(screen, RECT::default()).is_err());
     assert_eq!(layout.damage([0, 0, 800, 600]), None);
     assert_eq!(
@@ -177,12 +190,16 @@ fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
 #[test]
 #[ignore = "requires a Windows graphics session and hardware D3D11"]
 fn restart_capture_worker() -> Result<()> {
-    let warmup = Warmup::default();
-    for _ in 0..3 {
-        warmup.start();
-        let _device = warmup.device()?;
-        std::thread::spawn(|| -> Result<()> {
+    let warmup = Arc::new(Warmup::default());
+    for prewarm in [false, false, true] {
+        if prewarm {
+            warmup.start();
+        }
+        let worker = warmup.clone();
+        std::thread::spawn(move || -> Result<()> {
+            let _apartment = worker.apartment().expect("MTA lease");
             let _guard = take::initialize_winrt()?;
+            let _device = worker.device()?;
             ensure!(GraphicsCaptureSession::IsSupported()?);
             Ok(())
         })

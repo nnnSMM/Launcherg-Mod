@@ -536,6 +536,16 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[test]
+    fn upscale_key_stays_registered_while_idle_but_memo_remains_game_only() {
+        let key = Some("Ctrl+Shift+U".parse().unwrap());
+        assert_eq!(requested_play_key(UPSCALE_KEY, key, false), key);
+        assert_eq!(requested_play_key(UPSCALE_KEY, key, true), key);
+        assert_eq!(requested_play_key(UPSCALE_KEY, None, false), None);
+        assert_eq!(requested_play_key(MEMO_KEY, key, false), None);
+        assert_eq!(requested_play_key(MEMO_KEY, key, true), key);
+    }
+
+    #[test]
     fn managed_memo_images_reject_external_other_game_and_oversized_files() {
         let root = std::env::temp_dir().join(format!("launcherg-memo-image-{}", uuid::Uuid::new_v4()));
         let save_root = root.join("save");
@@ -682,7 +692,8 @@ mod tests {
         let state = ScreenshotShortcut::default();
         let start = tokio::time::Instant::now();
         let attempts = std::cell::Cell::new(0);
-        retry_screenshot_shortcut(
+        retry_shortcut(
+            SCREENSHOT_NOTICES,
             state.stopped.notified(),
             || true,
             || async {
@@ -695,6 +706,29 @@ mod tests {
         .await;
         assert_eq!(attempts.get(), 1);
         assert!(start.elapsed().is_zero());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn upscale_key_recovers_after_another_application_releases_it() {
+        use std::cell::{Cell, RefCell};
+        let attempts = Cell::new(0);
+        let notices = RefCell::new(Vec::new());
+        retry_shortcut(
+            UPSCALE_NOTICES,
+            std::future::pending(),
+            || true,
+            || async {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    return Err(anyhow::anyhow!("key in use").into());
+                }
+                Ok(())
+            },
+            |code| notices.borrow_mut().push(code),
+        )
+        .await;
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(notices.into_inner(), ["UPSCALE_KEY_UNAVAILABLE", "UPSCALE_KEY_READY"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -712,7 +746,8 @@ mod tests {
             let attempts = Cell::new(0);
             let notices = RefCell::new(Vec::new());
             let start = tokio::time::Instant::now();
-            retry_screenshot_shortcut(
+            retry_shortcut(
+                SCREENSHOT_NOTICES,
                 std::future::pending(),
                 || attempts.get() < limit,
                 || async {
@@ -1465,6 +1500,36 @@ async fn check_play_key_conflicts(
     Ok(())
 }
 
+fn requested_play_key(setting: &str, key: Option<Shortcut>, tracking: bool) -> Option<Shortcut> {
+    key.filter(|_| setting == UPSCALE_KEY || tracking)
+}
+
+pub(crate) fn prepare_upscale_shortcut(handle: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let modules = handle.state::<Arc<Modules>>();
+        let state = handle.state::<UpscaleShortcut>();
+        // Re-read the saved setting under the same lock as edits. Clearing the
+        // key during a conflict must not bring the old shortcut back.
+        retry_shortcut(
+            UPSCALE_NOTICES,
+            // Play-time persistence can cancel shutdown. Only the application's
+            // actual exit request ends this process-wide registration.
+            state.stopped.notified(),
+            || true,
+            || bind_play_key(&handle, &modules, UPSCALE_KEY, None),
+            |code| {
+                if code == UPSCALE_NOTICES.1
+                    && !state.binding.try_read().is_ok_and(|key| key.active.is_some())
+                {
+                    return;
+                }
+                let _ = handle.emit_to("main", "game-launch-notice", (0, code));
+            },
+        )
+        .await;
+    });
+}
+
 async fn bind_play_key(
     handle: &AppHandle,
     modules: &Modules,
@@ -1509,11 +1574,8 @@ async fn bind_play_key(
             "screenshot shortcut",
         )?;
     }
-    let requested = if modules.pause_manager().has_tracking_session() {
-        key
-    } else {
-        None
-    };
+    let tracking = modules.pause_manager().has_tracking_session();
+    let requested = requested_play_key(setting, key, tracking);
     set_gameplay_binding(handle, &mut binding, requested, async {
         if let Some(value) = change {
             collection
@@ -1524,7 +1586,7 @@ async fn bind_play_key(
     })
     .await?;
     if setting == UPSCALE_KEY {
-        if requested.is_none() {
+        if requested.is_none() || !tracking {
             upscale.warmup.cancel();
         } else {
             upscale.warmup.start();
@@ -1583,14 +1645,13 @@ pub(crate) fn prepare_gameplay_shortcuts(handle: AppHandle) {
     let app = handle.clone();
     tauri::async_runtime::spawn(async move {
         let modules = app.state::<Arc<Modules>>();
-        for (setting, notice) in [
-            (MEMO_KEY, "MEMO_KEY_UNAVAILABLE"),
-            (UPSCALE_KEY, "UPSCALE_KEY_UNAVAILABLE"),
-        ] {
-            if let Err(error) = bind_play_key(&app, &modules, setting, None).await {
-                log::warn!("Failed to register {setting}: {error}");
-                let _ = app.emit_to("main", "game-launch-notice", (0, notice));
-            }
+        if let Err(error) = bind_play_key(&app, &modules, MEMO_KEY, None).await {
+            log::warn!("Failed to register memo shortcut: {error}");
+            let _ = app.emit_to("main", "game-launch-notice", (0, "MEMO_KEY_UNAVAILABLE"));
+        }
+        let upscale = app.state::<UpscaleShortcut>();
+        if upscale.binding.read().await.active.is_some() {
+            upscale.warmup.start();
         }
     });
     tauri::async_runtime::spawn(async move {
@@ -1603,7 +1664,8 @@ pub(crate) fn prepare_gameplay_shortcuts(handle: AppHandle) {
         };
         let _retry = state.retry.lock().await;
         let modules = handle.state::<Arc<Modules>>();
-        retry_screenshot_shortcut(
+        retry_shortcut(
+            SCREENSHOT_NOTICES,
             stopped,
             || modules.pause_manager().has_tracking_session(),
             || try_screenshot_shortcut(&handle, &modules),
@@ -1615,15 +1677,19 @@ pub(crate) fn prepare_gameplay_shortcuts(handle: AppHandle) {
     });
 }
 
-async fn retry_screenshot_shortcut<F: Future<Output = Result<(), CommandError>>>(
+const SCREENSHOT_NOTICES: (&str, &str) = ("SCREENSHOT_KEY_UNAVAILABLE", "SCREENSHOT_KEY_READY");
+const UPSCALE_NOTICES: (&str, &str) = ("UPSCALE_KEY_UNAVAILABLE", "UPSCALE_KEY_READY");
+
+async fn retry_shortcut<F: Future<Output = Result<(), CommandError>>>(
+    (unavailable, ready): (&'static str, &'static str),
     stopped: impl Future<Output = ()>,
-    tracking: impl Fn() -> bool,
+    enabled: impl Fn() -> bool,
     register: impl Fn() -> F,
     notify: impl Fn(&'static str),
 ) {
     tokio::pin!(stopped);
     let mut notified = false;
-    while tracking() {
+    while enabled() {
         let result = tokio::select! {
             biased;
             _ = &mut stopped => return,
@@ -1631,14 +1697,14 @@ async fn retry_screenshot_shortcut<F: Future<Output = Result<(), CommandError>>>
         };
         match result {
             Ok(()) => {
-                if notified && tracking() {
-                    notify("SCREENSHOT_KEY_READY");
+                if notified && enabled() {
+                    notify(ready);
                 }
                 return;
             }
-            Err(error) if !notified && tracking() => {
-                log::warn!("Failed to register screenshot shortcut: {error}");
-                notify("SCREENSHOT_KEY_UNAVAILABLE");
+            Err(error) if !notified && enabled() => {
+                log::warn!("{unavailable}: {error}");
+                notify(unavailable);
                 notified = true;
             }
             Err(_) => {}
@@ -1659,14 +1725,8 @@ pub(crate) async fn release_unused_gameplay_shortcuts(handle: &AppHandle) {
         .has_tracking_session()
     {
         state.stopped.notify_waiters();
-        let upscale = handle.state::<UpscaleShortcut>();
-        let mut upscale_binding = upscale.binding.write().await;
-        upscale.stop();
-        if let Err(error) =
-            set_gameplay_binding(handle, &mut upscale_binding, None, async { Ok(()) }).await
-        {
-            log::warn!("Failed to release upscale shortcut: {error}");
-        }
+        // A manually scaled window may be unrelated to the game that ended.
+        handle.state::<UpscaleShortcut>().warmup.cancel();
         let memo = handle.state::<MemoShortcut>();
         let mut memo_binding = memo.0.write().await;
         if let Err(error) = set_gameplay_binding(handle, &mut memo_binding, None, async { Ok(()) }).await {

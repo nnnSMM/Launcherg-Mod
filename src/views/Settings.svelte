@@ -64,9 +64,9 @@
   let upscaleFps = 60;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
+    { key: "upscaleShortcutKey", title: "リアルタイム超解像", detail: "Launchergの常駐中は、最前面のウィンドウをいつでも全画面にできます。ゲーム以外でも使えます。同じキーか Alt+Tab で解除します。", example: "例: Ctrl+Shift+U" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
     { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。", example: "例: F1" },
-    { key: "upscaleShortcutKey", title: "リアルタイム超解像", detail: "ウィンドウでプレイ中のゲームを全画面に拡大します。同じキーか Alt+Tab で解除します。キー未設定でも作品画面の「超解像」から使えます。", example: "例: Ctrl+Shift+U" },
     { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを開き、もう一度押すと閉じます。", example: "例: Ctrl+Shift+M" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {
@@ -441,6 +441,7 @@
           {@const key = action.key}
           {@const reset = key === "screenshotShortcutKey"}
           {@const waiting = recording === key}
+          {#if key === "upscaleShortcutKey"}<h2>ウィンドウの全画面表示</h2>{/if}
           {#if key === "pauseShortcutKey"}<h2>プレイ中の操作</h2>{/if}
           <div class="setting">
             <div class="description">

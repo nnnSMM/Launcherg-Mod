@@ -145,6 +145,9 @@ fn main() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
+                    if interface::shortcut::upscale::handle_key(app, *shortcut) {
+                        return;
+                    }
                     let app_handle = app.clone();
                     let shortcut = *shortcut;
                     tauri::async_runtime::spawn(async move {
@@ -231,6 +234,7 @@ fn main() {
                 // Modulesの初期化を先に行う
                 let modules = Arc::new(tauri::async_runtime::block_on(Modules::new(app.handle()))?);
                 app.manage(modules);
+                command::prepare_upscale_shortcut(app.handle().clone());
 
                 app.manage(TrayLeftClickMenuToken::new());
 

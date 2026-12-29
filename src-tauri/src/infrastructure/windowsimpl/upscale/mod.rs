@@ -87,15 +87,20 @@ pub(crate) struct Warmup {
 }
 
 impl Warmup {
+    // A foreground shortcut can run before any game has been tracked.
+    // Keep the MTA alive across cold starts as well as prewarmed starts.
+    fn apartment(&self) -> Option<Arc<Apartment>> {
+        self.apartment
+            .get_or_init(|| unsafe { CoIncrementMTAUsage().ok().map(|c| Arc::new(Apartment(c))) })
+            .clone()
+    }
+
     pub(crate) fn start(&self) {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_some() {
             return;
         }
-        let apartment = self
-            .apartment
-            .get_or_init(|| unsafe { CoIncrementMTAUsage().ok().map(|c| Arc::new(Apartment(c))) })
-            .clone();
+        let apartment = self.apartment();
         let (tx, rx) = mpsc::channel();
         if std::thread::Builder::new().name("upscale-device".into()).spawn(move || {
             if apartment.is_some() {
@@ -146,7 +151,11 @@ pub(crate) fn launch_bounds(
         }
     }
     let layout = Layout::measure(game).ok()?;
-    Some((layout.screen, layout.client))
+    // An explicit shortcut may scale any window. Never automatically
+    // cover a game that already fills either axis of its monitor.
+    let (c, s) = (layout.client, layout.screen);
+    (c.right - c.left < s.right - s.left && c.bottom - c.top < s.bottom - s.top)
+        .then_some((s, c))
 }
 
 pub(crate) fn responds(hwnd: isize) -> bool {
@@ -175,6 +184,7 @@ pub(crate) fn run(
     #[cfg(test)]
     let activation = Instant::now();
     let game = HWND(hwnd);
+    let _apartment = warmup.apartment();
     let _winrt = take::initialize_winrt()?;
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
