@@ -426,10 +426,13 @@ impl Recurrent {
         width: u32,
         height: u32,
         scale: u32,
-        fps: u32,
+        fps: Option<u32>,
     ) -> Result<Self> {
         let plan = Plan::new(width, height);
-        let bytes = width as u64 * height as u64 * (3 * 32 + 8 + 8 * scale as u64 * scale as u64);
+        // The fixed two-pass guide only reads and writes state 0.
+        let state_count = if fps.is_some() { 3 } else { 1 };
+        let bytes =
+            width as u64 * height as u64 * (state_count * 32 + 8 + 8 * scale as u64 * scale as u64);
         ensure!(
             matches!(scale, 2 | 3) && plan.regions.len() <= 4096 && bytes <= 800 * 1024 * 1024,
             "recurrent state exceeds GPU budget"
@@ -454,7 +457,7 @@ impl Recurrent {
             };
             device.CreateBuffer(&buffer, None, Some(&mut work))?;
         }
-        let states = (0..3)
+        let states = (0..state_count)
             .map(|_| {
                 Texture::new(
                     device,
@@ -466,7 +469,11 @@ impl Recurrent {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        let programs = if scale == 2 {
+        let mut budget = Budget::new(fps.unwrap_or(60), width, height, scale);
+        let programs = if fps.is_none() {
+            budget.forced = Some(1);
+            vec![Program::fused(device, Fused::Guided)?]
+        } else if scale == 2 {
             vec![
                 Program::fused(device, Fused::Basic)?,
                 Program::fused(device, Fused::Project)?,
@@ -490,8 +497,8 @@ impl Recurrent {
             programs,
             readback: readback.context("tile readback")?,
             compare: shader(device, shader!("compare"))?,
-            budget: Budget::new(fps, width, height, scale),
-            timer: Timer::new(device).ok(),
+            budget,
+            timer: fps.and_then(|_| Timer::new(device).ok()),
             damage: None,
         })
     }
@@ -592,6 +599,9 @@ impl Recurrent {
         input: &Texture,
         residual: &Texture,
     ) -> Result<()> {
+        if self.budget.forced.is_some() {
+            return Ok(());
+        }
         self.plan.edits.push(self.plan.full());
         self.plan.build(self.scale, self.programs[0].radius, 1);
         let sync = || -> Result<()> {

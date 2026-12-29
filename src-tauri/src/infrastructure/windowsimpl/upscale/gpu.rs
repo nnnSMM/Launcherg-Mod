@@ -80,6 +80,12 @@ pub(super) struct Pipeline {
     network: Network,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RecurrentMode {
+    Adaptive { scale: u32, fps: u32 },
+    Guide8,
+}
+
 enum Network {
     Fixed(Fixed),
     Recurrent(Box<Recurrent>),
@@ -162,9 +168,12 @@ impl Pipeline {
         device: &ID3D11Device,
         width: u32,
         height: u32,
-        scale: u32,
-        fps: u32,
+        mode: RecurrentMode,
     ) -> Result<Self> {
+        let (scale, fps) = match mode {
+            RecurrentMode::Adaptive { scale, fps } => (scale, Some(fps)),
+            RecurrentMode::Guide8 => (2, None),
+        };
         let network =
             Network::Recurrent(Box::new(Recurrent::new(device, width, height, scale, fps)?));
         let allocate =

@@ -137,6 +137,15 @@ fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
         layout.map(POINT { x: -241, y: 979 }, false),
         Some(POINT { x: -521, y: 629 })
     );
+    // Fractional 1.8x scaling: symmetric clicks near either edge.
+    assert_eq!(
+        layout.map(POINT { x: -1679, y: -99 }, false),
+        Some(POINT { x: -1319, y: 31 })
+    );
+    assert_eq!(
+        layout.map(POINT { x: -242, y: 978 }, false),
+        Some(POINT { x: -522, y: 628 })
+    );
     assert_eq!(layout.map(POINT { x: -240, y: 979 }, false), None);
     assert_eq!(
         layout.map(POINT { x: -240, y: 979 }, true),
@@ -308,9 +317,13 @@ fn capture_to_present() -> Result<()> {
             warmup.start();
             produce(Instant::now(), 36);
             let start = Instant::now();
+            let preset =
+                std::env::var("LAUNCHERG_UPSCALE_PRESET").unwrap_or_else(|_| "loop".into());
+            ensure!(matches!(preset.as_str(), "loop" | "guide8"));
+            println!("preset={preset}");
             let presented = std::thread::scope(|scope| {
                 scope.spawn(|| produce(start, 198));
-                run(game.0, "loop", fps, &warmup, || {
+                run(game.0, &preset, fps, &warmup, || {
                     start.elapsed() < Duration::from_millis(3300)
                 })
             })?;
@@ -643,6 +656,9 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             ("balanced", Some(BALANCED), None, 60),
             ("quality", Some(QUALITY), None, 60),
         ];
+        if factor == 2 {
+            cases.push(("guide8", None, None, 60));
+        }
         for level in 0..=max {
             cases.push(("full", None, Some(level), 60));
             cases.push(("local", None, Some(level), 60));
@@ -660,7 +676,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         }
         if load.is_some() {
             cases.retain(|(name, _, _, fps)| {
-                matches!(*name, "quality" | "full" | "auto") && *fps == 60
+                matches!(*name, "quality" | "full" | "auto" | "guide8") && *fps == 60
             });
         }
         if scenes.is_some() {
@@ -671,12 +687,20 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             let local = name == "local";
             let mut pipeline = match model {
                 Some(model) => gpu::Pipeline::new(&device, model, w, h)?,
-                None => gpu::Pipeline::recurrent(&device, w, h, factor, fps)?,
+                None if name == "guide8" => {
+                    gpu::Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
+                }
+                None => gpu::Pipeline::recurrent(
+                    &device,
+                    w,
+                    h,
+                    gpu::RecurrentMode::Adaptive { scale: factor, fps },
+                )?,
             };
             if let Some(level) = forced {
                 pipeline.force(level);
             }
-            if name == "auto" {
+            if matches!(name, "auto" | "guide8") {
                 pipeline.prepare()?;
             }
             let mut levels = [0usize; gpu::LEVELS];
@@ -774,6 +798,9 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                     count as f64 / seconds,
                     samples as f64 / seconds
                 );
+            }
+            if name == "guide8" {
+                assert_eq!(levels[1], samples);
             }
             times.sort_by(f64::total_cmp);
             gpu_times.sort_by(f64::total_cmp);

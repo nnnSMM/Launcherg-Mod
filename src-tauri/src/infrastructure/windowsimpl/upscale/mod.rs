@@ -126,6 +126,44 @@ impl Warmup {
     }
 }
 
+// Launchers can create transient, off-screen or disabled windows before
+// the actual game. Wait for stable client and monitor geometry.
+pub(crate) fn launch_bounds(
+    hwnd: isize,
+) -> Option<(
+    windows::Win32::Foundation::RECT,
+    windows::Win32::Foundation::RECT,
+)> {
+    let game = HWND(hwnd);
+    unsafe {
+        if IsIconic(game).as_bool()
+            || !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(game).as_bool()
+            || GetWindowLongW(game, GWL_EXSTYLE) as u32
+                & (WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW).0
+                != 0
+        {
+            return None;
+        }
+    }
+    let layout = Layout::measure(game).ok()?;
+    Some((layout.screen, layout.client))
+}
+
+pub(crate) fn responds(hwnd: isize) -> bool {
+    unsafe {
+        SendMessageTimeoutW(
+            HWND(hwnd),
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            100,
+            None,
+        )
+        .0 != 0
+    }
+}
+
 // All immediate context operations and the overlay belong to this worker.
 pub(crate) fn run(
     hwnd: isize,
@@ -175,13 +213,15 @@ pub(crate) fn run(
         _ => BALANCED,
     };
     let (w, h) = (crop.right - crop.left, crop.bottom - crop.top);
-    let mut pipeline = if preset == "loop" {
+    let mut pipeline = if preset == "guide8" {
+        Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
+    } else if preset == "loop" {
         let scale = if layout.viewport().Width >= w as f32 * 2.5 {
             3
         } else {
             2
         };
-        Pipeline::recurrent(&device, w, h, scale, fps)?
+        Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Adaptive { scale, fps })?
     } else {
         Pipeline::new(&device, model, w, h)?
     };
@@ -207,7 +247,7 @@ pub(crate) fn run(
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
-        SwapEffect: if preset == "loop" {
+        SwapEffect: if matches!(preset, "loop" | "guide8") {
             DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
         } else {
             DXGI_SWAP_EFFECT_FLIP_DISCARD

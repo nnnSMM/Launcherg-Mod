@@ -11,7 +11,6 @@ pub(super) struct Budget {
     streak: i32,
     upgrade: usize,
     bypassed: u32,
-    #[cfg(test)]
     pub forced: Option<usize>,
 }
 
@@ -35,7 +34,6 @@ impl Budget {
             streak: 0,
             upgrade: 0,
             bypassed: 0,
-            #[cfg(test)]
             forced: None,
         }
     }
@@ -61,7 +59,6 @@ impl Budget {
     }
 
     pub fn choose(&mut self, dense: bool, max: usize) -> usize {
-        #[cfg(test)]
         if let Some(level) = self.forced {
             self.current = Some(level);
             return level;

@@ -148,9 +148,16 @@ impl Layout {
         if !release && (!(0..w).contains(&x) || !(0..h).contains(&y)) {
             return None;
         }
+        // Map the first and last pixel centres exactly, including at
+        // fractional scale and when releasing a drag over a black bar.
+        let map_axis = |offset: i32, display: i32, source: i32| {
+            let span = i64::from((display - 1).max(1));
+            let pos = i64::from(offset.clamp(0, display - 1));
+            ((pos * i64::from(source - 1) + span / 2) / span) as i32
+        };
         Some(POINT {
-            x: c.left + x.clamp(0, w - 1) * (c.right - c.left) / w,
-            y: c.top + y.clamp(0, h - 1) * (c.bottom - c.top) / h,
+            x: c.left + map_axis(x, w, c.right - c.left),
+            y: c.top + map_axis(y, h, c.bottom - c.top),
         })
     }
 
