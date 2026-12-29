@@ -103,6 +103,7 @@ impl UpscaleShortcut {
         if let Some(active) = worker.upgrade() {
             active.store(false, Ordering::Release);
         }
+        crate::infrastructure::windowsimpl::upscale::release_pointer();
     }
 }
 
@@ -205,6 +206,13 @@ async fn start(
                 fps,
                 &state.warmup,
                 current,
+                || {
+                    let _ = handle.emit_to(
+                        "main",
+                        "game-launch-notice",
+                        (0, "UPSCALE_POINTER_LIMITED"),
+                    );
+                },
             ) {
                 if current() {
                     log::warn!("Upscaling stopped: {error:#}");

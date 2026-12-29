@@ -1,5 +1,6 @@
 mod gpu;
 mod overlay;
+mod pointer;
 #[cfg(test)]
 mod tests;
 
@@ -7,6 +8,7 @@ use super::screenshot::{d3d, take};
 use anyhow::{ensure, Result};
 use gpu::{Model, Pipeline};
 use overlay::{Layout, Overlay};
+pub(crate) use pointer::release_pointer;
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
@@ -180,6 +182,7 @@ pub(crate) fn run(
     fps: u32,
     warmup: &Warmup,
     active: impl Fn() -> bool,
+    on_limited_pointer: impl Fn(),
 ) -> Result<u64> {
     #[cfg(test)]
     let activation = Instant::now();
@@ -246,7 +249,7 @@ pub(crate) fn run(
     pipeline.prepare()?;
     #[cfg(test)]
     let preparation = preparation.elapsed();
-    let mut overlay = Overlay::new(screen)?;
+    let overlay = Overlay::new(screen)?;
     let swap_desc = DXGI_SWAP_CHAIN_DESC1 {
         Width: (screen.right - screen.left) as u32,
         Height: (screen.bottom - screen.top) as u32,
@@ -333,6 +336,7 @@ pub(crate) fn run(
     let started = Instant::now();
     let mut presented = 0;
     let mut checked = started;
+    let mut pointer: Option<pointer::Pointer> = None;
     #[cfg(test)]
     let mut timing = tests::Timing::new(started);
     while active() && unsafe { GetForegroundWindow() == game && !IsIconic(game).as_bool() } {
@@ -342,8 +346,13 @@ pub(crate) fn run(
             }
             checked = Instant::now();
         }
-        if !overlay.pump(game, &layout)? {
+        if !overlay.pump(game) {
             break;
+        }
+        if let Some(pointer) = &mut pointer {
+            if !pointer.update(game, &layout)? {
+                break;
+            }
         }
         let frame = latest.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(frame) = frame {
@@ -384,6 +393,13 @@ pub(crate) fn run(
                     if !active() || GetForegroundWindow() != game {
                         break;
                     }
+                    pointer = Some(pointer::Pointer::start(
+                        overlay.0,
+                        game,
+                        &layout,
+                        &active,
+                        &on_limited_pointer,
+                    )?);
                     let _ = ShowWindow(overlay.0, SW_SHOWNOACTIVATE);
                 }
                 if let Some(mut dirty) = damage {
@@ -423,7 +439,8 @@ pub(crate) fn run(
                 "no capture frame"
             );
             unsafe {
-                MsgWaitForMultipleObjectsEx(None, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                // Native mouse events go straight to the source even while WGC is idle.
+                MsgWaitForMultipleObjectsEx(None, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
     }

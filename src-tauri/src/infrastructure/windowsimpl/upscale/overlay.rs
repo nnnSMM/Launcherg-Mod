@@ -3,7 +3,7 @@ use windows::{
     core::{w, Error, PCWSTR},
     Graphics::SizeInt32,
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Direct3D11::{D3D11_BOX, D3D11_VIEWPORT},
             Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
@@ -13,7 +13,7 @@ use windows::{
             },
         },
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::PhysicalToLogicalPointForPerMonitorDPI, WindowsAndMessaging::*},
+        UI::WindowsAndMessaging::*,
     },
 };
 
@@ -140,78 +140,44 @@ impl Layout {
         })
     }
 
-    pub fn map(&self, point: POINT, release: bool) -> Option<POINT> {
+    pub fn map(&self, point: POINT, clamp: bool) -> Option<POINT> {
         let (r, c) = (self.content, self.client);
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
         let x = point.x - self.screen.left - r.left;
         let y = point.y - self.screen.top - r.top;
-        if !release && (!(0..w).contains(&x) || !(0..h).contains(&y)) {
+        if !clamp && (!(0..r.right - r.left).contains(&x) || !(0..r.bottom - r.top).contains(&y)) {
             return None;
         }
-        // Map the first and last pixel centres exactly, including at
-        // fractional scale and when releasing a drag over a black bar.
-        let map_axis = |offset: i32, display: i32, source: i32| {
-            let span = i64::from((display - 1).max(1));
-            let pos = i64::from(offset.clamp(0, display - 1));
-            ((pos * i64::from(source - 1) + span / 2) / span) as i32
-        };
         Some(POINT {
-            x: c.left + map_axis(x, w, c.right - c.left),
-            y: c.top + map_axis(y, h, c.bottom - c.top),
+            x: c.left + map_axis(x, r.right - r.left, c.right - c.left),
+            y: c.top + map_axis(y, r.bottom - r.top, c.bottom - c.top),
         })
     }
 
-    fn mouse_point(&self, msg: &MSG, pressed: &mut u8) -> Option<POINT> {
-        let button = match msg.message {
-            WM_LBUTTONDOWN | WM_LBUTTONUP => 1,
-            WM_RBUTTONDOWN | WM_RBUTTONUP => 2,
-            WM_MBUTTONDOWN | WM_MBUTTONUP => 4,
-            WM_XBUTTONDOWN | WM_XBUTTONUP if msg.wParam.0 >> 16 == 1 => 8,
-            WM_XBUTTONDOWN | WM_XBUTTONUP => 16,
-            _ => 0,
-        };
-        if matches!(
-            msg.message,
-            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP
-        ) {
-            if *pressed & button == 0 {
-                return None;
-            }
-            *pressed &= !button;
-            return self.map(msg.pt, true);
+    pub(super) fn project(&self, point: POINT) -> POINT {
+        let (r, c) = (self.content, self.client);
+        POINT {
+            x: self.screen.left
+                + r.left
+                + map_axis(point.x - c.left, c.right - c.left, r.right - r.left),
+            y: self.screen.top
+                + r.top
+                + map_axis(point.y - c.top, c.bottom - c.top, r.bottom - r.top),
         }
-        *pressed &= !button;
-        let point = self.map(msg.pt, false)?;
-        *pressed |= button;
-        Some(point)
     }
+}
 
-    pub(super) fn forward(&self, game: HWND, msg: &MSG, pressed: &mut u8) -> Result<()> {
-        let Some(mut p) = self.mouse_point(msg, pressed) else {
-            return Ok(());
-        };
-        let mut origin = POINT {
-            x: self.client.left,
-            y: self.client.top,
-        };
-        unsafe {
-            PhysicalToLogicalPointForPerMonitorDPI(game, &mut p).ok()?;
-            if !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
-                PhysicalToLogicalPointForPerMonitorDPI(game, &mut origin).ok()?;
-                p.x -= origin.x;
-                p.y -= origin.y;
-            }
-            let coords = LPARAM(((p.y as u16 as u32) << 16 | p.x as u16 as u32) as isize);
-            PostMessageW(game, msg.message, msg.wParam, coords)?;
-        }
-        Ok(())
-    }
+// Preserve both end pixel centers, including at fractional scales.
+fn map_axis(offset: i32, from: i32, to: i32) -> i32 {
+    let span = i64::from((from - 1).max(1));
+    let pos = i64::from(offset.clamp(0, from - 1));
+    ((pos * i64::from(to - 1) + span / 2) / span) as i32
 }
 
 const CLASS: PCWSTR = w!("Launcherg.GameUpscale");
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             PostQuitMessage(0);
@@ -221,7 +187,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     }
 }
 
-pub(super) struct Overlay(pub HWND, HINSTANCE, u8);
+pub(super) struct Overlay(pub HWND, HINSTANCE);
 
 impl Overlay {
     pub fn new(r: RECT) -> Result<Self> {
@@ -239,7 +205,14 @@ impl Overlay {
             }
             let window = Self(
                 CreateWindowExW(
-                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                    // A layered transparent window lets Windows hit-test the actual
+                    // source, including WebView2, child HWNDs and captured drags.
+                    WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE
+                        | WS_EX_TOPMOST
+                        | WS_EX_LAYERED
+                        | WS_EX_TRANSPARENT
+                        | WS_EX_NOREDIRECTIONBITMAP,
                     CLASS,
                     w!("Launcherg 超解像"),
                     WS_POPUP,
@@ -253,16 +226,16 @@ impl Overlay {
                     None,
                 ),
                 instance,
-                0,
             );
             if window.0 == HWND::default() {
                 return Err(Error::from_win32().into());
             }
+            SetLayeredWindowAttributes(window.0, COLORREF(0), 255, LWA_ALPHA)?;
             Ok(window)
         }
     }
 
-    pub fn pump(&mut self, game: HWND, layout: &Layout) -> Result<bool> {
+    pub fn pump(&self, game: HWND) -> bool {
         let mut msg = MSG::default();
         unsafe {
             for _ in 0..64 {
@@ -270,16 +243,12 @@ impl Overlay {
                     break;
                 }
                 if msg.message == WM_QUIT || GetForegroundWindow() != game {
-                    return Ok(false);
+                    return false;
                 }
-                if msg.hwnd == self.0 && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&msg.message) {
-                    layout.forward(game, &msg, &mut self.2)?;
-                } else {
-                    DispatchMessageW(&msg);
-                }
+                DispatchMessageW(&msg);
             }
         }
-        Ok(true)
+        true
     }
 }
 
@@ -293,34 +262,39 @@ impl Drop for Overlay {
 }
 
 #[test]
-fn bar_clicks_never_forward_an_orphan_release() {
+fn pointer_round_trips_on_a_fractionally_scaled_secondary_display() {
     let screen = RECT {
-        right: 1920,
-        bottom: 1080,
-        ..Default::default()
+        left: -1920,
+        top: -100,
+        right: 0,
+        bottom: 980,
     };
     let client = RECT {
-        right: 800,
-        bottom: 600,
-        ..Default::default()
+        left: -1320,
+        top: 30,
+        right: -520,
+        bottom: 630,
     };
     let layout = Layout::fit(screen, client).unwrap();
-    let mut pressed = 0;
-    let mut event = |message, x, extra| {
-        layout.mouse_point(
-            &MSG {
-                message,
-                pt: POINT { x, y: 0 },
-                wParam: WPARAM(extra << 16),
-                ..Default::default()
-            },
-            &mut pressed,
-        )
-    };
-    assert!(event(WM_LBUTTONDOWN, 0, 0usize).is_none());
-    assert!(event(WM_LBUTTONUP, 0, 0).is_none());
-    assert!(event(WM_XBUTTONDOWN, 240, 1).is_some());
-    assert!(event(WM_XBUTTONUP, 0, 2).is_none());
-    assert_eq!(event(WM_XBUTTONUP, 0, 1), Some(POINT::default()));
-    assert!(event(WM_XBUTTONUP, 300, 1).is_none());
+    for x in 0..800 {
+        let p = POINT {
+            x: client.left + x,
+            y: client.top + x % 600,
+        };
+        assert_eq!(layout.map(layout.project(p), false), Some(p));
+    }
+    assert_eq!(
+        layout.project(POINT {
+            x: client.left,
+            y: client.top
+        }),
+        POINT { x: -1680, y: -100 }
+    );
+    assert_eq!(
+        layout.project(POINT {
+            x: client.right - 1,
+            y: client.bottom - 1
+        }),
+        POINT { x: -241, y: 979 }
+    );
 }

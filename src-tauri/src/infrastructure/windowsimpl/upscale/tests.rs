@@ -258,28 +258,9 @@ fn capture_to_present() -> Result<()> {
             println!("nominal refresh {} Hz", GetDeviceCaps(dc, VREFRESH));
             ReleaseDC(game, dc);
             let r = layout.screen;
-            let center = POINT {
-                x: (r.left + r.right) / 2,
-                y: (r.top + r.bottom) / 2,
-            };
-            layout.forward(
-                game,
-                &MSG {
-                    message: WM_LBUTTONDOWN,
-                    pt: center,
-                    ..Default::default()
-                },
-                &mut 0,
-            )?;
-            let mut click = MSG::default();
-            ensure!(
-                PeekMessageW(&mut click, game, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE).as_bool()
-            );
             let client = layout.client;
-            ensure!(
-                ((click.lParam.0 & 65535) as i32 - (client.right - client.left) / 2).abs() <= 1
-            );
-            ensure!(((click.lParam.0 >> 16) as i32 - (client.bottom - client.top) / 2).abs() <= 1);
+            let mut previous_clip = RECT::default();
+            GetClipCursor(&mut previous_clip)?;
             let paint = |elapsed: Duration| {
                 let dc = GetDC(game);
                 let ms = elapsed.as_millis().min(2800);
@@ -340,12 +321,20 @@ fn capture_to_present() -> Result<()> {
             println!("preset={preset}");
             let presented = std::thread::scope(|scope| {
                 scope.spawn(|| produce(start, 198));
-                run(game.0, &preset, fps, &warmup, || {
-                    start.elapsed() < Duration::from_millis(3300)
-                })
+                run(
+                    game.0,
+                    &preset,
+                    fps,
+                    &warmup,
+                    || start.elapsed() < Duration::from_millis(3300),
+                    || println!("Only part of the source accepts pointer input"),
+                )
             })?;
             println!("Captured and presented {presented} frames of {client:?} on {r:?}");
             ensure!(presented >= 5 && GetForegroundWindow() == game);
+            let mut restored = RECT::default();
+            GetClipCursor(&mut restored)?;
+            ensure!(restored == previous_clip, "mouse confinement did not reset");
             ensure!(FindWindowW(w!("Launcherg.GameUpscale"), None) == HWND::default());
             Ok(())
         };
