@@ -36,13 +36,16 @@ export const startProcessMap = derived(trackingState, (state) => {
 export const launchGame = (
   gameId: number,
   isRunAsAdmin: boolean,
+  upscaleOnce = false,
 ): Promise<void> => {
   const pending = get(pendingStarts);
   const existing = pending.get(gameId);
   if (existing) return existing;
 
   // 受付結果が状態通知より先に届いても、待機表示を途切れさせない。
-  const request = commandPlayGame(gameId, isRunAsAdmin)
+  const request = (upscaleOnce
+    ? commandPlayGame(gameId, isRunAsAdmin, true)
+    : commandPlayGame(gameId, isRunAsAdmin))
     .finally(refreshAfterPlay)
     .finally(() => {
       pending.delete(gameId);

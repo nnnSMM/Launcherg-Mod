@@ -193,13 +193,20 @@ export const commandGetStoreImportDirs = () => invoke<string[]>("get_store_impor
 
 export const commandPlayGame = async (
   collectionElementId: number,
-  isRunAsAdmin: boolean
+  isRunAsAdmin: boolean,
+  upscaleOnce = false,
 ) => {
   return await invoke<void>("play_game", {
     elementId: collectionElementId,
     isRunAsAdmin,
+    ...(upscaleOnce ? { upscaleOnce } : {}),
   });
 };
+
+export const commandUpscaleGeneration = () => invoke<string>("upscale_generation");
+
+export const commandStartGameUpscale = (gameId: number, sessionId: string, timerGeneration: string | null) =>
+  invoke<void>("start_game_upscale", { gameId, sessionId, timerGeneration });
 
 export const commandGetPlayTomeMinutes = async (
   collectionElementId: number

@@ -269,6 +269,17 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
+  it("超解像の推奨キーと低遅延モードを個別に保存する", async () => {
+    const component = await openSettings();
+    findButton("Ctrl+Shift+U を割り当てる")!.click();
+    findButton("低遅延")!.click();
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "Ctrl+Shift+U" });
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_model", value: "guide8" });
+    expect(document.querySelector("#upscaleFps")).toBeNull();
+    component.$destroy();
+  });
+
   it("反復では60 FPSを初期値とし、画質とは別に目標FPSを保存する", async () => {
     const component = await openSettings();
     expect(document.querySelector("#upscaleFps")).toBeNull();

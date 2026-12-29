@@ -2243,6 +2243,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         &self,
         handle: Arc<AppHandle>,
         element_id: i32,
+        upscale_once: bool,
     ) -> anyhow::Result<()> {
         use crate::interface::logic::focus_tracking_game;
 
@@ -2266,7 +2267,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         drop(owner_guard);
         drop(game_guards);
         crate::interface::logic::prepare_pause_overlay((*handle).clone());
-        self.launch_reserved(handle, element, element_id, owner, false, requested_at).await
+        self.launch_reserved(handle, element, element_id, owner, false, requested_at, upscale_once).await
     }
 
     async fn recheck_uncertain_launch(&self, handle: Arc<AppHandle>, game_id: i32) -> anyhow::Result<()> {
@@ -2317,7 +2318,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
         };
         drop(guards);
         drop(confirmation);
-        self.launch_reserved(handle, current, game_id, owner, true, requested_at).await
+        self.launch_reserved(handle, current, game_id, owner, true, requested_at, false).await
     }
 
     fn monitor_for(&self, handle: Arc<AppHandle>, game_id: i32, owner: TrackingOwner) -> Arc<GameProcessMonitor<R>> {
@@ -2332,7 +2333,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
             let tracking = std::panic::AssertUnwindSafe(async {
                 if let Some((tree, started_at, _)) = monitor.find_game_process(running, &ProcessSearchConfig::default()).await {
                     crate::interface::logic::focus_tracking_game(&manager, game_id);
-                    monitor.monitor_process(tree, started_at).await;
+                    monitor.monitor_process(tree, started_at, false).await;
                 }
             });
             if tracking.catch_unwind().await.is_err() {
@@ -2344,6 +2345,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
     async fn launch_reserved(
         &self, handle: Arc<AppHandle>, element: CollectionElement, element_id: i32, owner: TrackingOwner, confirmed_retry: bool,
         requested_at: Instant,
+        upscale_once: bool,
     ) -> anyhow::Result<()> {
         use crate::interface::logic::focus_tracking_game;
         let _ = handle.emit("tracking-state-changed", ());
@@ -2439,7 +2441,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> CollectionUseCase<R> {
                     if already_running {
                         focus_tracking_game(&this.pause_manager, element_id);
                     }
-                    monitor.monitor_process(tree, started_at).await;
+                    monitor.monitor_process(tree, started_at, upscale_once).await;
                 } else {
                     log::info!("Launch discovery ended session={session} no_detection_ms={}", handed_off.elapsed().as_millis());
                 }

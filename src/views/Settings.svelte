@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { frameRates, upscaleModels } from "@/lib/upscale";
   import { onMount } from "svelte";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "../lib/types";
@@ -59,20 +60,13 @@
     | "memoShortcutKey";
   type SaveState = "saved" | "saving" | "error";
   type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleModel" | "upscaleFps">;
-  const upscaleModels = [
-    { value: "fast", name: "軽量", detail: "GPUの負荷を抑え、操作の遅れを減らします。" },
-    { value: "balanced", name: "標準", detail: "文字や線の見やすさと処理速度を両立します。" },
-    { value: "quality", name: "高画質", detail: "細い線の再現を優先します。GPUの負荷が高くなります。" },
-    { value: "loop", name: "反復", detail: "目標FPSとGPUの処理時間に応じて最大8回まで計算し、完成した画像を一度だけ表示します。" },
-  ];
   let upscaleModel = "balanced";
-  const frameRates = [30, 60, 75, 90, 120, 144, 165, 240];
   let upscaleFps = 60;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
     { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。", example: "例: F1" },
-    { key: "upscaleShortcutKey", title: "リアルタイム超解像", detail: "ウィンドウでプレイ中のゲームを全画面に拡大します。同じキーをもう一度押すか、別のアプリに切り替えると解除します。", example: "例: Ctrl+Shift+U" },
+    { key: "upscaleShortcutKey", title: "リアルタイム超解像", detail: "ウィンドウでプレイ中のゲームを全画面に拡大します。同じキーか Alt+Tab で解除します。キー未設定でも作品画面の「超解像」から使えます。", example: "例: Ctrl+Shift+U" },
     { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを開き、もう一度押すと閉じます。", example: "例: Ctrl+Shift+M" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {
@@ -522,6 +516,8 @@
                 <div class="hint" id={key + "-hint"} role="status">{hints[key]} <button type="button" on:click={() => updateKey(key, String(savedValues[key]))}>元に戻す</button></div>
               {:else if saveStates[key] === "error"}
                 <div class="hint" role="alert">保存できなかったため、元のキーに戻しました。</div>
+              {:else if key === "upscaleShortcutKey" && !shortcuts[key]}
+                <div class="hint"><button type="button" on:click={() => updateKey(key, "Ctrl+Shift+U")}>Ctrl+Shift+U を割り当てる</button></div>
               {/if}
             </div>
             {/if}
@@ -640,7 +636,7 @@
   }
   .quality {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     padding: 3px;
     gap: 3px;
     border-radius: 10px;

@@ -673,7 +673,7 @@ async fn shared_snapshot(fresh: bool) -> anyhow::Result<Arc<ProcessSnapshot>> {
 }
 
 // Some games keep the registered .exe alive and display the game in a sibling
-// .log executable it starts. This exception is only for local screenshot keys.
+// .log executable it starts. This exception is only for local game capture.
 fn screenshot_parent(processes: &[ProcessIdentity], foreground: ProcessKey) -> Option<ProcessKey> {
     let child = processes.iter().find(|p| p.key() == foreground)?;
     let parent = processes.iter().find(|p| Some(p.pid) == child.parent)?;
@@ -2170,6 +2170,7 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         self: &Arc<Self>,
         mut tree: ProcessTree,
         tracking_started_at: Instant,
+        upscale_once: bool,
     ) {
         const QUEUE_LIMIT: usize = 86_400;
         let (queue, pending) = tokio::sync::mpsc::channel(QUEUE_LIMIT);
@@ -2177,6 +2178,9 @@ impl<R: RepositoriesExt + Send + Sync + 'static> GameProcessMonitor<R> {
         let saver = tauri::async_runtime::spawn(self.clone().save_queue(pending, finish.clone()));
         let shortcuts = self.clone();
         tauri::async_runtime::spawn(async move { shortcuts.register_pause_shortcut().await });
+        crate::interface::shortcut::upscale::on_game_started(
+            (*self.handle).clone(), self.tracking_owner, upscale_once,
+        );
         crate::interface::command::prepare_gameplay_shortcuts((*self.handle).clone());
         crate::interface::command::prepare_screenshot_notification(&self.handle);
         let mut interval = interval(Duration::from_secs(1));

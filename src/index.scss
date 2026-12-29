@@ -851,6 +851,7 @@ html[data-theme="light"] {
     .work-metric .metric-value { font-size: 13px; }
     .work-metrics { gap: 4px; }
     .work-actions.pinned .work-bar-title { display: none; }
+    .work-actions .work-upscale span { display: none; }
     .work-actions.pinned .gap-5 { justify-content: space-between; gap: 2px; }
     .work-actions .work-tools { gap: 1px; }
     .work-actions [data-variant="success"].rounded-r-0 { min-width: 112px !important; }

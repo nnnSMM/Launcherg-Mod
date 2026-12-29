@@ -678,6 +678,12 @@
     ]
   },
   {
+    "path": "src/components/Work/UpscaleDialog.svelte",
+    "areas": [
+      "work-overview"
+    ]
+  },
+  {
     "path": "src/components/Work/Work.svelte",
     "areas": [
       "work-overview"

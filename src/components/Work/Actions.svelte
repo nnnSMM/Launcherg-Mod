@@ -3,6 +3,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import Button from "@/components/UI/Button.svelte";
   import PlayButton from "@/components/Work/PlayButton.svelte";
+  import UpscaleDialog from "@/components/Work/UpscaleDialog.svelte";
   import {
     commandOpenFolder,
     commandUpdateElementLike,
@@ -39,7 +40,10 @@
 
   $: isLike = !!element?.likeAt;
   $: isInstalled = !!(element?.exePath || element?.lnkPath);
-  $: isPlaying = $trackingState?.sessions.some((entry) => entry.gameId === id && entry.phase === "tracking");
+  $: session = $trackingState?.sessions.find((entry) => entry.gameId === id);
+  $: isPlaying = session?.phase === "tracking";
+  let upscaleGame: number | null = null;
+  $: if (upscaleGame !== id) upscaleGame = null;
   $: isLaunching = $startingGameIds.has(id);
   $: stickyImageSrc = element?.icon
     ? `${convertFileSrc(element.icon)}?v=${element.updatedAt}`
@@ -62,7 +66,7 @@
     }
   };
 
-  const play = async (isAdmin: boolean | undefined) => {
+  const play = async (isAdmin: boolean | undefined, upscaleOnce = false) => {
     if (isLaunching || isPlaying) return;
     void sidebarCollectionElements.refetch().catch((error) => {
       reportError("game.play.refresh", error);
@@ -81,7 +85,7 @@
       }
     }
     try {
-      await launchGame(id, _isAdmin);
+      await launchGame(id, _isAdmin, upscaleOnce);
     } catch (e) {
       reportError("game.play.detail", e);
       if (classifyError(e) === "notFound") {
@@ -172,7 +176,8 @@
       class:gap-2={!sticky}
     >
       <div
-        class="work-launch"
+        class="work-launch items-center gap-2"
+        class:flex={sticky}
         class:contents={!sticky}
         class:min-w-0={sticky}
         class:shrink-0={sticky}
@@ -204,6 +209,22 @@
             wrappable
             on:click={() => (isOpenImportManually = true)}
           />
+        {/if}
+        {#if isInstalled || isPlaying}
+          <button
+            type="button"
+            class="work-upscale"
+            aria-label="超解像"
+            aria-haspopup="dialog"
+            title="超解像で全画面表示"
+            on:click={() => upscaleGame = id}
+          >
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 3H3v4m10-4h4v4M3 13v4h4m6 0h4v-4"/>
+              <path d="M6 12.5 9 9l2.2 2.4L14 8"/>
+            </svg>
+            {#if !sticky}<span>超解像</span>{/if}
+          </button>
         {/if}
       </div>
 
@@ -286,11 +307,40 @@
     on:confirm={(e) => onChangeGame(e.detail)}
     on:cancel={() => (isOpenImportManually = false)}
   />
+  {#if upscaleGame === id}
+    <UpscaleDialog
+      gameId={id}
+      gameName={element.gamename}
+      sessionId={isPlaying ? session?.sessionId : undefined}
+      launching={isLaunching || (!!session && !isPlaying)}
+      uncertain={session?.phase === "launchUncertain"}
+      on:close={() => upscaleGame = null}
+      on:play={() => play(undefined, true)}
+    />
+  {/if}
   <DeleteElement bind:isOpen={isOpenDelete} {element} />
   <OtherInformation bind:isOpen={isOpenOtherInformation} {element} />
 {/if}
 
 <style>
+  .work-upscale {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--color-border-primary);
+    background: rgb(var(--color-bg-secondary));
+    color: rgb(var(--color-text-primary));
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .work-upscale:hover { background: rgb(var(--color-bg-button-hover)); }
+  .work-upscale:focus-visible { outline: 2px solid var(--highlight, currentColor); }
   @media (prefers-reduced-motion: no-preference) {
     .work-bar-title, .work-tools > :global([aria-label="ページ上部へ戻る"]) {
       animation: reveal 150ms ease-out;
