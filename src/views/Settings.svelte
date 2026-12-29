@@ -53,19 +53,30 @@
     | "shortcutKey"
     | "pauseShortcutKey"
     | "screenshotShortcutKey"
+    | "upscaleShortcutKey"
+    | "upscaleModel"
     | "memoShortcutKey";
   type SaveState = "saved" | "saving" | "error";
-  type KeyAction = Exclude<SettingKey, "shortcutGame">;
+  type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleModel">;
+  const upscaleModels = [
+    { value: "fast", name: "軽量", detail: "GPUの負荷を抑え、操作の遅れを減らします。" },
+    { value: "balanced", name: "標準", detail: "文字や線の見やすさと処理速度を両立します。" },
+    { value: "quality", name: "高画質", detail: "細い線の再現を優先します。GPUの負荷が高くなります。" },
+    { value: "loop", name: "反復", detail: "変化した部分を先に表示し、静止中に最大8回まで細部を補います。映像メモリを多く使います。" },
+  ];
+  let upscaleModel = "balanced";
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
     { key: "screenshotShortcutKey", title: "スクリーンショットを撮影", detail: "プレイ中の画面を保存します。", example: "例: F1" },
+    { key: "upscaleShortcutKey", title: "リアルタイム超解像", detail: "ウィンドウでプレイ中のゲームを全画面に拡大します。同じキーをもう一度押すか、別のアプリに切り替えると解除します。", example: "例: Ctrl+Shift+U" },
     { key: "memoShortcutKey", title: "プレイメモを開く", detail: "手前のゲームのメモを開き、もう一度押すと閉じます。", example: "例: Ctrl+Shift+M" },
   ] as const;
   let shortcuts: Record<KeyAction, string> = {
     shortcutKey: "",
     pauseShortcutKey: "",
     screenshotShortcutKey: "F1",
+    upscaleShortcutKey: "",
     memoShortcutKey: "Ctrl+Shift+M",
   };
   let recording: KeyAction | null = null;
@@ -80,6 +91,8 @@
     shortcutKey: "",
     pauseShortcutKey: "",
     screenshotShortcutKey: "",
+    upscaleShortcutKey: "",
+    upscaleModel: "balanced",
     memoShortcutKey: "",
   };
   let saveStates: Record<SettingKey, SaveState> = {
@@ -87,6 +100,8 @@
     shortcutKey: "saved",
     pauseShortcutKey: "saved",
     screenshotShortcutKey: "saved",
+    upscaleShortcutKey: "saved",
+    upscaleModel: "saved",
     memoShortcutKey: "saved",
   };
   const saveTimers: Partial<Record<SettingKey, ReturnType<typeof setTimeout>>> = {};
@@ -96,6 +111,8 @@
     shortcutKey: 0,
     pauseShortcutKey: 0,
     screenshotShortcutKey: 0,
+    upscaleShortcutKey: 0,
+    upscaleModel: 0,
     memoShortcutKey: 0,
   };
 
@@ -103,11 +120,15 @@
     saveStates = { ...saveStates, [key]: state };
   };
 
-  const getCurrentValue = (key: SettingKey) =>
-    key === "shortcutGame" ? selectedGameId : shortcuts[key].trim();
+  const getCurrentValue = (key: SettingKey) => {
+    if (key === "shortcutGame") return selectedGameId;
+    if (key === "upscaleModel") return upscaleModel;
+    return shortcuts[key].trim();
+  };
 
   const setCurrentValue = (key: SettingKey, value: number | string) => {
     if (key === "shortcutGame") selectedGameId = Number(value);
+    else if (key === "upscaleModel") upscaleModel = String(value);
     else shortcuts[key] = String(value);
   };
 
@@ -128,6 +149,12 @@
       case "memoShortcutKey":
         await commandSetAppSetting("memo_shortcut_key", String(value));
         break;
+      case "upscaleShortcutKey":
+        await commandSetAppSetting("upscale_shortcut_key", String(value));
+        break;
+      case "upscaleModel":
+        await commandSetAppSetting("upscale_model", String(value));
+        break;
       case "screenshotShortcutKey":
         await commandUpdateScreenshotShortcutRegistration(String(value) || null);
         break;
@@ -140,6 +167,8 @@
     pauseShortcutKey: "一時停止ショートカットキーの保存に失敗しました",
     screenshotShortcutKey: "スクリーンショット用ショートカットキーの保存に失敗しました",
     memoShortcutKey: "プレイメモのキーを保存できませんでした",
+    upscaleShortcutKey: "超解像のキーを保存できませんでした",
+    upscaleModel: "超解像の画質を保存できませんでした",
   };
 
   const persistSetting = async (
@@ -235,8 +264,15 @@
         const memoKey = await commandGetAppSetting("memo_shortcut_key");
         if (disposed) return;
         shortcuts.memoShortcutKey = memoKey ?? "Ctrl+Shift+M";
+        const upscaleKey = await commandGetAppSetting("upscale_shortcut_key");
+        if (disposed) return;
+        shortcuts.upscaleShortcutKey = upscaleKey ?? "";
+        const model = await commandGetAppSetting("upscale_model");
+        if (disposed) return;
+        upscaleModel = upscaleModels.find(item => item.value === model)?.value ?? "balanced";
         savedValues = {
           shortcutGame: selectedGameId,
+          upscaleModel,
           ...shortcuts,
         };
         settingsReady = true;
@@ -474,6 +510,27 @@
             </div>
             {/if}
           </div>
+          {#if key === "upscaleShortcutKey"}
+            <div class="setting">
+              <div class="description">
+                <h3 id="upscaleQuality">超解像の画質</h3>
+                <p>{upscaleModels.find(item => item.value === upscaleModel)?.detail}</p>
+              </div>
+              {#if isLoading}
+                <Skeleton height="40px" />
+              {:else}
+                <div class="quality" role="group" aria-labelledby="upscaleQuality">
+                  {#each upscaleModels as item}
+                    <button type="button" aria-pressed={upscaleModel === item.value}
+                      on:click={() => {
+                        upscaleModel = item.value;
+                        scheduleSettingSave("upscaleModel");
+                      }}>{item.name}</button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
         {/each}
         <div class="setting">
           <div class="description">
@@ -540,6 +597,19 @@
     padding: 22px 0;
   }
   .setting + .setting { border-top: 1px solid var(--color-border-primary); }
+  .quality {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 3px;
+    gap: 3px;
+    border-radius: 10px;
+    background: rgb(var(--color-bg-tertiary));
+  }
+  .quality button[aria-pressed="true"] {
+    background: rgb(var(--color-bg-secondary));
+    color: var(--focus);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  }
   .transparency { display: flex; gap: 12px; align-items: center; }
   .transparency input { flex: 1; min-width: 0; height: 34px; accent-color: var(--focus); cursor: pointer; }
   .transparency output { min-width: 4ch; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }

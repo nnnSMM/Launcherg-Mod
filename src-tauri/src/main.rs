@@ -121,6 +121,7 @@ fn main() {
         .manage(command::ScreenshotNotifications::default())
         .manage(interface::shortcut::ScreenshotShortcut::default())
         .manage(interface::shortcut::MemoShortcut::default())
+        .manage(interface::shortcut::UpscaleShortcut::default())
         .manage(interface::shortcut::PendingDmmGuide::default())
         .manage(lan_companion::LanCompanion::default())
         .manage(LaunchRequests::new(LaunchMode::from_args(std::env::args())))
@@ -442,6 +443,7 @@ fn main() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                app.state::<interface::shortcut::UpscaleShortcut>().stop();
                 if let Some(modules) = app.try_state::<Arc<Modules>>() {
                     modules.discord_presence.begin_shutdown();
                 }

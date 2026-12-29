@@ -5,7 +5,7 @@ use super::{
         collection::{CollectionElement, ProgressLivePayload, ProgressPayload},
     },
     module::{Modules, ModulesExt},
-    shortcut::{MemoShortcut, ScreenshotShortcut},
+    shortcut::{MemoShortcut, ScreenshotShortcut, UpscaleShortcut},
 };
 use crate::{
     domain::{
@@ -1299,7 +1299,7 @@ pub async fn update_shortcut_registration(
 
     let state = handle.state::<ScreenshotShortcut>();
     let _screenshot = state.binding.read().await;
-    check_memo_conflict(&modules, new_shortcut).await?;
+    check_play_key_conflicts(&modules, new_shortcut, None).await?;
     if new_shortcut.is_some() {
         ensure_shortcut_not_reserved(
             new_shortcut,
@@ -1384,7 +1384,7 @@ pub async fn update_pause_shortcut_registration(
         "launch shortcut",
     )?;
 
-    check_memo_conflict(&modules, new_shortcut).await?;
+    check_play_key_conflicts(&modules, new_shortcut, None).await?;
     let screenshot_key = match screenshot.active {
         Some(key) => Some(key),
         None => {
@@ -1429,54 +1429,105 @@ async fn saved_screenshot_shortcut(modules: &Modules) -> Result<Shortcut, Comman
 }
 
 const MEMO_KEY: &str = "memo_shortcut_key";
+const UPSCALE_KEY: &str = "upscale_shortcut_key";
 
 fn memo_shortcut(value: Option<&str>) -> anyhow::Result<Option<Shortcut>> {
     // An explicit empty string disables the key.
     parse_shortcut_key(Some(value.unwrap_or("Ctrl+Shift+M")))
 }
 
-async fn check_memo_conflict(modules: &Modules, key: Option<Shortcut>) -> Result<(), CommandError> {
-    let saved = modules.collection_use_case().get_app_setting(MEMO_KEY.into()).await?;
-    ensure_shortcut_not_reserved(key, memo_shortcut(saved.as_deref())?, None, "memo shortcut")
+async fn check_play_key_conflicts(
+    modules: &Modules,
+    key: Option<Shortcut>,
+    editing: Option<&str>,
+) -> Result<(), CommandError> {
+    if key.is_some() {
+        let collection = modules.collection_use_case();
+        if editing != Some(MEMO_KEY) {
+            let saved = collection.get_app_setting(MEMO_KEY.into()).await?;
+            ensure_shortcut_not_reserved(
+                key,
+                memo_shortcut(saved.as_deref())?,
+                None,
+                "memo shortcut",
+            )?;
+        }
+        if editing != Some(UPSCALE_KEY) {
+            let saved = collection.get_app_setting(UPSCALE_KEY.into()).await?;
+            ensure_shortcut_not_reserved(
+                key,
+                parse_shortcut_key(saved.as_deref())?,
+                None,
+                "upscale shortcut",
+            )?;
+        }
+    }
+    Ok(())
 }
 
-async fn bind_memo(
+async fn bind_play_key(
     handle: &AppHandle,
     modules: &Modules,
+    setting: &str,
     change: Option<String>,
 ) -> Result<(), CommandError> {
     // Serialize against all other shortcut settings, including changes while idle.
     let state = handle.state::<ScreenshotShortcut>();
     let _guard = state.binding.write().await;
     let memo = handle.state::<MemoShortcut>();
-    let mut binding = memo.0.write().await;
+    let upscale = handle.state::<UpscaleShortcut>();
+    let mut binding = if setting == UPSCALE_KEY {
+        upscale.binding.write().await
+    } else {
+        memo.0.write().await
+    };
     let collection = modules.collection_use_case();
     let configured = match &change {
         Some(value) => Some(value.clone()),
-        None => collection.get_app_setting(MEMO_KEY.into()).await?,
+        None => collection.get_app_setting(setting.into()).await?,
     };
-    let key = memo_shortcut(configured.as_deref())?;
+    let key = if setting == UPSCALE_KEY {
+        parse_shortcut_key(configured.as_deref())?
+    } else {
+        memo_shortcut(configured.as_deref())?
+    };
+    check_play_key_conflicts(modules, key, Some(setting)).await?;
     if key.is_some() {
         for setting in ["pause_shortcut_key", "shortcut_key"] {
             let other = collection.get_app_setting(setting.into()).await?;
             ensure_shortcut_not_reserved(
-                key, parse_shortcut_key(other.as_deref()).ok().flatten(),
-                configured.as_deref(), setting,
+                key,
+                parse_shortcut_key(other.as_deref()).ok().flatten(),
+                configured.as_deref(),
+                setting,
             )?;
         }
         ensure_shortcut_not_reserved(
-            key, Some(saved_screenshot_shortcut(modules).await?),
-            configured.as_deref(), "screenshot shortcut",
+            key,
+            Some(saved_screenshot_shortcut(modules).await?),
+            configured.as_deref(),
+            "screenshot shortcut",
         )?;
     }
-    let requested = if modules.pause_manager().has_tracking_session() { key } else { None };
+    let requested = if modules.pause_manager().has_tracking_session() {
+        key
+    } else {
+        None
+    };
     set_gameplay_binding(handle, &mut binding, requested, async {
         if let Some(value) = change {
-            collection.set_app_setting(MEMO_KEY.into(), Some(value)).await?;
+            collection
+                .set_app_setting(setting.into(), Some(value))
+                .await?;
         }
         Ok(())
-    }).await?;
-    if key.is_none() {
+    })
+    .await?;
+    if setting == UPSCALE_KEY {
+        if requested.is_none() {
+            upscale.stop();
+        }
+    } else if key.is_none() {
         super::shortcut::close_play_memos(handle, None);
     }
     Ok(())
@@ -1530,9 +1581,14 @@ pub(crate) fn prepare_gameplay_shortcuts(handle: AppHandle) {
     let app = handle.clone();
     tauri::async_runtime::spawn(async move {
         let modules = app.state::<Arc<Modules>>();
-        if let Err(error) = bind_memo(&app, &modules, None).await {
-            log::warn!("Failed to register memo shortcut: {error}");
-            let _ = app.emit_to("main", "game-launch-notice", (0, "MEMO_KEY_UNAVAILABLE"));
+        for (setting, notice) in [
+            (MEMO_KEY, "MEMO_KEY_UNAVAILABLE"),
+            (UPSCALE_KEY, "UPSCALE_KEY_UNAVAILABLE"),
+        ] {
+            if let Err(error) = bind_play_key(&app, &modules, setting, None).await {
+                log::warn!("Failed to register {setting}: {error}");
+                let _ = app.emit_to("main", "game-launch-notice", (0, notice));
+            }
         }
     });
     tauri::async_runtime::spawn(async move {
@@ -1601,6 +1657,14 @@ pub(crate) async fn release_unused_gameplay_shortcuts(handle: &AppHandle) {
         .has_tracking_session()
     {
         state.stopped.notify_waiters();
+        let upscale = handle.state::<UpscaleShortcut>();
+        let mut upscale_binding = upscale.binding.write().await;
+        upscale.stop();
+        if let Err(error) =
+            set_gameplay_binding(handle, &mut upscale_binding, None, async { Ok(()) }).await
+        {
+            log::warn!("Failed to release upscale shortcut: {error}");
+        }
         let memo = handle.state::<MemoShortcut>();
         let mut memo_binding = memo.0.write().await;
         if let Err(error) = set_gameplay_binding(handle, &mut memo_binding, None, async { Ok(()) }).await {
@@ -1628,7 +1692,7 @@ pub async fn update_screenshot_shortcut_registration(
         .get_app_setting("pause_shortcut_key".to_string())
         .await?;
     let shortcut = parse_screenshot_shortcut(&key, pause.as_deref())?;
-    check_memo_conflict(&modules, Some(shortcut)).await?;
+    check_play_key_conflicts(&modules, Some(shortcut), None).await?;
     let launch = modules
         .collection_use_case()
         .get_app_setting("shortcut_key".into())
@@ -2095,8 +2159,8 @@ pub async fn set_app_setting(
     key: String,
     value: Option<String>,
 ) -> Result<(), CommandError> {
-    if key == MEMO_KEY {
-        return bind_memo(&app_handle, &modules, Some(value.unwrap_or_default())).await;
+    if key == MEMO_KEY || key == UPSCALE_KEY {
+        return bind_play_key(&app_handle, &modules, &key, Some(value.unwrap_or_default())).await;
     }
     if key == "screenshot_shortcut_key" {
         return update_screenshot_shortcut_registration(app_handle, modules, value).await;

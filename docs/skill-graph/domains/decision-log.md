@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-24
+updated: 2026-12-29
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-29 ノベルゲーム向けリアルタイム超解像
+
+- 前面の追跡対象だけを Windows Graphics Capture で取得し、D3D11 上で拡大する。初期キーは空で、既存の撮影・メモ・一時停止と同じ登録期間と競合判定を使う。ゲーム本体のサイズや OS のマウス設定は変更しない。[[architecture-map]]
+- 通常 CNN 3種と反復型を同梱し、初期値は標準。反復型は原画像と途中の特徴を保持し、64画素区画ごとに差分の外接矩形を9画素広げて更新する。文字の分離合成は合成データで細線が痩せたため実験に留める。学習データを同梱せず、実験条件は[超解像の検証記録](../../../script/upscaling/README.md)に残す。[[quality-gates]]
 
 ## 2026-12-24 『魔法使いの夜』のSteam版判定
 

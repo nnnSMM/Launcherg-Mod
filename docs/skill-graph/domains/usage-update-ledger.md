@@ -3,7 +3,7 @@ id: usage-update-ledger
 title: README 利用ガイド更新台帳
 type: maintenance
 status: active
-updated: 2026-12-24
+updated: 2026-12-29
 links:
   - launcherg-improvement-moc
   - maintenance-routine
@@ -21,6 +21,10 @@ links:
 - スクリーンショットが必要な項目は、本文を仮決めせず、ユーザーに画像提供を依頼する。
 - `README.md` へ反映した項目は `status: reflected` に変えるか、履歴として完了日を追記する。
 - このノートを更新したら `updated` を更新し、`npm run graph:check` を実行する。
+
+## 2026-12-29 反映履歴
+
+- リアルタイム超解像のキー登録、ウィンドウモードでの開始と解除、4種類の画質と制約を `README.md` に反映。[[decision-log]]
 
 ## 2026-12-24 未反映
 

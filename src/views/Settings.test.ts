@@ -269,6 +269,29 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
+  it("超解像は未割り当てで始まり、キーの重複を防ぎ、画質とキーを個別に保存する", async () => {
+    const component = await openSettings();
+    const input = document.querySelector<HTMLInputElement>("#upscaleShortcutKey")!;
+    expect(input.value).toBe("");
+    expect(findButton("標準")?.getAttribute("aria-pressed")).toBe("true");
+    input.value = "Ctrl+Shift+M";
+    input.dispatchEvent(new Event("input"));
+    await vi.runAllTimersAsync();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(mocks.invoke).not.toHaveBeenCalledWith("set_app_setting", expect.anything());
+    input.value = "Ctrl+Shift+U";
+    input.dispatchEvent(new Event("input"));
+    findButton("高画質")!.click();
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "Ctrl+Shift+U" });
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_model", value: "quality" });
+    expect(findButton("高画質")?.getAttribute("aria-pressed")).toBe("true");
+    document.querySelector<HTMLButtonElement>('[aria-label="リアルタイム超解像の割り当てを解除"]')!.click();
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "" });
+    component.$destroy();
+  });
+
   it("対象ゲームを選択すると起動先を保存し、選択欄にブランドも表示する", async () => {
     const component = await openSettings();
     const select = document.querySelector<HTMLButtonElement>(".ui-select")!;
@@ -367,7 +390,8 @@ describe("Settings lifecycle", () => {
     expect(
       document.querySelector('[aria-label="設定を読み込み中"]'),
     ).not.toBeNull();
-    expect(document.querySelectorAll(".setting")).toHaveLength(6);
+    expect(document.querySelectorAll(".setting")).toHaveLength(8);
+    expect(document.querySelector(".shortcut-settings-fields")?.textContent).toContain("リアルタイム超解像");
     expect(document.querySelector(".shortcut-settings-fields input, .shortcut-settings-fields button")).toBeNull();
 
     mocks.mountCleanups.splice(0).reverse().forEach((cleanup) => cleanup());

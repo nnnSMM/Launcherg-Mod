@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, Weak,
+};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
@@ -20,6 +23,82 @@ pub(crate) struct ScreenshotShortcut {
 
 #[derive(Default)]
 pub(crate) struct MemoShortcut(pub tokio::sync::RwLock<ShortcutRegistration>);
+
+#[derive(Default)]
+pub(crate) struct UpscaleShortcut {
+    pub binding: tokio::sync::RwLock<ShortcutRegistration>,
+    worker: Mutex<Weak<AtomicBool>>,
+}
+
+impl UpscaleShortcut {
+    // Reserve before resolving the game. A second press cancels even a pending
+    // start, and no new window can open until the old thread releases its token.
+    fn toggle(&self) -> Option<Arc<AtomicBool>> {
+        let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = worker.upgrade() {
+            active.store(false, Ordering::Release);
+            return None;
+        }
+        let active = Arc::new(AtomicBool::new(true));
+        *worker = Arc::downgrade(&active);
+        Some(active)
+    }
+
+    pub(crate) fn stop(&self) {
+        if let Some(active) = self
+            .worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+        {
+            active.store(false, Ordering::Release);
+        }
+    }
+}
+
+async fn toggle_upscale(app: &AppHandle, modules: Arc<Modules>, active: Arc<AtomicBool>) {
+    let Some((hwnd, process)) = super::logic::foreground_game_window() else {
+        return;
+    };
+    let sessions = modules.pause_manager().screenshot_sessions();
+    let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await else {
+        return;
+    };
+    let preset = modules
+        .collection_use_case()
+        .get_app_setting("upscale_model".into())
+        .await
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let handle = app.clone();
+    let result = std::thread::Builder::new()
+        .name("game-upscale".into())
+        .spawn(move || {
+            let current = || {
+                active.load(Ordering::Acquire)
+                    && modules
+                        .pause_manager()
+                        .session_for_process(target.session.process)
+                        == Some(target.session)
+                    && super::logic::foreground_game_window() == Some((hwnd, process))
+            };
+            if !current() {
+                return;
+            }
+            if let Err(error) =
+                crate::infrastructure::windowsimpl::upscale::run(hwnd, &preset, current)
+            {
+                if current() {
+                    log::warn!("Upscaling stopped: {error:#}");
+                    let _ = handle.emit_to("main", "game-launch-notice", (0, "UPSCALE_FAILED"));
+                }
+            }
+        });
+    if let Err(error) = result {
+        log::warn!("Could not start upscaling: {error}");
+        let _ = app.emit_to("main", "game-launch-notice", (0, "UPSCALE_FAILED"));
+    }
+}
 
 #[cfg(windows)]
 mod memo_taskbar {
@@ -240,6 +319,19 @@ pub(super) fn show_store_shortcut_required(app_handle: &AppHandle, game_id: i32)
 pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
     let modules = app_handle.state::<Arc<Modules>>().inner().clone();
 
+    let upscale = app_handle.state::<UpscaleShortcut>();
+    let toggle = upscale
+        .binding
+        .try_read()
+        .ok()
+        .and_then(|key| (key.active == Some(shortcut)).then(|| upscale.toggle()));
+    if let Some(start) = toggle {
+        if let Some(active) = start {
+            toggle_upscale(&app_handle, modules, active).await;
+        }
+        return;
+    }
+
     let memo = app_handle
         .state::<MemoShortcut>()
         .0
@@ -337,6 +429,20 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upscale_toggle_cancels_pending_start_and_waits_for_cleanup() {
+        let state = UpscaleShortcut::default();
+        let first = state.toggle().unwrap();
+        assert!(state.toggle().is_none());
+        assert!(!first.load(Ordering::Acquire));
+        assert!(state.toggle().is_none());
+        drop(first);
+        let next = state.toggle().unwrap();
+        assert!(next.load(Ordering::Acquire));
+        state.stop();
+        assert!(!next.load(Ordering::Acquire));
+    }
 
     #[test]
     fn memo_toggle_targets_only_game_memo_labels() {

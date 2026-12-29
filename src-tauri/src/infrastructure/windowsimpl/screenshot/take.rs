@@ -24,7 +24,7 @@ use std::time::Duration;
 
 const CAPTURE_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
-struct RoUninitializeGuard;
+pub(in crate::infrastructure::windowsimpl) struct RoUninitializeGuard;
 
 impl Drop for RoUninitializeGuard {
     fn drop(&mut self) {
@@ -74,12 +74,14 @@ fn mapped_buffer_lengths(
     Ok((row_bytes, mapped_len, output_len))
 }
 
-fn initialize_winrt() -> Result<RoUninitializeGuard> {
+pub(in crate::infrastructure::windowsimpl) fn initialize_winrt() -> Result<RoUninitializeGuard> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     Ok(RoUninitializeGuard)
 }
 
-fn create_capture_item_for_window(window_handle: HWND) -> Result<GraphicsCaptureItem> {
+pub(in crate::infrastructure::windowsimpl) fn create_capture_item_for_window(
+    window_handle: HWND,
+) -> Result<GraphicsCaptureItem> {
     let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     unsafe { interop.CreateForWindow(window_handle) }
 }
