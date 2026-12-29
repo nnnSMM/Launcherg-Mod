@@ -16,6 +16,12 @@ links:
 
 # Decision Log
 
+## 2026-12-29 超解像中の一時停止・プレイメモ・撮影
+
+- 最初の表示後に、ゲームの HWND、黒帯を除いた描画領域、表示ごとの ID を共有する。各 WebView の物理サイズは表示倍率とモニターの DPI に合わせる。WebView 側には表示倍率だけを適用し、文字や画像も同比率にする。[WebView2 のズーム仕様](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2controller.zoomfactor)
+- この表示で開いたプレイメモだけをフォーカスの例外にする。編集中は実カーソルを使い、閉じたらゲームの座標と速度補正に戻す。通常メモの位置・サイズは上書きしない。[Windows のフォーカス切り替え](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow)中に前面 HWND が一時的に空になる場合には短時間だけ待つ。
+- 撮影時だけ直近の入力と推論結果を別の描画先に合成する。静止中も再推論や再表示をせず、部分更新後もゲーム領域全体を保存する。撮影途中で表示が切り替わったら中止し、別の画面を代わりに保存しない。[[usage-update-ledger]]
+
 ## 2026-12-29 全画面中のカーソル追従と端の操作
 
 - 画面が静止すると映像スレッドの待機がカーソルの更新間隔にもなっていた。[Magpie の描画処理](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/Renderer.cpp#L305-L318)を参考に、Launcherg では専用スレッドでカーソルを動かす。移動中は[高精度タイマー](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)で 1 ms、120 ms 静止後は 8 ms の待機を指定する。カーソル移動だけでは映像を再提出しない。解除時は映像の非表示と入力の復元を連動させる。
