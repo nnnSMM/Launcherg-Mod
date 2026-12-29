@@ -18,7 +18,7 @@ pub(super) struct Budget {
 impl Budget {
     pub fn new(fps: u32, width: u32, height: u32, scale: u32) -> Self {
         let (base, pixels) = if scale == 2 {
-            ([0., 1.3, 4.0, 9.0, 0.], 1920. * 1080.)
+            ([0., 1.3, 3.55, 4.0, 9.0], 1920. * 1080.)
         } else {
             ([0., 1.1, 1.6, 2.5, 4.5], 1280. * 720.)
         };
@@ -213,37 +213,37 @@ mod tests {
     fn recover_to_an_intermediate_level_when_the_highest_lacks_upgrade_margin() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 30., true);
-        assert_eq!(b.choose(true, 3), 0);
+        assert_eq!(b.choose(true, 4), 0);
         for _ in 0..23 {
             b.record(1, 1.69, false);
-            assert_eq!(b.choose(true, 3), 0);
+            assert_eq!(b.choose(true, 4), 0);
         }
         b.record(1, 1.3, false);
-        assert_eq!(b.choose(true, 3), 2);
+        assert_eq!(b.choose(true, 4), 3);
     }
 
     #[test]
     fn leave_headroom_for_variable_gpu_load() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 1.85, true);
-        assert_eq!(b.choose(true, 3), 2);
+        assert_eq!(b.choose(true, 4), 3);
         for _ in 0..60 {
-            b.record(2, 6.4, false);
-            assert_eq!(b.choose(true, 3), 2);
+            b.record(3, 6.4, false);
+            assert_eq!(b.choose(true, 4), 3);
         }
     }
 
     #[test]
     fn choose_by_cost_and_keep_the_same_model_across_partial_edits() {
-        for (fps, level) in [(60, 3), (120, 2), (240, 1)] {
+        for (fps, level) in [(60, 4), (120, 3), (166, 2), (240, 1)] {
             let mut b = Budget::new(fps, 1920, 1080, 2);
-            assert_eq!(b.choose(true, 3), level);
+            assert_eq!(b.choose(true, 4), level);
             b.record(1, 60., true);
             for _ in 0..50 {
-                assert_eq!(b.choose(false, 3), level);
+                assert_eq!(b.choose(false, 4), level);
             }
-            assert_eq!(b.choose(true, 3), level);
-            assert_eq!(b.choose(true, 3), 0);
+            assert_eq!(b.choose(true, 4), level);
+            assert_eq!(b.choose(true, 4), 0);
             for _ in 0..59 {
                 assert!(!b.probe(true));
             }
@@ -251,9 +251,9 @@ mod tests {
             assert!(b.probe(true));
             b.record(1, 1.3, false);
             for _ in 0..23 {
-                assert_eq!(b.choose(true, 3), 0);
+                assert_eq!(b.choose(true, 4), 0);
             }
-            assert_eq!(b.choose(true, 3), level);
+            assert_eq!(b.choose(true, 4), level);
         }
     }
 }

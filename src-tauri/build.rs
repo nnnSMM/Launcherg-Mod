@@ -88,7 +88,7 @@ fn main() {
         );
     }
     let preview = include_str!("src/infrastructure/windowsimpl/upscale/preview.hlsl");
-    for (n, size) in [(8, 5), (16, 3)] {
+    for (n, size) in [(8, 5), (12, 5), (16, 3)] {
         let begin = format!("#define WIDTH {n}\n#define SIZE {size}\n#define BEGIN\n{preview}");
         let body = format!("#define WIDTH {n}\n#define SIZE 3\n{preview}");
         compile_shader(

@@ -1,8 +1,9 @@
 use super::*;
 use crate::infrastructure::windowsimpl::screenshot::d3d;
 use anyhow::{Context, Result};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::{
-    Foundation::{POINT, RECT},
+    Foundation::{LUID, POINT, RECT},
     Graphics::Direct3D11::*,
 };
 
@@ -345,7 +346,153 @@ fn models_preserve_flat_colors_and_fit_constant_buffers() {
 #[test]
 #[ignore = "runs the real D3D11 shaders and synchronizes after every frame"]
 fn gpu_benchmark() -> Result<()> {
+    measure_gpu(None)
+}
+
+fn texture(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+    bind: D3D11_BIND_FLAG,
+    read: bool,
+) -> Result<ID3D11Texture2D> {
+    let mut desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        BindFlags: bind.0 as u32,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        ..Default::default()
+    };
+    if read {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+    }
+    let mut data = None;
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut data))? };
+    data.context("create texture")
+}
+
+fn hardware_adapter(device: &ID3D11Device) -> Result<LUID> {
+    let mut desc = DXGI_ADAPTER_DESC1::default();
+    unsafe {
+        device
+            .cast::<IDXGIDevice>()?
+            .GetAdapter()?
+            .cast::<IDXGIAdapter1>()?
+            .GetDesc1(&mut desc)?
+    };
+    ensure!(
+        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0,
+        "hardware D3D11 required"
+    );
+    let name = String::from_utf16_lossy(&desc.Description);
+    println!("adapter={}", name.trim_end_matches('\0'));
+    Ok(desc.AdapterLuid)
+}
+
+// A second D3D11 device submits one 720p balanced frame per 120 Hz period.
+// Read a pixel of its output to cap the outstanding work at a single frame.
+fn compete(
+    ready: mpsc::Sender<LUID>,
+    stop: mpsc::Receiver<()>,
+    frames: &AtomicUsize,
+) -> Result<()> {
     let device = d3d::create_d3d_device()?;
+    let ctx = unsafe { device.GetImmediateContext()? };
+    let id = hardware_adapter(&device)?;
+    let (w, h) = (1280, 720);
+    let input = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+    let dst = texture(&device, 1920, 1080, D3D11_BIND_RENDER_TARGET, false)?;
+    let staging = texture(&device, 1, 1, D3D11_BIND_FLAG(0), true)?;
+    let mut pipeline = gpu::Pipeline::new(&device, BALANCED, w, h)?;
+    let crop = D3D11_BOX {
+        right: w,
+        bottom: h,
+        back: 1,
+        ..Default::default()
+    };
+    let sample = D3D11_BOX {
+        right: 1,
+        bottom: 1,
+        ..crop
+    };
+    let layout = Layout::fit(
+        RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        },
+        RECT {
+            right: w as i32,
+            bottom: h as i32,
+            ..Default::default()
+        },
+    )?;
+    let pixels: Vec<u32> = (0..w * h)
+        .map(|p| 0xff000000 | ((p ^ p / w) & 255) * 0x10101)
+        .collect();
+    let mut rtv = None;
+    unsafe {
+        device.CreateRenderTargetView(&dst, None, Some(&mut rtv))?;
+        ctx.UpdateSubresource(&input, 0, None, pixels.as_ptr().cast(), w * 4, 0);
+    }
+    loop {
+        let start = Instant::now();
+        pipeline.accept(&input, &crop)?;
+        pipeline.draw(&rtv, &layout);
+        unsafe {
+            ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &dst, 0, Some(&sample));
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let alpha = *mapped.pData.cast::<u8>().add(3);
+            ctx.Unmap(&staging, 0);
+            ensure!(alpha == 255, "missing competing draw");
+        }
+        if frames.fetch_add(1, Ordering::Relaxed) == 0 {
+            ready.send(id)?;
+        }
+        let remaining = Duration::from_secs_f64(1. / 120.).saturating_sub(start.elapsed());
+        if !matches!(
+            stop.recv_timeout(remaining),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            return Ok(());
+        }
+    }
+}
+
+#[test]
+#[ignore = "1080p to 4K scene cuts competing with a second D3D11 device"]
+fn gpu_under_load() -> Result<()> {
+    let frames = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let (ready, started) = mpsc::channel();
+        let (finish, stop) = mpsc::channel();
+        let competitor = scope.spawn(|| compete(ready, stop, &frames));
+        let measured = started
+            .recv()
+            .context("competing device failed to start")
+            .and_then(|id| measure_gpu(Some((&frames, id))));
+        drop(finish);
+        competitor.join().unwrap()?;
+        measured
+    })
+}
+
+fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
+    let device = d3d::create_d3d_device()?;
+    let load = if let Some((frames, id)) = competitor {
+        ensure!(hardware_adapter(&device)? == id, "devices must share a GPU");
+        Some(frames)
+    } else {
+        None
+    };
     let ctx = unsafe { device.GetImmediateContext()? };
     let adapter: IDXGIAdapter3 = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.cast()? };
     let memory = || -> Result<u64> {
@@ -381,36 +528,24 @@ fn gpu_benchmark() -> Result<()> {
         (960, 540, 2, 1920),
         (1920, 1080, 2, 3840),
     ] {
-        if soak.is_some() && w != 1920 {
+        ensure!(
+            load.is_none() || soak.is_none(),
+            "unset LAUNCHERG_UPSCALE_SOAK for a contention run"
+        );
+        if (soak.is_some() || load.is_some()) && w != 1920 {
             continue;
         }
-        let texture = |width, height, bind: D3D11_BIND_FLAG, read| -> Result<ID3D11Texture2D> {
-            let mut desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                BindFlags: bind.0 as u32,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                ..Default::default()
-            };
-            if read {
-                desc.Usage = D3D11_USAGE_STAGING;
-                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-            }
-            let mut data = None;
-            unsafe { device.CreateTexture2D(&desc, None, Some(&mut data))? };
-            data.context("create texture")
-        };
-        let src = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
-        let edit = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
-        let cut = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
-        let dst = texture(target, target * 9 / 16, D3D11_BIND_RENDER_TARGET, false)?;
-        let staging = texture(8, 8, D3D11_BIND_FLAG(0), true)?;
+        let src = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+        let edit = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+        let cut = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+        let dst = texture(
+            &device,
+            target,
+            target * 9 / 16,
+            D3D11_BIND_RENDER_TARGET,
+            false,
+        )?;
+        let staging = texture(&device, 8, 8, D3D11_BIND_FLAG(0), true)?;
         let mut pixels: Vec<u32> = (0..w * h)
             .map(|p| 0xff000000 | ((((p % w) ^ (p / w)) & 255) * 0x10101))
             .collect();
@@ -455,7 +590,7 @@ fn gpu_benchmark() -> Result<()> {
             back: 1,
             ..Default::default()
         };
-        let max = if factor == 2 { 3 } else { 4 };
+        let max = 4;
         let mut cases = vec![
             ("fast", Some(FAST), None, 60),
             ("balanced", Some(BALANCED), None, 60),
@@ -475,6 +610,11 @@ fn gpu_benchmark() -> Result<()> {
         }
         if soak.is_some() {
             cases.retain(|(name, _, _, fps)| *name == "auto" && *fps == 60);
+        }
+        if load.is_some() {
+            cases.retain(|(name, _, _, fps)| {
+                matches!(*name, "quality" | "full" | "auto") && *fps == 60
+            });
         }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
@@ -496,12 +636,16 @@ fn gpu_benchmark() -> Result<()> {
                 pipeline.accept(&src, &crop)?;
                 assert!(pipeline.draw(&rtv, &layout).is_none());
             }
-            let samples = soak.unwrap_or(if w >= 1280 && name != "auto" {
+            let samples = soak.unwrap_or(if w >= 1280 && (name != "auto" || load.is_some()) {
                 500
             } else {
                 100
             });
+            let mut peer = None;
             for i in 0..samples + 10 {
+                if i == 10 {
+                    peer = load.map(|count| (count.load(Ordering::Relaxed), Instant::now()));
+                }
                 if soak.is_some() && i % 500 == 10 {
                     println!(
                         "frame {i} memory={} MiB",
@@ -554,6 +698,15 @@ fn gpu_benchmark() -> Result<()> {
                     }
                 }
             }
+            if let (Some(load), Some((first, start))) = (load, peer) {
+                let count = load.load(Ordering::Relaxed) - first;
+                ensure!(count > 0, "competing device did not complete any frames");
+                let over = gpu_times.iter().filter(|&&ms| ms > 2.).count();
+                println!(
+                    "competing={count} ({:.1} fps) GPU>2ms={over}/{samples}",
+                    count as f64 / start.elapsed().as_secs_f64()
+                );
+            }
             times.sort_by(f64::total_cmp);
             gpu_times.sort_by(f64::total_cmp);
             println!(
@@ -567,7 +720,7 @@ fn gpu_benchmark() -> Result<()> {
             );
             assert!(block[0] < 12 && block[7] > 40);
             if local {
-                let full = texture(w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
+                let full = texture(&device, w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
                     let mut data = Vec::with_capacity((w * h * factor * factor * 4) as usize);
                     unsafe {
@@ -604,6 +757,13 @@ fn gpu_benchmark() -> Result<()> {
                                 [[0, 0, 0], [4, 12, 25], [79, 136, 226], [93, 168, 255]],
                             ]
                         } else if factor == 2 && forced == Some(2) {
+                            [
+                                [[0, 0, 1], [6, 5, 2], [8, 1, 0], [2, 0, 0]],
+                                [[0, 0, 0], [0, 0, 0], [0, 7, 18], [0, 4, 16]],
+                                [[5, 0, 0], [0, 7, 18], [64, 108, 177], [81, 140, 232]],
+                                [[5, 0, 0], [0, 4, 17], [88, 147, 240], [88, 167, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(3) {
                             [
                                 [[0, 2, 5], [0, 0, 0], [6, 0, 0], [8, 0, 0]],
                                 [[4, 3, 0], [0, 0, 0], [0, 5, 17], [4, 13, 26]],
@@ -656,7 +816,7 @@ fn gpu_benchmark() -> Result<()> {
                     ..crop
                 };
                 for bind in [D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_FLAG(0)] {
-                    let window = texture(w + 16, h + 16, bind, false)?;
+                    let window = texture(&device, w + 16, h + 16, bind, false)?;
                     let border = vec![0xff00ff00u32; ((w + 16) * (h + 16)) as usize];
                     unsafe {
                         ctx.UpdateSubresource(
