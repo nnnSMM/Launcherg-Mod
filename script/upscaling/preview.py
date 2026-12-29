@@ -75,14 +75,24 @@ def validate(net, val):
 
 def train(args):
     seed = 7207 if args.distill else 7206
-    torch.manual_seed(seed if args.width == 12 else 7205)
+    if args.channel_loop:
+        seed = 8233 if args.width == 8 else 8234
+    elif args.width != 12:
+        seed = 7205
+    torch.manual_seed(seed)
     torch.backends.cudnn.allow_tf32 = False
     small = args.width == 8
     steps = 96000 if small else 52000
     rate = 0.00175 if small else 0.002
-    net = Preview(args.width, 4 if small else 5).cuda()
+    mix = None
+    if args.channel_loop:
+        from channel_loop import Fused, Hybrid
+        net = (Fused() if small else Hybrid()).cuda()
+        steps, rate = (80000, 0.002) if small else (68000, 0.00155)
+    else:
+        net = Preview(args.width, 4 if small else 5).cuda()
     teacher = None
-    if args.width == 12:
+    if args.width == 12 and not args.channel_loop:
         steps, rate = 68000, 0.00155
         if args.resume or args.distill:
             if args.resume:
@@ -126,6 +136,8 @@ def train(args):
             pred = net(source)
         diff = crop(pred-target)
         mse, edge = (45, 0.05) if teacher is not None else (12, 0.10)
+        if args.channel_loop:
+            mse = 32 if small else 24
         loss = (diff.abs() + mse*diff.square()).mean()
         loss += edge*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
         if teacher is not None:
@@ -142,7 +154,7 @@ def train(args):
     graphs = []
     for i, idx in enumerate(indices):
         lr.copy_(schedule[i])
-        if net.repeated:
+        if mix is not None:
             net.mix.copy_(mix[min(4999, i)])
         torch.index_select(data, 0, idx, out=batch)
         if i < 12:
@@ -160,8 +172,8 @@ def train(args):
             if score > best:
                 best = score
                 # Fold the validation-selected gain into both output paths.
-                net.export(args.output, 1.05 if args.distill else 1.)
-                if args.width == 12 and not args.distill:
+                net.export(args.output, 1.05 if args.distill or args.channel_loop else 1.)
+                if args.width == 12 and not (args.distill or args.channel_loop):
                     torch.save(net.state_dict(), args.output.with_suffix(".pt"))
 
 
@@ -173,7 +185,10 @@ if __name__ == "__main__":
     stage = p.add_mutually_exclusive_group()
     stage.add_argument("--resume", type=Path, help="Insert a second pass into a 12-channel checkpoint")
     stage.add_argument("--distill", type=Path, help="Fine-tune a repeated 12-channel checkpoint")
+    stage.add_argument("--channel-loop", action="store_true", help="Use a fused channel loop at width 8 or 12")
     args = p.parse_args()
+    if args.channel_loop and args.width not in (8, 12):
+        p.error("Channel loops require width 8 or 12")
     if (args.resume or args.distill) and args.width != 12:
         p.error("Only the 12-channel model has a repeated block")
     with torch.cuda.stream(torch.cuda.Stream()):
