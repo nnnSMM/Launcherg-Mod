@@ -100,5 +100,17 @@ fn main() {
         compile_shader(&format!("core{n}.cso"), &body, s!("feature"), s!("cs_5_0"));
         compile_shader(&format!("finish{n}.cso"), &body, s!("finish"), s!("cs_5_0"));
     }
+    compile_shader(
+        "fused8.cso",
+        &format!("#define FUSED\n#define WIDTH 8\n#define SIZE 3\n{preview}"),
+        s!("finish"),
+        s!("cs_5_0"),
+    );
+    compile_shader(
+        "feedback12.cso",
+        &format!("#define FEEDBACK\n#define WIDTH 12\n#define SIZE 3\n{preview}"),
+        s!("feature"),
+        s!("cs_5_0"),
+    );
     tauri_build::build()
 }

@@ -8,7 +8,8 @@ const DOUBLE: &[u8; 89_856] = include_bytes!("../loop2.bin");
 const DOUBLE_BODY: usize = (432 + 6 * 2304) * 4;
 const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
-const COMPACT: &[u8; 24_144] = include_bytes!("../compact12.bin");
+const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
+const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
 type Rect = [u32; 4];
 
@@ -161,30 +162,44 @@ struct Program {
 
 impl Program {
     fn preview(device: &ID3D11Device, width: usize) -> Result<Self> {
-        let (mut data, code): (&[u8], _) = match width {
+        let (mut data, depth, code): (&[u8], usize, _) = match width {
             8 => (
                 SMALL,
+                4,
                 [shader!("begin8"), shader!("core8"), shader!("finish8")],
             ),
             12 => (
-                COMPACT,
+                HYBRID,
+                5,
                 [shader!("begin12"), shader!("core12"), shader!("finish12")],
             ),
             16 => (
                 MEDIUM,
+                5,
                 [shader!("begin16"), shader!("core16"), shader!("finish16")],
             ),
             _ => unreachable!(),
         };
-        // Each feature pass contains a spatial kernel followed by its bias.
-        // The 12-channel loop revisits two kernels with new thresholds.
-        let depth = if width == 8 { 4 } else { 5 };
         let first = width * if width == 16 { 10 } else { 26 };
         let stride = width * (width * 9 + 1);
         let body = shader(device, code[1])?;
         let mut passes = Vec::new();
-        let mut add = |shader, bytes: &[u8], last: bool| -> Result<()> {
-            let i = passes.len();
+        for i in 0..=depth {
+            let (count, shader) = if i == 0 {
+                (first, shader(device, code[0])?)
+            } else if i == depth {
+                (36 * (width + 1), shader(device, code[2])?)
+            } else if width == 12 && i == 2 {
+                // Extra 1x1 kernels and thresholds share the spatial dispatch.
+                (
+                    stride + 2 * width * (width + 1),
+                    shader(device, shader!("feedback12"))?,
+                )
+            } else {
+                (stride, body.clone())
+            };
+            let (bytes, rest) = data.split_at(count * 4);
+            data = rest;
             passes.push(Pass {
                 layer: Layer {
                     shader,
@@ -192,31 +207,42 @@ impl Program {
                 },
                 source: (i > 0).then_some((i + 1) % 2),
                 injection: false,
-                target: (!last).then_some(i % 2),
+                target: (i < depth).then_some(i % 2),
             });
-            Ok(())
-        };
-        add(shader(device, code[0])?, &data[..first * 4], false)?;
-        data = &data[first * 4..];
-        let (kernels, mut tail) = data.split_at((depth - 1) * stride * 4);
-        for (i, layer) in kernels.chunks_exact(stride * 4).enumerate() {
-            if width == 12 && i == 3 {
-                for k in 1..=2 {
-                    let start = k * stride * 4;
-                    let mut repeated = kernels[start..start + (stride - width) * 4].to_vec();
-                    repeated.extend_from_slice(&tail[..width * 4]);
-                    tail = &tail[width * 4..];
-                    add(body.clone(), &repeated, false)?;
-                }
-            }
-            add(body.clone(), layer, false)?;
         }
-        ensure!(tail.len() == 36 * (width + 1) * 4);
-        add(shader(device, code[2])?, tail, true)?;
+        ensure!(data.is_empty());
         Ok(Self {
-            exit: if width == 16 { 2 } else { 1 },
-            radius: if width == 12 { 9 } else { 6 },
+            exit: 1,
+            radius: if width == 12 { 7 } else { 6 },
             passes,
+        })
+    }
+
+    fn fused(device: &ID3D11Device) -> Result<Self> {
+        let (begin, end) = FUSED.split_at(8 * 26 * 4);
+        let layer = |code, data: &[u8]| -> Result<Layer> {
+            Ok(Layer {
+                shader: shader(device, code)?,
+                constants: constants(device, data)?,
+            })
+        };
+        Ok(Self {
+            exit: 1,
+            radius: 3,
+            passes: vec![
+                Pass {
+                    layer: layer(shader!("begin8"), begin)?,
+                    source: None,
+                    injection: false,
+                    target: Some(0),
+                },
+                Pass {
+                    layer: layer(shader!("fused8"), end)?,
+                    source: Some(0),
+                    injection: false,
+                    target: None,
+                },
+            ],
         })
     }
 
@@ -396,6 +422,7 @@ impl Recurrent {
             .collect::<Result<Vec<_>>>()?;
         let programs = if scale == 2 {
             vec![
+                Program::fused(device)?,
                 Program::preview(device, 8)?,
                 Program::preview(device, 12)?,
                 Program::preview(device, 16)?,
@@ -780,24 +807,25 @@ mod tests {
     }
 
     #[test]
-    fn compact_loop_rejects_flat_color_in_both_branches() {
-        let v: Vec<_> = COMPACT
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-            .collect();
-        assert_eq!(v.len(), 26 * 12 + 4 * (9 * 12 + 1) * 12 + 2 * 12 + 36 * 13);
-        assert!(v.iter().all(|w| w.is_finite()));
-        for c in 0..12 {
-            assert!((0..25).map(|k| v[12 * k + c]).sum::<f32>().abs() < 1e-5);
-        }
-        for c in 0..4 {
-            assert!(
-                (0..9)
-                    .map(|k| v[v.len() - 36 + 4 * k + c])
-                    .sum::<f32>()
-                    .abs()
-                    < 1e-5
-            );
+    fn channel_loops_reject_flat_color_in_both_branches() {
+        for (weights, width) in [(FUSED.as_slice(), 8), (HYBRID.as_slice(), 12)] {
+            let v: Vec<_> = weights
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            assert!(v.iter().all(|w| w.is_finite()));
+            for c in 0..width {
+                assert!((0..25).map(|k| v[width * k + c]).sum::<f32>().abs() < 1e-5);
+            }
+            for c in 0..4 {
+                assert!(
+                    (0..9)
+                        .map(|k| v[v.len() - 36 + 4 * k + c])
+                        .sum::<f32>()
+                        .abs()
+                        < 1e-5
+                );
+            }
         }
     }
 
@@ -805,14 +833,14 @@ mod tests {
     fn a_cut_is_one_full_dispatch_including_the_short_bottom_row() {
         let mut plan = Plan::new(1920, 1080);
         plan.edits.push(plan.full());
-        plan.build(2, 9, 1);
+        plan.build(2, 7, 1);
         assert_eq!(plan.work.groups, [120, 135, 1]);
         assert_eq!(plan.output.groups, plan.work.groups);
         assert_eq!(plan.output.jobs, [[0, 0, 1920 | 2 << 16, 1080 | 1 << 16]]);
         plan.edits.clear();
         plan.edits.push([101, 81, 102, 82]);
-        plan.build(2, 9, 1);
-        assert_eq!(plan.output.jobs, [[92, 72, 19 | 2 << 16, 19 | 1 << 16]]);
+        plan.build(2, 7, 1);
+        assert_eq!(plan.output.jobs, [[94, 74, 15 | 2 << 16, 15 | 1 << 16]]);
     }
 
     #[test]

@@ -11,7 +11,7 @@ pub(super) struct Timing {
     arrival: Instant,
     pub unchanged: usize,
     pub accepted: usize,
-    levels: [usize; 5],
+    levels: [usize; 6],
     stages: [Vec<f64>; 4],
     submitted: Vec<f64>,
     flushed: Vec<f64>,
@@ -23,7 +23,7 @@ impl Timing {
             arrival,
             unchanged: 0,
             accepted: 0,
-            levels: [0; 5],
+            levels: [0; 6],
             stages: Default::default(),
             submitted: Vec::new(),
             flushed: Vec::new(),
@@ -590,7 +590,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             back: 1,
             ..Default::default()
         };
-        let max = 4;
+        let max = if factor == 2 { 5 } else { 4 };
         let mut cases = vec![
             ("fast", Some(FAST), None, 60),
             ("balanced", Some(BALANCED), None, 60),
@@ -628,7 +628,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             if name == "auto" {
                 pipeline.prepare()?;
             }
-            let mut levels = [0usize; 5];
+            let mut levels = [0usize; 6];
             let mut times = Vec::new();
             let mut gpu_times = Vec::new();
             let mut block = [0; 8];
@@ -751,19 +751,26 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                         // evaluate.py's references for the corner of the colored square.
                         let rgb = if factor == 2 && forced == Some(1) {
                             [
+                                [[0, 0, 2], [4, 3, 2], [0, 0, 0], [0, 0, 0]],
+                                [[0, 0, 0], [0, 0, 0], [0, 2, 15], [14, 21, 31]],
+                                [[3, 0, 0], [0, 1, 10], [70, 113, 181], [90, 148, 240]],
+                                [[0, 0, 0], [0, 7, 22], [81, 140, 233], [86, 161, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(2) {
+                            [
                                 [[0, 0, 2], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
                                 [[0, 0, 0], [3, 2, 1], [2, 10, 22], [12, 21, 34]],
                                 [[0, 0, 0], [8, 16, 28], [64, 107, 173], [90, 147, 237]],
                                 [[0, 0, 0], [4, 12, 25], [79, 136, 226], [93, 168, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(2) {
-                            [
-                                [[0, 0, 1], [6, 5, 2], [8, 1, 0], [2, 0, 0]],
-                                [[0, 0, 0], [0, 0, 0], [0, 7, 18], [0, 4, 16]],
-                                [[5, 0, 0], [0, 7, 18], [64, 108, 177], [81, 140, 232]],
-                                [[5, 0, 0], [0, 4, 17], [88, 147, 240], [88, 167, 255]],
-                            ]
                         } else if factor == 2 && forced == Some(3) {
+                            [
+                                [[0, 0, 0], [1, 0, 0], [3, 0, 0], [4, 0, 0]],
+                                [[0, 0, 0], [1, 0, 0], [1, 9, 20], [2, 10, 23]],
+                                [[3, 0, 0], [0, 8, 20], [73, 117, 185], [85, 144, 236]],
+                                [[3, 0, 0], [0, 7, 20], [83, 141, 233], [81, 160, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(4) {
                             [
                                 [[0, 2, 5], [0, 0, 0], [6, 0, 0], [8, 0, 0]],
                                 [[4, 3, 0], [0, 0, 0], [0, 5, 17], [4, 13, 26]],
