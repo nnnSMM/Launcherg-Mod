@@ -1,4 +1,5 @@
 """2x models with shared 1x1 convolutions evaluated inside one D3D11 pass."""
+import numpy as np
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -44,6 +45,7 @@ class Fused(nn.Module):
             self.project = nn.Conv2d(width, 8, 1, bias=False)
             self.project_bias = nn.Parameter(torch.zeros(8, 1, 1))
             self.slope = nn.Parameter(torch.full((5, 8, 1, 1), 0.1))
+        self.guide = None
         self.encoder = nn.Conv2d(8, 8, 3, bias=False)
         self.core = nn.ModuleList(nn.Conv2d(8, 8, 1, bias=False) for _ in range(2))
         self.bias = nn.Parameter(torch.zeros(5, 8, 1, 1))
@@ -56,6 +58,44 @@ class Fused(nn.Module):
         self.pre_slope = nn.Parameter(torch.full_like(self.threshold, 0.1))
         self.project_slope = nn.Parameter(torch.full_like(self.project_bias, 0.1))
 
+    @torch.no_grad()
+    def add_guide(self, path):
+        """Start from project8. Both extra paths initially contribute zero."""
+        self.refine()
+        data = torch.from_numpy(np.fromfile(path, dtype="<f4"))
+
+        def take(t, conv=False):
+            nonlocal data
+            values, data = data[:t.numel()], data[t.numel():]
+            if conv:
+                values = values.view(*t.shape[2:], t.shape[1], t.shape[0]).permute(3, 2, 0, 1)
+            t.copy_(values.view_as(t))
+
+        take(self.pre.weight, True)
+        take(self.threshold)
+        take(self.project.weight, True)
+        take(self.project_bias)
+        take(self.pre_slope)
+        take(self.project_slope)
+        for op in [self.encoder, *self.core]:
+            take(op.weight, True)
+        take(self.bias)
+        take(self.gain)
+        take(self.slope)
+        take(self.out.weight, True)
+        take(self.skip, True)
+        if data.numel():
+            raise ValueError("Unexpected project8 weights")
+        # Undo the output gain in project8 before resuming training.
+        self.out.weight.div_(1.10)
+        self.skip.div_(1.10)
+        self.guide = nn.Conv2d(8, 4, 3, bias=False)
+        self.register_buffer("axes", torch.tensor([[0., 1., 0.], [1., 1., 1.], [0., 1., 0.]]))
+        self.updates = nn.Conv2d(4, 16, 1, bias=False)
+        self.detail = nn.Conv2d(4, 4, 1, bias=False)
+        nn.init.zeros_(self.updates.weight)
+        nn.init.zeros_(self.detail.weight)
+
     def forward(self, x, inference=False):
         z = F.conv2d(F.pad(luma(x), (2,)*4, mode="replicate"), highpass(self.pre.weight))
         z = activate(z, self.threshold, self.pre_slope)
@@ -63,20 +103,33 @@ class Fused(nn.Module):
             z = activate(self.project(z), self.project_bias, self.project_slope)
         if inference:
             z = z.half().float()
-        h = self.encoder(F.pad(z, (1,)*4, mode="replicate"))
+        patch = F.pad(z, (1,)*4, mode="replicate")
+        h = self.encoder(patch)
+        if self.guide is not None:
+            guide = F.conv2d(patch, self.guide.weight*self.axes).abs()
+            updates = self.updates(guide).chunk(2, dim=1)
         slopes = self.slope if self.slope is not None else [None]*5
         anchor = h = activate(h, self.bias[0], slopes[0])
         for i in range(4):
             h = self.core[i % 2](h)
             if i >= 2:
                 h = h + self.gain[i-2]*anchor
+            elif self.guide is not None:
+                h = h + updates[i]
             h = activate(h, self.bias[i+1], slopes[i+1])
-        return reconstruct(x, self.out(h), self.skip, inference)
+        y = self.out(h)
+        if self.guide is not None:
+            y = y + self.detail(guide)
+        return reconstruct(x, y, self.skip, inference)
 
     @torch.no_grad()
     def export(self, path, gain):
+        # Match the spatial mean reduction order of the guide8 CPU checkpoint.
+        pre, skip = self.pre.weight, self.skip
+        if self.guide is not None:
+            pre, skip = pre.cpu(), skip.cpu()
         with path.open("wb") as f:
-            kernel(f, highpass(self.pre.weight))
+            kernel(f, highpass(pre))
             write(f, self.threshold)
             if self.project is not None:
                 kernel(f, self.project.weight)
@@ -91,7 +144,13 @@ class Fused(nn.Module):
             if self.slope is not None:
                 write(f, self.slope)
             kernel(f, self.out.weight*gain)
-            kernel(f, highpass(self.skip)*gain)
+            if self.guide is not None:
+                # Pack the five occupied offsets in raster order.
+                write(f, self.guide.weight.permute(2, 3, 1, 0)[self.axes.bool()])
+                for w in self.updates.weight.chunk(2, dim=0):
+                    kernel(f, w)
+                kernel(f, self.detail.weight*gain)
+            kernel(f, highpass(skip)*gain)
 
 
 class Hybrid(nn.Module):
