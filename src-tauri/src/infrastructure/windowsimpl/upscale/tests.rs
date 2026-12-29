@@ -485,6 +485,46 @@ fn gpu_under_load() -> Result<()> {
     })
 }
 
+// Preload outside the timer. Only an explicitly selected folder is read.
+fn scene_textures(
+    device: &ID3D11Device,
+    ctx: &ID3D11DeviceContext,
+    folder: std::ffi::OsString,
+) -> Result<Vec<ID3D11Texture2D>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    ensure!((2..=24).contains(&paths.len()), "supply 2 to 24 scene PNGs");
+    let mut frames = Vec::new();
+    for path in paths {
+        ensure!(
+            image::image_dimensions(&path)? == (1920, 1080),
+            "expected 1080p"
+        );
+        let mut pixels = image::open(path)?.into_rgba8();
+        for pixel in pixels.pixels_mut() {
+            ensure!(pixel[3] == 255, "expected an opaque screenshot");
+            pixel.0.swap(0, 2);
+        }
+        let frame = texture(device, 1920, 1080, D3D11_BIND_SHADER_RESOURCE, false)?;
+        unsafe {
+            ctx.UpdateSubresource(&frame, 0, None, pixels.as_ptr().cast(), 1920 * 4, 0);
+        }
+        frames.push(frame);
+    }
+    Ok(frames)
+}
+
 fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
     let device = d3d::create_d3d_device()?;
     let load = if let Some((frames, id)) = competitor {
@@ -499,6 +539,13 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)? };
         Ok(info.CurrentUsage)
+    };
+    let scenes = if load.is_some() {
+        std::env::var_os("LAUNCHERG_UPSCALE_SCENES")
+            .map(|dir| scene_textures(&device, &ctx, dir))
+            .transpose()?
+    } else {
+        None
     };
     let initial = memory()?;
     let query = |kind| -> Result<ID3D11Query> {
@@ -616,6 +663,10 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                 matches!(*name, "quality" | "full" | "auto") && *fps == 60
             });
         }
+        if scenes.is_some() {
+            // Fixed networks only, so each frame has the same quality target.
+            cases.retain(|(name, _, level, _)| *name == "quality" || matches!(level, Some(1 | 2)));
+        }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
             let mut pipeline = match model {
@@ -642,6 +693,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                 100
             });
             let mut peer = None;
+            let mut deadline = Instant::now();
             for i in 0..samples + 10 {
                 if i == 10 {
                     peer = load.map(|count| (count.load(Ordering::Relaxed), Instant::now()));
@@ -652,7 +704,9 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                         memory()?.saturating_sub(initial) >> 20
                     );
                 }
-                let input = if i % 2 == 1 {
+                let input = if let Some(frames) = &scenes {
+                    &frames[i % frames.len()]
+                } else if i % 2 == 1 {
                     &src
                 } else if local || (soak.is_some() && i % 120 >= 90) {
                     &edit
@@ -667,6 +721,12 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                 assert!(pipeline.accept(input, &crop)?);
                 let dirty = pipeline.draw(&rtv, &layout);
                 pipeline.submitted(start.elapsed().as_secs_f32() * 1000.);
+                if scenes.is_some() {
+                    ensure!(
+                        pipeline.full_update(),
+                        "use images that require a full update"
+                    );
+                }
                 if soak.is_none() {
                     assert_eq!(dirty.is_some(), local);
                 }
@@ -697,14 +757,22 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                         gpu_times.push(1000.0 * (t1 - t0) as f64 / freq.Frequency as f64);
                     }
                 }
+                if scenes.is_some() {
+                    deadline += Duration::from_secs_f64(1. / fps as f64);
+                    let now = Instant::now();
+                    std::thread::sleep(deadline.saturating_duration_since(now));
+                    deadline = deadline.max(now);
+                }
             }
             if let (Some(load), Some((first, start))) = (load, peer) {
                 let count = load.load(Ordering::Relaxed) - first;
                 ensure!(count > 0, "competing device did not complete any frames");
                 let over = gpu_times.iter().filter(|&&ms| ms > 2.).count();
+                let seconds = start.elapsed().as_secs_f64();
                 println!(
-                    "competing={count} ({:.1} fps) GPU>2ms={over}/{samples}",
-                    count as f64 / start.elapsed().as_secs_f64()
+                    "competing={count} ({:.1} fps) processed={:.1} fps GPU>2ms={over}/{samples}",
+                    count as f64 / seconds,
+                    samples as f64 / seconds
                 );
             }
             times.sort_by(f64::total_cmp);
@@ -718,7 +786,9 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                 memory()?.saturating_sub(initial) >> 20,
                 times.iter().filter(|&&ms| ms > 1000./fps as f64).count(), samples
             );
-            assert!(block[0] < 12 && block[7] > 40);
+            if scenes.is_none() {
+                assert!(block[0] < 12 && block[7] > 40);
+            }
             if local {
                 let full = texture(&device, w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
@@ -758,26 +828,33 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                             ]
                         } else if factor == 2 && forced == Some(2) {
                             [
+                                [[3, 5, 9], [1, 0, 0], [3, 0, 0], [0, 0, 0]],
+                                [[0, 0, 0], [1, 1, 1], [0, 1, 14], [0, 5, 16]],
+                                [[0, 0, 0], [0, 4, 13], [73, 116, 184], [82, 142, 235]],
+                                [[0, 0, 0], [0, 5, 21], [83, 142, 235], [88, 166, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(3) {
+                            [
                                 [[0, 0, 2], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
                                 [[0, 0, 0], [3, 2, 1], [2, 10, 22], [12, 21, 34]],
                                 [[0, 0, 0], [8, 16, 28], [64, 107, 173], [90, 147, 237]],
                                 [[0, 0, 0], [4, 12, 25], [79, 136, 226], [93, 168, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(3) {
+                        } else if factor == 2 && forced == Some(4) {
                             [
                                 [[0, 0, 0], [0, 0, 0], [0, 0, 0], [9, 0, 0]],
                                 [[4, 2, 0], [1, 0, 0], [0, 3, 15], [4, 12, 25]],
                                 [[5, 0, 0], [0, 2, 14], [69, 112, 182], [83, 142, 234]],
                                 [[2, 0, 0], [5, 13, 25], [85, 144, 237], [82, 161, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(4) {
+                        } else if factor == 2 && forced == Some(5) {
                             [
                                 [[0, 0, 0], [1, 0, 0], [3, 0, 0], [4, 0, 0]],
                                 [[0, 0, 0], [1, 0, 0], [1, 9, 20], [2, 10, 23]],
                                 [[3, 0, 0], [0, 8, 20], [73, 117, 185], [85, 144, 236]],
                                 [[3, 0, 0], [0, 7, 20], [83, 141, 233], [81, 160, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(5) {
+                        } else if factor == 2 && forced == Some(6) {
                             [
                                 [[0, 2, 5], [0, 0, 0], [6, 0, 0], [8, 0, 0]],
                                 [[4, 3, 0], [0, 0, 0], [0, 5, 17], [4, 13, 26]],

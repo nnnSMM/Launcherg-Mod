@@ -7,6 +7,14 @@ RWTexture2DArray<float4> hidden : register(u0);
 RWTexture2D<float4> correction : register(u1);
 #define C (WIDTH/4)
 
+#ifdef PROJECT
+// Learn one negative slope per channel. Subtract the response at zero
+// so that a flat patch remains flat, including slopes outside [0, 1].
+float4 shifted(float4 v, float4 bias, float4 slope) {
+    return v + (slope - 1)*(min(v + bias, 0) - min(bias, 0));
+}
+#endif
+
 [numthreads(16, 8, 1)]
 void feature(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
@@ -15,6 +23,11 @@ void feature(uint3 id : SV_DispatchThreadID) {
     uint w, h;
     image.GetDimensions(w,h);
     float4 v[C];
+#ifdef PROJECT
+    // 5x5 -> 16, then 16 -> 8. Keep the 16 responses in registers.
+    const int projection = (SIZE*SIZE+1)*C;
+    const int offset = projection + WIDTH*2;
+#endif
     [unroll] for (int d = 0; d < C; d++) v[d] = 0;
 #ifdef DIRECTIONAL
     // The first eight channels see the axes, the last four see the diagonals.
@@ -55,8 +68,12 @@ void feature(uint3 id : SV_DispatchThreadID) {
 #else
         float4 b = weights[inputs*C+d];
 #endif
+#ifdef PROJECT
+        v[d] = shifted(v[d], b, weights[offset+2+d]);
+#else
         float4 a = v[d]+b;
         v[d] = max(a,.1*a)-max(b,.1*b);
+#endif
     }
 #ifdef FEEDBACK
     // Two residual updates in registers. The input and both 1x1 kernels
@@ -82,7 +99,16 @@ void feature(uint3 id : SV_DispatchThreadID) {
         }
     }
 #endif
+#ifdef PROJECT
+    [unroll] for (int group = 0; group < 2; group++) {
+        float4 sum = 0;
+        [unroll] for (int channel = 0; channel < WIDTH; channel++)
+            sum += v[channel/4][channel%4]*weights[projection+channel*2+group];
+        hidden[int3(pos,group)] = shifted(sum, weights[offset+group], weights[offset+2+C+group]);
+    }
+#else
     [unroll] for (int d = 0; d < C; d++) hidden[int3(pos,d)] = v[d];
+#endif
 }
 
 [numthreads(16, 8, 1)]
@@ -98,7 +124,12 @@ void finish(uint3 id : SV_DispatchThreadID) {
     const int first = 9*WIDTH*C;
     const int bias = first+2*WIDTH*C;
     const int gain = bias+5*C;
+#ifdef PROJECT
+    const int slope = gain+2*C;
+    const int head = slope+5*C;
+#else
     const int head = gain+2*C;
+#endif
     const int rgbHead = head+WIDTH;
     float4 a[C], anchor[C];
     [unroll] for (int d = 0; d < C; d++) a[d] = 0;
@@ -127,8 +158,12 @@ void finish(uint3 id : SV_DispatchThreadID) {
 #ifdef FUSED
     [unroll] for (int d = 0; d < C; d++) {
         float4 threshold = weights[bias+d];
+#ifdef PROJECT
+        anchor[d] = a[d] = shifted(a[d], threshold, weights[slope+d]);
+#else
         float4 z = a[d]+threshold;
         anchor[d] = a[d] = max(z,.1*z)-max(threshold,.1*threshold);
+#endif
     }
     [unroll] for (int i = 0; i < 4; i++) {
         float4 m[C];
@@ -140,8 +175,12 @@ void finish(uint3 id : SV_DispatchThreadID) {
         [unroll] for (int t = 0; t < C; t++) {
             if (i >= 2) m[t] += anchor[t]*weights[gain+(i-2)*C+t];
             float4 threshold = weights[bias+(i+1)*C+t];
+#ifdef PROJECT
+            a[t] = shifted(m[t], threshold, weights[slope+(i+1)*C+t]);
+#else
             float4 z = m[t]+threshold;
             a[t] = max(z,.1*z)-max(threshold,.1*threshold);
+#endif
         }
     }
     [unroll] for (int j = 0; j < WIDTH; j++)

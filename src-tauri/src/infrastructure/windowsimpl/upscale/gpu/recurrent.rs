@@ -9,6 +9,7 @@ const DOUBLE_BODY: usize = (432 + 6 * 2304) * 4;
 const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
 const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
+const PROJECT: &[u8; 5_776] = include_bytes!("../project8.bin");
 const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
 const DIRECTION: &[u8; 18_384] = include_bytes!("../direction.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
@@ -244,8 +245,24 @@ impl Program {
         })
     }
 
-    fn fused(device: &ID3D11Device) -> Result<Self> {
-        let (begin, end) = FUSED.split_at(8 * 26 * 4);
+    fn fused(device: &ID3D11Device, project: bool) -> Result<Self> {
+        let (data, first, last, count) = if project {
+            // 5x5 -> 16, bias, 16 -> 8, bias and the two PReLU slopes.
+            (
+                PROJECT.as_slice(),
+                shader!("project16"),
+                shader!("project8"),
+                16 * 26 + 16 * 8 + 8 + 16 + 8,
+            )
+        } else {
+            (
+                FUSED.as_slice(),
+                shader!("begin8"),
+                shader!("fused8"),
+                8 * 26,
+            )
+        };
+        let (begin, end) = data.split_at(count * 4);
         let layer = |code, data: &[u8]| -> Result<Layer> {
             Ok(Layer {
                 shader: shader(device, code)?,
@@ -257,13 +274,13 @@ impl Program {
             radius: 3,
             passes: vec![
                 Pass {
-                    layer: layer(shader!("begin8"), begin)?,
+                    layer: layer(first, begin)?,
                     source: None,
                     injection: false,
                     target: Some(0),
                 },
                 Pass {
-                    layer: layer(shader!("fused8"), end)?,
+                    layer: layer(last, end)?,
                     source: Some(0),
                     injection: false,
                     target: None,
@@ -448,7 +465,8 @@ impl Recurrent {
             .collect::<Result<Vec<_>>>()?;
         let programs = if scale == 2 {
             vec![
-                Program::fused(device)?,
+                Program::fused(device, false)?,
+                Program::fused(device, true)?,
                 Program::preview(device, Preview::Small)?,
                 Program::preview(device, Preview::Directional)?,
                 Program::preview(device, Preview::Hybrid)?,
@@ -492,6 +510,20 @@ impl Recurrent {
         self.budget.current().unwrap_or(0)
     }
 
+    #[cfg(test)]
+    pub(super) fn full_update(&self) -> bool {
+        // Output rectangles are disjoint. A full bounding box alone can
+        // also mean two tiny edits in opposite corners.
+        let area: u32 = self
+            .plan
+            .output
+            .jobs
+            .iter()
+            .map(|job| (job[2] & 65535) * (job[3] & 65535))
+            .sum();
+        area == self.plan.width * self.plan.height
+    }
+
     fn upload(&self, ctx: &ID3D11DeviceContext, jobs: &[Rect]) -> Result<()> {
         unsafe {
             let work = self.work.as_ref().context("missing tile buffer")?;
@@ -512,13 +544,18 @@ impl Recurrent {
         level: usize,
     ) -> Result<()> {
         let program = &self.programs[level - 1];
+        // The short 2x shaders only read positions and extents. On a
+        // full cut the work and output jobs differ only in the exit bits.
+        let same_rect = self.scale == 2
+            && program.exit == 1
+            && self.plan.edits.as_slice() == [self.plan.full()];
         let mut batch = &self.plan.work;
         self.upload(ctx, &batch.jobs)?;
         unsafe {
             ctx.CSSetShaderResources(0, Some(std::slice::from_ref(&input.srv)));
             for (i, pass) in program.passes.iter().enumerate() {
                 let last = i + 1 == program.passes.len();
-                if last {
+                if last && !same_rect {
                     batch = &self.plan.output;
                     self.upload(ctx, &batch.jobs)?;
                 }
@@ -837,6 +874,7 @@ mod tests {
     fn channel_loops_reject_flat_color_in_both_branches() {
         for (weights, width) in [
             (FUSED.as_slice(), 8),
+            (PROJECT.as_slice(), 16),
             (DIRECTION.as_slice(), 12),
             (HYBRID.as_slice(), 12),
         ] {

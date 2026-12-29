@@ -17,8 +17,8 @@ macro_rules! shader {
     };
 }
 
-// 2x uses six networks plus linear interpolation. 3x uses a subset of these slots.
-pub(super) const LEVELS: usize = 7;
+// 2x uses seven networks plus linear interpolation. 3x uses a subset of these slots.
+pub(super) const LEVELS: usize = 8;
 
 mod recurrent;
 use recurrent::Recurrent;
@@ -283,6 +283,14 @@ impl Pipeline {
         match &self.network {
             Network::Recurrent(net) => net.level(),
             _ => 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn full_update(&self) -> bool {
+        match &self.network {
+            Network::Fixed(_) => true,
+            Network::Recurrent(net) => net.full_update(),
         }
     }
 

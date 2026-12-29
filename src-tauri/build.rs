@@ -107,6 +107,18 @@ fn main() {
         s!("cs_5_0"),
     );
     compile_shader(
+        "project16.cso",
+        &format!("#define PROJECT\n#define BEGIN\n#define WIDTH 16\n#define SIZE 5\n{preview}"),
+        s!("feature"),
+        s!("cs_5_0"),
+    );
+    compile_shader(
+        "project8.cso",
+        &format!("#define PROJECT\n#define FUSED\n#define WIDTH 8\n#define SIZE 3\n{preview}"),
+        s!("finish"),
+        s!("cs_5_0"),
+    );
+    compile_shader(
         "feedback12.cso",
         &format!("#define FEEDBACK\n#define WIDTH 12\n#define SIZE 3\n{preview}"),
         s!("feature"),
