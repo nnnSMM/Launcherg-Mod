@@ -19,10 +19,14 @@ use windows::{
         DirectX::DirectXPixelFormat,
     },
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM},
         Graphics::{
             Direct3D11::{ID3D11Multithread, ID3D11Texture2D},
             Dxgi::{Common::*, *},
+        },
+        System::Threading::{
+            CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            SYNCHRONIZATION_SYNCHRONIZE, TIMER_MODIFY_STATE,
         },
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -47,6 +51,55 @@ const QUALITY: Model = Model {
     weights: include_bytes!("quality.bin"),
 };
 
+// Wake for input or the next refinement, whichever comes first. A coarse
+// system tick can otherwise turn a 4 ms refinement interval into 16 ms.
+struct FrameWait(Option<HANDLE>);
+
+impl FrameWait {
+    fn new() -> Self {
+        Self(unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                (SYNCHRONIZATION_SYNCHRONIZE | TIMER_MODIFY_STATE).0,
+            )
+            .ok()
+        })
+    }
+
+    fn wait(&self, delay_ms: u32) {
+        if delay_ms == 0 {
+            return;
+        }
+        unsafe {
+            if let Some(timer) = self.0.filter(|_| delay_ms < 30) {
+                let due = -10_000 * i64::from(delay_ms);
+                if SetWaitableTimer(timer, &due, 0, None, None, false).is_ok() {
+                    MsgWaitForMultipleObjectsEx(
+                        Some(&[timer]),
+                        30,
+                        QS_ALLINPUT,
+                        MWMO_INPUTAVAILABLE,
+                    );
+                    return;
+                }
+            }
+            MsgWaitForMultipleObjectsEx(None, delay_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    }
+}
+
+impl Drop for FrameWait {
+    fn drop(&mut self) {
+        if let Some(timer) = self.0 {
+            unsafe {
+                let _ = CloseHandle(timer);
+            }
+        }
+    }
+}
+
 struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -67,6 +120,8 @@ impl Drop for Capture {
 
 // All D3D state and the native overlay belong to this dedicated thread.
 pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Result<u64> {
+    #[cfg(test)]
+    let activation = Instant::now();
     let game = HWND(hwnd);
     let _winrt = take::initialize_winrt()?;
     unsafe {
@@ -106,6 +161,11 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
     if !active() {
         return Ok(0);
     }
+    #[cfg(test)]
+    let preparation = Instant::now();
+    pipeline.prepare()?;
+    #[cfg(test)]
+    let preparation = preparation.elapsed();
     let mut overlay = Overlay::new(screen)?;
     let swap_desc = DXGI_SWAP_CHAIN_DESC1 {
         Width: (screen.right - screen.left) as u32,
@@ -117,7 +177,11 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
-        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        SwapEffect: if preset == "loop" {
+            DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
+        } else {
+            DXGI_SWAP_EFFECT_FLIP_DISCARD
+        },
         ..Default::default()
     };
     let mut rtv = None;
@@ -182,6 +246,7 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
     let mut presented = 0;
     let mut redraw = false;
     let mut checked = started;
+    let wait = FrameWait::new();
     #[cfg(test)]
     let mut timing = tests::Timing::new(started);
     while active() && unsafe { GetForegroundWindow() == game && !IsIconic(game).as_bool() } {
@@ -227,7 +292,7 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
             if !changed && latest.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
                 continue;
             }
-            pipeline.draw(&rtv, &layout);
+            let damage = pipeline.draw(&rtv, &layout);
             unsafe {
                 if presented == 0 {
                     if !active() || GetForegroundWindow() != game {
@@ -235,10 +300,32 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
                     }
                     let _ = ShowWindow(overlay.0, SW_SHOWNOACTIVATE);
                 }
-                swap.Present(0, 0).ok()?;
+                if let Some(mut dirty) = damage {
+                    swap.Present1(
+                        0,
+                        0,
+                        &DXGI_PRESENT_PARAMETERS {
+                            DirtyRectsCount: 1,
+                            pDirtyRects: &mut dirty,
+                            ..Default::default()
+                        },
+                    )
+                    .ok()?;
+                } else {
+                    swap.Present(0, 0).ok()?;
+                }
                 #[cfg(test)]
                 if changed {
+                    // The measurement helper can wait for the compositor.
+                    let elapsed = activation.elapsed();
                     timing.present(started)?;
+                    if presented == 0 {
+                        println!(
+                            "Activation to first Present: {:.3}ms (including {:.3}ms shader preparation)",
+                            elapsed.as_secs_f64() * 1e3,
+                            preparation.as_secs_f64() * 1e3,
+                        );
+                    }
                 }
                 presented += 1;
             }
@@ -248,14 +335,7 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
                 presented > 0 || started.elapsed() < Duration::from_secs(4),
                 "no capture frame"
             );
-            unsafe {
-                MsgWaitForMultipleObjectsEx(
-                    None,
-                    pipeline.delay_ms(),
-                    QS_ALLINPUT,
-                    MWMO_INPUTAVAILABLE,
-                );
-            }
+            wait.wait(pipeline.delay_ms());
         }
     }
     #[cfg(test)]

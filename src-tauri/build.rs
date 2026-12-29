@@ -39,6 +39,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/filter.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/present.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop.hlsl");
+    println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop2.hlsl");
     let filter = include_str!("src/infrastructure/windowsimpl/upscale/filter.hlsl");
     for n in [8, 16] {
         for (inputs, outputs) in [(1, n), (n, n), (n, 4)] {
@@ -55,6 +56,7 @@ fn main() {
     compile_shader("fullscreen.cso", present, s!("fullscreen"), s!("vs_5_0"));
     compile_shader("display.cso", present, s!("display"), s!("ps_5_0"));
     compile_shader("rgb.cso", present, s!("displayRGB"), s!("ps_5_0"));
+    compile_shader("packed.cso", present, s!("displayPacked"), s!("ps_5_0"));
     let recurrent = include_str!("src/infrastructure/windowsimpl/upscale/loop.hlsl");
     compile_shader(
         "compare.cso",
@@ -64,5 +66,17 @@ fn main() {
     );
     compile_shader("encode.cso", recurrent, s!("encode"), s!("cs_5_0"));
     compile_shader("advance.cso", recurrent, s!("advance"), s!("cs_5_0"));
+    compile_shader(
+        "first.cso",
+        &format!("#define FIRST\n{recurrent}"),
+        s!("advance"),
+        s!("cs_5_0"),
+    );
+    let double = include_str!("src/infrastructure/windowsimpl/upscale/loop2.hlsl");
+    compile_shader("update2.cso", double, s!("update2"), s!("cs_5_0"));
+    compile_shader("decode2.cso", double, s!("decode2"), s!("cs_5_0"));
+    let first = format!("#define FIRST\n{double}");
+    compile_shader("first2.cso", &first, s!("update2"), s!("cs_5_0"));
+    compile_shader("preview2.cso", &first, s!("decode2"), s!("cs_5_0"));
     tauri_build::build()
 }

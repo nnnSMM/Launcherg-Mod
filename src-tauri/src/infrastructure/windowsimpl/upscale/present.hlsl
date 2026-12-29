@@ -23,3 +23,9 @@ float4 displayRGB(Vertex v) : SV_Target {
     float3 rgb = image.SampleLevel(linearClamp, v.uv, 0).rgb;
     return float4(saturate(rgb + correction.SampleLevel(linearClamp, v.uv, 0).rgb), 1);
 }
+
+float4 displayPacked(Vertex v) : SV_Target {
+    float3 rgb = image.SampleLevel(linearClamp, v.uv, 0).rgb;
+    float3 packed = correction.SampleLevel(linearClamp, v.uv, 0).rgb;
+    return float4(saturate(rgb + (packed*1023 - 512)/511), 1);
+}

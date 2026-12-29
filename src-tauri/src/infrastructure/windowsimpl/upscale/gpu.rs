@@ -1,4 +1,5 @@
 use anyhow::{ensure, Context, Result};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::{
     Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D11::*, Dxgi::Common::*,
 };
@@ -155,15 +156,17 @@ impl Pipeline {
 
     pub fn recurrent(device: &ID3D11Device, width: u32, height: u32, scale: u32) -> Result<Self> {
         let network = Network::Recurrent(Box::new(Recurrent::new(device, width, height, scale)?));
-        let residual = Texture::new(
-            device,
-            width * scale,
-            height * scale,
-            DXGI_FORMAT_R16G16B16A16_FLOAT,
-            1,
-            true,
-        )?;
-        Self::build(device, width, height, network, residual, shader!("rgb"))
+        let allocate =
+            |format| Texture::new(device, width * scale, height * scale, format, 1, true);
+        let (residual, pixel) = if scale == 3 {
+            // Keep the same affine encoding on devices without a packed UAV.
+            let texture = allocate(DXGI_FORMAT_R10G10B10A2_UNORM)
+                .or_else(|_| allocate(DXGI_FORMAT_R16G16B16A16_FLOAT))?;
+            (texture, shader!("packed"))
+        } else {
+            (allocate(DXGI_FORMAT_R16G16B16A16_FLOAT)?, shader!("rgb"))
+        };
+        Self::build(device, width, height, network, residual, pixel)
     }
 
     fn build(
@@ -195,6 +198,22 @@ impl Pipeline {
             context.VSSetShader(vs.as_ref(), None);
             context.PSSetShader(ps.as_ref(), None);
             context.PSSetSamplers(0, Some(&[sampler]));
+            if matches!(network, Network::Recurrent(_)) {
+                let mut state = None;
+                device.CreateRasterizerState(
+                    &D3D11_RASTERIZER_DESC {
+                        FillMode: D3D11_FILL_SOLID,
+                        CullMode: D3D11_CULL_NONE,
+                        DepthClipEnable: true.into(),
+                        ScissorEnable: true.into(),
+                        ..Default::default()
+                    },
+                    Some(&mut state),
+                )?;
+                context.RSSetState(state.as_ref());
+            } else {
+                context.RSSetState(None);
+            }
         }
         Ok(Self {
             context,
@@ -202,6 +221,13 @@ impl Pipeline {
             residual,
             network,
         })
+    }
+
+    pub fn prepare(&self) -> Result<()> {
+        if let Network::Recurrent(net) = &self.network {
+            net.prepare(&self.context)?;
+        }
+        Ok(())
     }
 
     pub fn accept(&mut self, frame: &ID3D11Texture2D, crop: &D3D11_BOX) -> Result<bool> {
@@ -241,6 +267,11 @@ impl Pipeline {
         }
     }
 
+    #[cfg(test)]
+    pub fn pending(&self) -> bool {
+        matches!(&self.network, Network::Recurrent(net) if net.pending())
+    }
+
     pub fn refine(&mut self) -> Result<bool> {
         match &mut self.network {
             Network::Fixed(_) => Ok(false),
@@ -248,14 +279,24 @@ impl Pipeline {
         }
     }
 
-    pub fn draw(&self, output: &Option<ID3D11RenderTargetView>, layout: &super::Layout) {
+    pub fn draw(
+        &mut self,
+        output: &Option<ID3D11RenderTargetView>,
+        layout: &super::Layout,
+    ) -> Option<RECT> {
         let ctx = &self.context;
         let viewport = layout.viewport();
         let screen = layout.screen;
+        let damage = match &mut self.network {
+            Network::Recurrent(net) => net.take_damage().and_then(|r| layout.damage(r)),
+            Network::Fixed(_) => None,
+        };
         unsafe {
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(output)), None);
-            if viewport.Width != (screen.right - screen.left) as f32
-                || viewport.Height != (screen.bottom - screen.top) as f32
+            ctx.RSSetScissorRects(Some(&[damage.unwrap_or(layout.content)]));
+            if damage.is_none()
+                && (viewport.Width != (screen.right - screen.left) as f32
+                    || viewport.Height != (screen.bottom - screen.top) as f32)
             {
                 ctx.ClearRenderTargetView(output.as_ref(), &[0.0, 0.0, 0.0, 1.0]);
             }
@@ -267,5 +308,6 @@ impl Pipeline {
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&[None, None]));
         }
+        damage
     }
 }

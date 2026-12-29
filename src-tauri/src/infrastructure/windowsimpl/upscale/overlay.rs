@@ -83,6 +83,23 @@ impl Layout {
         }
     }
 
+    // Include the footprint of linear sampling. Round outwards in physical
+    // screen pixels, including for fractional scale factors and letterboxing.
+    pub fn damage(&self, [x, y, r, b]: [u32; 4]) -> Option<RECT> {
+        let c = self.content;
+        let w = self.client.right - self.client.left;
+        let h = self.client.bottom - self.client.top;
+        let dw = c.right - c.left;
+        let dh = c.bottom - c.top;
+        let rect = RECT {
+            left: c.left + x.saturating_sub(1) as i32 * dw / w,
+            top: c.top + y.saturating_sub(1) as i32 * dh / h,
+            right: c.left + (((r + 1) as i32).min(w) * dw + w - 1) / w,
+            bottom: c.top + (((b + 1) as i32).min(h) * dh + h - 1) / h,
+        };
+        (rect != c).then_some(rect)
+    }
+
     pub fn crop(&self, game: HWND, size: SizeInt32) -> Result<D3D11_BOX> {
         let mut bounds = RECT::default();
         // WGC normally excludes the invisible resize border. Some window styles

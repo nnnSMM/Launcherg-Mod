@@ -94,6 +94,25 @@ fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
     );
     assert!(Layout::fit(screen, screen).is_err());
     assert!(Layout::fit(screen, RECT::default()).is_err());
+    assert_eq!(layout.damage([0, 0, 800, 600]), None);
+    assert_eq!(
+        layout.damage([1, 2, 18, 21]),
+        Some(RECT {
+            left: 240,
+            top: 1,
+            right: 275,
+            bottom: 40,
+        })
+    );
+    assert_eq!(
+        layout.damage([799, 599, 800, 600]),
+        Some(RECT {
+            left: 1676,
+            top: 1076,
+            right: 1680,
+            bottom: 1080,
+        })
+    );
 }
 
 #[test]
@@ -214,6 +233,7 @@ fn models_preserve_flat_colors_and_fit_constant_buffers() {
 #[test]
 #[ignore = "runs the real D3D11 shaders and synchronizes after every frame"]
 fn gpu_benchmark() -> Result<()> {
+    let wait = FrameWait::new();
     let device = d3d::create_d3d_device()?;
     let ctx = unsafe { device.GetImmediateContext()? };
     let adapter: IDXGIAdapter3 = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.cast()? };
@@ -239,7 +259,13 @@ fn gpu_benchmark() -> Result<()> {
     let timer = query(D3D11_QUERY_TIMESTAMP_DISJOINT)?;
     let before = query(D3D11_QUERY_TIMESTAMP)?;
     let after = query(D3D11_QUERY_TIMESTAMP)?;
-    for (w, h, factor) in [(1280, 720, 3), (960, 540, 2), (1920, 1080, 2)] {
+    for (w, h, factor) in [
+        (1280, 720, 3),
+        (1280, 720, 2),
+        (960, 540, 2),
+        (1920, 1080, 2),
+    ] {
+        let stages = if factor == 2 { 12 } else { 8 };
         let texture = |width, height, bind: D3D11_BIND_FLAG, read| -> Result<ID3D11Texture2D> {
             let mut desc = D3D11_TEXTURE2D_DESC {
                 Width: width,
@@ -328,11 +354,13 @@ fn gpu_benchmark() -> Result<()> {
             let mut block = [0; 8];
             if local {
                 pipeline.accept(&src, &crop)?;
-                for _ in 1..8 {
+                for _ in 1..stages {
                     pipeline.refine()?;
                 }
+                assert!(pipeline.draw(&rtv, &layout).is_none());
             }
-            for i in 0..110 {
+            let samples = if w == 1280 { 500 } else { 100 };
+            for i in 0..samples + 10 {
                 let input = if i % 2 == 1 {
                     &src
                 } else if local {
@@ -346,7 +374,8 @@ fn gpu_benchmark() -> Result<()> {
                     ctx.End(&before);
                 }
                 assert!(pipeline.accept(input, &crop)?);
-                pipeline.draw(&rtv, &layout);
+                let dirty = pipeline.draw(&rtv, &layout);
+                assert_eq!(dirty.is_some(), local);
                 unsafe {
                     ctx.End(&after);
                     ctx.End(&timer);
@@ -377,39 +406,63 @@ fn gpu_benchmark() -> Result<()> {
             times.sort_by(f64::total_cmp);
             gpu_times.sort_by(f64::total_cmp);
             println!(
-                "{w}x{h} {name} GPU={:.3}/{:.3}ms wall={:.3}/{:.3}ms {}MiB sample={block:?}",
-                gpu_times[49],
-                gpu_times[94],
-                times[49],
-                times[94],
+                "{w}x{h} x{factor} {name} GPU={:.3}/{:.3}ms wall={:.3}/{:.3}ms {}MiB sample={block:?}",
+                gpu_times[samples / 2 - 1],
+                gpu_times[samples * 95 / 100 - 1],
+                times[samples / 2 - 1],
+                times[samples * 95 / 100 - 1],
                 memory()?.saturating_sub(initial) >> 20
             );
             assert!(block[0] < 12 && block[7] > 40);
             if name == "loop full" {
-                let start = Instant::now();
-                for step in 2u32..=8 {
-                    while pipeline.delay_ms() > 0 {
-                        std::thread::sleep(Duration::from_millis(pipeline.delay_ms() as u64));
-                        if start.elapsed() > Duration::from_millis(150) {
-                            break;
+                let wait_for_draw = || -> Result<()> {
+                    unsafe {
+                        ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &dst, 0, Some(&sample));
+                        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                        ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                        ctx.Unmap(&staging, 0);
+                    }
+                    Ok(())
+                };
+                // Include the initial render and the quiet period after a burst.
+                // Missing exits count as misses, never as fast samples.
+                let trials = if w == 1280 { 100 } else { 1 };
+                let mut exits = [Vec::new(), Vec::new(), Vec::new()];
+                for _ in 0..trials {
+                    pipeline.accept(&cut, &crop)?;
+                    let _ = pipeline.draw(&rtv, &layout);
+                    wait_for_draw()?;
+                    let start = Instant::now();
+                    pipeline.accept(&src, &crop)?;
+                    let _ = pipeline.draw(&rtv, &layout);
+                    wait_for_draw()?;
+                    let mut elapsed = [f64::INFINITY; 3];
+                    let mut count = 0;
+                    while pipeline.pending() {
+                        let delay = pipeline.delay_ms();
+                        if delay > 0 {
+                            wait.wait(delay);
+                        } else if pipeline.refine()? {
+                            let _ = pipeline.draw(&rtv, &layout);
+                            wait_for_draw()?;
+                            elapsed[count] = start.elapsed().as_secs_f64() * 1000.;
+                            count += 1;
                         }
                     }
-                    if pipeline.delay_ms() > 0 {
-                        break;
+                    assert!(count >= 2);
+                    for (v, value) in exits.iter_mut().zip(elapsed) {
+                        v.push(value);
                     }
-                    if pipeline.refine()? {
-                        pipeline.draw(&rtv, &layout);
-                        unsafe {
-                            ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &dst, 0, Some(&sample));
-                            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-                            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-                            ctx.Unmap(&staging, 0);
-                        }
-                        println!(
-                            "exit {step}: {:.2} ms",
-                            start.elapsed().as_secs_f64() * 1000.
-                        );
-                    }
+                }
+                for (exit, mut values) in [2, 4, 8].into_iter().zip(exits) {
+                    values.sort_by(f64::total_cmp);
+                    println!(
+                        "exit {exit}: {:.2}/{:.2} ms, within 100ms: {}/{}",
+                        values[(trials - 1) / 2],
+                        values[(95 * trials - 1) / 100],
+                        values.iter().filter(|&&v| v <= 100.).count(),
+                        trials
+                    );
                 }
                 println!(
                     "local memory after refinement {} MiB",
@@ -417,7 +470,7 @@ fn gpu_benchmark() -> Result<()> {
                 );
                 assert!(!pipeline.accept(&src, &crop)? && pipeline.delay_ms() > 0);
             }
-            if local && w == 1280 {
+            if local && w <= 1280 {
                 let full = texture(w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
                     let mut data = Vec::with_capacity((w * h * factor * factor * 4) as usize);
@@ -436,20 +489,88 @@ fn gpu_benchmark() -> Result<()> {
                     }
                     Ok(data)
                 };
-                // The last iteration removed the coloured square. Compare every
-                // channel against a complete re-render after a full scene cut.
-                for _ in 1..8 {
-                    pipeline.refine()?;
+                // Check removal and insertion, including the new RGB decoder.
+                // A scene cut forces a dense render of the same final frame.
+                for input in [&src, &edit] {
+                    if input == &edit {
+                        assert!(pipeline.accept(input, &crop)?);
+                    }
+                    for _ in 1..stages {
+                        pipeline.refine()?;
+                    }
+                    assert!(pipeline.draw(&rtv, &layout).is_some());
+                    let incremental = read()?;
+                    if input == &edit {
+                        // evaluate.py's references for the corner of the colored square.
+                        let rgb = if factor == 2 {
+                            [
+                                [[0, 0, 5], [5, 4, 1], [11, 6, 0], [15, 2, 0]],
+                                [[0, 0, 0], [0, 0, 0], [5, 11, 24], [0, 0, 9]],
+                                [[5, 0, 0], [5, 11, 23], [74, 116, 181], [76, 133, 225]],
+                                [[6, 0, 0], [0, 9, 24], [81, 142, 234], [58, 138, 255]],
+                            ]
+                        } else {
+                            [
+                                [[5, 0, 0], [4, 0, 0], [1, 0, 0], [0, 0, 0]],
+                                [[9, 6, 4], [6, 2, 0], [0, 0, 0], [0, 0, 0]],
+                                [[5, 1, 0], [0, 0, 0], [2, 1, 8], [4, 6, 22]],
+                                [[5, 0, 0], [0, 0, 0], [4, 6, 22], [24, 68, 119]],
+                            ]
+                        };
+                        let start = 117 * factor as usize;
+                        for (dy, row) in rgb.iter().enumerate() {
+                            for (dx, pixel) in row.iter().enumerate() {
+                                let pos = ((start + dy) * (w * factor) as usize + start + dx) * 4;
+                                for (channel, &expected) in pixel.iter().enumerate() {
+                                    let value = incremental[pos + 2 - channel];
+                                    assert!(value.abs_diff(expected) <= 1,
+                                        "RGB at ({dx}, {dy})[{channel}] = {value}, expected {expected}");
+                                }
+                            }
+                        }
+                    }
+                    pipeline.accept(&cut, &crop)?;
+                    pipeline.accept(input, &crop)?;
+                    for _ in 1..stages {
+                        pipeline.refine()?;
+                    }
+                    assert!(pipeline.draw(&rtv, &layout).is_none());
+                    assert!(incremental == read()?, "stale pixels at a tile boundary");
+                    assert!(!pipeline.accept(input, &crop)?);
+                    assert!(!pipeline.refine()?);
                 }
-                pipeline.draw(&rtv, &layout);
-                let incremental = read()?;
-                pipeline.accept(&cut, &crop)?;
-                pipeline.accept(&src, &crop)?;
-                for _ in 1..8 {
-                    pipeline.refine()?;
+                // An offset client area must behave identically on both an
+                // SRV-capable capture and a surface that only supports copies.
+                let offset = D3D11_BOX {
+                    left: 5,
+                    top: 7,
+                    right: w + 5,
+                    bottom: h + 7,
+                    ..crop
+                };
+                for bind in [D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_FLAG(0)] {
+                    let window = texture(w + 16, h + 16, bind, false)?;
+                    let border = vec![0xff00ff00u32; ((w + 16) * (h + 16)) as usize];
+                    unsafe {
+                        ctx.UpdateSubresource(
+                            &window,
+                            0,
+                            None,
+                            border.as_ptr().cast(),
+                            (w + 16) * 4,
+                            0,
+                        );
+                    }
+                    for input in [&src, &edit] {
+                        unsafe {
+                            ctx.CopySubresourceRegion(&window, 0, 5, 7, 0, input, 0, Some(&crop));
+                        }
+                        assert!(pipeline.accept(&window, &offset)?);
+                        assert!(pipeline.draw(&rtv, &layout).is_some());
+                        assert!(!pipeline.accept(&window, &offset)?);
+                        assert!(!pipeline.accept(input, &crop)?);
+                    }
                 }
-                pipeline.draw(&rtv, &layout);
-                assert!(incremental == read()?, "stale pixels at a tile boundary");
             }
         }
     }

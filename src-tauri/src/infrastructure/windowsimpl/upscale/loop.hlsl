@@ -1,6 +1,7 @@
 // A 64 x 64 comparison group returns the bounding box of edited pixels in
 // tile-relative coordinates. The textures and all hidden states remain on GPU.
 #ifdef COMPARE
+cbuffer Region : register(b1) { uint4 region; };
 Texture2D<float4> image : register(t0);
 Texture2D<float4> prior : register(t1);
 RWTexture2D<uint> bounds : register(u0);
@@ -18,7 +19,7 @@ void compare(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID, uint i : SV
         [unroll] for (uint x = 0; x < 64; x += 16) {
             uint2 q = tid.xy + uint2(x, y);
             uint2 p = group.xy * 64 + q;
-            if (any(image[p].rgb != prior[p].rgb)) {
+            if (all(p < region.zw) && any(image[p + region.xy].rgb != prior[p].rgb)) {
                 lo = min(lo, q);
                 hi = max(hi, q);
             }
@@ -74,7 +75,11 @@ void advance(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
     if (any(id.xy >= (tile.zw & 65535))) return;
     int2 pos = tile.xy + id.xy;
-    uint scale = tile.z >> 16, step = tile.w >> 16;
+#ifdef FIRST
+    const uint step = 1;
+#else
+    uint step = tile.w >> 16;
+#endif
     uint w, h;
     image.GetDimensions(w, h);
     float4 next[4], center[4];
@@ -96,12 +101,13 @@ void advance(uint3 id : SV_DispatchThreadID) {
     }
     // The intermediate states are useful to the next update even without a display pass.
     if (step != 1 && step != 2 && step != 4 && step != 8) return;
-    uint head = firstbithigh(step) * 208 + (scale == 3 ? 64 : 0);
-    [loop] for (uint i = 0; i < scale*scale; ++i) {
+    uint head = firstbithigh(step) * 208 + 64;
+    [unroll] for (uint i = 0; i < 9; ++i) {
         float3 rgb = 0;
         [unroll] for (int d = 0; d < 16; ++d)
             rgb += decoder[head + 16*i + d].rgb * next[d/4][d%4];
-        correction[pos * scale + uint2(i % scale, i / scale)] = float4(rgb, 0);
+        // Map the full signed correction to 10 bits with an exact zero.
+        correction[pos * 3 + uint2(i % 3, i / 3)] = float4((rgb*511 + 512)/1023, 0);
     }
 }
 #endif
