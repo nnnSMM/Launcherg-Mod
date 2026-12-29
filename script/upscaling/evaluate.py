@@ -38,7 +38,7 @@ def fixed(lr, scale, params, width, depth):
                                          mode="bilinear", align_corners=False)
 
 
-def recurrent(lr, scale, params):
+def recurrent(lr, scale, params, packed=False):
     start = (scale-2)*432
     z = fp16(conv(lr, params[start:start+432]))
     h = F.leaky_relu(z, 0.1)
@@ -50,8 +50,57 @@ def recurrent(lr, scale, params):
             head = heads[(step.bit_length()-1) % len(heads)]
             head = head[:256] if scale == 2 else head[256:]
             head = head.view(-1, 16, 4)[:, :, :3].permute(2, 0, 1).reshape(-1, 16, 1, 1)
-            yield up(lr, scale) + fp16(F.pixel_shuffle(F.conv2d(h, head), scale))
+            rgb = F.pixel_shuffle(F.conv2d(h, head), scale)
+            # D3D11's RGB10A2 stores a biased residual with zero at code 512.
+            delta = (rgb*511).round().clamp(-512, 511)/511 if packed else fp16(rgb)
+            yield up(lr, scale) + delta
         h = fp16(h)
+
+
+def double_features(lr, params):
+    """Replay the 2x block, including the half-precision feedback anchor."""
+    z = fp16(conv(lr, params[:432]))
+    block = params[432:14256].view(6, 2304)
+    anchor = conv(F.leaky_relu(z, 0.1), block[0])
+    for repeat in range(2):
+        if repeat:
+            h = fp16(F.leaky_relu(fp16(anchor) + conv(h, block[4]), 0.1))
+        else:
+            h = F.leaky_relu(anchor, 0.1)
+        for i in range(4):
+            if i:
+                h = F.leaky_relu(conv(h, block[i]), 0.1)
+            h = F.leaky_relu(fp16(anchor), 0.1) if not repeat and i == 0 else fp16(h)
+            if not repeat and i < 2:
+                yield h
+        detail = fp16(F.leaky_relu(conv(h, block[5]), 0.1))
+        yield detail
+
+
+def double_recurrent(lr, params):
+    base = up(lr, 2)
+    heads = params[14256:].view(4, -1)
+    assert heads.size(1) in (1728, 2052)
+    for feature, head in zip(double_features(lr, params), heads):
+        rgb = conv(feature, head[:1728])
+        if head.numel() > 1728:
+            rgb = rgb + conv(lr, head[1728:])
+        yield base + fp16(F.pixel_shuffle(rgb, 2))
+
+
+@torch.no_grad()
+def reference():
+    # A small crop of the D3D11 benchmark, far enough from all artificial
+    # edges to reproduce the upper-left corner of the coloured square.
+    v = torch.arange(102, 134, device="cuda")
+    lr = (v[:, None] ^ v[None, :]).float().repeat(1, 3, 1, 1)
+    lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
+    for scale, outputs in [(2, double_recurrent(lr/255, weights("loop2"))),
+                           (3, recurrent(lr/255, 3, weights("loop"), packed=True))]:
+        a = 15*scale
+        rgb = list(outputs)[-1]
+        print(f"{scale}x RGB reference", (rgb[0, :, a:a+4, a:a+4].clamp(0, 1)*255).round()
+              .permute(1, 2, 0).int().tolist())
 
 
 def render(lr, scale, models):
@@ -61,15 +110,24 @@ def render(lr, scale, models):
         yield name, fixed(lr, scale, models[name], n, d)
     for i, pred in enumerate(recurrent(lr, scale, models["loop"])):
         yield "loop" + str(2**i), pred
+    if scale == 2:
+        for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
+            yield "double" + str(2**i), pred
+    else:
+        for i, pred in enumerate(recurrent(lr, scale, models["loop"], packed=True)):
+            yield "packed" + str(2**i), pred
 
 
 @torch.no_grad()
-def evaluate(folder, split, candidate=None):
+def evaluate(folder, split, candidate=None, double=None):
     models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop")}
+    models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
     data, = read(folder, split)
     for scale in (2, 3):
+        if double and scale != 2:
+            continue
         sums = {}
         for batch in data.split(64):
             target = batch[:, :72, :72].permute(0, 3, 1, 2).float()/255
@@ -85,8 +143,8 @@ def evaluate(folder, split, candidate=None):
                     # radius even at 3x. Report this smaller central region too.
                     center = (rgb-target)[:, :, 30:-30, 30:-30]
                     delta = rgb.new_zeros(())
-                    if name.startswith("loop"):
-                        if previous is not None:
+                    if name.startswith(("loop", "double", "packed")):
+                        if not name.endswith("1"):
                             delta = crop(rgb-previous).abs().sum()
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
@@ -101,7 +159,7 @@ def evaluate(folder, split, candidate=None):
 
 @torch.no_grad()
 def pairs(folder):
-    # Count invalidated pixels with an exact nine-pixel halo. Pair direction is arbitrary.
+    # Pair direction is arbitrary. Dilate by the exact dependency radius per model.
     pairs = np.load(folder/"pairs.npy", allow_pickle=False)
     edits = torch.from_numpy(pairs[:, 0] != pairs[:, 1]).cuda().any(-1).float()
     changed = F.max_pool2d(edits[:, None], 19, stride=1, padding=9)
@@ -110,13 +168,19 @@ def pairs(folder):
     # Partial, full and occluded frames in both directions. Check that the
     # entire signal outside the theoretical dependency area stays identical.
     params = weights("loop")
+    params2 = weights("loop2")
+    changed2 = F.max_pool2d(edits[:, None], 23, stride=1, padding=11)
     maximum = 0
+    maximum2 = 0
     global_deltas = []
-    for pair, mask in zip(pairs, changed):
+    for pair, mask, mask2 in zip(pairs, changed, changed2):
         x = torch.from_numpy(pair).cuda().float().permute(0, 3, 1, 2)/255
-        pred = list(recurrent(x, 3, params))[-1].clamp(0, 1)
+        pred = list(recurrent(x, 3, params, packed=True))[-1].clamp(0, 1)
         outside = 1-F.interpolate(mask[None], scale_factor=3)[0]
         maximum = max(maximum, ((pred[0]-pred[1]).abs()*outside).max().item())
+        pred2 = list(double_recurrent(x, params2))[-1].clamp(0, 1)
+        outside2 = 1-F.interpolate(mask2[None], scale_factor=2)[0]
+        maximum2 = max(maximum2, ((pred2[0]-pred2[1]).abs()*outside2).max().item())
         # Structural probe only. Nonzero global response normalization couples
         # distant features even before the first recurrent step.
         features = F.conv2d(x, params[432:864].reshape(3, 3, 3, 16).permute(3, 2, 0, 1), padding=1)
@@ -124,7 +188,7 @@ def pairs(folder):
         global_features = features*(1+0.1*norm/(norm.mean(1, keepdim=True)+1e-6))
         delta = ((global_features[0]-global_features[1]).abs()*(1-mask)).max()
         global_deltas.append(delta.item())
-    print("max unchanged area delta", maximum)
+    print("max unchanged area delta 2x/3x", maximum2, maximum)
     print("pairs affected outside halo by GRN probe", sum(d > 1e-6 for d in global_deltas))
 
 
@@ -133,10 +197,12 @@ if __name__ == "__main__":
     parser.add_argument("rgb", type=Path)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--candidate", type=Path, help="Alternative recurrent weights for validation only")
+    parser.add_argument("--double", type=Path, help="Validate a new 2x model")
     args = parser.parse_args()
     torch.backends.cudnn.allow_tf32 = False
-    if args.test and args.candidate:
+    if args.test and (args.candidate or args.double):
         parser.error("Select a model using validation before running the held-out test")
-    if not args.test and not args.candidate:
+    if not args.test and not args.candidate and not args.double:
+        reference()
         pairs(args.rgb)
-    evaluate(args.rgb, "test" if args.test else "validation", args.candidate)
+    evaluate(args.rgb, "test" if args.test else "validation", args.candidate, args.double)
