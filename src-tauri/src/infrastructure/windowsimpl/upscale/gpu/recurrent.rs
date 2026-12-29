@@ -1,153 +1,316 @@
 use super::*;
-use std::time::{Duration, Instant};
+
+mod budget;
+use budget::{Budget, Timer};
 
 const WEIGHTS: &[u8; 25_984] = include_bytes!("../loop.bin");
 const DOUBLE: &[u8; 89_856] = include_bytes!("../loop2.bin");
 const DOUBLE_BODY: usize = (432 + 6 * 2304) * 4;
 const TILE: u32 = 64;
-const STEPS: u32 = 8;
-// The 2x model also needs two spatial output stages at each of exits 4 and 8.
-const DOUBLE_STAGES: u32 = STEPS + 4;
-const MAX_TEXTURE_BYTES: u64 = 800 * 1024 * 1024;
+const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
+const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
+type Rect = [u32; 4];
 
-fn texture_bytes(width: u32, height: u32, states: u64, scale: u32) -> u64 {
-    width as u64 * height as u64 * (32 * states + 8 + 8 * scale as u64 * scale as u64)
+#[derive(Default)]
+struct Batch {
+    jobs: Vec<Rect>,
+    groups: [u32; 3],
 }
 
-#[derive(Clone, Copy)]
-struct Tile {
-    // Exclusive end, in source pixels. Replaced after convergence.
-    area: [u32; 4],
-    depth: u32,
+impl Batch {
+    fn pack(&mut self, rects: &mut [Rect], scale: u32, exit: u32) {
+        self.jobs.clear();
+        let (mut w, mut h) = (0, 0);
+        for rect in rects {
+            let [x, y, r, b] = std::mem::take(rect);
+            if r == 0 {
+                continue;
+            }
+            w = w.max(r - x);
+            h = h.max(b - y);
+            self.jobs
+                .push([x, y, (r - x) | scale << 16, (b - y) | exit << 16]);
+        }
+        self.groups = [w.div_ceil(16), h.div_ceil(8), self.jobs.len() as u32];
+    }
 }
 
+// Two disjoint lists of tiles. The last layer only writes pixels whose
+// receptive field touches an edit. Scratch needs one more halo so no
+// retained value from an earlier frame can influence those pixels.
 struct Plan {
     width: u32,
     height: u32,
     cols: u32,
     rows: u32,
-    stages: u32,
-    max_depth: u32,
-    limit: u32,
-    tiles: Vec<Tile>,
-    jobs: Vec<[u32; 4]>,
+    edits: Vec<Rect>,
+    regions: Vec<Rect>,
+    work: Batch,
+    output: Batch,
 }
 
 impl Plan {
-    fn new(width: u32, height: u32, scale: u32) -> Self {
+    fn new(width: u32, height: u32) -> Self {
         let (cols, rows) = (width.div_ceil(TILE), height.div_ceil(TILE));
-        let stages = if scale == 2 { DOUBLE_STAGES } else { STEPS };
-        // Retain the first detailed exit on large 2x windows that fit the
-        // previous model but cannot hold the second pass's feature maps.
-        let max_depth = if scale == 2 && texture_bytes(width, height, 11, scale) > MAX_TEXTURE_BYTES
-        {
-            stages / 2
-        } else {
-            stages
-        };
         let count = (cols * rows) as usize;
         Self {
             width,
             height,
             cols,
             rows,
-            stages,
-            max_depth,
-            limit: max_depth,
-            tiles: vec![
-                Tile {
-                    area: [0; 4],
-                    depth: max_depth
-                };
-                count
-            ],
-            jobs: Vec::with_capacity(count),
+            edits: Vec::with_capacity(count),
+            regions: vec![[0; 4]; count],
+            work: Batch::default(),
+            output: Batch::default(),
         }
     }
 
-    fn invalidate(&mut self, [x0, y0, x1, y1]: [u32; 4]) {
-        let halo = 1 + STEPS + if self.stages == DOUBLE_STAGES { 2 } else { 0 };
-        let left = x0.saturating_sub(halo);
-        let top = y0.saturating_sub(halo);
-        let right = (x1 + halo).min(self.width);
-        let bottom = (y1 + halo).min(self.height);
-        for row in top / TILE..bottom.div_ceil(TILE) {
-            for col in left / TILE..right.div_ceil(TILE) {
-                let tile = &mut self.tiles[(row * self.cols + col) as usize];
-                let mut area = [
-                    left.max(col * TILE),
-                    top.max(row * TILE),
-                    right.min((col + 1) * TILE),
-                    bottom.min((row + 1) * TILE),
-                ];
-                if tile.depth < self.limit {
-                    for i in 0..2 {
-                        area[i] = area[i].min(tile.area[i]);
-                        area[i + 2] = area[i + 2].max(tile.area[i + 2]);
-                    }
-                }
-                tile.area = area;
-                tile.depth = 0;
+    fn full(&self) -> Rect {
+        [0, 0, self.width, self.height]
+    }
+
+    fn expand(&self, [x, y, r, b]: Rect, n: u32) -> Rect {
+        [
+            x.saturating_sub(n),
+            y.saturating_sub(n),
+            (r + n).min(self.width),
+            (b + n).min(self.height),
+        ]
+    }
+
+    fn add(&mut self, [x, y, r, b]: Rect) {
+        for row in y / TILE..b.div_ceil(TILE) {
+            for col in x / TILE..r.div_ceil(TILE) {
+                let a = &mut self.regions[(row * self.cols + col) as usize];
+                let left = x.max(col * TILE);
+                let top = y.max(row * TILE);
+                a[0] = if a[2] == 0 { left } else { left.min(a[0]) };
+                a[1] = if a[2] == 0 { top } else { top.min(a[1]) };
+                a[2] = a[2].max(r.min((col + 1) * TILE));
+                a[3] = a[3].max(b.min((row + 1) * TILE));
             }
         }
     }
 
-    fn ready(&self, i: usize, depth: u32) -> bool {
-        if depth <= 1 {
-            return true;
+    fn coverage(&self) -> f32 {
+        let pixels: u32 = self
+            .work
+            .jobs
+            .iter()
+            .map(|r| (r[2] & 65535) * (r[3] & 65535))
+            .sum();
+        pixels as f32 / (self.width * self.height) as f32
+    }
+
+    fn build(&mut self, scale: u32, radius: u32, exit: u32) {
+        for i in 0..self.edits.len() {
+            self.add(self.expand(self.edits[i], radius));
         }
-        let (x, y) = (i as u32 % self.cols, i as u32 / self.cols);
-        (y.saturating_sub(1)..=(y + 1).min(self.rows - 1)).all(|row| {
-            (x.saturating_sub(1)..=(x + 1).min(self.cols - 1))
-                .all(|col| self.tiles[(row * self.cols + col) as usize].depth >= depth)
+        self.output.pack(&mut self.regions, scale, exit);
+        for i in 0..self.output.jobs.len() {
+            let [x, y, w, h] = self.output.jobs[i];
+            self.add(self.expand([x, y, x + (w & 65535), y + (h & 65535)], radius));
+        }
+        self.work.pack(&mut self.regions, scale, 0);
+    }
+}
+
+fn constants(device: &ID3D11Device, bytes: &[u8]) -> Result<Option<ID3D11Buffer>> {
+    ensure!(bytes.len() % 16 == 0 && bytes.len() <= 65536);
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: bytes.len() as u32,
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+        ..Default::default()
+    };
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: bytes.as_ptr().cast(),
+        ..Default::default()
+    };
+    let mut buffer = None;
+    unsafe { device.CreateBuffer(&desc, Some(&data), Some(&mut buffer))? };
+    Ok(buffer)
+}
+
+fn shader(device: &ID3D11Device, code: &[u8]) -> Result<ID3D11ComputeShader> {
+    let mut value = None;
+    unsafe { device.CreateComputeShader(code, None, Some(&mut value))? };
+    value.context("missing recurrent compute shader")
+}
+
+struct Pass {
+    layer: Layer,
+    source: Option<usize>,
+    injection: bool,
+    target: Option<usize>,
+}
+
+struct Program {
+    exit: u32,
+    radius: u32,
+    passes: Vec<Pass>,
+}
+
+impl Program {
+    fn preview(device: &ID3D11Device, small: bool) -> Result<Self> {
+        let (width, depth, mut data, code): (usize, usize, &[u8], _) = if small {
+            (
+                8,
+                4,
+                SMALL,
+                [shader!("begin8"), shader!("core8"), shader!("finish8")],
+            )
+        } else {
+            (
+                16,
+                5,
+                MEDIUM,
+                [shader!("begin16"), shader!("core16"), shader!("finish16")],
+            )
+        };
+        let body = shader(device, code[1])?;
+        let mut passes = Vec::new();
+        for i in 0..=depth {
+            let (n, shader) = if i == 0 {
+                (
+                    width * if small { 26 } else { 10 },
+                    shader(device, code[0])?,
+                )
+            } else if i == depth {
+                (36 * (width + 1), shader(device, code[2])?)
+            } else {
+                (width * (width * 9 + 1), body.clone())
+            };
+            let (bytes, rest) = data.split_at(n * 4);
+            data = rest;
+            passes.push(Pass {
+                layer: Layer {
+                    shader,
+                    constants: constants(device, bytes)?,
+                },
+                source: (i > 0).then_some((i + 1) % 2),
+                injection: false,
+                target: (i < depth).then_some(i % 2),
+            });
+        }
+        ensure!(data.is_empty());
+        Ok(Self {
+            exit: if small { 1 } else { 2 },
+            radius: 6,
+            passes,
         })
     }
 
-    fn next(&mut self, scale: u32) -> u32 {
-        // Fresh edits always go first. Otherwise finish the deepest ready
-        // regions so repeated blinking cannot starve the distant background.
-        self.jobs.clear();
-        let mut selected = None;
-        for (i, t) in self.tiles.iter().enumerate() {
-            if t.depth == 0 {
-                selected = Some(0);
-                break;
-            }
-            if t.depth < self.limit && t.depth > selected.unwrap_or(0) && self.ready(i, t.depth) {
-                selected = Some(t.depth);
-            }
-        }
-        let Some(depth) = selected else {
-            return 0;
+    fn double(device: &ID3D11Device) -> Result<Self> {
+        // State 0 is the unactivated anchor. The two passes through the
+        // shared block alternate temporary states 1 and 2.
+        let make = |code, data: &[u8]| -> Result<Layer> {
+            Ok(Layer {
+                shader: shader(device, code)?,
+                constants: constants(device, data)?,
+            })
         };
-        let step = depth + 1;
-        for i in 0..self.tiles.len() {
-            if self.tiles[i].depth != depth || !self.ready(i, depth) {
-                continue;
+        let layer = |i: usize| &DOUBLE[(432 + i * 2304) * 4..(432 + (i + 1) * 2304) * 4];
+        let mut passes = Vec::new();
+        let mut add = |layer, source, target, injection| {
+            passes.push(Pass {
+                layer,
+                source,
+                target,
+                injection,
+            })
+        };
+        add(
+            make(shader!("encode"), &DOUBLE[..432 * 4])?,
+            None,
+            Some(1),
+            false,
+        );
+        add(make(shader!("first2"), layer(0))?, Some(1), Some(0), false);
+        let update = shader(device, shader!("update2"))?;
+        let shared = (1..4)
+            .map(|i| {
+                Ok(Layer {
+                    shader: update.clone(),
+                    constants: constants(device, layer(i))?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        add(
+            Layer {
+                shader: shader(device, shader!("second2"))?,
+                constants: shared[0].constants.clone(),
+            },
+            Some(0),
+            Some(1),
+            false,
+        );
+        add(shared[1].clone(), Some(1), Some(2), false);
+        add(shared[2].clone(), Some(2), Some(1), false);
+        add(make(shader!("feedback"), layer(4))?, Some(1), Some(2), true);
+        add(shared[0].clone(), Some(2), Some(1), false);
+        add(shared[1].clone(), Some(1), Some(2), false);
+        add(shared[2].clone(), Some(2), Some(1), false);
+        add(
+            Layer {
+                shader: update,
+                constants: constants(device, layer(5))?,
+            },
+            Some(1),
+            Some(2),
+            false,
+        );
+        add(
+            make(shader!("decode2"), &DOUBLE[DOUBLE_BODY + 3 * 2052 * 4..])?,
+            Some(2),
+            None,
+            false,
+        );
+        Ok(Self {
+            exit: 8,
+            radius: 11,
+            passes,
+        })
+    }
+
+    fn triple(device: &ID3D11Device) -> Result<Vec<Self>> {
+        let params = constants(device, WEIGHTS)?;
+        let layer = |code| -> Result<Layer> {
+            Ok(Layer {
+                shader: shader(device, code)?,
+                constants: params.clone(),
+            })
+        };
+        let encode = layer(shader!("encode"))?;
+        let first = layer(shader!("first"))?;
+        let advance = layer(shader!("advance"))?;
+        let mut result = Vec::new();
+        for exit in [1, 2, 4, 8] {
+            let mut passes = vec![Pass {
+                layer: encode.clone(),
+                source: None,
+                injection: false,
+                target: Some(0),
+            }];
+            for i in 0..exit as usize {
+                passes.push(Pass {
+                    layer: if i == 0 {
+                        first.clone()
+                    } else {
+                        advance.clone()
+                    },
+                    source: Some(if i == 0 { 0 } else { 2 - i % 2 }),
+                    target: Some(1 + i % 2),
+                    injection: true,
+                });
             }
-            let tile = &mut self.tiles[i];
-            let [x, y, r, b] = tile.area;
-            self.jobs
-                .push([x, y, (r - x) | scale << 16, (b - y) | step << 16]);
-            tile.depth = step;
+            result.push(Self {
+                exit,
+                radius: exit + 1,
+                passes,
+            });
         }
-        step
-    }
-
-    fn pending(&mut self, step: u32, late: bool) -> bool {
-        // Keep a common ceiling until the next complete reset. A local edit
-        // must never revive a frozen background or read uncomputed states.
-        if step == self.stages / 2 && late {
-            self.limit = step;
-        }
-        self.tiles.iter().any(|t| t.depth < self.limit)
-    }
-
-    fn begin_frame(&mut self) {
-        if self.limit < self.max_depth && self.tiles.iter().all(|t| t.depth == 0) {
-            self.limit = self.max_depth;
-            self.invalidate([0, 0, self.width, self.height]);
-        }
+        Ok(result)
     }
 }
 
@@ -158,82 +321,49 @@ pub(super) struct Recurrent {
     bounds: Texture,
     readback: ID3D11Texture2D,
     states: Vec<Texture>,
-    buffers: [Option<ID3D11Buffer>; 3],
+    work: Option<ID3D11Buffer>,
     compare: ID3D11ComputeShader,
-    encode: ID3D11ComputeShader,
-    advance: ID3D11ComputeShader,
-    first: ID3D11ComputeShader,
-    decoder: Option<[ID3D11ComputeShader; 2]>,
-    changed: Option<Instant>,
-    due: Option<Instant>,
-    damage: Option<[u32; 4]>,
+    programs: Vec<Program>,
+    budget: Budget,
+    timer: Option<Timer>,
+    damage: Option<Rect>,
 }
 
 impl Recurrent {
-    pub(super) fn new(device: &ID3D11Device, width: u32, height: u32, scale: u32) -> Result<Self> {
-        let plan = Plan::new(width, height, scale);
-        let states_count = match (scale, plan.max_depth) {
-            (2, DOUBLE_STAGES) => 11,
-            (2, _) => 6,
-            _ => 9,
-        };
-        let weights: &[u8] = if scale == 2 {
-            &DOUBLE[..DOUBLE_BODY]
-        } else {
-            WEIGHTS
-        };
-        let bytes = texture_bytes(width, height, states_count, scale);
+    pub(super) fn new(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        scale: u32,
+        fps: u32,
+    ) -> Result<Self> {
+        let plan = Plan::new(width, height);
+        let bytes = width as u64 * height as u64 * (3 * 32 + 8 + 8 * scale as u64 * scale as u64);
         ensure!(
-            matches!(scale, 2 | 3) && plan.tiles.len() <= 4096 && bytes <= MAX_TEXTURE_BYTES,
+            matches!(scale, 2 | 3) && plan.regions.len() <= 4096 && bytes <= 800 * 1024 * 1024,
             "recurrent state exceeds GPU budget"
         );
         let previous = Texture::new(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, false)?;
         let bounds = Texture::new(device, plan.cols, plan.rows, DXGI_FORMAT_R32_UINT, 1, true)?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         let mut readback = None;
-        let mut buffers = [None, None, None];
+        let mut work = None;
         unsafe {
             bounds.data.GetDesc(&mut desc);
             desc.Usage = D3D11_USAGE_STAGING;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
             desc.BindFlags = 0;
             device.CreateTexture2D(&desc, None, Some(&mut readback))?;
-            let constants = D3D11_BUFFER_DESC {
-                ByteWidth: weights.len() as u32,
-                Usage: D3D11_USAGE_IMMUTABLE,
-                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                ..Default::default()
-            };
-            let data = D3D11_SUBRESOURCE_DATA {
-                pSysMem: weights.as_ptr().cast(),
-                ..Default::default()
-            };
-            device.CreateBuffer(&constants, Some(&data), Some(&mut buffers[0]))?;
-            if scale == 2 {
-                // D3D11 permits 64 KiB per constant buffer. Store the four
-                // independent spatial heads separately from the shared block.
-                let heads = &DOUBLE[DOUBLE_BODY..];
-                device.CreateBuffer(
-                    &D3D11_BUFFER_DESC {
-                        ByteWidth: heads.len() as u32,
-                        ..constants
-                    },
-                    Some(&D3D11_SUBRESOURCE_DATA {
-                        pSysMem: heads.as_ptr().cast(),
-                        ..Default::default()
-                    }),
-                    Some(&mut buffers[2]),
-                )?;
-            }
-            let work = D3D11_BUFFER_DESC {
-                ByteWidth: (plan.tiles.len() * 16) as u32,
+            let buffer = D3D11_BUFFER_DESC {
+                ByteWidth: (plan.regions.len() * 16) as u32,
                 Usage: D3D11_USAGE_DYNAMIC,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
                 CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-                ..constants
+                ..Default::default()
             };
-            device.CreateBuffer(&work, None, Some(&mut buffers[1]))?;
+            device.CreateBuffer(&buffer, None, Some(&mut work))?;
         }
-        let states = (0..states_count)
+        let states = (0..3)
             .map(|_| {
                 Texture::new(
                     device,
@@ -245,10 +375,14 @@ impl Recurrent {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        let shader = |code: &[u8]| -> Result<_> {
-            let mut value = None;
-            unsafe { device.CreateComputeShader(code, None, Some(&mut value))? };
-            value.context("missing recurrent compute shader")
+        let programs = if scale == 2 {
+            vec![
+                Program::preview(device, true)?,
+                Program::preview(device, false)?,
+                Program::double(device)?,
+            ]
+        } else {
+            Program::triple(device)?
         };
         Ok(Self {
             plan,
@@ -256,55 +390,123 @@ impl Recurrent {
             previous,
             bounds,
             states,
-            buffers,
+            work,
+            programs,
             readback: readback.context("tile readback")?,
-            compare: shader(shader!("compare"))?,
-            encode: shader(shader!("encode"))?,
-            first: shader(if scale == 2 {
-                shader!("first2")
-            } else {
-                shader!("first")
-            })?,
-            advance: shader(if scale == 2 {
-                shader!("update2")
-            } else {
-                shader!("advance")
-            })?,
-            decoder: if scale == 2 {
-                Some([shader(shader!("preview2"))?, shader(shader!("decode2"))?])
-            } else {
-                None
-            },
-            changed: None,
-            due: None,
+            compare: shader(device, shader!("compare"))?,
+            budget: Budget::new(fps, width, height, scale),
+            timer: Timer::new(device).ok(),
             damage: None,
         })
     }
 
-    pub(super) fn take_damage(&mut self) -> Option<[u32; 4]> {
+    pub(super) fn take_damage(&mut self) -> Option<Rect> {
         self.damage.take()
     }
 
-    // Some drivers compile on first dispatch. Do that before WGC can queue
-    // a stale frame. All these kernels reject a zero-sized job before any
-    // image access. The comparison kernel does not, so it is excluded.
-    pub(super) fn prepare(&self, ctx: &ID3D11DeviceContext) -> Result<()> {
+    pub(super) fn submitted(&mut self, cpu: f32) {
+        self.budget.submitted(cpu);
+    }
+
+    #[cfg(test)]
+    pub(super) fn force(&mut self, level: usize) {
+        self.budget.forced = Some(level);
+    }
+
+    #[cfg(test)]
+    pub(super) fn level(&self) -> usize {
+        self.budget.current().unwrap_or(0)
+    }
+
+    fn upload(&self, ctx: &ID3D11DeviceContext, jobs: &[Rect]) -> Result<()> {
         unsafe {
-            let work = self.buffers[1].as_ref().context("missing tile buffer")?;
+            let work = self.work.as_ref().context("missing tile buffer")?;
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             ctx.Map(work, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut map))?;
-            map.pData.cast::<[u32; 4]>().write([0; 4]);
+            std::ptr::copy_nonoverlapping(jobs.as_ptr(), map.pData.cast(), jobs.len());
             ctx.Unmap(work, 0);
-            ctx.CSSetConstantBuffers(0, Some(&self.buffers));
-            for shader in [&self.encode, &self.first, &self.advance]
-                .into_iter()
-                .chain(self.decoder.iter().flatten())
-            {
-                ctx.CSSetShader(shader, None);
-                ctx.Dispatch(1, 1, 1);
-            }
-            ctx.Flush();
+            ctx.CSSetConstantBuffers(1, Some(std::slice::from_ref(&self.work)));
         }
+        Ok(())
+    }
+
+    fn execute(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        input: &Texture,
+        residual: &Texture,
+        level: usize,
+    ) -> Result<()> {
+        let program = &self.programs[level - 1];
+        let mut batch = &self.plan.work;
+        self.upload(ctx, &batch.jobs)?;
+        unsafe {
+            ctx.CSSetShaderResources(0, Some(std::slice::from_ref(&input.srv)));
+            for (i, pass) in program.passes.iter().enumerate() {
+                let last = i + 1 == program.passes.len();
+                if last {
+                    batch = &self.plan.output;
+                    self.upload(ctx, &batch.jobs)?;
+                }
+                ctx.CSSetShader(&pass.layer.shader, None);
+                ctx.CSSetConstantBuffers(0, Some(std::slice::from_ref(&pass.layer.constants)));
+                let source = pass.source.and_then(|j| self.states[j].srv.clone());
+                let anchor = if pass.injection {
+                    self.states[0].srv.clone()
+                } else {
+                    None
+                };
+                ctx.CSSetShaderResources(1, Some(&[source, anchor]));
+                let target = pass.target.and_then(|j| self.states[j].uav.clone());
+                let output = if last { residual.uav.clone() } else { None };
+                ctx.CSSetUnorderedAccessViews(0, 2, Some([target, output].as_ptr()), None);
+                let [x, y, z] = batch.groups;
+                ctx.Dispatch(x, y, z);
+                ctx.CSSetUnorderedAccessViews(0, 2, Some([None, None].as_ptr()), None);
+            }
+            ctx.CSSetShaderResources(0, Some(&[None, None, None]));
+        }
+        Ok(())
+    }
+
+    // Warm the compact program before capture. Measure the actual input
+    // dimensions once, then refine the estimate on dense frames.
+    pub(super) fn prepare(
+        &mut self,
+        ctx: &ID3D11DeviceContext,
+        input: &Texture,
+        residual: &Texture,
+    ) -> Result<()> {
+        self.plan.edits.push(self.plan.full());
+        self.plan.build(self.scale, self.programs[0].radius, 1);
+        let sync = || -> Result<()> {
+            unsafe {
+                ctx.CopyResource(&self.readback, &self.bounds.data);
+                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(&self.readback, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                ctx.Unmap(&self.readback, 0);
+            }
+            Ok(())
+        };
+        self.execute(ctx, input, residual, 1)?;
+        sync()?;
+        let start = std::time::Instant::now();
+        if let Some(timer) = &mut self.timer {
+            timer.start(ctx, 1, 1.);
+        }
+        self.execute(ctx, input, residual, 1)?;
+        if let Some(timer) = &self.timer {
+            timer.end(ctx);
+        }
+        sync()?;
+        // Seed the conservative wall time even if queries are unavailable
+        // or disjoint. A valid GPU interval supersedes it.
+        self.budget
+            .record(1, start.elapsed().as_secs_f32() * 1000., true);
+        if let Some(timer) = &mut self.timer {
+            timer.read(ctx, &mut self.budget, true);
+        }
+        self.plan.edits.clear();
         Ok(())
     }
 
@@ -315,17 +517,13 @@ impl Recurrent {
         input: &Texture,
         origin: [u32; 2],
     ) -> Result<Option<[u32; 4]>> {
+        self.upload(
+            ctx,
+            &[[origin[0], origin[1], self.plan.width, self.plan.height]],
+        )?;
         let plan = &mut self.plan;
         let mut dirty = [plan.width, plan.height, 0, 0];
         unsafe {
-            let work = self.buffers[1].as_ref().context("missing tile buffer")?;
-            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            ctx.Map(work, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut map))?;
-            map.pData
-                .cast::<[u32; 4]>()
-                .write([origin[0], origin[1], plan.width, plan.height]);
-            ctx.Unmap(work, 0);
-            ctx.CSSetConstantBuffers(1, Some(std::slice::from_ref(&self.buffers[1])));
             ctx.CSSetShader(&self.compare, None);
             ctx.CSSetShaderResources(0, Some(&[source, input.srv.clone()]));
             ctx.CSSetUnorderedAccessViews(0, 1, Some(&self.bounds.uav), None);
@@ -336,6 +534,9 @@ impl Recurrent {
             ctx.CopyResource(&self.readback, &self.bounds.data);
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             ctx.Map(&self.readback, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            if let Some(timer) = &mut self.timer {
+                timer.read(ctx, &mut self.budget, false);
+            }
             // A cut or fade often fills every tile. Avoid repeatedly merging
             // neighbouring halos and their still-pending regions in that case.
             let full = (0..plan.rows).all(|row| {
@@ -352,7 +553,7 @@ impl Recurrent {
             });
             if full {
                 ctx.Unmap(&self.readback, 0);
-                plan.invalidate([0, 0, plan.width, plan.height]);
+                plan.edits.push(plan.full());
                 return Ok(Some([0, 0, plan.width, plan.height]));
             }
             for row in 0..plan.rows {
@@ -373,7 +574,7 @@ impl Recurrent {
                         x + ((word >> 12) & 63) + 1,
                         y + ((word >> 18) & 63) + 1,
                     ];
-                    plan.invalidate(rect);
+                    plan.edits.push(rect);
                     for i in 0..2 {
                         dirty[i] = dirty[i].min(rect[i]);
                         dirty[i + 2] = dirty[i + 2].max(rect[i + 2]);
@@ -393,9 +594,9 @@ impl Recurrent {
         input: &mut Texture,
         residual: &Texture,
     ) -> Result<bool> {
-        if self.changed.is_none() {
-            self.plan
-                .invalidate([0, 0, self.plan.width, self.plan.height]);
+        self.plan.edits.clear();
+        if self.budget.current().is_none() {
+            self.plan.edits.push(self.plan.full());
             unsafe {
                 ctx.CopySubresourceRegion(&input.data, 0, 0, 0, 0, frame, 0, Some(crop));
             }
@@ -454,126 +655,71 @@ impl Recurrent {
                 std::mem::swap(input, &mut self.previous);
             }
         }
-        self.plan.begin_frame();
-        let previous = self.changed.replace(Instant::now());
-        let pending = self.due;
-        self.refine(ctx, input, residual)?;
-        // Bursts and fades reset this quiet period, leaving budget for the next capture.
-        if self.plan.jobs.len() * 2 > self.plan.tiles.len()
-            && previous.is_some_and(|t| t.elapsed() < Duration::from_millis(60))
-        {
-            self.due = Some(Instant::now() + Duration::from_millis(35));
-        } else if let Some(due) = pending {
-            self.due = self.due.map(|next| next.min(due));
+        let previous = self.budget.current();
+        let build = |plan: &mut Plan, level: usize| {
+            if level == 0 {
+                plan.build(self.scale, 1, 0);
+            } else {
+                let p = &self.programs[level - 1];
+                plan.build(self.scale, p.radius, p.exit);
+            }
+        };
+        // Measure actual work, including both halos. Fades and videos
+        // can leave a static title bar or a few columns untouched.
+        if let Some(old) = previous {
+            build(&mut self.plan, old);
+        }
+        let dense = previous.is_none() || self.plan.coverage() >= 0.75;
+        let level = self.budget.choose(dense, self.programs.len());
+        if previous != Some(level) {
+            self.plan.edits.clear();
+            self.plan.edits.push(self.plan.full());
+            build(&mut self.plan, level);
+        }
+        for &[x, y, w, h] in &self.plan.output.jobs {
+            let r = self.damage.get_or_insert([x, y, x, y]);
+            r[0] = r[0].min(x);
+            r[1] = r[1].min(y);
+            r[2] = r[2].max(x + (w & 65535));
+            r[3] = r[3].max(y + (h & 65535));
+        }
+        if level == 0 {
+            // Probe a small part of an incoming dense frame to detect a
+            // recovering GPU. Clear the result before the single draw.
+            let probe = self.timer.is_some() && self.budget.probe(dense);
+            if probe {
+                self.plan.edits.clear();
+                self.plan.edits.push([
+                    0,
+                    0,
+                    self.plan.width.div_ceil(4),
+                    self.plan.height.div_ceil(4),
+                ]);
+                build(&mut self.plan, 1);
+                let fraction = self.plan.coverage();
+                self.timer.as_mut().unwrap().start(ctx, 1, fraction);
+                self.execute(ctx, input, residual, 1)?;
+                self.timer.as_ref().unwrap().end(ctx);
+            }
+            if previous != Some(0) || probe {
+                unsafe {
+                    ctx.ClearUnorderedAccessViewFloat(residual.uav.as_ref(), &[512. / 1023.; 4])
+                };
+            }
+            return Ok(true);
+        }
+        if dense {
+            if let Some(timer) = &mut self.timer {
+                timer.start(ctx, level, self.plan.coverage());
+            }
+        }
+        self.execute(ctx, input, residual, level)?;
+        if dense {
+            if let Some(timer) = &self.timer {
+                timer.end(ctx);
+            }
         }
         Ok(true)
-    }
-
-    pub(super) fn delay_ms(&self) -> u32 {
-        self.due.map_or(30, |due| {
-            due.saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(29) as u32
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn pending(&self) -> bool {
-        self.due.is_some()
-    }
-
-    pub(super) fn refine(
-        &mut self,
-        ctx: &ID3D11DeviceContext,
-        input: &Texture,
-        residual: &Texture,
-    ) -> Result<bool> {
-        let step = self.plan.next(self.scale);
-        if step == 0 {
-            self.due = None;
-            return Ok(false);
-        }
-        let jobs = &self.plan.jobs;
-        let detail_exit = step == self.plan.stages / 2 || step == self.plan.stages;
-        let display = step <= 2 || detail_exit;
-        // A new capture may preempt a display pass. Keep the union until
-        // draw consumes it, including changes from earlier refinements.
-        if display {
-            for &[x, y, w, h] in jobs {
-                let r = self.damage.get_or_insert([x, y, x, y]);
-                r[0] = r[0].min(x);
-                r[1] = r[1].min(y);
-                r[2] = r[2].max(x + (w & 65535));
-                r[3] = r[3].max(y + (h & 65535));
-            }
-        }
-        let count = jobs.len() as u32;
-        let (width, height) = jobs.iter().fold((0u32, 0u32), |(w, h), job| {
-            (w.max(job[2] & 65535), h.max(job[3] & 65535))
-        });
-        let (groups_x, groups_y) = (width.div_ceil(16), height.div_ceil(8));
-        let decode = self.decoder.as_ref().filter(|_| detail_exit).map(|d| &d[1]);
-        // For 2x, stages 6 and 12 only decode. Stage 7 starts from block
-        // output 4, bypassing both display-only stages. Keep every input
-        // map available for neighbours which refine at a different rate.
-        let index = (step - u32::from(self.scale == 2 && step > 6)) as usize;
-        let src = &self.states[if self.scale == 2 && step == 7 {
-            4
-        } else {
-            index - 1
-        }];
-        let dst = if decode.is_some() {
-            None
-        } else {
-            self.states[index].uav.clone()
-        };
-        let encoded = &self.states[0];
-        unsafe {
-            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            let work = self.buffers[1].as_ref().context("missing tile buffer")?;
-            ctx.Map(work, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut map))?;
-            std::ptr::copy_nonoverlapping(jobs.as_ptr(), map.pData.cast(), jobs.len());
-            ctx.Unmap(work, 0);
-            ctx.CSSetConstantBuffers(0, Some(&self.buffers));
-            ctx.CSSetShaderResources(0, Some(std::slice::from_ref(&input.srv)));
-            if step == 1 {
-                ctx.CSSetShader(&self.encode, None);
-                ctx.CSSetUnorderedAccessViews(0, 1, Some(&encoded.uav), None);
-                ctx.Dispatch(groups_x, groups_y, count);
-                ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
-            }
-            let first = (step == 1).then_some(&self.first);
-            ctx.CSSetShader(first.or(decode).unwrap_or(&self.advance), None);
-            let injection = if self.scale == 3 {
-                encoded.srv.clone()
-            } else if step == 7 {
-                self.states[1].srv.clone()
-            } else {
-                None
-            };
-            ctx.CSSetShaderResources(1, Some(&[src.srv.clone(), injection]));
-            let outputs = [dst, residual.uav.clone()];
-            ctx.CSSetUnorderedAccessViews(0, 2, Some(outputs.as_ptr()), None);
-            ctx.Dispatch(groups_x, groups_y, count);
-            if let Some(decoder) = self.decoder.as_ref().filter(|_| step <= 2) {
-                ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
-                ctx.CSSetShaderResources(1, Some(std::slice::from_ref(&self.states[index].srv)));
-                ctx.CSSetShader(&decoder[index - 1], None);
-                ctx.Dispatch(groups_x, groups_y, count);
-            }
-            ctx.CSSetUnorderedAccessViews(0, 2, Some([None, None].as_ptr()), None);
-            ctx.CSSetShaderResources(0, Some(&[None, None, None]));
-        }
-        // Keep the first detailed image if the previous stages already
-        // consumed most of the time budget.
-        let late = self.changed.is_some_and(|t| {
-            t.elapsed() >= Duration::from_millis(if self.scale == 3 { 60 } else { 65 })
-        });
-        self.due = self
-            .plan
-            .pending(step, late)
-            .then(|| Instant::now() + Duration::from_millis(if self.scale == 2 { 4 } else { 7 }));
-        Ok(display)
     }
 }
 
@@ -614,99 +760,30 @@ mod tests {
     }
 
     #[test]
-    fn large_double_windows_keep_the_first_detailed_exit_even_after_a_cut() {
-        assert_eq!(Plan::new(1920, 1080, 2).max_depth, DOUBLE_STAGES);
-        let mut plan = Plan::new(1920, 1200, 2);
-        assert!(texture_bytes(1920, 1200, 6, 2) <= MAX_TEXTURE_BYTES);
-        for _ in 0..2 {
-            plan.invalidate([0, 0, 1920, 1200]);
-            plan.begin_frame();
-            for stage in 1..=6 {
-                assert_eq!(plan.next(2), stage);
-                assert_eq!(plan.pending(stage, false), stage < 6);
-            }
-            assert_eq!(plan.next(2), 0);
-        }
+    fn a_static_border_does_not_hide_a_dense_frame() {
+        let mut plan = Plan::new(1920, 1080);
+        plan.edits.push([3, 1, 1918, 1079]);
+        plan.build(2, 11, 8);
+        assert_eq!(plan.coverage(), 1.);
+        plan.edits.clear();
+        plan.edits.push([50, 50, 70, 70]);
+        plan.build(2, 11, 8);
+        assert!(plan.coverage() < 0.01);
     }
 
     #[test]
-    fn double_includes_the_spatial_decoder_in_the_halo_and_cutoff() {
-        let mut plan = Plan::new(192, 128, 2);
-        plan.invalidate([0, 0, 192, 128]);
-        for stage in 1..=6 {
-            assert_eq!(plan.next(2), stage);
-            assert_eq!(plan.pending(stage, true), stage < 6);
-        }
-        plan.invalidate([53, 53, 54, 54]);
-        plan.begin_frame();
-        assert_eq!(plan.next(2), 1);
-        assert_eq!(plan.jobs.len(), 4);
-        assert_eq!(plan.jobs[0], [42, 42, 22 | 2 << 16, 22 | 1 << 16]);
-        for stage in 2..=6 {
-            assert_eq!(plan.next(2), stage);
-        }
-        assert_eq!(plan.next(2), 0);
-    }
-
-    #[test]
-    fn tile_history_handles_crossing_edits_and_new_input_during_refinement() {
-        let mut plan = Plan::new(144, 96, 3);
-        plan.invalidate([0, 0, 144, 96]);
-        for i in 1..=STEPS {
-            assert_eq!(plan.next(3), i);
-        }
-        assert_eq!(plan.next(3), 0);
-        plan.invalidate([63, 63, 65, 65]);
-        assert_eq!(plan.next(3), 1);
-        assert_eq!(plan.jobs.len(), 4);
-        assert_eq!(plan.jobs[0], [54, 54, 10 | 3 << 16, 10 | 1 << 16]);
-        assert_eq!(plan.next(3), 2);
-        plan.invalidate([143, 95, 144, 96]);
-        assert_eq!(plan.next(3), 1);
-        assert_eq!(plan.jobs, vec![[134, 86, 10 | 3 << 16, 10 | 1 << 16]]);
-        for _ in 0..24 {
-            if plan.next(3) == 0 {
-                break;
-            }
-        }
-        assert!(plan.tiles.iter().all(|t| t.depth == STEPS));
-    }
-
-    #[test]
-    fn late_background_stays_frozen_across_local_edits_until_a_full_reset() {
-        let mut plan = Plan::new(192, 128, 3);
-        plan.invalidate([0, 0, 192, 128]);
-        for step in 1..=4 {
-            assert_eq!(plan.next(3), step);
-            assert_eq!(plan.pending(step, true), step != 4);
-        }
-        plan.invalidate([30, 30, 31, 31]);
-        plan.begin_frame();
-        for step in 1..=4 {
-            assert_eq!(plan.next(3), step);
-            assert_eq!(plan.jobs.len(), 1);
-            assert_eq!(plan.jobs[0][2] & 65535, 19);
-            assert_eq!(plan.pending(step, false), step != 4);
-        }
-        assert_eq!(plan.next(3), 0);
-        plan.invalidate([1, 1, 191, 127]);
-        plan.begin_frame();
-        for step in 1..=STEPS {
-            assert_eq!(plan.next(3), step);
-        }
-    }
-
-    #[test]
-    fn blinking_tile_does_not_block_static_background_or_read_unfinished_neighbours() {
-        let mut plan = Plan::new(1280, 720, 3);
-        plan.invalidate([0, 0, 1280, 720]);
-        assert_eq!(plan.next(3), 1);
-        for _ in 0..48 {
-            plan.invalidate([30, 30, 31, 31]);
-            assert_eq!(plan.next(3), 1);
-            plan.next(3);
-            assert!(plan.tiles[1].depth <= plan.tiles[0].depth + 1);
-        }
-        assert_eq!(plan.tiles.last().unwrap().depth, STEPS);
+    fn merged_output_jobs_keep_their_input_halo() {
+        let mut plan = Plan::new(192, 128);
+        plan.edits
+            .extend([[63, 63, 65, 65], [110, 90, 112, 92], [191, 127, 192, 128]]);
+        plan.build(2, 11, 8);
+        assert_eq!(plan.output.jobs[0], [52, 52, 12 | 2 << 16, 12 | 8 << 16]);
+        assert_eq!(plan.work.jobs[0], [41, 41, 23 | 2 << 16, 23]);
+        assert!(plan.work.jobs.iter().all(|r| r[3] >> 16 == 0));
+        plan.edits.clear();
+        plan.edits.push([191, 127, 192, 128]);
+        plan.build(3, 2, 1);
+        assert_eq!(plan.output.jobs, [[189, 125, 3 | 3 << 16, 3 | 1 << 16]]);
+        assert_eq!(plan.work.jobs, [[187, 123, 5 | 3 << 16, 5]]);
     }
 }

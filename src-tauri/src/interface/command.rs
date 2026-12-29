@@ -1526,6 +1526,8 @@ async fn bind_play_key(
     if setting == UPSCALE_KEY {
         if requested.is_none() {
             upscale.stop();
+        } else {
+            upscale.warmup.start();
         }
     } else if key.is_none() {
         super::shortcut::close_play_memos(handle, None);

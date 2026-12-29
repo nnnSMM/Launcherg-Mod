@@ -7,7 +7,11 @@ use windows::Win32::{
 };
 
 pub(super) struct Timing {
-    pub arrival: Instant,
+    arrival: Instant,
+    pub unchanged: usize,
+    pub accepted: usize,
+    levels: [usize; 5],
+    stages: [Vec<f64>; 4],
     submitted: Vec<f64>,
     flushed: Vec<f64>,
 }
@@ -16,15 +20,39 @@ impl Timing {
     pub fn new(arrival: Instant) -> Self {
         Self {
             arrival,
+            unchanged: 0,
+            accepted: 0,
+            levels: [0; 5],
+            stages: Default::default(),
             submitted: Vec::new(),
             flushed: Vec::new(),
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        arrival: Instant,
+        queue: Duration,
+        accept: Duration,
+        draw: Duration,
+        level: usize,
+    ) {
+        self.arrival = arrival;
+        self.levels[level] += 1;
+        for (values, elapsed) in self.stages.iter_mut().zip([
+            queue,
+            accept - queue,
+            draw - accept,
+            arrival.elapsed() - draw,
+        ]) {
+            values.push(elapsed.as_secs_f64() * 1000.);
         }
     }
 
     pub fn present(&mut self, started: Instant) -> Result<()> {
         // Use the same monotonic clock at callback and presentation. WGC's
         // compositor timestamp can be later than the actual callback.
-        if started.elapsed() < Duration::from_millis(750) {
+        if started.elapsed() < Duration::from_millis(1550) {
             self.submitted
                 .push(self.arrival.elapsed().as_secs_f64() * 1000.0);
         } else {
@@ -36,7 +64,27 @@ impl Timing {
         Ok(())
     }
 
-    pub fn report(&mut self) {
+    pub fn report(&mut self, fps: u32, replaced: usize, presented: u64) {
+        let accepted = self.accepted;
+        assert_eq!(presented as usize, accepted);
+        println!(
+            "fps={fps} accepted={accepted} levels={:?} identical={} replaced={replaced}",
+            self.levels, self.unchanged
+        );
+        for (name, times) in ["queue", "capture+accept", "draw", "Present"]
+            .into_iter()
+            .zip(&mut self.stages)
+        {
+            times.sort_by(f64::total_cmp);
+            let n = times.len();
+            if n > 0 {
+                println!(
+                    "CPU {name}: p50={:.3} p95={:.3} ms",
+                    times[(n - 1) / 2],
+                    times[(95 * n - 1) / 100]
+                );
+            }
+        }
         for (name, times) in [
             ("Present", &mut self.submitted),
             ("DwmFlush", &mut self.flushed),
@@ -45,9 +93,10 @@ impl Timing {
             let n = times.len();
             if n > 0 {
                 println!(
-                    "WGC callback to {name}: n={n} p50={:.3}ms p95={:.3}ms",
+                    "WGC callback to {name}: n={n} p50={:.3}ms p95={:.3}ms late={}",
                     times[(n - 1) / 2],
-                    times[(n * 95 - 1) / 100]
+                    times[(n * 95 - 1) / 100],
+                    times.iter().filter(|&&v| v > 1000. / fps as f64).count()
                 );
             }
         }
@@ -116,6 +165,25 @@ fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
 }
 
 #[test]
+#[ignore = "requires a Windows graphics session and hardware D3D11"]
+fn restart_capture_worker() -> Result<()> {
+    let warmup = Warmup::default();
+    for _ in 0..3 {
+        warmup.start();
+        let _device = warmup.device()?;
+        std::thread::spawn(|| -> Result<()> {
+            let _guard = take::initialize_winrt()?;
+            ensure!(GraphicsCaptureSession::IsSupported()?);
+            Ok(())
+        })
+        .join()
+        .unwrap()?;
+        warmup.cancel();
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "briefly displays an animated test window and a full-screen overlay on the interactive desktop"]
 fn capture_to_present() -> Result<()> {
     use windows::{
@@ -124,6 +192,18 @@ fn capture_to_present() -> Result<()> {
     };
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let fps = std::env::var("LAUNCHERG_UPSCALE_FPS")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| (24..=360).contains(v))
+            .unwrap_or(60);
+        let mut bounds = RECT {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        AdjustWindowRectEx(&mut bounds, WS_OVERLAPPEDWINDOW, false, WS_EX_TOOLWINDOW)?;
         let game = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             w!("STATIC"),
@@ -131,8 +211,8 @@ fn capture_to_present() -> Result<()> {
             WS_OVERLAPPEDWINDOW,
             120,
             120,
-            816,
-            489,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
             None,
             None,
             None,
@@ -173,18 +253,23 @@ fn capture_to_present() -> Result<()> {
                 ((click.lParam.0 & 65535) as i32 - (client.right - client.left) / 2).abs() <= 1
             );
             ensure!(((click.lParam.0 >> 16) as i32 - (client.bottom - client.top) / 2).abs() <= 1);
-            let start = Instant::now();
-            let presented = run(game.0, "loop", || {
-                let elapsed = start.elapsed();
+            let paint = |elapsed: Duration| {
                 let dc = GetDC(game);
-                let x = (elapsed.as_millis().min(1500) % 700) as i32;
+                let ms = elapsed.as_millis().min(2800);
+                let x = (ms % 1100) as i32;
                 let area = RECT {
                     left: 0,
                     top: 0,
-                    right: 816,
-                    bottom: 489,
+                    right: 1280,
+                    bottom: 720,
                 };
-                SetDCBrushColor(dc, COLORREF(0x332b29));
+                // Alternate local movement and full-screen fades, then hold still.
+                let tone = if ms % 1400 < 700 {
+                    0x332b29
+                } else {
+                    (ms % 192) as u32 * 0x10101
+                };
+                SetDCBrushColor(dc, COLORREF(tone));
                 let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
                 FillRect(dc, &area, brush);
                 SetDCBrushColor(dc, COLORREF(0xc0cbd0));
@@ -199,7 +284,34 @@ fn capture_to_present() -> Result<()> {
                     brush,
                 );
                 ReleaseDC(game, dc);
-                elapsed < Duration::from_millis(1900)
+            };
+            // Use an independent source clock. The capture worker must not
+            // control how often the simulated game gets to redraw.
+            let produce = |start: Instant, count: usize| {
+                let mut ticks = Vec::new();
+                for i in 0..count {
+                    let target = Duration::from_secs_f64(i as f64 / 60.);
+                    std::thread::sleep(target.saturating_sub(start.elapsed()));
+                    let tick = Instant::now();
+                    paint(start.elapsed());
+                    ticks.push(tick.elapsed().as_secs_f64() * 1e3);
+                }
+                ticks.sort_by(f64::total_cmp);
+                println!(
+                    "source draws={count} fps={:.1} paint p95={:.3}ms",
+                    (count - 1) as f64 / start.elapsed().as_secs_f64(),
+                    ticks[(95 * count - 1) / 100]
+                );
+            };
+            let warmup = Warmup::default();
+            warmup.start();
+            produce(Instant::now(), 36);
+            let start = Instant::now();
+            let presented = std::thread::scope(|scope| {
+                scope.spawn(|| produce(start, 198));
+                run(game.0, "loop", fps, &warmup, || {
+                    start.elapsed() < Duration::from_millis(3300)
+                })
             })?;
             println!("Captured and presented {presented} frames of {client:?} on {r:?}");
             ensure!(presented >= 5 && GetForegroundWindow() == game);
@@ -233,7 +345,6 @@ fn models_preserve_flat_colors_and_fit_constant_buffers() {
 #[test]
 #[ignore = "runs the real D3D11 shaders and synchronizes after every frame"]
 fn gpu_benchmark() -> Result<()> {
-    let wait = FrameWait::new();
     let device = d3d::create_d3d_device()?;
     let ctx = unsafe { device.GetImmediateContext()? };
     let adapter: IDXGIAdapter3 = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.cast()? };
@@ -259,13 +370,20 @@ fn gpu_benchmark() -> Result<()> {
     let timer = query(D3D11_QUERY_TIMESTAMP_DISJOINT)?;
     let before = query(D3D11_QUERY_TIMESTAMP)?;
     let after = query(D3D11_QUERY_TIMESTAMP)?;
-    for (w, h, factor) in [
-        (1280, 720, 3),
-        (1280, 720, 2),
-        (960, 540, 2),
-        (1920, 1080, 2),
+    let soak = std::env::var("LAUNCHERG_UPSCALE_SOAK")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map(|n| n.clamp(100, 18000).next_multiple_of(20));
+    for (w, h, factor, target) in [
+        (1280, 720, 2, 1920),
+        (1280, 720, 3, 3840),
+        (1280, 720, 2, 2560),
+        (960, 540, 2, 1920),
+        (1920, 1080, 2, 3840),
     ] {
-        let stages = if factor == 2 { 12 } else { 8 };
+        if soak.is_some() && w != 1920 {
+            continue;
+        }
         let texture = |width, height, bind: D3D11_BIND_FLAG, read| -> Result<ID3D11Texture2D> {
             let mut desc = D3D11_TEXTURE2D_DESC {
                 Width: width,
@@ -291,7 +409,7 @@ fn gpu_benchmark() -> Result<()> {
         let src = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
         let edit = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
         let cut = texture(w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
-        let dst = texture(w * factor, h * factor, D3D11_BIND_RENDER_TARGET, false)?;
+        let dst = texture(target, target * 9 / 16, D3D11_BIND_RENDER_TARGET, false)?;
         let staging = texture(8, 8, D3D11_BIND_FLAG(0), true)?;
         let mut pixels: Vec<u32> = (0..w * h)
             .map(|p| 0xff000000 | ((((p % w) ^ (p / w)) & 255) * 0x10101))
@@ -319,8 +437,8 @@ fn gpu_benchmark() -> Result<()> {
         };
         let layout = Layout::fit(
             RECT {
-                right: (factor * w) as i32,
-                bottom: (factor * h) as i32,
+                right: target as i32,
+                bottom: (target * 9 / 16) as i32,
                 ..Default::default()
             },
             RECT {
@@ -330,40 +448,69 @@ fn gpu_benchmark() -> Result<()> {
             },
         )?;
         let sample = D3D11_BOX {
-            left: 30 * factor,
-            top: 30 * factor,
-            right: 30 * factor + 8,
-            bottom: 30 * factor + 8,
+            left: 30 * target / w,
+            top: 30 * target / w,
+            right: 30 * target / w + 8,
+            bottom: 30 * target / w + 8,
             back: 1,
             ..Default::default()
         };
-        for (name, model) in [
-            ("fast", Some(FAST)),
-            ("balanced", Some(BALANCED)),
-            ("quality", Some(QUALITY)),
-            ("loop full", None),
-            ("loop local", None),
-        ] {
-            let local = name == "loop local";
+        let max = if factor == 2 { 3 } else { 4 };
+        let mut cases = vec![
+            ("fast", Some(FAST), None, 60),
+            ("balanced", Some(BALANCED), None, 60),
+            ("quality", Some(QUALITY), None, 60),
+        ];
+        for level in 0..=max {
+            cases.push(("full", None, Some(level), 60));
+            cases.push(("local", None, Some(level), 60));
+        }
+        if w >= 1280 {
+            for fps in [250, 125, 83, 63, 60, 30] {
+                cases.push(("auto", None, None, fps));
+            }
+        }
+        if target != w * factor {
+            cases.retain(|(name, _, _, fps)| *name == "auto" && matches!(*fps, 30 | 60));
+        }
+        if soak.is_some() {
+            cases.retain(|(name, _, _, fps)| *name == "auto" && *fps == 60);
+        }
+        for (name, model, forced, fps) in cases {
+            let local = name == "local";
             let mut pipeline = match model {
                 Some(model) => gpu::Pipeline::new(&device, model, w, h)?,
-                None => gpu::Pipeline::recurrent(&device, w, h, factor)?,
+                None => gpu::Pipeline::recurrent(&device, w, h, factor, fps)?,
             };
+            if let Some(level) = forced {
+                pipeline.force(level);
+            }
+            if name == "auto" {
+                pipeline.prepare()?;
+            }
+            let mut levels = [0usize; 5];
             let mut times = Vec::new();
             let mut gpu_times = Vec::new();
             let mut block = [0; 8];
             if local {
                 pipeline.accept(&src, &crop)?;
-                for _ in 1..stages {
-                    pipeline.refine()?;
-                }
                 assert!(pipeline.draw(&rtv, &layout).is_none());
             }
-            let samples = if w == 1280 { 500 } else { 100 };
+            let samples = soak.unwrap_or(if w >= 1280 && name != "auto" {
+                500
+            } else {
+                100
+            });
             for i in 0..samples + 10 {
+                if soak.is_some() && i % 500 == 10 {
+                    println!(
+                        "frame {i} memory={} MiB",
+                        memory()?.saturating_sub(initial) >> 20
+                    );
+                }
                 let input = if i % 2 == 1 {
                     &src
-                } else if local {
+                } else if local || (soak.is_some() && i % 120 >= 90) {
                     &edit
                 } else {
                     &cut
@@ -375,7 +522,10 @@ fn gpu_benchmark() -> Result<()> {
                 }
                 assert!(pipeline.accept(input, &crop)?);
                 let dirty = pipeline.draw(&rtv, &layout);
-                assert_eq!(dirty.is_some(), local);
+                pipeline.submitted(start.elapsed().as_secs_f32() * 1000.);
+                if soak.is_none() {
+                    assert_eq!(dirty.is_some(), local);
+                }
                 unsafe {
                     ctx.End(&after);
                     ctx.End(&timer);
@@ -388,6 +538,7 @@ fn gpu_benchmark() -> Result<()> {
                     ctx.Unmap(&staging, 0);
                     if i >= 10 {
                         times.push(start.elapsed().as_secs_f64() * 1000.0);
+                        levels[pipeline.level()] += 1;
                         let mut freq = D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default();
                         let (mut t0, mut t1) = (0u64, 0u64);
                         ctx.GetData(
@@ -406,71 +557,16 @@ fn gpu_benchmark() -> Result<()> {
             times.sort_by(f64::total_cmp);
             gpu_times.sort_by(f64::total_cmp);
             println!(
-                "{w}x{h} x{factor} {name} GPU={:.3}/{:.3}ms wall={:.3}/{:.3}ms {}MiB sample={block:?}",
+                "{w}x{h} ->{target} x{factor} {name} fps={fps} levels={levels:?} GPU={:.3}/{:.3}ms wall={:.3}/{:.3}ms {}MiB late={}/{}",
                 gpu_times[samples / 2 - 1],
-                gpu_times[samples * 95 / 100 - 1],
+                gpu_times[(samples * 95 - 1) / 100],
                 times[samples / 2 - 1],
-                times[samples * 95 / 100 - 1],
-                memory()?.saturating_sub(initial) >> 20
+                times[(samples * 95 - 1) / 100],
+                memory()?.saturating_sub(initial) >> 20,
+                times.iter().filter(|&&ms| ms > 1000./fps as f64).count(), samples
             );
             assert!(block[0] < 12 && block[7] > 40);
-            if name == "loop full" {
-                let wait_for_draw = || -> Result<()> {
-                    unsafe {
-                        ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &dst, 0, Some(&sample));
-                        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-                        ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-                        ctx.Unmap(&staging, 0);
-                    }
-                    Ok(())
-                };
-                // Include the initial render and the quiet period after a burst.
-                // Missing exits count as misses, never as fast samples.
-                let trials = if w == 1280 { 100 } else { 1 };
-                let mut exits = [Vec::new(), Vec::new(), Vec::new()];
-                for _ in 0..trials {
-                    pipeline.accept(&cut, &crop)?;
-                    let _ = pipeline.draw(&rtv, &layout);
-                    wait_for_draw()?;
-                    let start = Instant::now();
-                    pipeline.accept(&src, &crop)?;
-                    let _ = pipeline.draw(&rtv, &layout);
-                    wait_for_draw()?;
-                    let mut elapsed = [f64::INFINITY; 3];
-                    let mut count = 0;
-                    while pipeline.pending() {
-                        let delay = pipeline.delay_ms();
-                        if delay > 0 {
-                            wait.wait(delay);
-                        } else if pipeline.refine()? {
-                            let _ = pipeline.draw(&rtv, &layout);
-                            wait_for_draw()?;
-                            elapsed[count] = start.elapsed().as_secs_f64() * 1000.;
-                            count += 1;
-                        }
-                    }
-                    assert!(count >= 2);
-                    for (v, value) in exits.iter_mut().zip(elapsed) {
-                        v.push(value);
-                    }
-                }
-                for (exit, mut values) in [2, 4, 8].into_iter().zip(exits) {
-                    values.sort_by(f64::total_cmp);
-                    println!(
-                        "exit {exit}: {:.2}/{:.2} ms, within 100ms: {}/{}",
-                        values[(trials - 1) / 2],
-                        values[(95 * trials - 1) / 100],
-                        values.iter().filter(|&&v| v <= 100.).count(),
-                        trials
-                    );
-                }
-                println!(
-                    "local memory after refinement {} MiB",
-                    memory()?.saturating_sub(initial) >> 20
-                );
-                assert!(!pipeline.accept(&src, &crop)? && pipeline.delay_ms() > 0);
-            }
-            if local && w <= 1280 {
+            if local {
                 let full = texture(w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
                     let mut data = Vec::with_capacity((w * h * factor * factor * 4) as usize);
@@ -494,20 +590,32 @@ fn gpu_benchmark() -> Result<()> {
                 for input in [&src, &edit] {
                     if input == &edit {
                         assert!(pipeline.accept(input, &crop)?);
+                        assert!(pipeline.draw(&rtv, &layout).is_some());
                     }
-                    for _ in 1..stages {
-                        pipeline.refine()?;
-                    }
-                    assert!(pipeline.draw(&rtv, &layout).is_some());
                     let incremental = read()?;
-                    if input == &edit {
+                    if input == &edit && (forced == Some(max) || (factor == 2 && forced != Some(0)))
+                    {
                         // evaluate.py's references for the corner of the colored square.
-                        let rgb = if factor == 2 {
+                        let rgb = if factor == 2 && forced == Some(1) {
                             [
-                                [[0, 0, 5], [5, 4, 1], [11, 6, 0], [15, 2, 0]],
+                                [[0, 0, 2], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+                                [[0, 0, 0], [3, 2, 1], [2, 10, 22], [12, 21, 34]],
+                                [[0, 0, 0], [8, 16, 28], [64, 107, 173], [90, 147, 237]],
+                                [[0, 0, 0], [4, 12, 25], [79, 136, 226], [93, 168, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(2) {
+                            [
+                                [[0, 2, 5], [0, 0, 0], [6, 0, 0], [8, 0, 0]],
+                                [[4, 3, 0], [0, 0, 0], [0, 5, 17], [4, 13, 26]],
+                                [[7, 0, 0], [0, 7, 18], [67, 109, 177], [80, 137, 227]],
+                                [[2, 0, 0], [1, 10, 24], [79, 136, 226], [74, 150, 255]],
+                            ]
+                        } else if factor == 2 {
+                            [
+                                [[0, 0, 5], [5, 4, 1], [12, 6, 0], [15, 2, 0]],
                                 [[0, 0, 0], [0, 0, 0], [5, 11, 24], [0, 0, 9]],
-                                [[5, 0, 0], [5, 11, 23], [74, 116, 181], [76, 133, 225]],
-                                [[6, 0, 0], [0, 9, 24], [81, 142, 234], [58, 138, 255]],
+                                [[5, 0, 0], [5, 11, 23], [74, 116, 180], [76, 133, 226]],
+                                [[6, 0, 0], [0, 9, 25], [81, 142, 234], [58, 138, 255]],
                             ]
                         } else {
                             [
@@ -531,13 +639,12 @@ fn gpu_benchmark() -> Result<()> {
                     }
                     pipeline.accept(&cut, &crop)?;
                     pipeline.accept(input, &crop)?;
-                    for _ in 1..stages {
-                        pipeline.refine()?;
-                    }
                     assert!(pipeline.draw(&rtv, &layout).is_none());
                     assert!(incremental == read()?, "stale pixels at a tile boundary");
                     assert!(!pipeline.accept(input, &crop)?);
-                    assert!(!pipeline.refine()?);
+                    for _ in 0..8 {
+                        assert!(!pipeline.accept(input, &crop)?);
+                    }
                 }
                 // An offset client area must behave identically on both an
                 // SRV-capable capture and a surface that only supports copies.
@@ -571,6 +678,10 @@ fn gpu_benchmark() -> Result<()> {
                         assert!(!pipeline.accept(input, &crop)?);
                     }
                 }
+            }
+            unsafe {
+                ctx.ClearState();
+                ctx.Flush();
             }
         }
     }

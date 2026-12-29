@@ -40,6 +40,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/present.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop2.hlsl");
+    println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/preview.hlsl");
     let filter = include_str!("src/infrastructure/windowsimpl/upscale/filter.hlsl");
     for n in [8, 16] {
         for (inputs, outputs) in [(1, n), (n, n), (n, 4)] {
@@ -55,7 +56,6 @@ fn main() {
     let present = include_str!("src/infrastructure/windowsimpl/upscale/present.hlsl");
     compile_shader("fullscreen.cso", present, s!("fullscreen"), s!("vs_5_0"));
     compile_shader("display.cso", present, s!("display"), s!("ps_5_0"));
-    compile_shader("rgb.cso", present, s!("displayRGB"), s!("ps_5_0"));
     compile_shader("packed.cso", present, s!("displayPacked"), s!("ps_5_0"));
     let recurrent = include_str!("src/infrastructure/windowsimpl/upscale/loop.hlsl");
     compile_shader(
@@ -75,8 +75,30 @@ fn main() {
     let double = include_str!("src/infrastructure/windowsimpl/upscale/loop2.hlsl");
     compile_shader("update2.cso", double, s!("update2"), s!("cs_5_0"));
     compile_shader("decode2.cso", double, s!("decode2"), s!("cs_5_0"));
-    let first = format!("#define FIRST\n{double}");
-    compile_shader("first2.cso", &first, s!("update2"), s!("cs_5_0"));
-    compile_shader("preview2.cso", &first, s!("decode2"), s!("cs_5_0"));
+    for (name, define) in [
+        ("first2", "FIRST"),
+        ("second2", "SECOND"),
+        ("feedback", "FEEDBACK"),
+    ] {
+        compile_shader(
+            &format!("{name}.cso"),
+            &format!("#define {define}\n{double}"),
+            s!("update2"),
+            s!("cs_5_0"),
+        );
+    }
+    let preview = include_str!("src/infrastructure/windowsimpl/upscale/preview.hlsl");
+    for (n, size) in [(8, 5), (16, 3)] {
+        let begin = format!("#define WIDTH {n}\n#define SIZE {size}\n#define BEGIN\n{preview}");
+        let body = format!("#define WIDTH {n}\n#define SIZE 3\n{preview}");
+        compile_shader(
+            &format!("begin{n}.cso"),
+            &begin,
+            s!("feature"),
+            s!("cs_5_0"),
+        );
+        compile_shader(&format!("core{n}.cso"), &body, s!("feature"), s!("cs_5_0"));
+        compile_shader(&format!("finish{n}.cso"), &body, s!("finish"), s!("cs_5_0"));
+    }
     tauri_build::build()
 }

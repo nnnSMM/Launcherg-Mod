@@ -75,11 +75,7 @@ void advance(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
     if (any(id.xy >= (tile.zw & 65535))) return;
     int2 pos = tile.xy + id.xy;
-#ifdef FIRST
-    const uint step = 1;
-#else
     uint step = tile.w >> 16;
-#endif
     uint w, h;
     image.GetDimensions(w, h);
     float4 next[4], center[4];
@@ -88,7 +84,9 @@ void advance(uint3 id : SV_DispatchThreadID) {
         int2 p = clamp(pos + int2(k % 3, k / 3) - 1, 0, int2(w,h) - 1);
         [unroll] for (int s = 0; s < 4; ++s) {
             float4 val = previous[int3(p,s)];
-            if (step == 1) val = max(val, 0.1 * val);
+#ifdef FIRST
+            val = max(val, 0.1 * val);
+#endif
             if (k == 4) center[s] = val;
             [unroll] for (int c = 0; c < 4; ++c)
                 [unroll] for (int a = 0; a < 4; ++a)
@@ -99,8 +97,8 @@ void advance(uint3 id : SV_DispatchThreadID) {
         next[b] = 0.25*center[b] + 0.75*max(next[b], 0.1*next[b]);
         outputState[int3(pos,b)] = next[b];
     }
-    // The intermediate states are useful to the next update even without a display pass.
-    if (step != 1 && step != 2 && step != 4 && step != 8) return;
+    // Only the selected final dispatch has a nonzero exit.
+    if (step == 0) return;
     uint head = firstbithigh(step) * 208 + 64;
     [unroll] for (uint i = 0; i < 9; ++i) {
         float3 rgb = 0;

@@ -27,6 +27,7 @@ pub(crate) struct MemoShortcut(pub tokio::sync::RwLock<ShortcutRegistration>);
 #[derive(Default)]
 pub(crate) struct UpscaleShortcut {
     pub binding: tokio::sync::RwLock<ShortcutRegistration>,
+    pub warmup: crate::infrastructure::windowsimpl::upscale::Warmup,
     worker: Mutex<Weak<AtomicBool>>,
 }
 
@@ -45,6 +46,7 @@ impl UpscaleShortcut {
     }
 
     pub(crate) fn stop(&self) {
+        self.warmup.cancel();
         if let Some(active) = self
             .worker
             .lock()
@@ -70,6 +72,15 @@ async fn toggle_upscale(app: &AppHandle, modules: Arc<Modules>, active: Arc<Atom
         .await
         .unwrap_or_default()
         .unwrap_or_default();
+    let fps = modules
+        .collection_use_case()
+        .get_app_setting("upscale_fps".into())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&fps| matches!(fps, 30 | 60 | 75 | 90 | 120 | 144 | 165 | 240))
+        .unwrap_or(60);
     let handle = app.clone();
     let result = std::thread::Builder::new()
         .name("game-upscale".into())
@@ -85,8 +96,10 @@ async fn toggle_upscale(app: &AppHandle, modules: Arc<Modules>, active: Arc<Atom
             if !current() {
                 return;
             }
-            if let Err(error) =
-                crate::infrastructure::windowsimpl::upscale::run(hwnd, &preset, current)
+            let state = handle.state::<UpscaleShortcut>();
+            if let Err(error) = crate::infrastructure::windowsimpl::upscale::run(
+                hwnd, &preset, fps, &state.warmup, current,
+            )
             {
                 if current() {
                     log::warn!("Upscaling stopped: {error:#}");

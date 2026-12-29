@@ -55,16 +55,19 @@
     | "screenshotShortcutKey"
     | "upscaleShortcutKey"
     | "upscaleModel"
+    | "upscaleFps"
     | "memoShortcutKey";
   type SaveState = "saved" | "saving" | "error";
-  type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleModel">;
+  type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleModel" | "upscaleFps">;
   const upscaleModels = [
     { value: "fast", name: "軽量", detail: "GPUの負荷を抑え、操作の遅れを減らします。" },
     { value: "balanced", name: "標準", detail: "文字や線の見やすさと処理速度を両立します。" },
     { value: "quality", name: "高画質", detail: "細い線の再現を優先します。GPUの負荷が高くなります。" },
-    { value: "loop", name: "反復", detail: "変化した部分を先に表示し、静止中に最大8回まで細部を補います。映像メモリを多く使います。" },
+    { value: "loop", name: "反復", detail: "目標FPSとGPUの処理時間に応じて最大8回まで計算し、完成した画像を一度だけ表示します。" },
   ];
   let upscaleModel = "balanced";
+  const frameRates = [30, 60, 75, 90, 120, 144, 165, 240];
+  let upscaleFps = 60;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
     { key: "pauseShortcutKey", title: "計測を一時停止・再開", detail: "計測を止めると画面上部に表示が出ます。同じキーをもう一度押すと再開します。", example: "例: Ctrl+Shift+P" },
@@ -93,6 +96,7 @@
     screenshotShortcutKey: "",
     upscaleShortcutKey: "",
     upscaleModel: "balanced",
+    upscaleFps: 60,
     memoShortcutKey: "",
   };
   let saveStates: Record<SettingKey, SaveState> = {
@@ -102,6 +106,7 @@
     screenshotShortcutKey: "saved",
     upscaleShortcutKey: "saved",
     upscaleModel: "saved",
+    upscaleFps: "saved",
     memoShortcutKey: "saved",
   };
   const saveTimers: Partial<Record<SettingKey, ReturnType<typeof setTimeout>>> = {};
@@ -113,6 +118,7 @@
     screenshotShortcutKey: 0,
     upscaleShortcutKey: 0,
     upscaleModel: 0,
+    upscaleFps: 0,
     memoShortcutKey: 0,
   };
 
@@ -123,12 +129,14 @@
   const getCurrentValue = (key: SettingKey) => {
     if (key === "shortcutGame") return selectedGameId;
     if (key === "upscaleModel") return upscaleModel;
+    if (key === "upscaleFps") return upscaleFps;
     return shortcuts[key].trim();
   };
 
   const setCurrentValue = (key: SettingKey, value: number | string) => {
     if (key === "shortcutGame") selectedGameId = Number(value);
     else if (key === "upscaleModel") upscaleModel = String(value);
+    else if (key === "upscaleFps") upscaleFps = Number(value);
     else shortcuts[key] = String(value);
   };
 
@@ -152,6 +160,9 @@
       case "upscaleShortcutKey":
         await commandSetAppSetting("upscale_shortcut_key", String(value));
         break;
+      case "upscaleFps":
+        await commandSetAppSetting("upscale_fps", String(value));
+        break;
       case "upscaleModel":
         await commandSetAppSetting("upscale_model", String(value));
         break;
@@ -169,6 +180,7 @@
     memoShortcutKey: "プレイメモのキーを保存できませんでした",
     upscaleShortcutKey: "超解像のキーを保存できませんでした",
     upscaleModel: "超解像の画質を保存できませんでした",
+    upscaleFps: "超解像の目標FPSを保存できませんでした",
   };
 
   const persistSetting = async (
@@ -270,8 +282,12 @@
         const model = await commandGetAppSetting("upscale_model");
         if (disposed) return;
         upscaleModel = upscaleModels.find(item => item.value === model)?.value ?? "balanced";
+        const fps = Number(await commandGetAppSetting("upscale_fps"));
+        if (disposed) return;
+        upscaleFps = frameRates.includes(fps) ? fps : 60;
         savedValues = {
           shortcutGame: selectedGameId,
+          upscaleFps,
           upscaleModel,
           ...shortcuts,
         };
@@ -530,6 +546,23 @@
                 </div>
               {/if}
             </div>
+            {#if !isLoading && upscaleModel === "loop"}
+              <div class="setting">
+                <div class="description">
+                  <label for="upscaleFps">超解像の目標FPS</label>
+                  <p id="upscaleFpsHelp">低くすると画質を優先します。負荷が高いときは軽いモデルや線形補間に切り替わります。次の全画面化から適用します。</p>
+                </div>
+                <select id="upscaleFps" aria-describedby="upscaleFpsHelp" value={upscaleFps}
+                  on:change={(event) => {
+                    upscaleFps = Number(event.currentTarget.value);
+                    scheduleSettingSave("upscaleFps");
+                  }}>
+                  {#each frameRates as fps}
+                    <option value={fps}>{fps} FPS</option>
+                  {/each}
+                </select>
+              </div>
+            {/if}
           {/if}
         {/each}
         <div class="setting">
@@ -597,6 +630,14 @@
     padding: 22px 0;
   }
   .setting + .setting { border-top: 1px solid var(--color-border-primary); }
+  #upscaleFps {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-primary);
+    border-radius: 8px;
+    background: rgb(var(--color-bg-tertiary));
+    color: inherit;
+  }
   .quality {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));

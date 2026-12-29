@@ -64,6 +64,7 @@ impl Texture {
     }
 }
 
+#[derive(Clone)]
 struct Layer {
     shader: ID3D11ComputeShader,
     constants: Option<ID3D11Buffer>,
@@ -154,19 +155,20 @@ impl Pipeline {
         Self::build(device, width, height, network, residual, shader!("display"))
     }
 
-    pub fn recurrent(device: &ID3D11Device, width: u32, height: u32, scale: u32) -> Result<Self> {
-        let network = Network::Recurrent(Box::new(Recurrent::new(device, width, height, scale)?));
+    pub fn recurrent(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        scale: u32,
+        fps: u32,
+    ) -> Result<Self> {
+        let network =
+            Network::Recurrent(Box::new(Recurrent::new(device, width, height, scale, fps)?));
         let allocate =
             |format| Texture::new(device, width * scale, height * scale, format, 1, true);
-        let (residual, pixel) = if scale == 3 {
-            // Keep the same affine encoding on devices without a packed UAV.
-            let texture = allocate(DXGI_FORMAT_R10G10B10A2_UNORM)
-                .or_else(|_| allocate(DXGI_FORMAT_R16G16B16A16_FLOAT))?;
-            (texture, shader!("packed"))
-        } else {
-            (allocate(DXGI_FORMAT_R16G16B16A16_FLOAT)?, shader!("rgb"))
-        };
-        Self::build(device, width, height, network, residual, pixel)
+        let residual = allocate(DXGI_FORMAT_R10G10B10A2_UNORM)
+            .or_else(|_| allocate(DXGI_FORMAT_R16G16B16A16_FLOAT))?;
+        Self::build(device, width, height, network, residual, shader!("packed"))
     }
 
     fn build(
@@ -223,9 +225,9 @@ impl Pipeline {
         })
     }
 
-    pub fn prepare(&self) -> Result<()> {
-        if let Network::Recurrent(net) = &self.network {
-            net.prepare(&self.context)?;
+    pub fn prepare(&mut self) -> Result<()> {
+        if let Network::Recurrent(net) = &mut self.network {
+            net.prepare(&self.context, &self.input, &self.residual)?;
         }
         Ok(())
     }
@@ -260,22 +262,24 @@ impl Pipeline {
         Ok(true)
     }
 
-    pub fn delay_ms(&self) -> u32 {
-        match &self.network {
-            Network::Fixed(_) => 30,
-            Network::Recurrent(net) => net.delay_ms(),
+    pub fn submitted(&mut self, ms: f32) {
+        if let Network::Recurrent(net) = &mut self.network {
+            net.submitted(ms);
         }
     }
 
     #[cfg(test)]
-    pub fn pending(&self) -> bool {
-        matches!(&self.network, Network::Recurrent(net) if net.pending())
+    pub fn force(&mut self, level: usize) {
+        if let Network::Recurrent(net) = &mut self.network {
+            net.force(level);
+        }
     }
 
-    pub fn refine(&mut self) -> Result<bool> {
-        match &mut self.network {
-            Network::Fixed(_) => Ok(false),
-            Network::Recurrent(net) => net.refine(&self.context, &self.input, &self.residual),
+    #[cfg(test)]
+    pub fn level(&self) -> usize {
+        match &self.network {
+            Network::Recurrent(net) => net.level(),
+            _ => 0,
         }
     }
 

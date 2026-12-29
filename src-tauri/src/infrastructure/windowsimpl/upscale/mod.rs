@@ -8,7 +8,7 @@ use anyhow::{ensure, Result};
 use gpu::{Model, Pipeline};
 use overlay::{Layout, Overlay};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows::{
@@ -19,15 +19,12 @@ use windows::{
         DirectX::DirectXPixelFormat,
     },
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, WPARAM},
         Graphics::{
-            Direct3D11::{ID3D11Multithread, ID3D11Texture2D},
+            Direct3D11::{ID3D11Device, ID3D11Multithread, ID3D11Texture2D},
             Dxgi::{Common::*, *},
         },
-        System::Threading::{
-            CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-            SYNCHRONIZATION_SYNCHRONIZE, TIMER_MODIFY_STATE,
-        },
+        System::Com::{CoDecrementMTAUsage, CoIncrementMTAUsage, CO_MTA_USAGE_COOKIE},
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
             WindowsAndMessaging::*,
@@ -51,55 +48,6 @@ const QUALITY: Model = Model {
     weights: include_bytes!("quality.bin"),
 };
 
-// Wake for input or the next refinement, whichever comes first. A coarse
-// system tick can otherwise turn a 4 ms refinement interval into 16 ms.
-struct FrameWait(Option<HANDLE>);
-
-impl FrameWait {
-    fn new() -> Self {
-        Self(unsafe {
-            CreateWaitableTimerExW(
-                None,
-                None,
-                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                (SYNCHRONIZATION_SYNCHRONIZE | TIMER_MODIFY_STATE).0,
-            )
-            .ok()
-        })
-    }
-
-    fn wait(&self, delay_ms: u32) {
-        if delay_ms == 0 {
-            return;
-        }
-        unsafe {
-            if let Some(timer) = self.0.filter(|_| delay_ms < 30) {
-                let due = -10_000 * i64::from(delay_ms);
-                if SetWaitableTimer(timer, &due, 0, None, None, false).is_ok() {
-                    MsgWaitForMultipleObjectsEx(
-                        Some(&[timer]),
-                        30,
-                        QS_ALLINPUT,
-                        MWMO_INPUTAVAILABLE,
-                    );
-                    return;
-                }
-            }
-            MsgWaitForMultipleObjectsEx(None, delay_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        }
-    }
-}
-
-impl Drop for FrameWait {
-    fn drop(&mut self) {
-        if let Some(timer) = self.0 {
-            unsafe {
-                let _ = CloseHandle(timer);
-            }
-        }
-    }
-}
-
 struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -107,7 +55,7 @@ struct Capture {
 
 struct PendingFrame {
     frame: Direct3D11CaptureFrame,
-    #[cfg(test)]
+
     arrival: Instant,
 }
 
@@ -118,8 +66,74 @@ impl Drop for Capture {
     }
 }
 
-// All D3D state and the native overlay belong to this dedicated thread.
-pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Result<u64> {
+// WinRT factories can outlive the last capture thread. Keep the MTA
+// active across game sessions and release it when the shortcut state dies.
+struct Apartment(CO_MTA_USAGE_COOKIE);
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CoDecrementMTAUsage(self.0);
+        }
+    }
+}
+
+// Load the driver only while a shortcut is registered
+// for a running game. No capture item, game pixels or window before the key.
+#[derive(Default)]
+pub(crate) struct Warmup {
+    slot: Mutex<Option<mpsc::Receiver<ID3D11Device>>>,
+    apartment: std::sync::OnceLock<Option<Arc<Apartment>>>,
+}
+
+impl Warmup {
+    pub(crate) fn start(&self) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return;
+        }
+        let apartment = self
+            .apartment
+            .get_or_init(|| unsafe { CoIncrementMTAUsage().ok().map(|c| Arc::new(Apartment(c))) })
+            .clone();
+        let (tx, rx) = mpsc::channel();
+        if std::thread::Builder::new().name("upscale-device".into()).spawn(move || {
+            if apartment.is_some() {
+                if let Ok(_guard)=take::initialize_winrt() {
+                    let _ = GraphicsCaptureSession::IsSupported();
+                    let _ = windows::core::factory::<
+                        windows::Graphics::Capture::GraphicsCaptureItem,
+                        windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop,
+                    >();
+                }
+            }
+            if let Ok(device)=d3d::create_d3d_device() {let _=tx.send(device);}
+        }).is_ok() {*slot=Some(rx);}
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    fn device(&self) -> Result<ID3D11Device> {
+        let rx = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(device) = rx.and_then(|r| r.recv().ok()) {
+            if unsafe { device.GetDeviceRemovedReason() }.is_ok() {
+                return Ok(device);
+            }
+        }
+        Ok(d3d::create_d3d_device()?)
+    }
+}
+
+// All immediate context operations and the overlay belong to this worker.
+pub(crate) fn run(
+    hwnd: isize,
+    preset: &str,
+    fps: u32,
+    warmup: &Warmup,
+    active: impl Fn() -> bool,
+) -> Result<u64> {
     #[cfg(test)]
     let activation = Instant::now();
     let game = HWND(hwnd);
@@ -128,12 +142,25 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     ensure!(GraphicsCaptureSession::IsSupported()?);
+    #[cfg(test)]
+    let mark = |label: &str| {
+        println!(
+            "startup {label} {:.2}ms",
+            activation.elapsed().as_secs_f64() * 1000.
+        )
+    };
+    #[cfg(test)]
+    mark("support");
     let layout = Layout::measure(game)?;
     let item = take::create_capture_item_for_window(game)?;
     let size = item.Size()?;
     let crop = layout.crop(game, size)?;
     let screen = layout.screen;
-    let device = d3d::create_d3d_device()?;
+    #[cfg(test)]
+    mark("item");
+    let device = warmup.device()?;
+    #[cfg(test)]
+    mark("device");
     let dxgi: IDXGIDevice1 = device.cast()?;
     let adapter = unsafe { dxgi.GetAdapter()? };
     let mut desc = DXGI_ADAPTER_DESC1::default();
@@ -154,7 +181,7 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
         } else {
             2
         };
-        Pipeline::recurrent(&device, w, h, scale)?
+        Pipeline::recurrent(&device, w, h, scale, fps)?
     } else {
         Pipeline::new(&device, model, w, h)?
     };
@@ -162,7 +189,10 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
         return Ok(0);
     }
     #[cfg(test)]
-    let preparation = Instant::now();
+    let preparation = {
+        mark("pipeline");
+        Instant::now()
+    };
     pipeline.prepare()?;
     #[cfg(test)]
     let preparation = preparation.elapsed();
@@ -198,6 +228,8 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
         device.CreateRenderTargetView(&back, None, Some(&mut rtv))?;
         swap
     };
+    #[cfg(test)]
+    mark("overlay+swap");
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
         &d3d::create_direct3d_device(&device)?,
         DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -212,21 +244,23 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
     // One pending frame, one wakeup. Superseded frames go straight back to WGC.
     let latest = Arc::new(Mutex::new(None));
     let pending = latest.clone();
+    #[cfg(test)]
+    let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    #[cfg(test)]
+    let replaced = dropped.clone();
     let wakeup = overlay.0;
     capture.pool.FrameArrived(
         &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
             if let Some(pool) = pool {
-                #[cfg(test)]
                 let arrival = Instant::now();
                 let old = pending.lock().unwrap_or_else(|e| e.into_inner()).replace(
-                    pool.TryGetNextFrame().map(|frame| PendingFrame {
-                        frame,
-                        #[cfg(test)]
-                        arrival,
-                    }),
+                    pool.TryGetNextFrame()
+                        .map(|frame| PendingFrame { frame, arrival }),
                 );
                 match old {
                     Some(Ok(old)) => {
+                        #[cfg(test)]
+                        replaced.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let _ = old.frame.Close();
                     }
                     None => unsafe {
@@ -241,12 +275,14 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
     if !active() {
         return Ok(0);
     }
+    #[cfg(test)]
+    mark("pool+session");
     capture.session.StartCapture()?;
+    #[cfg(test)]
+    mark("started");
     let started = Instant::now();
     let mut presented = 0;
-    let mut redraw = false;
     let mut checked = started;
-    let wait = FrameWait::new();
     #[cfg(test)]
     let mut timing = tests::Timing::new(started);
     while active() && unsafe { GetForegroundWindow() == game && !IsIconic(game).as_bool() } {
@@ -260,14 +296,13 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
             break;
         }
         let frame = latest.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let mut changed = false;
         if let Some(frame) = frame {
             let pending = frame?;
+            let arrival = pending.arrival;
             #[cfg(test)]
-            {
-                timing.arrival = pending.arrival;
-            }
+            let queued = arrival.elapsed();
             let frame = pending.frame;
+            let changed;
             if frame.ContentSize()? != size {
                 break;
             }
@@ -277,22 +312,23 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
                 changed = pipeline.accept(&texture, &crop)?;
             }
             frame.Close()?;
-        }
-        if changed {
-            redraw = true;
-        } else if pipeline.delay_ms() == 0 {
-            if latest.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            if !changed {
+                #[cfg(test)]
+                {
+                    timing.unchanged += 1;
+                }
                 continue;
             }
-            redraw |= pipeline.refine()?;
-        }
-        if redraw {
-            // New captures preempt idle work. Do not publish a late refinement
-            // until the latest input has been examined and any edits applied.
-            if !changed && latest.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-                continue;
-            }
+            // One in-flight frame, one replaceable pending frame. Finish
+            // the accepted one even during a burst so display cannot starve.
+            #[cfg(test)]
+            let accepted = {
+                timing.accepted += 1;
+                arrival.elapsed()
+            };
             let damage = pipeline.draw(&rtv, &layout);
+            #[cfg(test)]
+            let drawn = arrival.elapsed();
             unsafe {
                 if presented == 0 {
                     if !active() || GetForegroundWindow() != game {
@@ -314,8 +350,10 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
                 } else {
                     swap.Present(0, 0).ok()?;
                 }
+                pipeline.submitted(arrival.elapsed().as_secs_f32() * 1000.);
                 #[cfg(test)]
-                if changed {
+                {
+                    timing.record(arrival, queued, accepted, drawn, pipeline.level());
                     // The measurement helper can wait for the compositor.
                     let elapsed = activation.elapsed();
                     timing.present(started)?;
@@ -329,16 +367,21 @@ pub(crate) fn run(hwnd: isize, preset: &str, active: impl Fn() -> bool) -> Resul
                 }
                 presented += 1;
             }
-            redraw = false;
         } else {
             ensure!(
                 presented > 0 || started.elapsed() < Duration::from_secs(4),
                 "no capture frame"
             );
-            wait.wait(pipeline.delay_ms());
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
         }
     }
     #[cfg(test)]
-    timing.report();
+    timing.report(
+        fps,
+        dropped.load(std::sync::atomic::Ordering::Relaxed),
+        presented,
+    );
     Ok(presented)
 }

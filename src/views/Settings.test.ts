@@ -269,6 +269,20 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
+  it("反復では60 FPSを初期値とし、画質とは別に目標FPSを保存する", async () => {
+    const component = await openSettings();
+    expect(document.querySelector("#upscaleFps")).toBeNull();
+    findButton("反復")!.click();
+    await vi.runAllTimersAsync();
+    const fps = document.querySelector<HTMLSelectElement>("#upscaleFps")!;
+    expect(fps.value).toBe("60");
+    fps.value = "120";
+    fps.dispatchEvent(new Event("change"));
+    await vi.runAllTimersAsync();
+    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_fps", value: "120" });
+    component.$destroy();
+  });
+
   it("超解像は未割り当てで始まり、キーの重複を防ぎ、画質とキーを個別に保存する", async () => {
     const component = await openSettings();
     const input = document.querySelector<HTMLInputElement>("#upscaleShortcutKey")!;
