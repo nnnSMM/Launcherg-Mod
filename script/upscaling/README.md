@@ -41,8 +41,11 @@ RTX 4060 Ti でアプリのテストバイナリを使った。1080p→4K は合
 2. `Ctrl+Shift+M` でメモを開き、文字列を入力する。外側をクリックしてもゲームの文章が進まず、全画面のままカーソルが戻ることを確認する。再度開き、同じキーで閉じる。通常表示に戻したときもメモの本文と元のウィンドウサイズを確認する。
 3. メモを開いた状態、静止中、台詞だけの更新後に `F1` で撮影する。メモと右下のプレビューがゲームの倍率に連動して拡大されず、PNG にメモや通知が入らないことを確認する。例として 960×720 を 3840×2160 に表示する場合、保存は 2880×2160。サブモニター、異なる DPI、`Alt+Tab` での解除も試す。
 
+4. 全画面でメモを編集したまま Windows キーでスタートを開く。スタートが前面に残り、メモと全画面表示が消えることを確認する。ゲームに戻り、全画面化、計測の停止・再開、メモの再表示と本文の保持を確認する。`Alt+Tab` でも繰り返し、最後に計測を終了する。
+
 キーは初期設定。変更している場合は「ショートカット設定」のキーを使う。次のテストはゲーム画面やマウスを操作しない。
 
+- `cargo test --offline --manifest-path src-tauri/Cargo.toml scaled_memo_survives_focus_loss_and_repeated_close -- --ignored --test-threads=1` で画面外の WebView2 にフォーカス喪失と複数の終了要求を与え、再利用と計測終了時の解放を確認する。実際の Windows キー入力は上記の手動確認で行う。
 - `cargo test --offline --manifest-path src-tauri/Cargo.toml owned_game_accepts_fullscreen_memo_and_screenshot_shortcuts -- --ignored --test-threads=1` で、所有元が非表示の Win32 ウィンドウを全画面の対象にした場合に、メモと撮影の共通処理が計測セッションを選べることを確認する。
 - `cargo test --offline --manifest-path src-tauri/Cargo.toml screenshot_matches_complete_present_after_local_edits -- --ignored --nocapture` で、実機の GPU で処理した合成画像と撮影結果を照合する。
 
