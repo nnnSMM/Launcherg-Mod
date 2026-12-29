@@ -18,9 +18,12 @@ pub(super) struct Budget {
 impl Budget {
     pub fn new(fps: u32, width: u32, height: u32, scale: u32) -> Self {
         let (base, pixels) = if scale == 2 {
-            ([0., 0.52, 0.68, 1.3, 2.3, 2.7, 4.0, 9.0], 1920. * 1080.)
+            (
+                [0., 0.52, 0.68, 0.80, 1.3, 2.3, 2.7, 4.0, 9.0],
+                1920. * 1080.,
+            )
         } else {
-            ([0., 1.1, 1.6, 2.5, 4.5, 0., 0., 0.], 1280. * 720.)
+            ([0., 1.1, 1.6, 2.5, 4.5, 0., 0., 0., 0.], 1280. * 720.)
         };
         let ratio = (width * height) as f32 / pixels;
         Self {
@@ -219,29 +222,40 @@ mod tests {
             assert_eq!(b.choose(true, LEVELS - 1), 0);
         }
         b.record(1, 0.52, false);
-        assert_eq!(b.choose(true, LEVELS - 1), 6);
+        assert_eq!(b.choose(true, LEVELS - 1), 7);
     }
 
     #[test]
     fn leave_headroom_for_variable_gpu_load() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 0.74, true);
-        assert_eq!(b.choose(true, LEVELS - 1), 6);
+        assert_eq!(b.choose(true, LEVELS - 1), 7);
         for _ in 0..60 {
-            b.record(6, 6.4, false);
-            assert_eq!(b.choose(true, LEVELS - 1), 6);
+            b.record(7, 6.4, false);
+            assert_eq!(b.choose(true, LEVELS - 1), 7);
         }
     }
 
     #[test]
     fn use_projection_only_when_it_fits_the_budget() {
         let mut b = Budget::new(240, 1920, 1080, 2);
-        b.record(1, 1.3, true);
+        b.record(1, 1.8, true);
         assert_eq!(b.choose(true, LEVELS - 1), 2);
-        b.record(2, 5.2, false);
+        b.record(2, 4.0, false);
         assert_eq!(b.choose(false, LEVELS - 1), 2);
         assert_eq!(b.choose(true, LEVELS - 1), 2);
         assert_eq!(b.choose(true, LEVELS - 1), 1);
+    }
+
+    #[test]
+    fn drop_the_spatial_guide_before_the_projection() {
+        let mut b = Budget::new(240, 1920, 1080, 2);
+        b.record(1, 1.3, true);
+        assert_eq!(b.choose(true, LEVELS - 1), 3);
+        b.record(3, 4.6, false);
+        assert_eq!(b.choose(false, LEVELS - 1), 3);
+        assert_eq!(b.choose(true, LEVELS - 1), 3);
+        assert_eq!(b.choose(true, LEVELS - 1), 2);
     }
 
     #[test]
@@ -256,7 +270,7 @@ mod tests {
 
     #[test]
     fn choose_by_cost_and_keep_the_same_model_across_partial_edits() {
-        for (fps, level) in [(60, 7), (120, 6), (180, 5), (240, 4), (320, 3)] {
+        for (fps, level) in [(60, 8), (120, 7), (180, 6), (240, 5), (320, 4)] {
             let mut b = Budget::new(fps, 1920, 1080, 2);
             assert_eq!(b.choose(true, LEVELS - 1), level);
             b.record(1, 60., true);

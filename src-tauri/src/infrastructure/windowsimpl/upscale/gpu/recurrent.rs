@@ -10,6 +10,7 @@ const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
 const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
 const PROJECT: &[u8; 5_776] = include_bytes!("../project8.bin");
+const GUIDE: &[u8; 6_736] = include_bytes!("../guide8.bin");
 const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
 const DIRECTION: &[u8; 18_384] = include_bytes!("../direction.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
@@ -170,6 +171,12 @@ enum Preview {
     Medium,
 }
 
+enum Fused {
+    Basic,
+    Project,
+    Guided,
+}
+
 impl Program {
     fn preview(device: &ID3D11Device, model: Preview) -> Result<Self> {
         let (mut data, width, depth, code): (&[u8], usize, usize, _) = match model {
@@ -245,22 +252,18 @@ impl Program {
         })
     }
 
-    fn fused(device: &ID3D11Device, project: bool) -> Result<Self> {
-        let (data, first, last, count) = if project {
-            // 5x5 -> 16, bias, 16 -> 8, bias and the two PReLU slopes.
-            (
-                PROJECT.as_slice(),
+    fn fused(device: &ID3D11Device, model: Fused) -> Result<Self> {
+        // 5x5 -> 16, bias, 16 -> 8, bias and the two PReLU slopes.
+        const PROJECTION: usize = 16 * 26 + 16 * 8 + 8 + 16 + 8;
+        let (data, first, last, count): (&[u8], _, _, _) = match model {
+            Fused::Basic => (FUSED, shader!("begin8"), shader!("fused8"), 8 * 26),
+            Fused::Project => (
+                PROJECT,
                 shader!("project16"),
                 shader!("project8"),
-                16 * 26 + 16 * 8 + 8 + 16 + 8,
-            )
-        } else {
-            (
-                FUSED.as_slice(),
-                shader!("begin8"),
-                shader!("fused8"),
-                8 * 26,
-            )
+                PROJECTION,
+            ),
+            Fused::Guided => (GUIDE, shader!("project16"), shader!("guide8"), PROJECTION),
         };
         let (begin, end) = data.split_at(count * 4);
         let layer = |code, data: &[u8]| -> Result<Layer> {
@@ -465,8 +468,9 @@ impl Recurrent {
             .collect::<Result<Vec<_>>>()?;
         let programs = if scale == 2 {
             vec![
-                Program::fused(device, false)?,
-                Program::fused(device, true)?,
+                Program::fused(device, Fused::Basic)?,
+                Program::fused(device, Fused::Project)?,
+                Program::fused(device, Fused::Guided)?,
                 Program::preview(device, Preview::Small)?,
                 Program::preview(device, Preview::Directional)?,
                 Program::preview(device, Preview::Hybrid)?,
@@ -875,6 +879,7 @@ mod tests {
         for (weights, width) in [
             (FUSED.as_slice(), 8),
             (PROJECT.as_slice(), 16),
+            (GUIDE.as_slice(), 16),
             (DIRECTION.as_slice(), 12),
             (HYBRID.as_slice(), 12),
         ] {

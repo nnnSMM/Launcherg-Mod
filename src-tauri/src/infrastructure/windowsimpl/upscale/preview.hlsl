@@ -130,7 +130,17 @@ void finish(uint3 id : SV_DispatchThreadID) {
 #else
     const int head = gain+2*C;
 #endif
+#ifdef GUIDE
+    // Four spatial responses share the same texture loads as the encoder.
+    // Keep them in registers through the first pair of updates and the head.
+    const int spatial = head+WIDTH;
+    const int router = spatial+5*WIDTH;
+    const int detail = router+2*4*C;
+    const int rgbHead = detail+4;
+    float4 guide = 0;
+#else
     const int rgbHead = head+WIDTH;
+#endif
     float4 a[C], anchor[C];
     [unroll] for (int d = 0; d < C; d++) a[d] = 0;
 #else
@@ -146,6 +156,15 @@ void finish(uint3 id : SV_DispatchThreadID) {
         b += skip*rgb.b;
         [unroll] for (int s = 0; s < C; s++) {
             float4 z = previous[int3(p,s)];
+#ifdef GUIDE
+            // Top, left, centre, right, bottom, packed in that order.
+            static const int sites[9] = {-1, 0, -1, 1, 2, 3, -1, 4, -1};
+            int site = sites[k];
+            if (site >= 0) {
+                [unroll] for (int j = 0; j < 4; j++)
+                    guide += weights[spatial+(site*C+s)*4+j]*z[j];
+            }
+#endif
             [unroll] for (int j = 0; j < 4; j++)
 #ifdef FUSED
                 [unroll] for (int d = 0; d < C; d++)
@@ -165,6 +184,9 @@ void finish(uint3 id : SV_DispatchThreadID) {
         anchor[d] = a[d] = max(z,.1*z)-max(threshold,.1*threshold);
 #endif
     }
+#ifdef GUIDE
+    guide = abs(guide);
+#endif
     [unroll] for (int i = 0; i < 4; i++) {
         float4 m[C];
         [unroll] for (int t = 0; t < C; t++) m[t] = 0;
@@ -173,6 +195,11 @@ void finish(uint3 id : SV_DispatchThreadID) {
                 m[t] += weights[first+((i%2)*WIDTH+j)*C+t]*a[j/4][j%4];
         }
         [unroll] for (int t = 0; t < C; t++) {
+#ifdef GUIDE
+            if (i < 2)
+                [unroll] for (int j = 0; j < 4; j++)
+                    m[t] += weights[router+(i*4+j)*C+t]*guide[j];
+#endif
             if (i >= 2) m[t] += anchor[t]*weights[gain+(i-2)*C+t];
             float4 threshold = weights[bias+(i+1)*C+t];
 #ifdef PROJECT
@@ -185,6 +212,9 @@ void finish(uint3 id : SV_DispatchThreadID) {
     }
     [unroll] for (int j = 0; j < WIDTH; j++)
         y += weights[head+j]*a[j/4][j%4];
+#ifdef GUIDE
+    [unroll] for (int j = 0; j < 4; j++) y += weights[detail+j]*guide[j];
+#endif
 #endif
     [unroll] for (int i = 0; i < 4; i++) {
         float3 delta = y[i]+float3(r[i],g[i],b[i]);

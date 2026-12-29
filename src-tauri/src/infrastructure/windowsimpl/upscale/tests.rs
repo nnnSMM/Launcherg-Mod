@@ -665,7 +665,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         }
         if scenes.is_some() {
             // Fixed networks only, so each frame has the same quality target.
-            cases.retain(|(name, _, level, _)| *name == "quality" || matches!(level, Some(1 | 2)));
+            cases.retain(|(name, _, level, _)| *name == "quality" || matches!(level, Some(1..=3)));
         }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
@@ -835,26 +835,33 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                             ]
                         } else if factor == 2 && forced == Some(3) {
                             [
+                                [[0, 2, 5], [5, 3, 1], [0, 0, 0], [0, 0, 0]],
+                                [[0, 0, 0], [0, 0, 0], [0, 0, 12], [0, 6, 17]],
+                                [[0, 0, 0], [0, 0, 8], [79, 122, 191], [86, 145, 238]],
+                                [[0, 0, 0], [1, 11, 26], [84, 143, 236], [81, 160, 255]],
+                            ]
+                        } else if factor == 2 && forced == Some(4) {
+                            [
                                 [[0, 0, 2], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
                                 [[0, 0, 0], [3, 2, 1], [2, 10, 22], [12, 21, 34]],
                                 [[0, 0, 0], [8, 16, 28], [64, 107, 173], [90, 147, 237]],
                                 [[0, 0, 0], [4, 12, 25], [79, 136, 226], [93, 168, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(4) {
+                        } else if factor == 2 && forced == Some(5) {
                             [
                                 [[0, 0, 0], [0, 0, 0], [0, 0, 0], [9, 0, 0]],
                                 [[4, 2, 0], [1, 0, 0], [0, 3, 15], [4, 12, 25]],
                                 [[5, 0, 0], [0, 2, 14], [69, 112, 182], [83, 142, 234]],
                                 [[2, 0, 0], [5, 13, 25], [85, 144, 237], [82, 161, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(5) {
+                        } else if factor == 2 && forced == Some(6) {
                             [
                                 [[0, 0, 0], [1, 0, 0], [3, 0, 0], [4, 0, 0]],
                                 [[0, 0, 0], [1, 0, 0], [1, 9, 20], [2, 10, 23]],
                                 [[3, 0, 0], [0, 8, 20], [73, 117, 185], [85, 144, 236]],
                                 [[3, 0, 0], [0, 7, 20], [83, 141, 233], [81, 160, 255]],
                             ]
-                        } else if factor == 2 && forced == Some(6) {
+                        } else if factor == 2 && forced == Some(7) {
                             [
                                 [[0, 2, 5], [0, 0, 0], [6, 0, 0], [8, 0, 0]],
                                 [[4, 3, 0], [0, 0, 0], [0, 5, 17], [4, 13, 26]],
@@ -896,6 +903,40 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                     for _ in 0..8 {
                         assert!(!pipeline.accept(input, &crop)?);
                     }
+                }
+                if factor == 2 && forced == Some(3) && h == 1080 {
+                    // Only the two corners of a clipped 64x56 tile change.
+                    // The short path must stop at the actual image boundary.
+                    let edge = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+                    unsafe {
+                        ctx.CopyResource(&edge, &edit);
+                        let pixel = 0xff20a040u32;
+                        for (x, y) in [(w - 64, h - 56), (w - 1, h - 1)] {
+                            let area = D3D11_BOX {
+                                left: x,
+                                top: y,
+                                right: x + 1,
+                                bottom: y + 1,
+                                ..crop
+                            };
+                            ctx.UpdateSubresource(
+                                &edge,
+                                0,
+                                Some(&area),
+                                std::ptr::addr_of!(pixel).cast(),
+                                4,
+                                0,
+                            );
+                        }
+                    }
+                    assert!(pipeline.accept(&edge, &crop)?);
+                    assert!(pipeline.draw(&rtv, &layout).is_some());
+                    let partial = read()?;
+                    assert!(pipeline.accept(&cut, &crop)?);
+                    assert!(pipeline.accept(&edge, &crop)?);
+                    assert!(pipeline.draw(&rtv, &layout).is_none());
+                    assert!(partial == read()?);
+                    assert!(!pipeline.accept(&edge, &crop)?);
                 }
                 // An offset client area must behave identically on both an
                 // SRV-capable capture and a surface that only supports copies.

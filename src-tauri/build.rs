@@ -113,6 +113,12 @@ fn main() {
         s!("cs_5_0"),
     );
     compile_shader(
+        "guide8.cso",
+        &format!("#define GUIDE\n#define PROJECT\n#define FUSED\n#define WIDTH 8\n#define SIZE 3\n{preview}"),
+        s!("finish"),
+        s!("cs_5_0"),
+    );
+    compile_shader(
         "project8.cso",
         &format!("#define PROJECT\n#define FUSED\n#define WIDTH 8\n#define SIZE 3\n{preview}"),
         s!("finish"),

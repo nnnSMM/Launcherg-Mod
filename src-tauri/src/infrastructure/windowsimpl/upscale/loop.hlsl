@@ -5,30 +5,43 @@ cbuffer Region : register(b1) { uint4 region; };
 Texture2D<float4> image : register(t0);
 Texture2D<float4> prior : register(t1);
 RWTexture2D<uint> bounds : register(u0);
-groupshared uint left, top, right, bottom, changed;
+groupshared uint left, top, right, bottom, changed, full;
+
+bool differs(uint2 p) {
+    return any(image[p + region.xy].rgb != prior[p].rgb);
+}
 
 [numthreads(16, 16, 1)]
 void compare(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     if (i == 0) {
-        left = top = 63;
-        right = bottom = changed = 0;
+        uint2 origin = group.xy * 64;
+        uint2 last = min(origin + 63, region.zw - 1);
+        // Opposite corners fix both extents of the exact bounding box.
+        // Use actual edge coordinates for a partial right or bottom tile.
+        full = differs(origin) && differs(last);
+        left = top = full ? 0 : 63;
+        right = full ? last.x - origin.x : 0;
+        bottom = full ? last.y - origin.y : 0;
+        changed = full;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 lo = 64, hi = 0;
-    [unroll] for (uint y = 0; y < 64; y += 16) {
-        [unroll] for (uint x = 0; x < 64; x += 16) {
-            uint2 q = tid.xy + uint2(x, y);
-            uint2 p = group.xy * 64 + q;
-            if (all(p < region.zw) && any(image[p + region.xy].rgb != prior[p].rgb)) {
-                lo = min(lo, q);
-                hi = max(hi, q);
+    [branch] if (!full) {
+        uint2 lo = 64, hi = 0;
+        [unroll] for (uint y = 0; y < 64; y += 16) {
+            [unroll] for (uint x = 0; x < 64; x += 16) {
+                uint2 q = tid.xy + uint2(x, y);
+                uint2 p = group.xy * 64 + q;
+                if (all(p < region.zw) && differs(p)) {
+                    lo = min(lo, q);
+                    hi = max(hi, q);
+                }
             }
         }
-    }
-    if (lo.x < 64) {
-        InterlockedMin(left, lo.x); InterlockedMin(top, lo.y);
-        InterlockedMax(right, hi.x); InterlockedMax(bottom, hi.y);
-        InterlockedOr(changed, 1);
+        if (lo.x < 64) {
+            InterlockedMin(left, lo.x); InterlockedMin(top, lo.y);
+            InterlockedMax(right, hi.x); InterlockedMax(bottom, hi.y);
+            InterlockedOr(changed, 1);
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (i == 0)
