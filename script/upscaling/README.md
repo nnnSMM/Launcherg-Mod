@@ -8,7 +8,9 @@
 
 「低遅延」は guide8 を常に2倍で使い、最後に出力先へ合わせる。固定版は反復用の中間テクスチャ3枚のうち1枚だけを使う。GPU ベンチの `guide8` 行では専用パイプラインの唯一のモデルをレベル1と数える。自動選択時の guide8 は従来通り2倍のレベル3。`capture_to_present` では環境変数 `LAUNCHERG_UPSCALE_PRESET=guide8` で固定版を検証できる（未指定は `loop`）。
 
-操作設計では Magpie の [ScalingService](https://github.com/Blinue/Magpie/blob/dev/src/Magpie/ScalingService.cpp)、[SrcTracker](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/SrcTracker.cpp)、[CursorManager](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/CursorManager.cpp) を参照。ショートカットは最前面のウィンドウを対象とし、Windows が子ウィンドウも含めて入力先を決める。全画面中のみ元のクライアント領域内にマウスを保ち、解除時には自分が設定した範囲だけを元に戻す。OS のカーソル速度は変更しない。
+操作設計では Magpie の [ScalingService](https://github.com/Blinue/Magpie/blob/dev/src/Magpie/ScalingService.cpp)、[SrcTracker](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/SrcTracker.cpp)、[CursorManager](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/CursorManager.cpp#L230-L299) を参照。ショートカットは最前面のウィンドウを対象とし、Windows が子ウィンドウも含めて入力先を決める。全画面中のみ元のクライアント領域内にマウスを保ち、解除時には自分が設定した範囲だけを元に戻す。
+
+補正は画面の黒帯を除く縦横倍率の平均を使う。加速が有効なら速度の段階を倍率で割り、無効なら各段階に対応する移動量を倍率で割って最も近い段階を選ぶ。例えば速度10で2倍表示すると、加速ありは5、加速なしは6になる。OS の加速設定や保存値は変更しない。解除・フォーカス移動・通常終了時には、補正値が維持されている場合だけ速度を復元する。プロセスの強制終了で補正が残った場合は Windows のマウス設定で速度を戻す。
 
 ### 作品画面への組み込み時の確認（2026-12-29）
 
@@ -27,7 +29,7 @@ RTX 4060 Ti でアプリのテストバイナリを使った。1080p→4K は合
 
 「ショートカット設定」の「リアルタイム超解像」にキーを割り当て、画質を「反復」にして目標 FPS を選ぶ。既定の画質は「標準」、反復時の初期値は60 FPS。常駐中に最前面のウィンドウでキーを押す。計測中の作品と一致する場合は作品別の画質を優先し、それ以外は共通設定を使う。ゲームの解像度は維持し、Launcherg が対象モニターを覆う枠なしウィンドウに縦横比を保って表示する。余白は黒で、マウスは元のクライアント領域内に保ち、カーソルを拡大後の位置に別途表示する。再度同じキーを押すか、別アプリに切り替えると解除する。目標 FPS は次の全画面化からの計算予算に使う。ゲームの FPS やモニターのリフレッシュレートは変更しない。
 
-手動キーの実機確認は、キーを登録した Launcherg を常駐させ、Windows PowerShell で `powershell.exe -NoProfile -STA -File script/upscaling/verify-foreground.ps1` を実行する。表示された未登録のテストウィンドウでキーを押し、画面右下のボタンをクリックしてから再度キーを押す。スクリプトは対象モニターの全域表示、フォーカス維持、子ウィンドウへの左クリックと座標、解除後のマウス移動範囲と表示ウィンドウ破棄を確認する。
+手動キーの実機確認は、キーを登録した Launcherg を常駐させ、Windows PowerShell で `powershell.exe -NoProfile -STA -File script/upscaling/verify-foreground.ps1` を実行する。表示された未登録のテストウィンドウでキーを押し、画面右下のボタンをクリックしてから再度キーを押す。スクリプトは対象モニターの全域表示、フォーカス維持、全画面中のマウス速度と期待値の一致、子ウィンドウへの左クリックと座標、解除後のマウス移動範囲・速度の復元と表示ウィンドウ破棄を確認する。出力される速度は開始前、全画面中、解除後の順。速度10・加速なしで800×450を1920×1080に拡大した場合の期待値は `10 -> 5 -> 10`。
 
 ### 1回だけ表示する処理
 

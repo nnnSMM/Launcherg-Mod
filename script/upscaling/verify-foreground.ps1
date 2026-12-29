@@ -17,6 +17,32 @@ public static class ForegroundProbe {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetClipCursor(out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint action, uint param, [Out] int[] values, uint flags);
+    public static int MouseSpeed() {
+        var speed = new int[1];
+        if (!SystemParametersInfoW(0x0070, 0, speed, 0))
+            throw new InvalidOperationException("SPI_GETMOUSESPEED failed");
+        return speed[0];
+    }
+    public static bool Accelerated() {
+        var mouse = new int[3];
+        if (!SystemParametersInfoW(3, 0, mouse, 0))
+            throw new InvalidOperationException("SPI_GETMOUSE failed");
+        return mouse[2] != 0;
+    }
+    public static int ExpectedSpeed(int original, bool accelerated, int width, int height, int sw, int sh) {
+        double fit = Math.Min((double)sw / width, (double)sh / height);
+        double scale = (Math.Round(width * fit, MidpointRounding.AwayFromZero) / width +
+                        Math.Round(height * fit, MidpointRounding.AwayFromZero) / height) / 2;
+        if (accelerated)
+            return Math.Max(1, Math.Min(20, (int)Math.Floor(original / scale + 0.5)));
+        // Reference sensitivity curve in units of 1/32.
+        int[] gain = {1,2,4,8,12,16,20,24,28,32,40,48,56,64,72,80,88,96,104,112};
+        double target = gain[original - 1] / scale;
+        for (int i = 1; i < gain.Length; ++i)
+            if (target * 2 < gain[i - 1] + gain[i]) return i;
+        return 20;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 }
@@ -44,6 +70,8 @@ try {
     $label.Text = "未登録のウィンドウです。`n超解像のキーを押してください。"
     $form.Controls.Add($label)
     $before = New-Object ForegroundProbe+Rect
+    $initialSpeed = [ForegroundProbe]::MouseSpeed()
+    $accelerated = [ForegroundProbe]::Accelerated()
     if (-not [ForegroundProbe]::GetClipCursor([ref]$before)) { throw '元のマウス範囲を取得できません。' }
     $result = @{ shown = $false; clicked = $false; passed = $false; error = '全画面化を確認できませんでした。' }
     $button = New-Object System.Windows.Forms.Button
@@ -82,6 +110,9 @@ try {
                 return
             }
             $result.shown = $true
+            $result.speed = [ForegroundProbe]::MouseSpeed()
+            $result.expected = [ForegroundProbe]::ExpectedSpeed($initialSpeed, $accelerated,
+                $form.ClientSize.Width, $form.ClientSize.Height, $screen.Width, $screen.Height)
             $result.error = '右下のボタンで左クリックを確認できませんでした。'
             $result.bounds = $screen
             $label.Text = "全画面表示を確認しました。`n右下のボタンをクリックしてください。"
@@ -90,6 +121,15 @@ try {
             $after = New-Object ForegroundProbe+Rect
             $restored = [ForegroundProbe]::GetClipCursor([ref]$after) -and $before.Equals($after)
             if (-not $restored) { $result.error = 'マウス移動範囲が戻っていません。' }
+            if ($result.speed -ne $result.expected) {
+                $restored = $false
+                $result.error = "全画面中のマウス速度が異なります。期待値 $($result.expected)、実測 $($result.speed)"
+            }
+            $result.finalSpeed = [ForegroundProbe]::MouseSpeed()
+            if ($result.finalSpeed -ne $initialSpeed) {
+                $restored = $false
+                $result.error = "マウス速度が戻っていません。$initialSpeed -> $($result.speed) -> $($result.finalSpeed)"
+            }
             $result.passed = $restored -and $result.clicked -and [ForegroundProbe]::GetForegroundWindow() -eq $form.Handle
             $form.Close()
         }
@@ -97,7 +137,7 @@ try {
     $timer.Start()
     [void]$form.ShowDialog()
     if (-not $result.passed) { throw $result.error }
-    Write-Output "PASS foreground retained, fullscreen $($result.bounds), child click, mouse restored, overlay destroyed"
+    Write-Output "PASS foreground retained, fullscreen $($result.bounds), child click, mouse restored, speed $initialSpeed -> $($result.speed) -> $($result.finalSpeed), overlay destroyed"
 } finally {
     $timer.Dispose()
     $form.Dispose()
