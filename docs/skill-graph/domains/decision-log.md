@@ -18,7 +18,8 @@ links:
 
 ## 2026-12-29 超解像中の一時停止・プレイメモ・撮影
 
-- 最初の表示後に、ゲームの HWND、黒帯を除いた描画領域、表示ごとの ID を共有する。各 WebView の物理サイズは表示倍率とモニターの DPI に合わせる。WebView 側には表示倍率だけを適用し、文字や画像も同比率にする。[WebView2 のズーム仕様](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2controller.zoomfactor)
+- 最初の表示後に、ゲームの HWND、黒帯を除いた描画領域、表示ごとの ID を共有する。操作表示にゲームの拡大率を掛けると一時停止の表示も大きくなるため、通常時と同じ論理サイズでモニターの DPI に合わせる。映像内に収まらないときだけ [WebView2 のズーム](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2controller.zoomfactor)で縮小する。
+- 所有元ウィンドウのあるゲームでも、明示的に全画面化した HWND が前面ならメモと撮影の対象に含める。通常時のメインウィンドウ判定を再適用すると両方が無反応になる。プロセスと計測セッションの照合は維持する。
 - この表示で開いたプレイメモだけをフォーカスの例外にする。編集中は実カーソルを使い、閉じたらゲームの座標と速度補正に戻す。通常メモの位置・サイズは上書きしない。[Windows のフォーカス切り替え](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow)中に前面 HWND が一時的に空になる場合には短時間だけ待つ。
 - 撮影時だけ直近の入力と推論結果を別の描画先に合成する。静止中も再推論や再表示をせず、部分更新後もゲーム領域全体を保存する。撮影途中で表示が切り替わったら中止し、別の画面を代わりに保存しない。[[usage-update-ledger]]
 
