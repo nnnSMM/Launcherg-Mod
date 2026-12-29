@@ -17,7 +17,7 @@ use windows::{
     },
 };
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Layout {
     pub screen: RECT,
     pub client: RECT,
@@ -177,13 +177,68 @@ const CLASS: PCWSTR = w!("Launcherg.GameUpscale");
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
-        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_NCHITTEST => {
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
+                LRESULT(HTTRANSPARENT as isize)
+            } else {
+                LRESULT(HTCLIENT as isize)
+            }
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             PostQuitMessage(0);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, w, l),
+    }
+}
+
+// Catch only a corner grip at the real (unscaled) input coordinates.
+// A zero-alpha or WS_EX_TRANSPARENT window would forward the click.
+// Keep this nonactivating window behind the visible fullscreen surface.
+pub(super) struct GripGuard(pub HWND);
+
+impl GripGuard {
+    pub fn new(overlay: HWND, r: RECT) -> Result<Self> {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+                CLASS,
+                None,
+                WS_POPUP,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                None,
+                None,
+                HINSTANCE(GetModuleHandleW(None)?.0),
+                None,
+            );
+            if hwnd.0 == 0 {
+                return Err(Error::from_win32().into());
+            }
+            let guard = Self(hwnd);
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)?;
+            SetWindowPos(
+                hwnd,
+                overlay,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            )?;
+            Ok(guard)
+        }
+    }
+}
+
+impl Drop for GripGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
     }
 }
 

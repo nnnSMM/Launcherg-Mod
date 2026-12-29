@@ -10,7 +10,10 @@ use gpu::{Model, Pipeline};
 use overlay::{Layout, Overlay};
 pub(crate) use pointer::release_pointer;
 use std::{
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use windows::{
@@ -181,11 +184,13 @@ pub(crate) fn run(
     preset: &str,
     fps: u32,
     warmup: &Warmup,
-    active: impl Fn() -> bool,
+    enabled: Arc<AtomicBool>,
+    source_current: impl Fn() -> bool,
     on_limited_pointer: impl Fn(),
 ) -> Result<u64> {
     #[cfg(test)]
     let activation = Instant::now();
+    let active = || enabled.load(Ordering::Acquire) && source_current();
     let game = HWND(hwnd);
     let _apartment = warmup.apartment();
     let _winrt = take::initialize_winrt()?;
@@ -349,10 +354,8 @@ pub(crate) fn run(
         if !overlay.pump(game) {
             break;
         }
-        if let Some(pointer) = &mut pointer {
-            if !pointer.update(game, &layout)? {
-                break;
-            }
+        if pointer.as_ref().is_some_and(pointer::Pointer::finished) {
+            break;
         }
         let frame = latest.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(frame) = frame {
@@ -393,14 +396,16 @@ pub(crate) fn run(
                     if !active() || GetForegroundWindow() != game {
                         break;
                     }
-                    pointer = Some(pointer::Pointer::start(
+                    let mut input = pointer::Pointer::start(
                         overlay.0,
                         game,
                         &layout,
                         &active,
                         &on_limited_pointer,
-                    )?);
+                    )?;
                     let _ = ShowWindow(overlay.0, SW_SHOWNOACTIVATE);
+                    input.follow(game, &layout, enabled.clone())?;
+                    pointer = Some(input);
                 }
                 if let Some(mut dirty) = damage {
                     swap.Present1(
@@ -439,7 +444,7 @@ pub(crate) fn run(
                 "no capture frame"
             );
             unsafe {
-                // Native mouse events go straight to the source even while WGC is idle.
+                // The cursor has its own clock. This wait only services capture and cancellation.
                 MsgWaitForMultipleObjectsEx(None, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }

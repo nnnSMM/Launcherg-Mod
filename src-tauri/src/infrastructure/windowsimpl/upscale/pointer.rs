@@ -1,11 +1,13 @@
 //! Keep Windows in charge of hit testing, focus, capture and button state.
 //! Only the pointer's image is scaled to the output. The real pointer stays
 //! over the source, so even controls in another process get native input.
+mod edges;
+mod motion;
 mod speed;
 
-use super::overlay::Layout;
+use super::overlay::{GripGuard, Layout};
 use anyhow::{ensure, Result};
-use std::sync::Mutex;
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 use windows::{
     core::{w, Error},
     Win32::{
@@ -78,7 +80,7 @@ pub(crate) fn release_pointer() {
     }
 }
 
-fn cursor_layer(owner: HWND) -> Result<HWND> {
+fn cursor_layer() -> Result<HWND> {
     unsafe {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -89,7 +91,7 @@ fn cursor_layer(owner: HWND) -> Result<HWND> {
             0,
             1,
             1,
-            owner,
+            None,
             None,
             None,
             None,
@@ -103,7 +105,14 @@ fn cursor_layer(owner: HWND) -> Result<HWND> {
 }
 
 pub(super) struct Pointer {
+    overlay: HWND,
+    area: edges::Area,
+    worker: Option<motion::Worker>,
+}
+
+struct CursorLayer {
     hwnd: HWND,
+    guards: Vec<GripGuard>,
     icon: HCURSOR,
     hotspot: POINT,
     shown_at: Option<POINT>,
@@ -111,29 +120,28 @@ pub(super) struct Pointer {
 
 impl Pointer {
     pub fn start(
-        owner: HWND,
+        overlay: HWND,
         game: HWND,
         layout: &Layout,
         active: impl Fn() -> bool,
         on_limited: impl FnOnce(),
     ) -> Result<Self> {
         unsafe {
-            let hwnd = cursor_layer(owner)?;
+            let area = edges::interactive_bounds(game, layout.client);
+            let bounds = area.clip;
             if !MagInitialize().as_bool() {
-                let _ = DestroyWindow(hwnd);
                 anyhow::bail!("could not initialize cursor visibility control");
             }
             let pointer = Self {
-                hwnd,
-                icon: HCURSOR::default(),
-                hotspot: POINT::default(),
-                shown_at: None,
+                overlay,
+                area,
+                worker: None,
             };
             let limited = {
                 let mut state = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
                 let mut previous = RECT::default();
                 GetClipCursor(&mut previous)?;
-                let applied = intersection(previous, layout.client).ok_or_else(|| {
+                let applied = intersection(previous, bounds).ok_or_else(|| {
                     anyhow::anyhow!("cursor is confined outside the source window")
                 })?;
                 let mut pos = POINT::default();
@@ -171,7 +179,7 @@ impl Pointer {
                     Ok(speed) => capture.speed = speed,
                     Err(error) => log::warn!("Failed to adjust fullscreen mouse speed: {error}"),
                 }
-                actual != layout.client
+                actual != bounds
             };
             if limited {
                 on_limited();
@@ -180,9 +188,36 @@ impl Pointer {
         }
     }
 
-    // The small cursor window is a separate DWM layer. A pointer move does
-    // not run inference or submit another game frame.
-    pub fn update(&mut self, game: HWND, layout: &Layout) -> Result<bool> {
+    // Start the unowned cursor window after the fullscreen window is visible
+    // so it stays above it without linking the two threads' input queues.
+    pub fn follow(&mut self, game: HWND, layout: &Layout, active: Arc<AtomicBool>) -> Result<()> {
+        self.worker = Some(motion::Worker::start(
+            self.overlay,
+            game,
+            layout.clone(),
+            self.area.clone(),
+            active,
+        )?);
+        Ok(())
+    }
+
+    pub fn finished(&self) -> bool {
+        self.worker.as_ref().is_some_and(motion::Worker::finished)
+    }
+}
+
+impl CursorLayer {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            hwnd: cursor_layer()?,
+            guards: Vec::new(),
+            icon: HCURSOR::default(),
+            hotspot: POINT::default(),
+            shown_at: None,
+        })
+    }
+
+    fn update(&mut self, overlay: HWND, game: HWND, layout: &Layout, bounds: RECT) -> Result<bool> {
         let mut info = CURSORINFO {
             cbSize: std::mem::size_of::<CURSORINFO>() as u32,
             ..Default::default()
@@ -192,9 +227,9 @@ impl Pointer {
             let p = info.ptScreenPos;
             let mut clip = RECT::default();
             GetClipCursor(&mut clip)?;
-            if !contains(layout.client, p)
+            if !contains(bounds, p)
                 || GetForegroundWindow() != game
-                || intersection(layout.client, clip) != Some(clip)
+                || intersection(bounds, clip) != Some(clip)
             {
                 return Ok(false);
             }
@@ -204,7 +239,8 @@ impl Pointer {
             if hit != game
                 && hit != HWND::default()
                 && hit != self.hwnd
-                && hit != GetWindow(self.hwnd, GW_OWNER)
+                && hit != overlay
+                && !self.guards.iter().any(|guard| guard.0 == hit)
             {
                 return Ok(false);
             }
@@ -222,14 +258,19 @@ impl Pointer {
             }
             if self.shown_at != Some(p) {
                 let pos = layout.project(p);
+                let (order, flags) = if self.shown_at.is_some() {
+                    (HWND::default(), SWP_NOZORDER)
+                } else {
+                    (HWND_TOPMOST, SWP_SHOWWINDOW)
+                };
                 SetWindowPos(
                     self.hwnd,
-                    None,
+                    order,
                     pos.x - self.hotspot.x,
                     pos.y - self.hotspot.y,
                     0,
                     0,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    flags | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOSENDCHANGING,
                 )?;
                 self.shown_at = Some(p);
             }
@@ -238,11 +279,24 @@ impl Pointer {
     }
 }
 
-impl Drop for Pointer {
+impl Drop for CursorLayer {
     fn drop(&mut self) {
-        release_pointer();
         unsafe {
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+impl Drop for Pointer {
+    fn drop(&mut self) {
+        // Hide on the owner thread before releasing input or waiting for the
+        // cursor thread. The worker can also cloak a stalled renderer.
+        unsafe {
+            let _ = ShowWindow(self.overlay, SW_HIDE);
+        }
+        drop(self.worker.take());
+        release_pointer();
+        unsafe {
             let _ = MagUninitialize();
         }
     }
@@ -355,7 +409,8 @@ mod tests {
             right: 96,
             bottom: 64,
         })?;
-        let sprite = cursor_layer(overlay.0)?;
+        let layer = CursorLayer::new()?;
+        let sprite = layer.hwnd;
         unsafe {
             for hwnd in [overlay.0, sprite] {
                 let style = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);

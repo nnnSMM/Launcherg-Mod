@@ -326,6 +326,7 @@ fn capture_to_present() -> Result<()> {
                     &preset,
                     fps,
                     &warmup,
+                    Arc::new(AtomicBool::new(true)),
                     || start.elapsed() < Duration::from_millis(3300),
                     || println!("Only part of the source accepts pointer input"),
                 )

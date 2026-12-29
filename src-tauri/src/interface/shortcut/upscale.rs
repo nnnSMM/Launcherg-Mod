@@ -205,7 +205,8 @@ async fn start(
                 &preset,
                 fps,
                 &state.warmup,
-                current,
+                active.clone(),
+                || source.current(hwnd, &modules),
                 || {
                     let _ = handle.emit_to(
                         "main",
