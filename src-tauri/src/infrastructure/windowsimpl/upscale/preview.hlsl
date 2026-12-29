@@ -16,6 +16,23 @@ void feature(uint3 id : SV_DispatchThreadID) {
     image.GetDimensions(w,h);
     float4 v[C];
     [unroll] for (int d = 0; d < C; d++) v[d] = 0;
+#ifdef DIRECTIONAL
+    // The first eight channels see the axes, the last four see the diagonals.
+    // All three groups contribute at the centre. Skip the other weights on export.
+    static const int3 sites[15] = {
+        int3(-1,-1,2), int3(0,-1,0), int3(0,-1,1), int3(1,-1,2),
+        int3(-1, 0,0), int3(-1,0,1), int3(0,0,0), int3(0,0,1), int3(0,0,2),
+        int3( 1, 0,0), int3(1,0,1), int3(-1,1,2), int3(0,1,0), int3(0,1,1), int3(1,1,2)
+    };
+    [unroll] for (int tap = 0; tap < 15; tap++) {
+        int2 p = clamp(pos + sites[tap].xy, 0, int2(w,h)-1);
+        float4 z = previous[int3(p,sites[tap].z)];
+        [unroll] for (int j = 0; j < 4; j++)
+            [unroll] for (int d = 0; d < C; d++)
+                v[d] += weights[(tap*4+j)*C+d]*z[j];
+    }
+    const int inputs = 60;
+#else
     [unroll] for (int k = 0; k < SIZE*SIZE; k++) {
         int2 p = clamp(pos + int2(k%SIZE, k/SIZE) - SIZE/2, 0, int2(w,h)-1);
 #ifdef BEGIN
@@ -30,11 +47,13 @@ void feature(uint3 id : SV_DispatchThreadID) {
         }
 #endif
     }
+    const int inputs = 9*WIDTH;
+#endif
     [unroll] for (int d = 0; d < C; d++) {
 #ifdef BEGIN
         float4 b = weights[SIZE*SIZE*C+d];
 #else
-        float4 b = weights[9*WIDTH*C+d];
+        float4 b = weights[inputs*C+d];
 #endif
         float4 a = v[d]+b;
         v[d] = max(a,.1*a)-max(b,.1*b);
@@ -42,7 +61,7 @@ void feature(uint3 id : SV_DispatchThreadID) {
 #ifdef FEEDBACK
     // Two residual updates in registers. The input and both 1x1 kernels
     // remain the same, only the activation thresholds differ by step.
-    const int first = (9*WIDTH+1)*C;
+    const int first = (inputs+1)*C;
     const int second = first+WIDTH*C;
     float4 anchor[C];
     [unroll] for (int t = 0; t < C; t++) anchor[t] = v[t];

@@ -10,6 +10,7 @@ const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
 const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
 const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
+const DIRECTION: &[u8; 18_384] = include_bytes!("../direction.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
 type Rect = [u32; 4];
 
@@ -160,28 +161,53 @@ struct Program {
     passes: Vec<Pass>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Preview {
+    Small,
+    Directional,
+    Hybrid,
+    Medium,
+}
+
 impl Program {
-    fn preview(device: &ID3D11Device, width: usize) -> Result<Self> {
-        let (mut data, depth, code): (&[u8], usize, _) = match width {
-            8 => (
+    fn preview(device: &ID3D11Device, model: Preview) -> Result<Self> {
+        let (mut data, width, depth, code): (&[u8], usize, usize, _) = match model {
+            Preview::Small => (
                 SMALL,
+                8,
                 4,
                 [shader!("begin8"), shader!("core8"), shader!("finish8")],
             ),
-            12 => (
+            Preview::Directional => (
+                DIRECTION,
+                12,
+                5,
+                [
+                    shader!("begin12"),
+                    shader!("direction"),
+                    shader!("finish12"),
+                ],
+            ),
+            Preview::Hybrid => (
                 HYBRID,
+                12,
                 5,
                 [shader!("begin12"), shader!("core12"), shader!("finish12")],
             ),
-            16 => (
+            Preview::Medium => (
                 MEDIUM,
+                16,
                 5,
                 [shader!("begin16"), shader!("core16"), shader!("finish16")],
             ),
-            _ => unreachable!(),
         };
         let first = width * if width == 16 { 10 } else { 26 };
-        let stride = width * (width * 9 + 1);
+        let inputs = if model == Preview::Directional {
+            12 + 4 * 8 + 4 * 4 // Centre, axes, diagonals.
+        } else {
+            width * 9
+        };
+        let stride = width * (inputs + 1);
         let body = shader(device, code[1])?;
         let mut passes = Vec::new();
         for i in 0..=depth {
@@ -190,9 +216,9 @@ impl Program {
             } else if i == depth {
                 (36 * (width + 1), shader(device, code[2])?)
             } else if width == 12 && i == 2 {
-                // Extra 1x1 kernels and thresholds share the spatial dispatch.
+                // Keep the full 3x3 input to the shared update in both 12-channel models.
                 (
-                    stride + 2 * width * (width + 1),
+                    width * (9 * width + 1) + 2 * width * (width + 1),
                     shader(device, shader!("feedback12"))?,
                 )
             } else {
@@ -423,9 +449,10 @@ impl Recurrent {
         let programs = if scale == 2 {
             vec![
                 Program::fused(device)?,
-                Program::preview(device, 8)?,
-                Program::preview(device, 12)?,
-                Program::preview(device, 16)?,
+                Program::preview(device, Preview::Small)?,
+                Program::preview(device, Preview::Directional)?,
+                Program::preview(device, Preview::Hybrid)?,
+                Program::preview(device, Preview::Medium)?,
                 Program::double(device)?,
             ]
         } else {
@@ -808,7 +835,11 @@ mod tests {
 
     #[test]
     fn channel_loops_reject_flat_color_in_both_branches() {
-        for (weights, width) in [(FUSED.as_slice(), 8), (HYBRID.as_slice(), 12)] {
+        for (weights, width) in [
+            (FUSED.as_slice(), 8),
+            (DIRECTION.as_slice(), 12),
+            (HYBRID.as_slice(), 12),
+        ] {
             let v: Vec<_> = weights
                 .chunks_exact(4)
                 .map(|b| f32::from_le_bytes(b.try_into().unwrap()))

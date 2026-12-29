@@ -4,7 +4,7 @@ use super::*;
 // 720p -> 4K measurements, then scale them on the actual adapter.
 pub(super) struct Budget {
     period: f32,
-    costs: [f32; 6],
+    costs: [f32; LEVELS],
     speed: f32,
     reserve: f32,
     current: Option<usize>,
@@ -18,9 +18,9 @@ pub(super) struct Budget {
 impl Budget {
     pub fn new(fps: u32, width: u32, height: u32, scale: u32) -> Self {
         let (base, pixels) = if scale == 2 {
-            ([0., 0.52, 1.3, 2.7, 4.0, 9.0], 1920. * 1080.)
+            ([0., 0.52, 1.3, 2.3, 2.7, 4.0, 9.0], 1920. * 1080.)
         } else {
-            ([0., 1.1, 1.6, 2.5, 4.5, 0.], 1280. * 720.)
+            ([0., 1.1, 1.6, 2.5, 4.5, 0., 0.], 1280. * 720.)
         };
         let ratio = (width * height) as f32 / pixels;
         Self {
@@ -213,23 +213,23 @@ mod tests {
     fn recover_to_an_intermediate_level_when_the_highest_lacks_upgrade_margin() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 30., true);
-        assert_eq!(b.choose(true, 5), 0);
+        assert_eq!(b.choose(true, LEVELS - 1), 0);
         for _ in 0..23 {
             b.record(1, 0.676, false);
-            assert_eq!(b.choose(true, 5), 0);
+            assert_eq!(b.choose(true, LEVELS - 1), 0);
         }
         b.record(1, 0.52, false);
-        assert_eq!(b.choose(true, 5), 4);
+        assert_eq!(b.choose(true, LEVELS - 1), 5);
     }
 
     #[test]
     fn leave_headroom_for_variable_gpu_load() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 0.74, true);
-        assert_eq!(b.choose(true, 5), 4);
+        assert_eq!(b.choose(true, LEVELS - 1), 5);
         for _ in 0..60 {
-            b.record(4, 6.4, false);
-            assert_eq!(b.choose(true, 5), 4);
+            b.record(5, 6.4, false);
+            assert_eq!(b.choose(true, LEVELS - 1), 5);
         }
     }
 
@@ -237,23 +237,23 @@ mod tests {
     fn use_two_pass_loop_before_falling_back_to_linear() {
         let mut b = Budget::new(240, 1920, 1080, 2);
         b.record(1, 1.3, true);
-        assert_eq!(b.choose(true, 5), 1);
+        assert_eq!(b.choose(true, LEVELS - 1), 1);
         b.record(1, 6., false);
-        assert_eq!(b.choose(true, 5), 1);
-        assert_eq!(b.choose(true, 5), 0);
+        assert_eq!(b.choose(true, LEVELS - 1), 1);
+        assert_eq!(b.choose(true, LEVELS - 1), 0);
     }
 
     #[test]
     fn choose_by_cost_and_keep_the_same_model_across_partial_edits() {
-        for (fps, level) in [(60, 5), (120, 4), (180, 3), (240, 2)] {
+        for (fps, level) in [(60, 6), (120, 5), (180, 4), (240, 3), (320, 2)] {
             let mut b = Budget::new(fps, 1920, 1080, 2);
-            assert_eq!(b.choose(true, 5), level);
+            assert_eq!(b.choose(true, LEVELS - 1), level);
             b.record(1, 60., true);
             for _ in 0..50 {
-                assert_eq!(b.choose(false, 5), level);
+                assert_eq!(b.choose(false, LEVELS - 1), level);
             }
-            assert_eq!(b.choose(true, 5), level);
-            assert_eq!(b.choose(true, 5), 0);
+            assert_eq!(b.choose(true, LEVELS - 1), level);
+            assert_eq!(b.choose(true, LEVELS - 1), 0);
             for _ in 0..59 {
                 assert!(!b.probe(true));
             }
@@ -261,9 +261,9 @@ mod tests {
             assert!(b.probe(true));
             b.record(1, 0.52, false);
             for _ in 0..23 {
-                assert_eq!(b.choose(true, 5), 0);
+                assert_eq!(b.choose(true, LEVELS - 1), 0);
             }
-            assert_eq!(b.choose(true, 5), level);
+            assert_eq!(b.choose(true, LEVELS - 1), level);
         }
     }
 }

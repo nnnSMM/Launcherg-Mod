@@ -17,6 +17,9 @@ macro_rules! shader {
     };
 }
 
+// 2x uses six networks plus linear interpolation. 3x uses a subset of these slots.
+pub(super) const LEVELS: usize = 7;
+
 mod recurrent;
 use recurrent::Recurrent;
 

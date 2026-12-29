@@ -112,5 +112,11 @@ fn main() {
         s!("feature"),
         s!("cs_5_0"),
     );
+    compile_shader(
+        "direction.cso",
+        &format!("#define DIRECTIONAL\n#define WIDTH 12\n#define SIZE 3\n{preview}"),
+        s!("feature"),
+        s!("cs_5_0"),
+    );
     tauri_build::build()
 }
