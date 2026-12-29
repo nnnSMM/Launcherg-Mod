@@ -1,4 +1,4 @@
-"""Train the two shorter 2x budget options. No recurrent weights are changed."""
+"""Train the short-budget 2x models, including the compact two-pass loop."""
 import argparse
 from pathlib import Path
 import time
@@ -19,6 +19,7 @@ def highpass(w):
 class Preview(nn.Module):
     def __init__(self, width, depth):
         super().__init__()
+        self.repeated = False
         self.convs = nn.ModuleList(nn.Conv2d(1 if i == 0 else width, width, 5 if width == 8 and i == 0 else 3, bias=False)
                                    for i in range(depth))
         self.bias = nn.Parameter(torch.zeros(depth, width, 1, 1))
@@ -27,13 +28,22 @@ class Preview(nn.Module):
 
     def forward(self, x, inference=False):
         h = luma(x)
-        for i, layer in enumerate(self.convs):
+        # The middle pair uses the same kernels on both visits. Only the
+        # activation thresholds change on the second visit.
+        order = (0, 1, 2, 3, 2, 3, 4) if self.repeated else range(len(self.convs))
+        for i, k in enumerate(order):
+            layer = self.convs[k]
             w = highpass(layer.weight) if i == 0 else layer.weight
             h = F.conv2d(F.pad(h, (w.size(2)//2,)*4, mode="replicate"), w)
-            bias = self.bias[i]
+            bias = self.extra[i-4] if self.repeated and i in (4, 5) else self.bias[k]
             h = F.leaky_relu(h.float()+bias, 0.1) - F.leaky_relu(bias, 0.1)
             if inference:
                 h = h.half().float()
+            elif self.repeated:
+                if i == 3:
+                    anchor = h
+                if i == 5:
+                    h = torch.lerp(anchor, h, self.mix)
         y = self.detail(F.pad(h, (1, 1, 1, 1), mode="replicate"))
         rgb = F.conv2d(F.pad(x, (1, 1, 1, 1), mode="replicate"),
                        highpass(self.skip).repeat(3, 1, 1, 1), groups=3)
@@ -41,14 +51,16 @@ class Preview(nn.Module):
         return up(x, 2) + ((z*511).round().clamp(-512, 511)/511 if inference else z)
 
     @torch.no_grad()
-    def export(self, path):
+    def export(self, path, gain=1.):
         with path.open("wb") as f:
             for i, layer in enumerate(self.convs):
                 w = highpass(layer.weight) if i == 0 else layer.weight
                 w.permute(2, 3, 1, 0).cpu().numpy().astype("<f4").tofile(f)
                 self.bias[i].cpu().numpy().astype("<f4").tofile(f)
+            if self.repeated:
+                self.extra.cpu().numpy().astype("<f4").tofile(f)
             for w in (self.detail.weight, highpass(self.skip)):
-                w.permute(2, 3, 1, 0).cpu().numpy().astype("<f4").tofile(f)
+                (w*gain).permute(2, 3, 1, 0).cpu().numpy().astype("<f4").tofile(f)
 
 
 @torch.no_grad()
@@ -62,12 +74,32 @@ def validate(net, val):
 
 
 def train(args):
-    torch.manual_seed(7205)
+    seed = 7207 if args.distill else 7206
+    torch.manual_seed(seed if args.width == 12 else 7205)
     torch.backends.cudnn.allow_tf32 = False
     small = args.width == 8
     steps = 96000 if small else 52000
     rate = 0.00175 if small else 0.002
     net = Preview(args.width, 4 if small else 5).cuda()
+    teacher = None
+    if args.width == 12:
+        steps, rate = 68000, 0.00155
+        if args.resume or args.distill:
+            if args.resume:
+                steps, rate = 46000, 0.0009
+                net.load_state_dict(torch.load(args.resume, weights_only=True))
+                net.extra = nn.Parameter(net.bias[2:4].clone())
+            else:
+                from evaluate import preview, weights as read_weights
+                steps, rate = 48000, 0.0006
+                net.extra = nn.Parameter(net.bias[2:4].clone())
+                net.load_state_dict(torch.load(args.distill, weights_only=True))
+                net.convs[0].weight = nn.Parameter(F.pad(net.convs[0].weight, (1,)*4))
+                teacher = read_weights("preview16")
+            net.repeated = True
+            # Gradually insert the second pass during training only.
+            net.mix = torch.zeros((), device="cuda")
+            mix = torch.linspace(0.03 if args.resume else 1., 1., 5000, device="cuda")
     groups = read(args.rgb, "memos") + read(args.rgb, "extra")
     weights = torch.cat([torch.full((len(g),), len(g)**-0.5) for g in groups])
     data = torch.cat(groups)
@@ -93,8 +125,14 @@ def train(args):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             pred = net(source)
         diff = crop(pred-target)
-        loss = (diff.abs() + 12*diff.square()).mean()
-        loss += 0.10*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
+        mse, edge = (45, 0.05) if teacher is not None else (12, 0.10)
+        loss = (diff.abs() + mse*diff.square()).mean()
+        loss += edge*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
+        if teacher is not None:
+            with torch.no_grad():
+                guide = preview(source, teacher, 16)
+            err = crop(pred-guide)
+            loss += 0.3*(err.abs() + 16*err.square()).mean()
         loss.backward()
         opt.step()
 
@@ -104,6 +142,8 @@ def train(args):
     graphs = []
     for i, idx in enumerate(indices):
         lr.copy_(schedule[i])
+        if net.repeated:
+            net.mix.copy_(mix[min(4999, i)])
         torch.index_select(data, 0, idx, out=batch)
         if i < 12:
             step(modes[i % 3], i)
@@ -119,13 +159,22 @@ def train(args):
             print(i + 1, round(score, 5), round(time.monotonic()-start, 2), flush=True)
             if score > best:
                 best = score
-                net.export(args.output)
+                # Fold the validation-selected gain into both output paths.
+                net.export(args.output, 1.05 if args.distill else 1.)
+                if args.width == 12 and not args.distill:
+                    torch.save(net.state_dict(), args.output.with_suffix(".pt"))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("rgb", type=Path)
     p.add_argument("output", type=Path)
-    p.add_argument("--width", type=int, choices=(8, 16), required=True)
+    p.add_argument("--width", type=int, choices=(8, 12, 16), required=True)
+    stage = p.add_mutually_exclusive_group()
+    stage.add_argument("--resume", type=Path, help="Insert a second pass into a 12-channel checkpoint")
+    stage.add_argument("--distill", type=Path, help="Fine-tune a repeated 12-channel checkpoint")
+    args = p.parse_args()
+    if (args.resume or args.distill) and args.width != 12:
+        p.error("Only the 12-channel model has a repeated block")
     with torch.cuda.stream(torch.cuda.Stream()):
-        train(p.parse_args())
+        train(args)

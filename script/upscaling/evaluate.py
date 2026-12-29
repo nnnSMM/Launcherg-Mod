@@ -83,13 +83,20 @@ def pack(x):
 
 def preview(lr, params, width):
     h = luma(lr)
+    layers = []
     for i in range(4 if width == 8 else 5):
-        size = 5 if width == 8 and i == 0 else 3
-        count = size*size*h.size(1)*width
-        w = params[:count].view(size, size, h.size(1), width).permute(3, 2, 0, 1)
-        bias = params[count:count+width].view(1, width, 1, 1)
+        size = 5 if width in (8, 12) and i == 0 else 3
+        inputs = 1 if i == 0 else width
+        count = size*size*inputs*width
+        w = params[:count].view(size, size, inputs, width).permute(3, 2, 0, 1)
+        layers.append((w, params[count:count+width].view(1, width, 1, 1)))
         params = params[count+width:]
-        h = F.conv2d(F.pad(h, (size//2,)*4, mode="replicate"), w)
+    if width == 12:
+        extra = params[:2*width].view(2, width, 1, 1)
+        params = params[2*width:]
+        layers[4:4] = [(layers[i+2][0], extra[i]) for i in range(2)]
+    for w, bias in layers:
+        h = F.conv2d(F.pad(h, (w.size(2)//2,)*4, mode="replicate"), w)
         h = fp16(F.leaky_relu(h + bias, 0.1) - F.leaky_relu(bias, 0.1))
     assert params.numel() == 36*(width+1)
     y = conv(h, params[:-36])
@@ -118,6 +125,7 @@ def reference():
     lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
     for name, scale, rgb in [
         ("small", 2, preview(lr/255, weights("preview8"), 8)),
+        ("compact", 2, preview(lr/255, weights("compact12"), 12)),
         ("medium", 2, preview(lr/255, weights("preview16"), 16)),
         ("loop2", 2, list(double_recurrent(lr/255, weights("loop2"), packed=True))[-1]),
         ("loop3", 3, list(recurrent(lr/255, 3, weights("loop"), packed=True))[-1]),
@@ -137,8 +145,8 @@ def render(lr, scale, models):
     if scale == 2:
         for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
             yield "double" + str(2**i), pred
-        for n in (8, 16):
-            yield f"preview{n}", preview(lr, models[f"preview{n}"], n)
+        for name, n in (("preview8", 8), ("compact12", 12), ("preview16", 16)):
+            yield name, preview(lr, models[name], n)
         for i, pred in enumerate(double_recurrent(lr, models["loop2"], packed=True)):
             if i >= 2:
                 yield "final" + str(2**i), pred
@@ -149,7 +157,7 @@ def render(lr, scale, models):
 
 @torch.no_grad()
 def evaluate(folder, split, candidate=None, double=None):
-    models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "preview16")}
+    models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "compact12", "preview16")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
@@ -158,9 +166,11 @@ def evaluate(folder, split, candidate=None, double=None):
         if double and scale != 2:
             continue
         sums = {}
+        by_mode = {}
+        modes = ("box", "bilinear", "bicubic")
         for batch in data.split(64):
             target = batch[:, :72, :72].permute(0, 3, 1, 2).float()/255
-            for mode in ("box", "bilinear", "bicubic"):
+            for mode in modes:
                 lr = (down(target, scale, mode)*255).round()/255
                 previous = None
                 for name, pred in render(lr, scale, models):
@@ -178,6 +188,9 @@ def evaluate(folder, split, candidate=None, double=None):
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
                     sums[name] = sums.get(name, 0)+stats
+                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8"):
+                        key = (name, mode)
+                        by_mode[key] = by_mode.get(key, 0) + stats[6]
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")
         for name, total in sums.items():
             mse, n, ssim, windows, err, pixels, rgb, color, center, delta = total.tolist()
@@ -185,6 +198,10 @@ def evaluate(folder, split, candidate=None, double=None):
             print(f"{name:9} {-10*math.log10(rgb/(3*n)):.3f} {-10*math.log10(mse/n):.3f} "
                   f"{ssim/windows:.5f} {255*err/pixels:.3f} {255*color/(3*n):.3f} "
                   f"{-10*math.log10(center/(3*n/16)):.3f} {change}")
+
+        for (name, mode), error in by_mode.items():
+            count = 3*sums[name][1].item()/len(modes)
+            print(f"2x {name:9} {mode:8} RGB-PSNR {-10*math.log10(error.item()/count):.3f}")
 
 
 @torch.no_grad()
