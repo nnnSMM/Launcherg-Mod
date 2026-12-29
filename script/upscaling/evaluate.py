@@ -77,7 +77,28 @@ def double_features(lr, params):
         yield detail
 
 
-def double_recurrent(lr, params):
+def pack(x):
+    return (x*511).round().clamp(-512, 511)/511
+
+
+def preview(lr, params, width):
+    h = luma(lr)
+    for i in range(4 if width == 8 else 5):
+        size = 5 if width == 8 and i == 0 else 3
+        count = size*size*h.size(1)*width
+        w = params[:count].view(size, size, h.size(1), width).permute(3, 2, 0, 1)
+        bias = params[count:count+width].view(1, width, 1, 1)
+        params = params[count+width:]
+        h = F.conv2d(F.pad(h, (size//2,)*4, mode="replicate"), w)
+        h = fp16(F.leaky_relu(h + bias, 0.1) - F.leaky_relu(bias, 0.1))
+    assert params.numel() == 36*(width+1)
+    y = conv(h, params[:-36])
+    skip = params[-36:].view(3, 3, 1, 4).permute(3, 2, 0, 1).repeat(3, 1, 1, 1)
+    raw = F.conv2d(F.pad(lr, (1,)*4, mode="replicate"), skip, groups=3)
+    return up(lr, 2) + pack(F.pixel_shuffle(y.repeat(1, 3, 1, 1) + raw, 2))
+
+
+def double_recurrent(lr, params, packed=False):
     base = up(lr, 2)
     heads = params[14256:].view(4, -1)
     assert heads.size(1) in (1728, 2052)
@@ -85,7 +106,7 @@ def double_recurrent(lr, params):
         rgb = conv(feature, head[:1728])
         if head.numel() > 1728:
             rgb = rgb + conv(lr, head[1728:])
-        yield base + fp16(F.pixel_shuffle(rgb, 2))
+        yield base + (pack if packed else fp16)(F.pixel_shuffle(rgb, 2))
 
 
 @torch.no_grad()
@@ -95,11 +116,14 @@ def reference():
     v = torch.arange(102, 134, device="cuda")
     lr = (v[:, None] ^ v[None, :]).float().repeat(1, 3, 1, 1)
     lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
-    for scale, outputs in [(2, double_recurrent(lr/255, weights("loop2"))),
-                           (3, recurrent(lr/255, 3, weights("loop"), packed=True))]:
+    for name, scale, rgb in [
+        ("small", 2, preview(lr/255, weights("preview8"), 8)),
+        ("medium", 2, preview(lr/255, weights("preview16"), 16)),
+        ("loop2", 2, list(double_recurrent(lr/255, weights("loop2"), packed=True))[-1]),
+        ("loop3", 3, list(recurrent(lr/255, 3, weights("loop"), packed=True))[-1]),
+    ]:
         a = 15*scale
-        rgb = list(outputs)[-1]
-        print(f"{scale}x RGB reference", (rgb[0, :, a:a+4, a:a+4].clamp(0, 1)*255).round()
+        print(f"{name} RGB reference", (rgb[0, :, a:a+4, a:a+4].clamp(0, 1)*255).round()
               .permute(1, 2, 0).int().tolist())
 
 
@@ -113,6 +137,11 @@ def render(lr, scale, models):
     if scale == 2:
         for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
             yield "double" + str(2**i), pred
+        for n in (8, 16):
+            yield f"preview{n}", preview(lr, models[f"preview{n}"], n)
+        for i, pred in enumerate(double_recurrent(lr, models["loop2"], packed=True)):
+            if i >= 2:
+                yield "final" + str(2**i), pred
     else:
         for i, pred in enumerate(recurrent(lr, scale, models["loop"], packed=True)):
             yield "packed" + str(2**i), pred
@@ -120,7 +149,7 @@ def render(lr, scale, models):
 
 @torch.no_grad()
 def evaluate(folder, split, candidate=None, double=None):
-    models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop")}
+    models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "preview16")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
@@ -143,8 +172,8 @@ def evaluate(folder, split, candidate=None, double=None):
                     # radius even at 3x. Report this smaller central region too.
                     center = (rgb-target)[:, :, 30:-30, 30:-30]
                     delta = rgb.new_zeros(())
-                    if name.startswith(("loop", "double", "packed")):
-                        if not name.endswith("1"):
+                    if name.startswith(("loop", "double", "packed", "final")):
+                        if not name.endswith("1") and name != "final4":
                             delta = crop(rgb-previous).abs().sum()
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
@@ -152,9 +181,10 @@ def evaluate(folder, split, candidate=None, double=None):
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")
         for name, total in sums.items():
             mse, n, ssim, windows, err, pixels, rgb, color, center, delta = total.tolist()
+            change = f"{255*delta/(3*n):.3f}" if name.startswith(("loop", "double", "packed", "final")) and not name.endswith("1") and name != "final4" else "-"
             print(f"{name:9} {-10*math.log10(rgb/(3*n)):.3f} {-10*math.log10(mse/n):.3f} "
                   f"{ssim/windows:.5f} {255*err/pixels:.3f} {255*color/(3*n):.3f} "
-                  f"{-10*math.log10(center/(3*n/16)):.3f} {255*delta/(3*n):.3f}")
+                  f"{-10*math.log10(center/(3*n/16)):.3f} {change}")
 
 
 @torch.no_grad()
@@ -178,7 +208,7 @@ def pairs(folder):
         pred = list(recurrent(x, 3, params, packed=True))[-1].clamp(0, 1)
         outside = 1-F.interpolate(mask[None], scale_factor=3)[0]
         maximum = max(maximum, ((pred[0]-pred[1]).abs()*outside).max().item())
-        pred2 = list(double_recurrent(x, params2))[-1].clamp(0, 1)
+        pred2 = list(double_recurrent(x, params2, packed=True))[-1].clamp(0, 1)
         outside2 = 1-F.interpolate(mask2[None], scale_factor=2)[0]
         maximum2 = max(maximum2, ((pred2[0]-pred2[1]).abs()*outside2).max().item())
         # Structural probe only. Nonzero global response normalization couples
