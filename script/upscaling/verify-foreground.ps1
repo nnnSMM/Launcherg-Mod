@@ -115,7 +115,8 @@ try {
                 $form.ClientSize.Width, $form.ClientSize.Height, $screen.Width, $screen.Height)
             $result.error = '右下のボタンで左クリックを確認できませんでした。'
             $result.bounds = $screen
-            $label.Text = "全画面表示を確認しました。`n右下のボタンをクリックしてください。"
+            $result.sourceBounds = $form.Bounds
+            $label.Text = "四辺と四隅でドラッグを試してから、`n右下のボタンをクリックしてください。"
             $button.Visible = $true
         } elseif ($result.shown -and $overlay -eq [IntPtr]::Zero) {
             $after = New-Object ForegroundProbe+Rect
@@ -130,6 +131,10 @@ try {
                 $restored = $false
                 $result.error = "マウス速度が戻っていません。$initialSpeed -> $($result.speed) -> $($result.finalSpeed)"
             }
+            if (-not $result.sourceBounds.Equals($form.Bounds)) {
+                $restored = $false
+                $result.error = '全画面中に元のウィンドウの位置またはサイズが変わりました。'
+            }
             $result.passed = $restored -and $result.clicked -and [ForegroundProbe]::GetForegroundWindow() -eq $form.Handle
             $form.Close()
         }
@@ -137,7 +142,7 @@ try {
     $timer.Start()
     [void]$form.ShowDialog()
     if (-not $result.passed) { throw $result.error }
-    Write-Output "PASS foreground retained, fullscreen $($result.bounds), child click, mouse restored, speed $initialSpeed -> $($result.speed) -> $($result.finalSpeed), overlay destroyed"
+    Write-Output "PASS foreground retained, fullscreen $($result.bounds), source bounds unchanged, child click, mouse restored, speed $initialSpeed -> $($result.speed) -> $($result.finalSpeed), overlay destroyed"
 } finally {
     $timer.Dispose()
     $form.Dispose()

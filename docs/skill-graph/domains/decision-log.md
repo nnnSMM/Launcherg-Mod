@@ -16,6 +16,11 @@ links:
 
 # Decision Log
 
+## 2026-12-29 全画面中のカーソル追従と端の操作
+
+- 画面が静止すると映像スレッドの待機がカーソルの更新間隔にもなっていた。[Magpie の描画処理](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/Renderer.cpp#L305-L318)を参考に、Launcherg では専用スレッドでカーソルを動かす。移動中は[高精度タイマー](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)で 1 ms、120 ms 静止後は 8 ms の待機を指定する。カーソル移動だけでは映像を再提出しない。解除時は映像の非表示と入力の復元を連動させる。
+- システムの入力と速度補正を維持し、拡大前に親と子の `WM_NCHITTEST` でサイズ変更枠を調べる。各辺は入力範囲を狭め、角だけのグリップはその矩形でクリックを受け止める。下端全体を除外すると同じ行のボタンも使えなくなるため。[[usage-update-ledger]]
+
 ## 2026-12-29 超解像中のマウス速度
 
 - 元のウィンドウで入力を受けると、カーソルの見かけの移動量も映像と同じ倍率で増える。[Magpie の補正](https://github.com/Blinue/Magpie/blob/dev/src/Magpie.Core/CursorManager.cpp#L230-L299)を参考に、黒帯を除く縦横の実倍率と「ポインターの精度を高める」の状態から最も近い速度を選ぶ。全画面中だけ [SystemParametersInfoW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) を保存フラグなしで使い、解除時の値が補正した値と一致する場合に元へ戻す。[[usage-update-ledger]]
