@@ -149,6 +149,7 @@ async fn toggle_play_memo(
     game_hwnd: isize,
 ) -> tauri::Result<()> {
     let display = live::for_game(game_hwnd);
+    let minimum = super::logic::scaled::memo_minimum(1.);
     let label = if display.is_some() {
         format!("play_memo_scaled_{}", target.session.game_id)
     } else {
@@ -171,7 +172,7 @@ async fn toggle_play_memo(
         .resizable(true)
         .focused(false)
         .inner_size(420.0, 360.0)
-        .min_inner_size(260.0, 180.0)
+        .min_inner_size(minimum.width, minimum.height)
         .center()
         .visible(false)
         .build()?,
@@ -196,7 +197,7 @@ async fn toggle_play_memo(
         use windows::Win32::Foundation::HWND;
         let hwnd = HWND(window.hwnd()?.0 as isize);
         let result = (|| {
-            place(&window, &display, Anchor::Center, (420., 360.), 0.)?;
+            place(&window, &display, Anchor::CenteredMemo, (420., 360.), 0.)?;
             if !display.attach_memo(hwnd) {
                 return window.close();
             }
@@ -302,10 +303,14 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
         }
     }
     if memo || app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
+        let action = if memo { "memo" } else { "screenshot" };
         if let Some((hwnd, process)) = super::logic::control_game_window() {
             let sessions = modules.pause_manager().screenshot_sessions();
             if !sessions.is_empty() {
                 if let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await {
+                    if live::for_game(hwnd).is_some() {
+                        log::info!("Fullscreen {action} shortcut matched the tracked game");
+                    }
                     if memo {
                         if modules
                             .pause_manager()
@@ -332,6 +337,11 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
                     return;
                 }
             }
+        }
+        if live::current().is_some() {
+            log::warn!(
+                "Fullscreen {action} shortcut ignored: no matching foreground tracking session"
+            );
         }
     }
 

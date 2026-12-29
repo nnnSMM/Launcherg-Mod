@@ -1,20 +1,23 @@
-//! Launcherg's WebViews render directly on the destination monitor. Match
-//! the ratio of each panel to the source client, independent of letterboxing.
+//! Position panels inside the visible image. Size the WebViews in desktop
+//! logical pixels, independently of the game's magnification.
 use super::IndicatorBounds;
 use crate::infrastructure::windowsimpl::upscale::live::Display;
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, WebviewWindow};
 use windows::Win32::Foundation::RECT;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Anchor {
     Top,
-    Center,
+    CenteredMemo,
     BottomRight,
+}
+
+pub(crate) fn memo_minimum(zoom: f64) -> LogicalSize<f64> {
+    LogicalSize::new(260. * zoom, 180. * zoom)
 }
 
 fn placement(
     area: RECT,
-    factor: f64,
     dpi: f64,
     anchor: Anchor,
     (width, height): (f64, f64),
@@ -22,7 +25,7 @@ fn placement(
 ) -> (IndicatorBounds, f64) {
     let w = area.right - area.left;
     let h = area.bottom - area.top;
-    let scale = (factor * dpi)
+    let scale = dpi
         .min(f64::from(w) / (width + 2. * margin))
         .min(f64::from(h) / (height + 2. * margin));
     let width = ((width * scale).round() as i32).max(1);
@@ -30,7 +33,7 @@ fn placement(
     let m = (margin * scale).round() as i32;
     let (left, top) = match anchor {
         Anchor::Top => (area.left + (w - width) / 2, area.top + m),
-        Anchor::Center => (area.left + (w - width) / 2, area.top + (h - height) / 2),
+        Anchor::CenteredMemo => (area.left + (w - width) / 2, area.top + (h - height) / 2),
         Anchor::BottomRight => (area.right - width - m, area.bottom - height - m),
     };
     (
@@ -51,14 +54,11 @@ pub(crate) fn place(
     size: (f64, f64),
     margin: f64,
 ) -> tauri::Result<IndicatorBounds> {
-    let (rect, zoom) = placement(
-        display.content(),
-        display.zoom(),
-        display.dpi_scale(),
-        anchor,
-        size,
-        margin,
-    );
+    let (rect, zoom) = placement(display.content(), display.dpi_scale(), anchor, size, margin);
+    if matches!(anchor, Anchor::CenteredMemo) {
+        // Apply the minimum before resizing so a small viewport can fit the memo.
+        window.set_min_size(Some(memo_minimum(zoom)))?;
+    }
     apply(window, rect, zoom)?;
     Ok(rect)
 }
@@ -80,7 +80,6 @@ pub(crate) fn place_on_primary(
     };
     let (rect, zoom) = placement(
         area,
-        1.,
         monitor.scale_factor(),
         Anchor::BottomRight,
         size,
@@ -133,14 +132,14 @@ mod tests {
             ..Default::default()
         };
         for (dpi, expected) in [(1., (1552, 1000, 360, 72)), (1.5, (1368, 960, 540, 108))] {
-            let (r, zoom) = placement(main, 1., dpi, Anchor::BottomRight, (360., 72.), 8.);
+            let (r, zoom) = placement(main, dpi, Anchor::BottomRight, (360., 72.), 8.);
             assert_eq!(zoom, 1.);
             assert_eq!((r.left, r.top, r.width, r.height), expected);
         }
     }
 
     #[test]
-    fn panels_use_visible_image_on_negative_origin_monitor() {
+    fn panels_keep_desktop_sizes_on_a_negative_origin_monitor() {
         let image = RECT {
             left: -3360,
             top: 100,
@@ -148,18 +147,35 @@ mod tests {
             bottom: 2260,
         };
         for (anchor, size, m, expected) in [
-            (Anchor::Top, (184., 38.), 6., (-2150, 115, 460, 95)),
-            (Anchor::Center, (420., 360.), 0., (-2445, 730, 1050, 900)),
+            (Anchor::Top, (184., 38.), 6., (-2035, 108, 230, 48)),
             (
-                Anchor::BottomRight,
-                (360., 72.),
-                8.,
-                (-1400, 2060, 900, 180),
+                Anchor::CenteredMemo,
+                (420., 360.),
+                0.,
+                (-2183, 955, 525, 450),
             ),
+            (Anchor::BottomRight, (360., 72.), 8., (-940, 2160, 450, 90)),
         ] {
-            let (r, zoom) = placement(image, 2., 1.25, anchor, size, m);
-            assert_eq!(zoom, 2.);
+            let (r, zoom) = placement(image, 1.25, anchor, size, m);
+            assert_eq!(zoom, 1.);
             assert_eq!((r.left, r.top, r.width, r.height), expected);
+        }
+    }
+
+    #[test]
+    fn pause_size_matches_the_desktop_at_any_game_resolution() {
+        for width in [1280, 1920, 3840] {
+            let image = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: width * 9 / 16,
+            };
+            for dpi in [1., 1.25, 1.5, 2.] {
+                let (r, zoom) = placement(image, dpi, Anchor::Top, (184., 38.), 6.);
+                assert_eq!(zoom, 1.);
+                assert_eq!(r, IndicatorBounds::at_top(0, 0, width as u32, dpi));
+            }
         }
     }
 
@@ -168,11 +184,13 @@ mod tests {
         let image = RECT {
             left: 0,
             top: 0,
-            right: 1920,
-            bottom: 1080,
+            right: 640,
+            bottom: 270,
         };
-        let (r, zoom) = placement(image, 4., 1.5, Anchor::Center, (420., 360.), 0.);
-        assert_eq!(zoom, 2.);
-        assert_eq!((r.left, r.top, r.width, r.height), (330, 0, 1260, 1080));
+        let (r, zoom) = placement(image, 1.5, Anchor::CenteredMemo, (420., 360.), 0.);
+        assert_eq!(zoom, 0.5);
+        let min = memo_minimum(zoom).to_physical::<i32>(1.5);
+        assert!(min.width <= r.width && min.height <= r.height);
+        assert_eq!((r.left, r.top, r.width, r.height), (162, 0, 315, 270));
     }
 }

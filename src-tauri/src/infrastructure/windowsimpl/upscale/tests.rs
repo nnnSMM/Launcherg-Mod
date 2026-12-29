@@ -104,6 +104,83 @@ impl Timing {
     }
 }
 
+#[tokio::test]
+#[ignore = "creates a transparent, non-activating Win32 popup offscreen"]
+async fn owned_game_accepts_fullscreen_memo_and_screenshot_shortcuts() -> Result<()> {
+    use crate::{
+        interface::logic,
+        usecase::{pause_manager::PauseManager, process::CaptureTarget},
+    };
+    use windows::{core::w, Win32::Foundation::COLORREF};
+
+    struct TestWindow(HWND);
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+    let popup = |owner: HWND| -> Result<TestWindow> {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                -30000,
+                -30000,
+                800,
+                450,
+                owner,
+                None,
+                None,
+                None,
+            )
+        };
+        ensure!(hwnd != HWND::default());
+        Ok(TestWindow(hwnd))
+    };
+    let owner = popup(HWND::default())?;
+    let game = popup(owner.0)?;
+    unsafe {
+        SetLayeredWindowAttributes(game.0, COLORREF(0), 0, LWA_ALPHA)?;
+        let _ = ShowWindow(game.0, SW_SHOWNOACTIVATE);
+        assert_eq!(GetWindow(game.0, GW_OWNER), owner.0);
+    }
+    assert!(logic::control_game_at(game.0, None).is_none());
+    let layout = Layout::fit(
+        RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        },
+        RECT {
+            right: 800,
+            bottom: 450,
+            ..Default::default()
+        },
+    )?;
+    let (display, _requests) = live::Display::new(
+        game.0,
+        HWND::default(),
+        &layout,
+        Arc::new(AtomicBool::new(true)),
+    );
+    let _published = display.publish();
+    let (hwnd, process) = logic::control_game_at(game.0, Some(&display))
+        .context("fullscreen game was filtered out")?;
+    assert_eq!(HWND(hwnd), game.0);
+    assert!(logic::control_game_at(owner.0, Some(&display)).is_none());
+
+    let manager = PauseManager::new();
+    let tracking = manager.begin_tracking(1).unwrap().0;
+    assert!(manager.set_process_if_owner(tracking, process));
+    let target = CaptureTarget::for_shortcut(&manager.screenshot_sessions(), hwnd, process)
+        .await
+        .context("no matching memo or screenshot target")?;
+    assert_eq!(target.session.game_id, 1);
+    Ok(())
+}
+
 #[test]
 fn fit_and_mouse_coordinates_agree_on_a_secondary_monitor() {
     let screen = RECT {

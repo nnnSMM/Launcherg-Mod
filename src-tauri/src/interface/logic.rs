@@ -209,11 +209,26 @@ pub(crate) fn foreground_game_window() -> Option<(isize, ProcessKey)> {
     None
 }
 
-// Allow only the current fullscreen memo to stand in for its source during
-// pause and screenshot operations. Other foreground checks stay literal.
 pub(crate) fn control_game_window() -> Option<(isize, ProcessKey)> {
-    let hwnd = live::source(unsafe { GetForegroundWindow() });
-    Some((hwnd.0, game_process(hwnd)?))
+    let foreground = unsafe { GetForegroundWindow() };
+    control_game_at(foreground, live::current().as_deref())
+}
+
+pub(crate) fn control_game_at(
+    foreground: HWND,
+    display: Option<&live::Display>,
+) -> Option<(isize, ProcessKey)> {
+    if let Some(display) = display {
+        // An explicitly scaled game can have a hidden owner HWND. Filtering
+        // it as an unowned main window again silently drops both shortcuts.
+        // The caller still checks the exact process and tracking session.
+        let hwnd = display.control_source(foreground)?;
+        if unsafe { !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() } {
+            return None;
+        }
+        return Some((hwnd.0, query_process_key(window_pid(hwnd)?)?));
+    }
+    Some((foreground.0, game_process(foreground)?))
 }
 
 pub(crate) fn refresh_control_target(app: &AppHandle, manager: &PauseManager) {

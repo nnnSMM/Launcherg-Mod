@@ -52,18 +52,16 @@ pub(crate) fn for_game(hwnd: isize) -> Option<Arc<Display>> {
     current().filter(|d| d.game.0 == hwnd)
 }
 
-// Resolve only the memo explicitly attached to this run. Never substitute a
-// different Launcherg window, or the last game after a real Alt+Tab.
-pub(crate) fn source(foreground: HWND) -> HWND {
-    if foreground.0 != 0 {
-        if let Some(d) = current().filter(|d| d.memo() == foreground) {
-            return d.game;
-        }
-    }
-    foreground
-}
-
 impl Display {
+    // Resolve exactly the explicitly scaled source or the memo attached to
+    // this display. Never pick a game just because it is the only one running.
+    pub fn control_source(&self, foreground: HWND) -> Option<HWND> {
+        (foreground.0 != 0
+            && self.enabled.load(Ordering::Acquire)
+            && (foreground == self.game || foreground == self.memo()))
+        .then_some(self.game)
+    }
+
     pub(super) fn new(
         game: HWND,
         overlay: HWND,
@@ -197,12 +195,6 @@ impl Display {
         }
     }
 
-    pub fn zoom(&self) -> f64 {
-        let r = self.layout.content;
-        let c = self.layout.client;
-        f64::from(r.right - r.left) / f64::from(c.right - c.left)
-    }
-
     pub fn dpi_scale(&self) -> f64 {
         f64::from(unsafe { GetDpiForWindow(self.overlay) }.max(96)) / 96.
     }
@@ -310,6 +302,9 @@ mod tests {
         let (d, _rx) = Display::new(game, HWND(42), &layout, Arc::new(AtomicBool::new(true)));
         let origin = POINT { x: -1200, y: 100 };
         let memo = HWND(43);
+        assert_eq!(d.control_source(game), Some(game));
+        assert_eq!(d.control_source(memo), None);
+        assert_eq!(d.control_source(HWND(0)), None);
         assert_eq!(d.classify(HWND(0), game), Focus::Game);
         assert_eq!(d.classify(HWND(0), memo), Focus::Lost);
         assert_eq!(d.classify(HWND(0), HWND(0)), Focus::Lost);
@@ -326,6 +321,8 @@ mod tests {
         );
         d.memo.store(memo.0, Ordering::Release);
         d.begin_handoff();
+        assert_eq!(d.control_source(memo), Some(game));
+        assert_eq!(d.control_source(HWND(44)), None);
         assert!(d.switching(HWND(0)));
         assert!(!d.switching(HWND(44)));
         assert_eq!(d.classify(memo, memo), Focus::Memo(memo));
@@ -335,6 +332,9 @@ mod tests {
         d.detach_memo(HWND(44));
         assert_eq!(d.cursor(origin), origin);
         d.detach_memo(memo);
+        assert_eq!(d.control_source(memo), None);
+        d.enabled.store(false, Ordering::Release);
+        assert_eq!(d.control_source(game), None);
         assert_eq!(d.classify(memo, memo), Focus::Switching);
         assert_eq!(d.classify(memo, HWND(44)), Focus::Lost);
         assert_eq!(d.classify(HWND(0), memo), Focus::Lost);
