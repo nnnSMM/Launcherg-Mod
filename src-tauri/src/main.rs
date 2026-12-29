@@ -176,11 +176,10 @@ fn main() {
         )
         .plugin(main_window_state::init())
         .on_window_event(|window, event| match event {
+            _ if window.label().starts_with("play_memo_") => {
+                interface::shortcut::on_memo_event(window, event);
+            }
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                // Let the native close finish after window-state has captured the memo size.
-                if window.label().starts_with("play_memo_") {
-                    return;
-                }
                 // Ephemeral screenshot windows must release their WebView resources on close.
                 // Persistent windows (main, overlay, tray_menu) keep their existing hide behavior.
                 if should_destroy_window_on_close(window.label()) {
@@ -195,13 +194,6 @@ fn main() {
                         eprintln!("Failed to hide window {}: {}", window.label(), e);
                     }
                     api.prevent_close();
-                }
-            }
-            #[cfg(windows)]
-            tauri::WindowEvent::Focused(false) if window.label().starts_with("play_memo_") => {
-                interface::shortcut::reset_memo_taskbar(window.app_handle(), window.label());
-                if window.label().starts_with("play_memo_scaled_") {
-                    let _ = window.close();
                 }
             }
             tauri::WindowEvent::Focused(false) if window.label() == "tray_menu" => {

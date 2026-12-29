@@ -119,11 +119,59 @@ mod memo_taskbar {
     }
 }
 
-#[cfg(windows)]
-pub(crate) fn reset_memo_taskbar(app: &AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        memo_taskbar::update(&window, None);
+// The Start menu can trigger both WebView focus loss and WM_CLOSE from
+// fullscreen teardown. Keep this WebView alive through the focus transition.
+// Register this handler once, even if the memo spans several fullscreen runs.
+pub(crate) fn on_memo_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let scaled = window.label().starts_with("play_memo_scaled_");
+    let restore_focus = match event {
+        tauri::WindowEvent::CloseRequested { api, .. } if scaled => {
+            api.prevent_close();
+            true
+        }
+        tauri::WindowEvent::Focused(false) => false,
+        _ => return,
+    };
+    let Some(memo) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
+    if !scaled {
+        memo_taskbar::update(&memo, None);
+    } else if let Err(error) = hide_scaled_memo(&memo, restore_focus) {
+        log::warn!("Failed to hide fullscreen play memo: {error}");
     }
+}
+
+fn hide_scaled_memo(window: &tauri::WebviewWindow, restore_focus: bool) -> tauri::Result<()> {
+    use windows::Win32::Foundation::HWND;
+    let hwnd = HWND(window.hwnd()?.0 as isize);
+    let display = live::current();
+    if let Some(owner) = display.as_ref().filter(|_| restore_focus) {
+        owner.return_from_memo(hwnd);
+    }
+    if window.is_visible()? {
+        window.hide()?;
+        memo_taskbar::update(window, None);
+    }
+    // The cursor worker resumes hit testing as soon as we detach. A still
+    // visible memo at the pointer position would look like a foreign window.
+    if let Some(owner) = display {
+        owner.detach_memo(hwnd);
+    }
+    Ok(())
+}
+
+// Only tracking completion or disabling the shortcut retires a cached memo.
+fn retire_memo(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    if !window.label().starts_with("play_memo_scaled_") {
+        return window.close();
+    }
+    let memo = window.clone();
+    window.run_on_main_thread(move || {
+        if let Err(error) = hide_scaled_memo(&memo, false).and_then(|_| memo.destroy()) {
+            log::warn!("Failed to release fullscreen play memo: {error}");
+        }
+    })
 }
 
 fn memo_game_id(label: &str) -> Option<i32> {
@@ -135,7 +183,7 @@ pub(crate) fn close_play_memos(app: &AppHandle, game: Option<i32>) {
     for (label, window) in app.webview_windows() {
         if let Some(id) = memo_game_id(&label) {
             if game.is_none() || game == Some(id) {
-                if let Err(error) = window.close() {
+                if let Err(error) = retire_memo(&window) {
                     log::warn!("Failed to close play memo: {error}");
                 }
             }
@@ -187,7 +235,7 @@ async fn toggle_play_memo(
             .screenshot_sessions()
             .contains(&target.session)
     {
-        return window.close();
+        return retire_memo(&window);
     }
     if window.is_minimized()? {
         window.unminimize()?;
@@ -201,23 +249,12 @@ async fn toggle_play_memo(
             if !display.attach_memo(hwnd) {
                 return window.close();
             }
-            let owner = Arc::downgrade(&display);
-            window.on_window_event(move |event| {
-                if let Some(d) = owner.upgrade() {
-                    match event {
-                        tauri::WindowEvent::CloseRequested { .. } => d.return_from_memo(hwnd),
-                        tauri::WindowEvent::Destroyed => d.detach_memo(hwnd),
-                        _ => {}
-                    }
-                }
-            });
             memo_taskbar::update(&window, Some(display.overlay.0));
             window.show()?;
             window.set_focus()
         })();
         if result.is_err() {
-            display.return_from_memo(hwnd);
-            display.detach_memo(hwnd);
+            // Use the same hide-before-detach path if showing or focusing failed.
             let _ = window.close();
         }
         return result;
@@ -387,6 +424,84 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires WebView2; creates one non-activating offscreen window"]
+    #[allow(deprecated)] // Pump a bounded number of Tauri events between assertions.
+    fn scaled_memo_survives_focus_loss_and_repeated_close() -> anyhow::Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::*,
+        };
+
+        let mut context = tauri::generate_context!();
+        context.config_mut().app.windows.clear();
+        context.config_mut().identifier = "moe.ryoha.launcherg.memo-test".into();
+        let closes = Arc::new(AtomicUsize::new(0));
+        let count = closes.clone();
+        let mut app = tauri::Builder::default()
+            .any_thread()
+            .on_window_event(move |window, event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+                on_memo_event(window, event);
+            })
+            .build(context)?;
+        app.run_iteration(|_, _| {});
+        let label = "play_memo_scaled_17";
+        let memo = tauri::WebviewWindowBuilder::new(
+            &app,
+            label,
+            tauri::WebviewUrl::External("about:blank".parse()?),
+        )
+        .incognito(true)
+        .decorations(false)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+        let hwnd = HWND(memo.hwnd()?.0 as isize);
+        let window = memo.as_ref().window();
+        for cycle in 1..=8 {
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    -30000,
+                    -30000,
+                    420,
+                    360,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                )?;
+            }
+            memo.show()?;
+            assert!(memo.is_visible()?);
+            // Simulate the WebView blur and the renderer's native close in both orders.
+            if cycle % 2 == 0 {
+                on_memo_event(&window, &tauri::WindowEvent::Focused(false));
+                assert!(!memo.is_visible()?);
+            }
+            unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))? };
+            memo.close()?;
+            for _ in 0..12 {
+                app.run_iteration(|_, _| {});
+            }
+            assert_eq!(closes.load(Ordering::Relaxed), cycle * 2);
+            assert!(!memo.is_visible()?);
+            on_memo_event(&window, &tauri::WindowEvent::Focused(false));
+            assert_eq!(app.get_webview_window(label).unwrap().hwnd()?, memo.hwnd()?);
+        }
+        close_play_memos(app.handle(), Some(17));
+        for _ in 0..12 {
+            app.run_iteration(|_, _| {});
+        }
+        assert!(app.get_webview_window(label).is_none());
+        app.cleanup_before_exit();
+        Ok(())
+    }
 
     #[test]
     fn memo_toggle_targets_only_game_memo_labels() {
