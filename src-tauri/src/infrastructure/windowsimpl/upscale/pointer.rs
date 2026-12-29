@@ -7,7 +7,7 @@ mod speed;
 
 use super::overlay::{GripGuard, Layout};
 use anyhow::{ensure, Result};
-use std::sync::{atomic::AtomicBool, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use windows::{
     core::{w, Error},
     Win32::{
@@ -118,6 +118,63 @@ struct CursorLayer {
     shown_at: Option<POINT>,
 }
 
+// Used at first display and when returning from an editable, unscaled WebView.
+fn acquire(
+    game: HWND,
+    layout: &Layout,
+    bounds: RECT,
+    active: impl Fn() -> bool,
+    returning: bool,
+) -> Result<bool> {
+    unsafe {
+        let limited = {
+            let mut state = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut previous = RECT::default();
+            GetClipCursor(&mut previous)?;
+            let applied = intersection(previous, bounds)
+                .ok_or_else(|| anyhow::anyhow!("cursor is confined outside the source window"))?;
+            let mut pos = POINT::default();
+            GetCursorPos(&mut pos)?;
+            ensure!(
+                active() && GetForegroundWindow() == game,
+                "source lost focus"
+            );
+            let capture = state.insert(Capture {
+                game,
+                previous,
+                applied,
+                hidden: false,
+                speed: None,
+            });
+            ClipCursor(Some(&applied))?;
+            // Windows can constrain the request to the virtual desktop.
+            // Compare the effective bounds when deciding what we own on exit.
+            let mut actual = RECT::default();
+            GetClipCursor(&mut actual)?;
+            capture.applied = actual;
+            if returning || !contains(actual, pos) {
+                if let Some(p) = layout.map(pos, true) {
+                    SetCursorPos(p.x, p.y)?;
+                }
+            }
+            ensure!(
+                MagShowSystemCursor(false).as_bool(),
+                "could not hide system cursor"
+            );
+            capture.hidden = true;
+            // Adjust once, after capture succeeded. Keep native input usable
+            // if Windows cannot read or change the pointer settings.
+            match speed::Adjustment::apply(layout) {
+                Ok(speed) => capture.speed = speed,
+                Err(error) => log::warn!("Failed to adjust fullscreen mouse speed: {error}"),
+            }
+            actual != bounds
+        };
+
+        Ok(limited)
+    }
+}
+
 impl Pointer {
     pub fn start(
         overlay: HWND,
@@ -137,50 +194,7 @@ impl Pointer {
                 area,
                 worker: None,
             };
-            let limited = {
-                let mut state = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
-                let mut previous = RECT::default();
-                GetClipCursor(&mut previous)?;
-                let applied = intersection(previous, bounds).ok_or_else(|| {
-                    anyhow::anyhow!("cursor is confined outside the source window")
-                })?;
-                let mut pos = POINT::default();
-                GetCursorPos(&mut pos)?;
-                ensure!(
-                    active() && GetForegroundWindow() == game,
-                    "source lost focus"
-                );
-                let capture = state.insert(Capture {
-                    game,
-                    previous,
-                    applied,
-                    hidden: false,
-                    speed: None,
-                });
-                ClipCursor(Some(&applied))?;
-                // Windows can constrain the request to the virtual desktop.
-                // Compare the effective bounds when deciding what we own on exit.
-                let mut actual = RECT::default();
-                GetClipCursor(&mut actual)?;
-                capture.applied = actual;
-                if !contains(actual, pos) {
-                    if let Some(p) = layout.map(pos, true) {
-                        SetCursorPos(p.x, p.y)?;
-                    }
-                }
-                ensure!(
-                    MagShowSystemCursor(false).as_bool(),
-                    "could not hide system cursor"
-                );
-                capture.hidden = true;
-                // Adjust once, after capture succeeded. Keep native input usable
-                // if Windows cannot read or change the pointer settings.
-                match speed::Adjustment::apply(layout) {
-                    Ok(speed) => capture.speed = speed,
-                    Err(error) => log::warn!("Failed to adjust fullscreen mouse speed: {error}"),
-                }
-                actual != bounds
-            };
+            let limited = acquire(game, layout, bounds, active, false)?;
             if limited {
                 on_limited();
             }
@@ -190,14 +204,8 @@ impl Pointer {
 
     // Start the unowned cursor window after the fullscreen window is visible
     // so it stays above it without linking the two threads' input queues.
-    pub fn follow(&mut self, game: HWND, layout: &Layout, active: Arc<AtomicBool>) -> Result<()> {
-        self.worker = Some(motion::Worker::start(
-            self.overlay,
-            game,
-            layout.clone(),
-            self.area.clone(),
-            active,
-        )?);
+    pub fn follow(&mut self, display: Arc<super::live::Display>) -> Result<()> {
+        self.worker = Some(motion::Worker::start(display, self.area.clone())?);
         Ok(())
     }
 
@@ -227,10 +235,7 @@ impl CursorLayer {
             let p = info.ptScreenPos;
             let mut clip = RECT::default();
             GetClipCursor(&mut clip)?;
-            if !contains(bounds, p)
-                || GetForegroundWindow() != game
-                || intersection(bounds, clip) != Some(clip)
-            {
+            if !contains(bounds, p) || intersection(bounds, clip) != Some(clip) {
                 return Ok(false);
             }
             // End scaling when a foreign window covers the input point.

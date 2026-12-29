@@ -1,3 +1,6 @@
+pub(crate) mod scaled;
+
+use crate::infrastructure::windowsimpl::upscale::live;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -21,7 +24,7 @@ const PAUSE_WIDTH: f64 = 184.0;
 const PAUSE_HEIGHT: f64 = 38.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct IndicatorBounds {
+pub(crate) struct IndicatorBounds {
     left: i32,
     top: i32,
     width: i32,
@@ -46,7 +49,19 @@ impl IndicatorBounds {
             && (self.top - margin..=self.top + self.height + margin).contains(&y)
     }
 
-    fn align(window: &tauri::WebviewWindow) -> anyhow::Result<Self> {
+    fn align(window: &tauri::WebviewWindow, reset_zoom: bool) -> anyhow::Result<Self> {
+        if let Some(display) = live::current() {
+            return Ok(scaled::place(
+                window,
+                &display,
+                scaled::Anchor::Top,
+                (PAUSE_WIDTH, PAUSE_HEIGHT),
+                6.,
+            )?);
+        }
+        if reset_zoom {
+            window.set_zoom(1.)?;
+        }
         let monitor = window
             .primary_monitor()?
             .ok_or_else(|| anyhow::anyhow!("主画面を確認できませんでした"))?;
@@ -99,10 +114,17 @@ impl PauseIndicator {
             self.watcher = Some(tauri::async_runtime::spawn(async move {
                 let mut last = None;
                 let mut layout_checked = Instant::now();
+                let mut display_id = None;
                 loop {
                     // Leaving a fullscreen game may change the resolution or DPI.
-                    if layout_checked.elapsed() >= Duration::from_secs(1) {
-                        if let Ok(current) = IndicatorBounds::align(&window) {
+                    let display = live::current();
+                    let id = display.as_ref().map(|d| d.id);
+                    if display_id != Some(id)
+                        || (id.is_none() && layout_checked.elapsed() >= Duration::from_secs(1))
+                    {
+                        if let Ok(current) = IndicatorBounds::align(&window, display_id != Some(id))
+                        {
+                            display_id = Some(id);
                             if bounds != current {
                                 bounds = current;
                                 last = None;
@@ -112,6 +134,9 @@ impl PauseIndicator {
                     }
                     let mut point = POINT::default();
                     if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                        if let Some(d) = display {
+                            point = d.cursor(point);
+                        }
                         let near = bounds.near(point.x, point.y, last.unwrap_or(false));
                         if last != Some(near) {
                             if channel.send(near).is_err() {
@@ -142,7 +167,7 @@ pub(crate) fn connect_pause_indicator(
 }
 
 #[cfg(windows)]
-fn window_pid(hwnd: HWND) -> Option<u32> {
+pub(super) fn window_pid(hwnd: HWND) -> Option<u32> {
     let mut pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     (thread != 0 && pid != 0).then_some(pid)
@@ -169,10 +194,14 @@ pub(crate) fn foreground_window() -> Option<(isize, u32)> {
 #[cfg(windows)]
 pub(crate) fn foreground_game_window() -> Option<(isize, ProcessKey)> {
     let hwnd = unsafe { GetForegroundWindow() };
+    Some((hwnd.0, game_process(hwnd)?))
+}
+
+pub(super) fn game_process(hwnd: HWND) -> Option<ProcessKey> {
     if !game_window(hwnd) {
         return None;
     }
-    Some((hwnd.0, query_process_key(window_pid(hwnd)?)?))
+    query_process_key(window_pid(hwnd)?)
 }
 
 #[cfg(not(windows))]
@@ -180,9 +209,16 @@ pub(crate) fn foreground_game_window() -> Option<(isize, ProcessKey)> {
     None
 }
 
+// Allow only the current fullscreen memo to stand in for its source during
+// pause and screenshot operations. Other foreground checks stay literal.
+pub(crate) fn control_game_window() -> Option<(isize, ProcessKey)> {
+    let hwnd = live::source(unsafe { GetForegroundWindow() });
+    Some((hwnd.0, game_process(hwnd)?))
+}
+
 pub(crate) fn refresh_control_target(app: &AppHandle, manager: &PauseManager) {
     let guard = manager.transition();
-    let foreground = foreground_game_window().map(|(_, process)| process);
+    let foreground = control_game_window().map(|(_, process)| process);
     let changed = manager.update_control_target(&guard, foreground);
     drop(guard);
     if changed {
@@ -233,7 +269,7 @@ fn show_pause_indicator(app: &AppHandle) -> anyhow::Result<()> {
         .get_webview_window("overlay")
         .ok_or_else(|| anyhow::anyhow!("一時停止の表示を準備できませんでした"))?;
     window.set_ignore_cursor_events(true)?;
-    let bounds = IndicatorBounds::align(&window)?;
+    let bounds = IndicatorBounds::align(&window, true)?;
     window.show()?;
     let mut state = pause_indicator().lock().unwrap_or_else(|e| e.into_inner());
     state.visible = Some((window, bounds));
@@ -335,7 +371,7 @@ fn apply_pause_transition(
     // with multiple games still requires an unambiguous foreground window.
     if !resume
         && !manager.has_single_tracking_session()
-        && !foreground_game_window().is_some_and(|(_, process)| process == target.process)
+        && !control_game_window().is_some_and(|(_, process)| process == target.process)
     {
         pause.rollback();
         anyhow::bail!("操作対象のウィンドウが切り替わりました");

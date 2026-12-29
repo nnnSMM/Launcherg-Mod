@@ -4,6 +4,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::domain::dmm_shortcut::StoreShortcutRequired;
+use crate::infrastructure::windowsimpl::upscale::live;
 use crate::usecase::pause_manager::ShortcutRegistration;
 use crate::usecase::process::CaptureTarget;
 
@@ -126,7 +127,8 @@ pub(crate) fn reset_memo_taskbar(app: &AppHandle, label: &str) {
 }
 
 fn memo_game_id(label: &str) -> Option<i32> {
-    label.strip_prefix("play_memo_")?.parse().ok()
+    let id = label.strip_prefix("play_memo_")?;
+    id.strip_prefix("scaled_").unwrap_or(id).parse().ok()
 }
 
 pub(crate) fn close_play_memos(app: &AppHandle, game: Option<i32>) {
@@ -146,7 +148,12 @@ async fn toggle_play_memo(
     target: CaptureTarget,
     game_hwnd: isize,
 ) -> tauri::Result<()> {
-    let label = format!("play_memo_{}", target.session.game_id);
+    let display = live::for_game(game_hwnd);
+    let label = if display.is_some() {
+        format!("play_memo_scaled_{}", target.session.game_id)
+    } else {
+        format!("play_memo_{}", target.session.game_id)
+    };
     let window = match app.get_webview_window(&label) {
         Some(window) if window.is_visible()? && !window.is_minimized()? => return window.close(),
         Some(window) => window,
@@ -181,11 +188,41 @@ async fn toggle_play_memo(
     {
         return window.close();
     }
-    #[cfg(windows)]
-    memo_taskbar::update(&window, Some(game_hwnd));
     if window.is_minimized()? {
         window.unminimize()?;
     }
+    if let Some(display) = display {
+        use super::logic::scaled::{place, Anchor};
+        use windows::Win32::Foundation::HWND;
+        let hwnd = HWND(window.hwnd()?.0 as isize);
+        let result = (|| {
+            place(&window, &display, Anchor::Center, (420., 360.), 0.)?;
+            if !display.attach_memo(hwnd) {
+                return window.close();
+            }
+            let owner = Arc::downgrade(&display);
+            window.on_window_event(move |event| {
+                if let Some(d) = owner.upgrade() {
+                    match event {
+                        tauri::WindowEvent::CloseRequested { .. } => d.return_from_memo(hwnd),
+                        tauri::WindowEvent::Destroyed => d.detach_memo(hwnd),
+                        _ => {}
+                    }
+                }
+            });
+            memo_taskbar::update(&window, Some(display.overlay.0));
+            window.show()?;
+            window.set_focus()
+        })();
+        if result.is_err() {
+            display.return_from_memo(hwnd);
+            display.detach_memo(hwnd);
+            let _ = window.close();
+        }
+        return result;
+    }
+    #[cfg(windows)]
+    memo_taskbar::update(&window, Some(game_hwnd));
     window.show()?;
     window.set_focus()
 }
@@ -257,7 +294,7 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
             if window.is_focused().unwrap_or(false) {
                 if let Err(error) = window.close() {
                     log::warn!("Failed to close play memo: {error}");
-                } else {
+                } else if !label.starts_with("play_memo_scaled_") {
                     super::logic::focus_tracking_game(modules.pause_manager(), id);
                 }
                 return;
@@ -265,7 +302,7 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
         }
     }
     if memo || app_handle.state::<ScreenshotShortcut>().matches(shortcut) {
-        if let Some((hwnd, process)) = super::logic::foreground_game_window() {
+        if let Some((hwnd, process)) = super::logic::control_game_window() {
             let sessions = modules.pause_manager().screenshot_sessions();
             if !sessions.is_empty() {
                 if let Some(target) = CaptureTarget::for_shortcut(&sessions, hwnd, process).await {
@@ -344,6 +381,9 @@ mod tests {
     #[test]
     fn memo_toggle_targets_only_game_memo_labels() {
         assert_eq!(memo_game_id("play_memo_42"), Some(42));
+        assert_eq!(memo_game_id("play_memo_scaled_42"), Some(42));
+        assert_eq!(memo_game_id("play_memo_scaled_-2"), Some(-2));
+        assert_eq!(memo_game_id("play_memo_scaled_42_other"), None);
         assert_eq!(memo_game_id("play_memo_-2"), Some(-2));
         for label in ["main", "overlay", "play_memo_", "play_memo_1_preview"] {
             assert_eq!(memo_game_id(label), None);

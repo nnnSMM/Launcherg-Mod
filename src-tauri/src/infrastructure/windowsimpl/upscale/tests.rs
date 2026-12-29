@@ -329,6 +329,7 @@ fn capture_to_present() -> Result<()> {
                     Arc::new(AtomicBool::new(true)),
                     || start.elapsed() < Duration::from_millis(3300),
                     || println!("Only part of the source accepts pointer input"),
+                    || {},
                 )
             })?;
             println!("Captured and presented {presented} frames of {client:?} on {r:?}");
@@ -396,6 +397,104 @@ fn texture(
     let mut data = None;
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut data))? };
     data.context("create texture")
+}
+
+#[test]
+#[ignore = "needs Direct3D 11, synthetic offscreen textures only"]
+fn screenshot_matches_complete_present_after_local_edits() -> Result<()> {
+    let device = d3d::create_d3d_device()?;
+    let ctx = unsafe { device.GetImmediateContext()? };
+    unsafe {
+        ctx.cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+    }
+    let (w, h) = (960u32, 720u32);
+    let source = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
+    let dst = texture(&device, 3840, 2160, D3D11_BIND_RENDER_TARGET, false)?;
+    let staging = texture(&device, 3840, 2160, D3D11_BIND_FLAG(0), true)?;
+    let mut rtv = None;
+    unsafe {
+        device.CreateRenderTargetView(&dst, None, Some(&mut rtv))?;
+    }
+    let layout = Layout::fit(
+        RECT {
+            left: -3840,
+            top: -50,
+            right: 0,
+            bottom: 2110,
+        },
+        RECT {
+            right: w as i32,
+            bottom: h as i32,
+            ..Default::default()
+        },
+    )?;
+    let crop = D3D11_BOX {
+        right: w,
+        bottom: h,
+        back: 1,
+        ..Default::default()
+    };
+    for recurrent in [false, true] {
+        let mut pipeline = if recurrent {
+            let mut model = Pipeline::recurrent(
+                &device,
+                w,
+                h,
+                gpu::RecurrentMode::Adaptive { scale: 3, fps: 60 },
+            )?;
+            model.force(1);
+            model
+        } else {
+            Pipeline::new(&device, BALANCED, w, h)?
+        };
+        let mut pixels: Vec<u32> = (0..w * h)
+            .map(|i| 0xff227744 ^ ((i % 101) * 0x010103))
+            .collect();
+        for edited in [false, true] {
+            if edited {
+                for y in 395..408 {
+                    pixels[y * w as usize + 440..y * w as usize + 465].fill(0xffe85422);
+                }
+            }
+            unsafe {
+                ctx.UpdateSubresource(&source, 0, None, pixels.as_ptr().cast(), w * 4, 0);
+            }
+            assert!(pipeline.accept(&source, &crop)?);
+            let damage = pipeline.draw(&rtv, &layout);
+            if recurrent && edited {
+                assert!(damage.is_some());
+            }
+            unsafe {
+                ctx.CopyResource(&staging, &dst);
+            }
+            let rendered = take::read_pixels(&ctx, &staging)?;
+            // No next capture or Present is required. The second shot on
+            // the same input exercises the idle and repeated capture paths.
+            for _ in 0..2 {
+                let shot = pipeline.snapshot(&layout)?;
+                let image = std::thread::spawn(move || shot.pixels()).join().unwrap()?;
+                assert_eq!(image.dimensions(), (2880, 2160));
+                for (y, row) in image.as_raw().chunks_exact(2880 * 4).enumerate() {
+                    let start = (y * 3840 + 480) * 4;
+                    let expected = &rendered[start..start + row.len()];
+                    if !row
+                        .chunks_exact(4)
+                        .zip(expected.chunks_exact(4))
+                        .all(|(rgba, bgra)| rgba == [bgra[2], bgra[1], bgra[0], 255])
+                    {
+                        anyhow::bail!(
+                            "different screenshot row {y}, recurrent={recurrent} edited={edited}"
+                        );
+                    }
+                }
+            }
+            if recurrent {
+                assert!(!pipeline.accept(&source, &crop)?);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn hardware_adapter(device: &ID3D11Device) -> Result<LUID> {

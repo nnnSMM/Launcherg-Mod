@@ -140,12 +140,15 @@ enum Source {
 }
 
 impl Source {
-    fn current(self, hwnd: isize, modules: &Modules) -> bool {
+    // Foreground focus is sampled by the renderer. Validate the identity
+    // of that same HWND without taking another sample during activation.
+    fn valid(self, hwnd: isize, modules: &Modules) -> bool {
+        let hwnd = windows::Win32::Foundation::HWND(hwnd);
         match self {
-            Self::Foreground(pid) => logic::foreground_window() == Some((hwnd, pid)),
+            Self::Foreground(pid) => logic::window_pid(hwnd) == Some(pid),
             Self::Tracked(session, process) => {
                 modules.pause_manager().session_for_process(session.process) == Some(session)
-                    && logic::foreground_game_window() == Some((hwnd, process))
+                    && logic::game_process(hwnd) == Some(process)
             }
         }
     }
@@ -195,18 +198,22 @@ async fn start(
     let result = std::thread::Builder::new()
         .name("game-upscale".into())
         .spawn(move || {
-            let current = || active.load(Ordering::Acquire) && source.current(hwnd, &modules);
+            let current = || {
+                active.load(Ordering::Acquire)
+                    && logic::foreground_window().is_some_and(|(front, _)| front == hwnd)
+                    && source.valid(hwnd, &modules)
+            };
             if !current() {
                 return;
             }
             let state = handle.state::<UpscaleShortcut>();
-            if let Err(error) = crate::infrastructure::windowsimpl::upscale::run(
+            let result = crate::infrastructure::windowsimpl::upscale::run(
                 hwnd,
                 &preset,
                 fps,
                 &state.warmup,
                 active.clone(),
-                || source.current(hwnd, &modules),
+                || source.valid(hwnd, &modules),
                 || {
                     let _ = handle.emit_to(
                         "main",
@@ -214,7 +221,10 @@ async fn start(
                         (0, "UPSCALE_POINTER_LIMITED"),
                     );
                 },
-            ) {
+                || super::super::command::refresh_screenshot_notification(&handle),
+            );
+            super::super::command::refresh_screenshot_notification(&handle);
+            if let Err(error) = result {
                 if current() {
                     log::warn!("Upscaling stopped: {error:#}");
                     let _ = handle.emit_to("main", "game-launch-notice", (0, "UPSCALE_FAILED"));

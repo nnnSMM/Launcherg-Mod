@@ -42,7 +42,7 @@
   let isMounted = false;
   let isLaunchModeReady = !isTauriRuntime;
   let overlayComponentPromise: Promise<ComponentModule> | null = null;
-  const memoGame = /^play_memo_(-?\d+)$/.exec(windowLabel);
+  const memoGame = /^play_memo_(?:scaled_)?(-?\d+)$/.exec(windowLabel);
   const playMemo = memoGame
     ? loadComponentWithDeadline(() => import("@/views/PlayMemo.svelte"), "component.playMemo")
     : null;

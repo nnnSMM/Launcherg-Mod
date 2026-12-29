@@ -185,6 +185,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONUP => {
+            let memo = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if memo.0 != 0 && GetForegroundWindow() == memo {
+                let _ = PostMessageW(memo, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
         WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -199,6 +206,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
 pub(super) struct GripGuard(pub HWND);
 
 impl GripGuard {
+    pub fn for_memo(overlay: HWND, screen: RECT, memo: HWND) -> Result<Self> {
+        let shield = Self::new(overlay, screen)?;
+        unsafe {
+            SetWindowLongPtrW(shield.0, GWLP_USERDATA, memo.0);
+        }
+        Ok(shield)
+    }
+
     pub fn new(overlay: HWND, r: RECT) -> Result<Self> {
         unsafe {
             let hwnd = CreateWindowExW(
@@ -290,14 +305,14 @@ impl Overlay {
         }
     }
 
-    pub fn pump(&self, game: HWND) -> bool {
+    pub fn pump(&self) -> bool {
         let mut msg = MSG::default();
         unsafe {
             for _ in 0..64 {
                 if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     break;
                 }
-                if msg.message == WM_QUIT || GetForegroundWindow() != game {
+                if msg.message == WM_QUIT {
                     return false;
                 }
                 DispatchMessageW(&msg);

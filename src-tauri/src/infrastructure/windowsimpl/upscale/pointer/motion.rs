@@ -1,16 +1,17 @@
 //! Cursor sampling must not wait for WGC, D3D readback, Present or the game's FPS.
-use super::{edges::Area, CursorLayer, GripGuard, Layout};
+use super::{
+    super::live::{Display, Focus},
+    edges::Area,
+    CursorLayer, GripGuard,
+};
 use anyhow::{ensure, Result};
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{atomic::Ordering, Arc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::{CloseHandle, BOOL, HANDLE, HWND, WAIT_FAILED, WAIT_OBJECT_0},
+    Foundation::{CloseHandle, BOOL, HANDLE, POINT, WAIT_FAILED, WAIT_OBJECT_0},
     Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK},
     System::Threading::{
         CreateEventW, CreateWaitableTimerExW, SetEvent, SetWaitableTimer,
@@ -38,19 +39,14 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn start(
-        overlay: HWND,
-        game: HWND,
-        layout: Layout,
-        area: Area,
-        active: Arc<AtomicBool>,
-    ) -> Result<Self> {
+    pub fn start(display: Arc<Display>, area: Area) -> Result<Self> {
         let stop = Handle(unsafe { CreateEventW(None, true, false, None)? });
         let event = stop.0;
+        let overlay = display.overlay;
         let thread = thread::Builder::new()
             .name("upscale-cursor".into())
             .spawn(move || {
-                if let Err(error) = follow(event, overlay, game, &layout, area, &active) {
+                if let Err(error) = follow(event, &display, area) {
                     log::warn!("Cursor tracking stopped: {error:#}");
                 }
                 // Present may be blocking the owner thread during Alt+Tab or
@@ -144,24 +140,19 @@ impl Clock {
     }
 }
 
-fn follow(
-    stop: HANDLE,
-    overlay: HWND,
-    game: HWND,
-    layout: &Layout,
-    area: Area,
-    active: &AtomicBool,
-) -> Result<()> {
+fn follow(stop: HANDLE, display: &Display, area: Area) -> Result<()> {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    let (overlay, game, layout) = (display.overlay, display.game, &display.layout);
+    let mut shield = None;
     let mut cursor = CursorLayer::new()?;
     for corner in area.corners {
         cursor.guards.push(GripGuard::new(overlay, corner)?);
     }
     let clock = Clock::new(stop);
     let mut last_move = Instant::now();
-    while active.load(Ordering::Acquire) {
+    while display.enabled.load(Ordering::Acquire) {
         let mut msg = MSG::default();
         unsafe {
             // Service the layered window on its owning thread.
@@ -175,8 +166,58 @@ fn follow(
                 DispatchMessageW(&msg);
             }
         }
+        let state = display.focus();
+        match state {
+            Focus::Lost => break,
+            Focus::Switching => {
+                if !clock.wait(1)? {
+                    break;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if let Focus::Memo(memo) = state {
+            if shield.is_none() {
+                // The memo is a real WebView above the scaled picture. Stop
+                // projecting the mouse and catch outside clicks before they
+                // reach the unscaled game or a window underneath.
+                let blocker = GripGuard::for_memo(overlay, layout.screen, memo)?;
+                let mut pos = POINT::default();
+                unsafe {
+                    GetCursorPos(&mut pos)?;
+                    let _ = ShowWindow(cursor.hwnd, SW_HIDE);
+                }
+                cursor.shown_at = None;
+                super::release_pointer();
+                if display.focus() == Focus::Memo(memo) {
+                    let pos = layout.project(pos);
+                    unsafe {
+                        SetCursorPos(pos.x, pos.y)?;
+                    }
+                }
+                shield = Some(blocker);
+            }
+            if !clock.wait(8)? {
+                break;
+            }
+            continue;
+        }
+        if shield.is_some() {
+            super::acquire(
+                game,
+                layout,
+                area.clip,
+                || display.enabled.load(Ordering::Acquire),
+                true,
+            )?;
+            drop(shield.take());
+        }
         let previous = cursor.shown_at;
         if !cursor.update(overlay, game, layout, area.clip)? {
+            if display.memo().0 != 0 {
+                continue;
+            }
             break;
         }
         if previous != cursor.shown_at {

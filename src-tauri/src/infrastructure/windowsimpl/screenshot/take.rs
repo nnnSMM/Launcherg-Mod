@@ -147,6 +147,14 @@ fn get_screenshot_data(hwnd: HWND) -> anyhow::Result<(SizeInt32, Vec<u8>)> {
         copy_texture
     };
 
+    let bits = read_pixels(&d3d_context, &texture)?;
+    Ok((item_size, bits))
+}
+
+pub(in crate::infrastructure::windowsimpl) fn read_pixels(
+    d3d_context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+) -> anyhow::Result<Vec<u8>> {
     let bits = unsafe {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         texture.GetDesc(&mut desc as *mut _);
@@ -187,7 +195,7 @@ fn get_screenshot_data(hwnd: HWND) -> anyhow::Result<(SizeInt32, Vec<u8>)> {
         bits
     };
 
-    Ok((item_size, bits))
+    Ok(bits)
 }
 
 fn save_bits_to_file(bits: Vec<u8>, item_size: SizeInt32, filepath: &str) -> anyhow::Result<()> {

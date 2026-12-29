@@ -21,7 +21,9 @@ macro_rules! shader {
 pub(super) const LEVELS: usize = 9;
 
 mod recurrent;
+mod snapshot;
 use recurrent::Recurrent;
+pub(super) use snapshot::Snapshot;
 
 struct Texture {
     data: ID3D11Texture2D,
@@ -308,13 +310,23 @@ impl Pipeline {
         output: &Option<ID3D11RenderTargetView>,
         layout: &super::Layout,
     ) -> Option<RECT> {
-        let ctx = &self.context;
-        let viewport = layout.viewport();
-        let screen = layout.screen;
         let damage = match &mut self.network {
             Network::Recurrent(net) => net.take_damage().and_then(|r| layout.damage(r)),
             Network::Fixed(_) => None,
         };
+        self.compose(output, layout, damage);
+        damage
+    }
+
+    fn compose(
+        &self,
+        output: &Option<ID3D11RenderTargetView>,
+        layout: &super::Layout,
+        damage: Option<RECT>,
+    ) {
+        let ctx = &self.context;
+        let viewport = layout.viewport();
+        let screen = layout.screen;
         unsafe {
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(output)), None);
             ctx.RSSetScissorRects(Some(&[damage.unwrap_or(layout.content)]));
@@ -332,6 +344,5 @@ impl Pipeline {
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&[None, None]));
         }
-        damage
     }
 }

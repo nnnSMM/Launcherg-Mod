@@ -2668,7 +2668,7 @@ fn tracking_capture_target(
 ) -> anyhow::Result<CaptureTarget> {
     let (target, _guard) = modules.pause_manager().tracking_game_guard(work_id, pid)
         .ok_or_else(|| anyhow::anyhow!("対象ゲームの追跡セッションを確認できません"))?;
-    let (hwnd, process) = super::logic::foreground_game_window()
+    let (hwnd, process) = super::logic::control_game_window()
         .ok_or_else(|| anyhow::anyhow!("撮影対象の前面ウィンドウを確認できません"))?;
     anyhow::ensure!(target.process == process, "対象ゲームを前面にしてください");
     Ok(CaptureTarget::direct(target, hwnd))
@@ -3312,20 +3312,47 @@ fn schedule_screenshot_notification_watchdog(handle: AppHandle, label: String) {
     });
 }
 
-fn screenshot_notification_position(handle: &AppHandle) -> Option<(f64, f64)> {
-    if let Ok(Some(monitor)) = handle.primary_monitor() {
-        let size = monitor.size();
-        let position = monitor.position();
-        let scale_factor = monitor.scale_factor();
-        let x = position.x as f64 / scale_factor + size.width as f64 / scale_factor
-            - SCREENSHOT_NOTIFICATION_WIDTH
-            - SCREENSHOT_NOTIFICATION_MARGIN;
-        let y = position.y as f64 / scale_factor + size.height as f64 / scale_factor
-            - SCREENSHOT_NOTIFICATION_HEIGHT
-            - SCREENSHOT_NOTIFICATION_MARGIN;
-        return Some((x, y));
+fn align_screenshot_notification(window: &WebviewWindow) -> tauri::Result<()> {
+    use super::logic::scaled::{place, Anchor};
+    let size = (
+        SCREENSHOT_NOTIFICATION_WIDTH,
+        SCREENSHOT_NOTIFICATION_HEIGHT,
+    );
+    if let Some(display) = crate::infrastructure::windowsimpl::upscale::live::current() {
+        // Native hit testing uses the smaller game coordinates while playing.
+        // Never route a click intended for the game to the preview window.
+        window.set_ignore_cursor_events(true)?;
+        place(
+            window,
+            &display,
+            Anchor::BottomRight,
+            size,
+            SCREENSHOT_NOTIFICATION_MARGIN,
+        )?;
+    } else {
+        window.set_ignore_cursor_events(false)?;
+        super::logic::scaled::place_on_primary(window, size, SCREENSHOT_NOTIFICATION_MARGIN)?;
     }
-    None
+    Ok(())
+}
+
+pub(crate) fn refresh_screenshot_notification(handle: &AppHandle) {
+    let app = handle.clone();
+    let _ = handle.run_on_main_thread(move || {
+        let notifications = app.state::<ScreenshotNotifications>();
+        let label = notifications
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|n| n.preview.is_some())
+            .map(|n| n.label.clone());
+        if let Some(window) = label.and_then(|label| app.get_webview_window(&label)) {
+            if let Err(error) = align_screenshot_notification(&window) {
+                log::warn!("Failed to align screenshot notification: {error}");
+            }
+        }
+    });
 }
 
 fn ensure_screenshot_notification(handle: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -3389,9 +3416,7 @@ fn spawn_screenshot_notification(handle: &AppHandle, file_path: &str) {
     let _ = handle.run_on_main_thread(move || {
         let result = (|| -> tauri::Result<()> {
             let window = ensure_screenshot_notification(&app)?;
-            if let Some((x, y)) = screenshot_notification_position(&app) {
-                window.set_position(tauri::LogicalPosition::new(x, y))?;
-            }
+            align_screenshot_notification(&window)?;
             let notifications = app.state::<ScreenshotNotifications>();
             let mut slot = notifications.0.lock().unwrap_or_else(|e| e.into_inner());
             let Some(notice) = slot.as_mut().filter(|n| n.label == window.label()) else {

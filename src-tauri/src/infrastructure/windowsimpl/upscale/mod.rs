@@ -1,4 +1,5 @@
 mod gpu;
+pub(crate) mod live;
 mod overlay;
 mod pointer;
 #[cfg(test)]
@@ -187,11 +188,16 @@ pub(crate) fn run(
     enabled: Arc<AtomicBool>,
     source_current: impl Fn() -> bool,
     on_limited_pointer: impl Fn(),
+    on_display: impl Fn(),
 ) -> Result<u64> {
     #[cfg(test)]
     let activation = Instant::now();
-    let active = || enabled.load(Ordering::Acquire) && source_current();
     let game = HWND(hwnd);
+    let active = || {
+        enabled.load(Ordering::Acquire)
+            && unsafe { GetForegroundWindow() == game }
+            && source_current()
+    };
     let _apartment = warmup.apartment();
     let _winrt = take::initialize_winrt()?;
     unsafe {
@@ -341,22 +347,35 @@ pub(crate) fn run(
     let started = Instant::now();
     let mut presented = 0;
     let mut checked = started;
+    let (display, requests) = live::Display::new(game, overlay.0, &layout, enabled.clone());
+    let mut _published = None;
     let mut pointer: Option<pointer::Pointer> = None;
     #[cfg(test)]
     let mut timing = tests::Timing::new(started);
-    while active() && unsafe { GetForegroundWindow() == game && !IsIconic(game).as_bool() } {
+    while enabled.load(Ordering::Acquire) && !unsafe { IsIconic(game).as_bool() } {
+        match display.focus() {
+            live::Focus::Switching => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            live::Focus::Lost => break,
+            _ if !source_current() => break,
+            _ => {}
+        }
         if checked.elapsed() >= Duration::from_millis(100) {
             if Layout::measure(game).ok().as_ref() != Some(&layout) {
                 break;
             }
             checked = Instant::now();
         }
-        if !overlay.pump(game) {
+        if !overlay.pump() {
             break;
         }
         if pointer.as_ref().is_some_and(pointer::Pointer::finished) {
             break;
         }
+        // Service the request even when WGC is idle, before accepting a new frame.
+        display.service(&requests, &pipeline);
         let frame = latest.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(frame) = frame {
             let pending = frame?;
@@ -404,7 +423,7 @@ pub(crate) fn run(
                         &on_limited_pointer,
                     )?;
                     let _ = ShowWindow(overlay.0, SW_SHOWNOACTIVATE);
-                    input.follow(game, &layout, enabled.clone())?;
+                    input.follow(display.clone())?;
                     pointer = Some(input);
                 }
                 if let Some(mut dirty) = damage {
@@ -435,6 +454,10 @@ pub(crate) fn run(
                             preparation.as_secs_f64() * 1e3,
                         );
                     }
+                }
+                if presented == 0 {
+                    _published = Some(display.publish());
+                    on_display();
                 }
                 presented += 1;
             }

@@ -166,8 +166,12 @@ fn main() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
-                .map_label(|label| if label == "main" { "untracked-main" } else { label })
-                .with_denylist(&["untracked-main", "overlay"])
+                .map_label(|label| match label {
+                    "main" => "untracked-main",
+                    _ if label.starts_with("play_memo_scaled_") => "untracked-scaled-memo",
+                    _ => label,
+                })
+                .with_denylist(&["untracked-main", "untracked-scaled-memo", "overlay"])
                 .build(),
         )
         .plugin(main_window_state::init())
@@ -196,6 +200,9 @@ fn main() {
             #[cfg(windows)]
             tauri::WindowEvent::Focused(false) if window.label().starts_with("play_memo_") => {
                 interface::shortcut::reset_memo_taskbar(window.app_handle(), window.label());
+                if window.label().starts_with("play_memo_scaled_") {
+                    let _ = window.close();
+                }
             }
             tauri::WindowEvent::Focused(false) if window.label() == "tray_menu" => {
                 let _ = window.hide();

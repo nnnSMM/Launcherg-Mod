@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
 
 use super::game_tracker::{query_process_key, screenshot_parent_process};
 use super::pause_manager::{PauseManager, ProcessKey, TrackingSession};
+use crate::infrastructure::windowsimpl::upscale::live;
 use crate::{
     domain::{file::encode_screenshot_thumbnail, windows::process::ProcessWindows},
     infrastructure::{util::atomic_move_no_clobber, windowsimpl::windows::WindowsExt},
@@ -167,6 +168,7 @@ pub(crate) struct CaptureTarget {
     pub session: TrackingSession,
     hwnd: isize,
     process: ProcessKey,
+    display: Option<u64>,
 }
 
 impl CaptureTarget {
@@ -175,6 +177,7 @@ impl CaptureTarget {
             session,
             hwnd,
             process: session.process,
+            display: live::for_game(hwnd).map(|d| d.id),
         }
     }
 
@@ -183,6 +186,7 @@ impl CaptureTarget {
         hwnd: isize,
         process: ProcessKey,
     ) -> Option<Self> {
+        let display = live::for_game(hwnd).map(|d| d.id);
         let find = |key| sessions.iter().find(|s| s.process == key).copied();
         let session = match find(process) {
             Some(session) => session,
@@ -192,21 +196,26 @@ impl CaptureTarget {
             session,
             hwnd,
             process,
+            display,
         })
     }
 
     fn validate(self, manager: &PauseManager, fullscreen: bool) -> anyhow::Result<()> {
-        use crate::interface::logic::{foreground_game_window, is_primary_monitor_window};
+        use crate::interface::logic::{control_game_window, is_primary_monitor_window};
         let target = self.session;
         let (current, _guard) = manager
             .tracking_game_guard(target.game_id, Some(target.process_id))
             .context("撮影対象の追跡セッションが終了しました")?;
         anyhow::ensure!(
-            current == target && foreground_game_window() == Some((self.hwnd, self.process)),
+            current == target && control_game_window() == Some((self.hwnd, self.process)),
             "撮影対象のウィンドウが切り替わりました"
         );
         anyhow::ensure!(
-            !fullscreen || is_primary_monitor_window(self.hwnd),
+            !fullscreen || live::for_game(self.hwnd).map(|d| d.id) == self.display,
+            "撮影中に全画面表示が切り替わりました"
+        );
+        anyhow::ensure!(
+            !fullscreen || self.display.is_some() || is_primary_monitor_window(self.hwnd),
             "全画面撮影はゲームがプライマリモニターにある場合に利用できます"
         );
         if self.process != target.process {
@@ -259,7 +268,14 @@ impl<R: WindowsExt + Send + Sync + 'static> ProcessUseCase<R> {
         self.capture_queue
             .take(move || {
                 target.validate(&manager, true)?;
-                let pixels = windows.process().capture_fullscreen()?;
+                // A stale request must not fall back to the primary desktop.
+                let pixels = match target.display {
+                    Some(id) => live::for_game(target.hwnd)
+                        .filter(|d| d.id == id)
+                        .context("全画面表示が切り替わりました")?
+                        .capture()?,
+                    None => windows.process().capture_fullscreen()?,
+                };
                 target.validate(&manager, true)?;
                 Ok(pixels)
             })
