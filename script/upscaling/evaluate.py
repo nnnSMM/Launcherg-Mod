@@ -110,7 +110,7 @@ def pointwise(h, w):
     return F.conv2d(h, w.view(h.size(1), -1).T[:, :, None, None])
 
 
-def channel_loop(lr, params, width, directional=False):
+def channel_loop(lr, params, width, directional=False, expand=False):
     # Recreate the precision boundaries and layout of the shipped shaders.
     def take(n):
         nonlocal params
@@ -130,22 +130,33 @@ def channel_loop(lr, params, width, directional=False):
         y = F.conv2d(F.pad(h, (size//2,)*4, mode="replicate"), w)
         return activate(y, take(output))
 
-    def activate(h, b):
+    def activate(h, b, slope=None):
         b = b.view(1, -1, 1, 1)
+        if slope is not None:
+            return h + (slope.view_as(b)-1)*((h+b).clamp_max(0)-b.clamp_max(0))
         return F.leaky_relu(h+b, 0.1)-F.leaky_relu(b, 0.1)
 
-    h = fp16(feature(luma(lr), 5, width))
+    if expand:
+        assert width == 8
+        w = take(25*16).view(5, 5, 1, 16).permute(3, 2, 0, 1)
+        b, proj, offset = take(16), take(16*8), take(8)
+        h = F.conv2d(F.pad(luma(lr), (2,)*4, mode="replicate"), w)
+        h = activate(h, b, take(16))
+        h = fp16(activate(pointwise(h, proj), offset, take(8)))
+    else:
+        h = fp16(feature(luma(lr), 5, width))
     if width == 8:
         h = conv(h, take(9*8*8))
         body = take(2*8*8).view(2, -1)
         bias = take(5*8).view(5, 8)
         gain = take(2*8).view(2, 8, 1, 1)
-        anchor = h = activate(h, bias[0])
+        slopes = take(5*8).view(5, 8) if expand else [None]*5
+        anchor = h = activate(h, bias[0], slopes[0])
         for i in range(4):
             h = pointwise(h, body[i % 2])
             if i >= 2:
                 h = h + anchor*gain[i-2]
-            h = activate(h, bias[i+1])
+            h = activate(h, bias[i+1], slopes[i+1])
         y = pointwise(h, take(8*4))
     else:
         assert width == 12
@@ -183,6 +194,7 @@ def reference():
     lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
     for name, scale, rgb in [
         ("fused8", 2, channel_loop(lr/255, weights("fused8"), 8)),
+        ("project8", 2, channel_loop(lr/255, weights("project8"), 8, expand=True)),
         ("direction", 2, channel_loop(lr/255, weights("direction"), 12, directional=True)),
         ("hybrid12", 2, channel_loop(lr/255, weights("hybrid12"), 12)),
         ("small", 2, preview(lr/255, weights("preview8"), 8)),
@@ -207,6 +219,7 @@ def render(lr, scale, models):
         for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
             yield "double" + str(2**i), pred
         yield "direction", channel_loop(lr, models["direction"], 12, directional=True)
+        yield "project8", channel_loop(lr, models["project8"], 8, expand=True)
         for name, n in (("fused8", 8), ("hybrid12", 12)):
             yield name, channel_loop(lr, models[name], n)
         for name, n in (("preview8", 8), ("compact12", 12), ("preview16", 16)):
@@ -222,7 +235,7 @@ def render(lr, scale, models):
 @torch.no_grad()
 def evaluate(folder, split, candidate=None, double=None):
     models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "compact12", "preview16",
-                                     "fused8", "hybrid12", "direction")}
+                                     "fused8", "project8", "hybrid12", "direction")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
@@ -253,7 +266,7 @@ def evaluate(folder, split, candidate=None, double=None):
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
                     sums[name] = sums.get(name, 0)+stats
-                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "fused8", "hybrid12", "direction"):
+                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "fused8", "project8", "hybrid12", "direction"):
                         key = (name, mode)
                         by_mode[key] = by_mode.get(key, 0) + stats[6]
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")

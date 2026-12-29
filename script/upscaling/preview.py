@@ -73,9 +73,11 @@ def validate(net, val):
     return (-10*torch.log10(sums/(len(val)*3*48*48))).item()
 
 
-def train(args):
+def train(args, warm_start=None):
     seed = 7207 if args.distill else 7206
-    if args.directional:
+    if args.expand:
+        seed = 18513
+    elif args.directional:
         seed = 6127
     elif args.channel_loop:
         seed = 8233 if args.width == 8 else 8234
@@ -87,7 +89,15 @@ def train(args):
     steps = 96000 if small else 52000
     rate = 0.00175 if small else 0.002
     mix = None
-    if args.directional:
+    if args.expand:
+        from channel_loop import Fused
+        net = Fused(expand=True).cuda()
+        steps, rate = 48000, 0.002
+        if warm_start is not None:
+            net.load_state_dict(warm_start)
+            net.refine()
+            steps, rate = 24000, 0.0007
+    elif args.directional:
         from evaluate import ROOT
         from spatial import Directional
         net = Directional().cuda()
@@ -146,7 +156,9 @@ def train(args):
             pred = net(source)
         diff = crop(pred-target)
         mse, edge = (45, 0.05) if teacher is not None else (12, 0.10)
-        if args.directional:
+        if args.expand:
+            mse, edge = (32, 0.065) if warm_start is None else (90, 0.04)
+        elif args.directional:
             mse = 32
         elif args.channel_loop:
             mse = 32 if small else 24
@@ -161,6 +173,7 @@ def train(args):
         opt.step()
 
     modes = ("box", "bilinear", "bicubic")
+    checkpoint = None
     best = -float("inf")
     start = time.monotonic()
     graphs = []
@@ -183,11 +196,20 @@ def train(args):
             print(i + 1, round(score, 5), round(time.monotonic()-start, 2), flush=True)
             if score > best and (not args.directional or i >= len(mix)):
                 best = score
+                if args.expand and warm_start is None:
+                    checkpoint = {k: v.detach().clone() for k, v in net.state_dict().items()}
+                    continue
                 # Fold the validation-selected gain into both output paths.
                 gain = 1.05 if args.distill or args.channel_loop or args.directional else 1.
+                if args.expand:
+                    gain = 1.10
                 net.export(args.output, gain)
                 if standard12 and not args.distill:
                     torch.save(net.state_dict(), args.output.with_suffix(".pt"))
+    if args.expand and warm_start is None:
+        if checkpoint is None:
+            raise RuntimeError("Projection warm-up failed to produce a valid checkpoint")
+        return checkpoint
 
 
 if __name__ == "__main__":
@@ -199,8 +221,11 @@ if __name__ == "__main__":
     stage.add_argument("--resume", type=Path, help="Insert a second pass into a 12-channel checkpoint")
     stage.add_argument("--distill", type=Path, help="Fine-tune a repeated 12-channel checkpoint")
     stage.add_argument("--channel-loop", action="store_true", help="Use a fused channel loop at width 8 or 12")
+    stage.add_argument("--expand", action="store_true", help="Project 16 spatial features to an 8-channel loop")
     stage.add_argument("--directional", action="store_true", help="Prune hybrid12 by spatial direction")
     args = p.parse_args()
+    if args.expand and args.width != 8:
+        p.error("Feature projection requires width 8")
     if args.directional and args.width != 12:
         p.error("Spatial pruning requires width 12")
     if args.channel_loop and args.width not in (8, 12):
@@ -208,4 +233,5 @@ if __name__ == "__main__":
     if (args.resume or args.distill) and args.width != 12:
         p.error("Only the 12-channel model has a repeated block")
     with torch.cuda.stream(torch.cuda.Stream()):
-        train(args)
+        warm_start = train(args) if args.expand else None
+        train(args, warm_start)
