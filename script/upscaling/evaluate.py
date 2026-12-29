@@ -7,6 +7,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from spatial import SITES
 from loop import down, up, luma, read
 from train import crop, metrics
 
@@ -109,16 +110,23 @@ def pointwise(h, w):
     return F.conv2d(h, w.view(h.size(1), -1).T[:, :, None, None])
 
 
-def channel_loop(lr, params, width):
+def channel_loop(lr, params, width, directional=False):
     # Recreate the precision boundaries and layout of the shipped shaders.
     def take(n):
         nonlocal params
         value, params = params[:n], params[n:]
         return value
 
-    def feature(h, size, output):
+    def feature(h, size, output, sparse=False):
         n = h.size(1)
-        w = take(size*size*n*output).view(size, size, n, output).permute(3, 2, 0, 1)
+        if sparse:
+            # Restore the 4-channel groups stored for each spatial offset.
+            w = params.new_zeros(9, 3, 4, output)
+            for k, group in SITES:
+                w[k, group] = take(4*output).view(4, output)
+        else:
+            w = take(size*size*n*output)
+        w = w.view(size, size, n, output).permute(3, 2, 0, 1)
         y = F.conv2d(F.pad(h, (size//2,)*4, mode="replicate"), w)
         return activate(y, take(output))
 
@@ -142,7 +150,7 @@ def channel_loop(lr, params, width):
     else:
         assert width == 12
         for i in range(4):
-            h = feature(h, 3, 12)
+            h = feature(h, 3, 12, sparse=directional and i != 1)
             if i == 1:
                 anchor = h
                 first, second = take(2*12*12).view(2, -1)
@@ -175,6 +183,7 @@ def reference():
     lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
     for name, scale, rgb in [
         ("fused8", 2, channel_loop(lr/255, weights("fused8"), 8)),
+        ("direction", 2, channel_loop(lr/255, weights("direction"), 12, directional=True)),
         ("hybrid12", 2, channel_loop(lr/255, weights("hybrid12"), 12)),
         ("small", 2, preview(lr/255, weights("preview8"), 8)),
         ("compact", 2, preview(lr/255, weights("compact12"), 12)),
@@ -197,6 +206,7 @@ def render(lr, scale, models):
     if scale == 2:
         for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
             yield "double" + str(2**i), pred
+        yield "direction", channel_loop(lr, models["direction"], 12, directional=True)
         for name, n in (("fused8", 8), ("hybrid12", 12)):
             yield name, channel_loop(lr, models[name], n)
         for name, n in (("preview8", 8), ("compact12", 12), ("preview16", 16)):
@@ -212,7 +222,7 @@ def render(lr, scale, models):
 @torch.no_grad()
 def evaluate(folder, split, candidate=None, double=None):
     models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "compact12", "preview16",
-                                     "fused8", "hybrid12")}
+                                     "fused8", "hybrid12", "direction")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
@@ -243,7 +253,7 @@ def evaluate(folder, split, candidate=None, double=None):
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
                     sums[name] = sums.get(name, 0)+stats
-                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "fused8", "hybrid12"):
+                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "fused8", "hybrid12", "direction"):
                         key = (name, mode)
                         by_mode[key] = by_mode.get(key, 0) + stats[6]
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")

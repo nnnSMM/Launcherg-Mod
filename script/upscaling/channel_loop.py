@@ -80,10 +80,16 @@ class Hybrid(nn.Module):
         self.detail = nn.Conv2d(12, 4, 3, bias=False)
         self.skip = nn.Parameter(torch.zeros(4, 1, 3, 3))
 
+    def spatial_kernel(self, index, weight):
+        return weight
+
+    def write_spatial(self, f, index, weight):
+        kernel(f, weight)
+
     def forward(self, x, inference=False):
         h = luma(x)
         for i, layer in enumerate(self.convs):
-            w = layer.weight if i else highpass(layer.weight)
+            w = self.spatial_kernel(i, layer.weight) if i else highpass(layer.weight)
             z = F.conv2d(F.pad(h, (1 if i else 2,)*4, mode="replicate"), w)
             h = activate(z, self.bias[i])
             if i == 2:
@@ -99,7 +105,10 @@ class Hybrid(nn.Module):
     def export(self, path, gain):
         with path.open("wb") as f:
             for i, layer in enumerate(self.convs):
-                kernel(f, layer.weight if i else highpass(layer.weight))
+                if i:
+                    self.write_spatial(f, i, layer.weight)
+                else:
+                    kernel(f, highpass(layer.weight))
                 write(f, self.bias[i])
                 if i == 2:
                     for op in self.body:

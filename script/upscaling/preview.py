@@ -75,7 +75,9 @@ def validate(net, val):
 
 def train(args):
     seed = 7207 if args.distill else 7206
-    if args.channel_loop:
+    if args.directional:
+        seed = 6127
+    elif args.channel_loop:
         seed = 8233 if args.width == 8 else 8234
     elif args.width != 12:
         seed = 7205
@@ -85,14 +87,22 @@ def train(args):
     steps = 96000 if small else 52000
     rate = 0.00175 if small else 0.002
     mix = None
-    if args.channel_loop:
+    if args.directional:
+        from evaluate import ROOT
+        from spatial import Directional
+        net = Directional().cuda()
+        net.initialize(ROOT / "hybrid12.bin")
+        steps, rate = 40000, 0.00078
+        mix = torch.linspace(1., 0., steps//3, device="cuda")
+    elif args.channel_loop:
         from channel_loop import Fused, Hybrid
         net = (Fused() if small else Hybrid()).cuda()
         steps, rate = (80000, 0.002) if small else (68000, 0.00155)
     else:
         net = Preview(args.width, 4 if small else 5).cuda()
     teacher = None
-    if args.width == 12 and not args.channel_loop:
+    standard12 = args.width == 12 and not (args.channel_loop or args.directional)
+    if standard12:
         steps, rate = 68000, 0.00155
         if args.resume or args.distill:
             if args.resume:
@@ -136,7 +146,9 @@ def train(args):
             pred = net(source)
         diff = crop(pred-target)
         mse, edge = (45, 0.05) if teacher is not None else (12, 0.10)
-        if args.channel_loop:
+        if args.directional:
+            mse = 32
+        elif args.channel_loop:
             mse = 32 if small else 24
         loss = (diff.abs() + mse*diff.square()).mean()
         loss += edge*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
@@ -155,7 +167,7 @@ def train(args):
     for i, idx in enumerate(indices):
         lr.copy_(schedule[i])
         if mix is not None:
-            net.mix.copy_(mix[min(4999, i)])
+            net.mix.copy_(mix[min(len(mix)-1, i)])
         torch.index_select(data, 0, idx, out=batch)
         if i < 12:
             step(modes[i % 3], i)
@@ -169,11 +181,12 @@ def train(args):
         if (i + 1) % 2000 == 0 or i == 199 or i + 1 == steps:
             score = validate(net, val)
             print(i + 1, round(score, 5), round(time.monotonic()-start, 2), flush=True)
-            if score > best:
+            if score > best and (not args.directional or i >= len(mix)):
                 best = score
                 # Fold the validation-selected gain into both output paths.
-                net.export(args.output, 1.05 if args.distill or args.channel_loop else 1.)
-                if args.width == 12 and not (args.distill or args.channel_loop):
+                gain = 1.05 if args.distill or args.channel_loop or args.directional else 1.
+                net.export(args.output, gain)
+                if standard12 and not args.distill:
                     torch.save(net.state_dict(), args.output.with_suffix(".pt"))
 
 
@@ -186,7 +199,10 @@ if __name__ == "__main__":
     stage.add_argument("--resume", type=Path, help="Insert a second pass into a 12-channel checkpoint")
     stage.add_argument("--distill", type=Path, help="Fine-tune a repeated 12-channel checkpoint")
     stage.add_argument("--channel-loop", action="store_true", help="Use a fused channel loop at width 8 or 12")
+    stage.add_argument("--directional", action="store_true", help="Prune hybrid12 by spatial direction")
     args = p.parse_args()
+    if args.directional and args.width != 12:
+        p.error("Spatial pruning requires width 12")
     if args.channel_loop and args.width not in (8, 12):
         p.error("Channel loops require width 8 or 12")
     if (args.resume or args.distill) and args.width != 12:
