@@ -7,6 +7,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from detail import Detail
 from spatial import SITES
 from loop import down, up, luma, read
 from train import crop, metrics
@@ -214,7 +215,7 @@ def reference():
         ("small", 2, preview(lr/255, weights("preview8"), 8)),
         ("compact", 2, preview(lr/255, weights("compact12"), 12)),
         ("medium", 2, preview(lr/255, weights("preview16"), 16)),
-        ("loop2", 2, list(double_recurrent(lr/255, weights("loop2"), packed=True))[-1]),
+        ("detail", 2, Detail(ROOT / "detail.bin").cuda().eval()(lr/255, True)),
         ("loop3", 3, list(recurrent(lr/255, 3, weights("loop"), packed=True))[-1]),
     ]:
         a = 15*scale
@@ -242,21 +243,23 @@ def render(lr, scale, models):
         for i, pred in enumerate(double_recurrent(lr, models["loop2"], packed=True)):
             if i >= 2:
                 yield "final" + str(2**i), pred
+        yield "detail", models["detail"](lr, True)
     else:
         for i, pred in enumerate(recurrent(lr, scale, models["loop"], packed=True)):
             yield "packed" + str(2**i), pred
 
 
 @torch.no_grad()
-def evaluate(folder, split, candidate=None, double=None):
+def evaluate(folder, split, candidate=None, double=None, detail=None):
     models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "compact12", "preview16",
                                      "fused8", "project8", "guide8", "hybrid12", "direction")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
+    models["detail"] = Detail(detail or ROOT / "detail.bin").cuda().eval()
     if candidate:
         models["loop"] = torch.from_numpy(np.fromfile(candidate, dtype="<f4")).cuda()
     data, = read(folder, split)
     for scale in (2, 3):
-        if double and scale != 2:
+        if (double or detail) and scale != 2:
             continue
         sums = {}
         by_mode = {}
@@ -281,7 +284,7 @@ def evaluate(folder, split, candidate=None, double=None):
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
                     sums[name] = sums.get(name, 0)+stats
-                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "fused8", "project8", "guide8", "hybrid12", "direction"):
+                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "detail", "fused8", "project8", "guide8", "hybrid12", "direction"):
                         key = (name, mode)
                         by_mode[key] = by_mode.get(key, 0) + stats[6]
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")
@@ -308,7 +311,7 @@ def pairs(folder):
     # Partial, full and occluded frames in both directions. Check that the
     # entire signal outside the theoretical dependency area stays identical.
     params = weights("loop")
-    params2 = weights("loop2")
+    model2 = Detail(ROOT / "detail.bin").cuda().eval()
     changed2 = F.max_pool2d(edits[:, None], 23, stride=1, padding=11)
     maximum = 0
     maximum2 = 0
@@ -318,7 +321,7 @@ def pairs(folder):
         pred = list(recurrent(x, 3, params, packed=True))[-1].clamp(0, 1)
         outside = 1-F.interpolate(mask[None], scale_factor=3)[0]
         maximum = max(maximum, ((pred[0]-pred[1]).abs()*outside).max().item())
-        pred2 = list(double_recurrent(x, params2, packed=True))[-1].clamp(0, 1)
+        pred2 = model2(x, True).clamp(0, 1)
         outside2 = 1-F.interpolate(mask2[None], scale_factor=2)[0]
         maximum2 = max(maximum2, ((pred2[0]-pred2[1]).abs()*outside2).max().item())
         # Structural probe only. Nonzero global response normalization couples
@@ -337,12 +340,14 @@ if __name__ == "__main__":
     parser.add_argument("rgb", type=Path)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--candidate", type=Path, help="Alternative recurrent weights for validation only")
-    parser.add_argument("--double", type=Path, help="Validate a new 2x model")
+    parser.add_argument("--double", type=Path, help="Validate a legacy four-exit 2x model")
+    parser.add_argument("--detail", type=Path, help="Validate a 2x model exported by detail.py")
     args = parser.parse_args()
     torch.backends.cudnn.allow_tf32 = False
-    if args.test and (args.candidate or args.double):
+    custom = args.candidate or args.double or args.detail
+    if args.test and custom:
         parser.error("Select a model using validation before running the held-out test")
-    if not args.test and not args.candidate and not args.double:
+    if not args.test and not custom:
         reference()
         pairs(args.rgb)
-    evaluate(args.rgb, "test" if args.test else "validation", args.candidate, args.double)
+    evaluate(args.rgb, "test" if args.test else "validation", args.candidate, args.double, args.detail)

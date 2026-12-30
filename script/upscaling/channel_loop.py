@@ -60,7 +60,7 @@ class Fused(nn.Module):
 
     @torch.no_grad()
     def add_guide(self, path):
-        """Start from project8. Both extra paths initially contribute zero."""
+        """Start from project8 or continue from a deployed guide8 buffer."""
         self.refine()
         data = torch.from_numpy(np.fromfile(path, dtype="<f4"))
 
@@ -83,18 +83,27 @@ class Fused(nn.Module):
         take(self.gain)
         take(self.slope)
         take(self.out.weight, True)
-        take(self.skip, True)
-        if data.numel():
-            raise ValueError("Unexpected project8 weights")
-        # Undo the output gain in project8 before resuming training.
-        self.out.weight.div_(1.10)
-        self.skip.div_(1.10)
         self.guide = nn.Conv2d(8, 4, 3, bias=False)
         self.register_buffer("axes", torch.tensor([[0., 1., 0.], [1., 1., 1.], [0., 1., 0.]]))
         self.updates = nn.Conv2d(4, 16, 1, bias=False)
         self.detail = nn.Conv2d(4, 4, 1, bias=False)
         nn.init.zeros_(self.updates.weight)
         nn.init.zeros_(self.detail.weight)
+        if data.numel() == self.skip.numel():
+            # Undo project8's output gain before learning the new paths.
+            self.out.weight.div_(1.10)
+            take(self.skip, True)
+            self.skip.div_(1.10)
+        elif data.numel() == 160 + 64 + 16 + self.skip.numel():
+            self.guide.weight.zero_()
+            self.guide.weight.permute(2, 3, 1, 0)[self.axes.bool()] = data[:160].view(5, 8, 4)
+            data = data[160:]
+            for w in self.updates.weight.chunk(2):
+                take(w, True)
+            take(self.detail.weight, True)
+            take(self.skip, True)
+        else:
+            raise ValueError("Expected project8 or guide8 weights")
 
     def forward(self, x, inference=False):
         z = F.conv2d(F.pad(luma(x), (2,)*4, mode="replicate"), highpass(self.pre.weight))

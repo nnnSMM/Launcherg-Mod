@@ -1,5 +1,10 @@
 // Bind one set of weights per dispatch so FXC can use constant offsets.
-cbuffer Parameters : register(b0) { float4 kernel[576]; };
+cbuffer Parameters : register(b0) {
+    float4 kernel[576];
+#ifndef FIRST
+    float4 shift[4];
+#endif
+};
 cbuffer Work : register(b1) { uint4 tiles[4096]; };
 Texture2D<float4> image : register(t0);
 Texture2DArray<float4> previous : register(t1);
@@ -35,7 +40,9 @@ void update2(uint3 id : SV_DispatchThreadID) {
     }
     [unroll] for (int b = 0; b < 4; ++b) {
 #ifndef FIRST
-        v[b] = max(v[b], 0.1*v[b]);
+        // Learn where each feature changes slope, keeping flat regions at zero.
+        float4 x = v[b] + shift[b];
+        v[b] = max(x, 0.1*x) - max(shift[b], 0.1*shift[b]);
 #endif
         state[int3(pos,b)] = v[b];
     }

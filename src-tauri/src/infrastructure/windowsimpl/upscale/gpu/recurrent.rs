@@ -4,8 +4,11 @@ mod budget;
 use budget::{Budget, Timer};
 
 const WEIGHTS: &[u8; 25_984] = include_bytes!("../loop.bin");
-const DOUBLE: &[u8; 89_856] = include_bytes!("../loop2.bin");
-const DOUBLE_BODY: usize = (432 + 6 * 2304) * 4;
+// RGB encoder and linear anchor, then five kernels with per-channel shifts.
+const DOUBLE_START: usize = (432 + 2304) * 4;
+const DOUBLE_LAYER: usize = (2304 + 16) * 4;
+const DOUBLE_BODY: usize = DOUBLE_START + 5 * DOUBLE_LAYER;
+const DOUBLE: &[u8; DOUBLE_BODY + 2052 * 4] = include_bytes!("../detail.bin");
 const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
 const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
@@ -301,7 +304,10 @@ impl Program {
                 constants: constants(device, data)?,
             })
         };
-        let layer = |i: usize| &DOUBLE[(432 + i * 2304) * 4..(432 + (i + 1) * 2304) * 4];
+        let layer = |i: usize| {
+            let start = DOUBLE_START + i * DOUBLE_LAYER;
+            &DOUBLE[start..start + DOUBLE_LAYER]
+        };
         let mut passes = Vec::new();
         let mut add = |layer, source, target, injection| {
             passes.push(Pass {
@@ -317,9 +323,14 @@ impl Program {
             Some(1),
             false,
         );
-        add(make(shader!("first2"), layer(0))?, Some(1), Some(0), false);
+        add(
+            make(shader!("first2"), &DOUBLE[432 * 4..DOUBLE_START])?,
+            Some(1),
+            Some(0),
+            false,
+        );
         let update = shader(device, shader!("update2"))?;
-        let shared = (1..4)
+        let shared = (0..3)
             .map(|i| {
                 Ok(Layer {
                     shader: update.clone(),
@@ -338,21 +349,21 @@ impl Program {
         );
         add(shared[1].clone(), Some(1), Some(2), false);
         add(shared[2].clone(), Some(2), Some(1), false);
-        add(make(shader!("feedback"), layer(4))?, Some(1), Some(2), true);
+        add(make(shader!("feedback"), layer(3))?, Some(1), Some(2), true);
         add(shared[0].clone(), Some(2), Some(1), false);
         add(shared[1].clone(), Some(1), Some(2), false);
         add(shared[2].clone(), Some(2), Some(1), false);
         add(
             Layer {
                 shader: update,
-                constants: constants(device, layer(5))?,
+                constants: constants(device, layer(4))?,
             },
             Some(1),
             Some(2),
             false,
         );
         add(
-            make(shader!("decode2"), &DOUBLE[DOUBLE_BODY + 3 * 2052 * 4..])?,
+            make(shader!("decode2"), &DOUBLE[DOUBLE_BODY..])?,
             Some(2),
             None,
             false,
@@ -869,19 +880,22 @@ mod tests {
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect();
-        assert_eq!(two.len(), 432 + 6 * 2304 + 4 * 2052);
-        for head in two[DOUBLE_BODY / 4..].chunks_exact(2052) {
-            for c in 0..36 {
-                assert!((0..9).map(|k| head[1728 + k * 36 + c]).sum::<f32>().abs() < 1e-5);
-            }
+        assert_eq!(two.len(), 432 + 6 * 2304 + 5 * 16 + 2052);
+        let head = &two[DOUBLE_BODY / 4..];
+        for c in 0..36 {
+            assert!((0..9).map(|k| head[1728 + k * 36 + c]).sum::<f32>().abs() < 1e-5);
         }
         assert!(two.iter().all(|w| w.is_finite()));
         for c in 0..48 {
             assert!((0..9).map(|k| two[k * 48 + c]).sum::<f32>().abs() < 1e-5);
         }
-        assert!(two[432 + 4 * 2304..432 + 5 * 2304]
+        let feedback = (DOUBLE_START + 3 * DOUBLE_LAYER) / 4;
+        assert!(two[feedback..feedback + 2304]
             .iter()
             .any(|w| w.abs() > 1e-4));
+        for layer in two[DOUBLE_START / 4..DOUBLE_BODY / 4].chunks_exact(2320) {
+            assert!(layer[2304..].iter().any(|b| b.abs() > 1e-4));
+        }
     }
 
     #[test]
