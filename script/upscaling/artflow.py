@@ -26,7 +26,7 @@ EXPORTS = {
 }
 
 
-def artflow(path, device="cuda"):
+def read_layers(path, device="cuda"):
     src = path.read_text(encoding="utf-8-sig")
     # Both checked exports end with a separate pixel-shuffle pass.
     depth = EXPORTS.get(hashlib.sha256(src.encode()).hexdigest())
@@ -46,6 +46,12 @@ def artflow(path, device="cuda"):
             assert not kernel[:, 3].count_nonzero()
             kernel = kernel[:, :3]
         layers.append((kernel.to(device), bias.to(device)))
+    return layers
+
+
+def artflow(path, device="cuda"):
+    layers = read_layers(path, device)
+    depth = len(layers)
 
     def apply(x):
         h = x

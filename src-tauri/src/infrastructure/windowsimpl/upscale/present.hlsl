@@ -14,6 +14,10 @@ Texture2D<float4> image : register(t0);
 Texture2D<float4> correction : register(t1);
 SamplerState linearClamp : register(s0);
 
+float4 displayRgb(Vertex v) : SV_Target {
+    return float4(correction.SampleLevel(linearClamp, v.uv, 0).rgb, 1);
+}
+
 float4 display(Vertex v) : SV_Target {
     float3 rgb = image.SampleLevel(linearClamp, v.uv, 0).rgb;
     return float4(saturate(rgb + correction.SampleLevel(linearClamp, v.uv, 0).xxx), 1);

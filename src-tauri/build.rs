@@ -160,6 +160,8 @@ fn main() {
     compile_shader("fullscreen.cso", present, s!("fullscreen"), s!("vs_5_0"));
     compile_shader("display.cso", present, s!("display"), s!("ps_5_0"));
     compile_shader("packed.cso", present, s!("displayPacked"), s!("ps_5_0"));
+    #[cfg(feature = "local-upscale")]
+    compile_shader("local-rgb.cso", present, s!("displayRgb"), s!("ps_5_0"));
     let recurrent = include_str!("src/infrastructure/windowsimpl/upscale/loop.hlsl");
     compile_shader(
         "compare.cso",

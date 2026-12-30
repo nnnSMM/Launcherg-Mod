@@ -245,7 +245,17 @@ pub(crate) fn run(
         } else {
             2
         };
-        Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Adaptive { scale, fps })?
+        let mode = gpu::RecurrentMode::Adaptive { scale, fps };
+        #[cfg(feature = "local-upscale")]
+        let mode = if scale == 2
+            && (w, h) == (1920, 1080)
+            && std::env::var_os("LAUNCHERG_LOCAL_SR").is_some()
+        {
+            gpu::RecurrentMode::Local { baseline: false }
+        } else {
+            mode
+        };
+        Pipeline::recurrent(&device, w, h, mode)?
     } else {
         Pipeline::new(&device, model, w, h)?
     };

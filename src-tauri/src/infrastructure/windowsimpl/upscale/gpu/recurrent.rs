@@ -1,6 +1,8 @@
 use super::*;
 
 mod budget;
+#[cfg(feature = "local-upscale")]
+mod local;
 use budget::{Budget, Timer};
 
 const WEIGHTS: &[u8; 25_984] = include_bytes!("../loop.bin");
@@ -394,6 +396,8 @@ impl Program {
 }
 
 pub(super) struct Recurrent {
+    #[cfg(feature = "local-upscale")]
+    local: Option<local::Model>,
     plan: Plan,
     scale: u32,
     previous: Texture,
@@ -413,15 +417,25 @@ impl Recurrent {
         device: &ID3D11Device,
         width: u32,
         height: u32,
-        scale: u32,
-        fps: Option<u32>,
+        mode: RecurrentMode,
     ) -> Result<Self> {
+        let scale = mode.scale();
         let plan = Plan::new(width, height);
         // The fixed guide needs only two FP16 float4s per input pixel.
-        let (state_count, slices) = if fps.is_some() { (3, 4) } else { (1, 2) };
+        let (fps, state_count, slices) = match mode {
+            RecurrentMode::Adaptive { fps, .. } => (Some(fps), 3, 4),
+            RecurrentMode::Guide8 => (None, 1, 2),
+            #[cfg(feature = "local-upscale")]
+            RecurrentMode::Local { .. } => (None, 0, 0),
+        };
         let bytes = width as u64
             * height as u64
             * (state_count * slices as u64 * 8 + 8 + 8 * scale as u64 * scale as u64);
+        #[cfg(feature = "local-upscale")]
+        let bytes = match mode {
+            RecurrentMode::Local { baseline } => bytes + local::Model::buffer_bytes(baseline),
+            _ => bytes,
+        };
         ensure!(
             matches!(scale, 2 | 3) && plan.regions.len() <= 4096 && bytes <= 800 * 1024 * 1024,
             "recurrent state exceeds GPU budget"
@@ -459,7 +473,10 @@ impl Recurrent {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut budget = Budget::new(fps.unwrap_or(60), width, height, scale);
-        let programs = if fps.is_none() {
+        let programs = if state_count == 0 {
+            budget.forced = Some(1);
+            vec![]
+        } else if fps.is_none() {
             budget.forced = Some(1);
             vec![Program::guide(device)?]
         } else if scale == 2 {
@@ -477,6 +494,13 @@ impl Recurrent {
             Program::triple(device)?
         };
         Ok(Self {
+            #[cfg(feature = "local-upscale")]
+            local: match mode {
+                RecurrentMode::Local { baseline } => {
+                    Some(local::Model::new(device, width, height, baseline)?)
+                }
+                _ => None,
+            },
             plan,
             scale,
             previous,
@@ -512,6 +536,10 @@ impl Recurrent {
 
     #[cfg(test)]
     pub(super) fn full_update(&self) -> bool {
+        #[cfg(feature = "local-upscale")]
+        if self.local.is_some() {
+            return true;
+        }
         // Output rectangles are disjoint. A full bounding box alone can
         // also mean two tiny edits in opposite corners.
         let area: u32 = self
@@ -768,6 +796,14 @@ impl Recurrent {
                 }
                 std::mem::swap(input, &mut self.previous);
             }
+        }
+        #[cfg(feature = "local-upscale")]
+        if let Some(model) = &self.local {
+            // Reuse the exact input comparison above. A changed frame is always
+            // reconstructed in full, independently of the previous frame.
+            self.budget.choose(true, 1);
+            model.run(ctx, input, residual);
+            return Ok(true);
         }
         let previous = self.budget.current();
         let build = |plan: &mut Plan, level: usize| {

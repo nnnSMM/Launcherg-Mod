@@ -688,6 +688,50 @@ fn gpu_under_load() -> Result<()> {
     })
 }
 
+#[cfg(feature = "local-upscale")]
+#[test]
+#[ignore = "run via script/upscaling/score_sparse.py with private evaluation inputs"]
+fn local_upscale_quality() -> Result<()> {
+    use std::io::Write;
+
+    let dir = std::env::var_os("LAUNCHERG_UPSCALE_PATCHES").context("missing patch directory")?;
+    let device = d3d::create_d3d_device()?;
+    hardware_adapter(&device)?;
+    let ctx = unsafe { device.GetImmediateContext()? };
+    let frames = scene_textures(&device, &ctx, dir.clone())?;
+    let crop = D3D11_BOX {
+        right: 1920,
+        bottom: 1080,
+        back: 1,
+        ..Default::default()
+    };
+    let layout = Layout::fit(
+        RECT {
+            right: 3840,
+            bottom: 2160,
+            ..Default::default()
+        },
+        RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        },
+    )?;
+    for (name, baseline) in [("art12", true), ("sparse", false)] {
+        let mode = gpu::RecurrentMode::Local { baseline };
+        let mut pipeline = gpu::Pipeline::recurrent(&device, 1920, 1080, mode)?;
+        let path = std::path::Path::new(&dir).join(format!("{name}.rgba"));
+        let mut output = std::fs::File::create_new(path)?;
+        for frame in &frames {
+            assert!(pipeline.accept(frame, &crop)?);
+            let image = pipeline.snapshot(&layout)?.pixels()?;
+            assert_eq!(image.dimensions(), (3840, 2160));
+            output.write_all(image.as_raw())?;
+        }
+    }
+    Ok(())
+}
+
 // Preload outside the timer. Only an explicitly selected folder is read.
 fn scene_textures(
     device: &ID3D11Device,
@@ -874,11 +918,24 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             cases.retain(|(name, _, level, _)| {
                 matches!(*name, "quality" | "auto") || matches!(level, Some(1..=4 | 7..=8))
             });
+            #[cfg(feature = "local-upscale")]
+            if std::env::var_os("LAUNCHERG_LOCAL_SR").is_some() {
+                cases = vec![("art12", None, None, 60), ("sparse", None, None, 60)];
+            }
         }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
             let mut pipeline = match model {
                 Some(model) => gpu::Pipeline::new(&device, model, w, h)?,
+                #[cfg(feature = "local-upscale")]
+                None if matches!(name, "art12" | "sparse") => gpu::Pipeline::recurrent(
+                    &device,
+                    w,
+                    h,
+                    gpu::RecurrentMode::Local {
+                        baseline: name == "art12",
+                    },
+                )?,
                 None if name == "guide8" => {
                     gpu::Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
                 }
@@ -994,6 +1051,22 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             if name == "guide8" {
                 assert_eq!(levels[1], samples);
             }
+            #[cfg(feature = "local-upscale")]
+            if matches!(name, "art12" | "sparse") {
+                let frames = scenes.as_ref().unwrap();
+                let last = &frames[(samples + 9) % frames.len()];
+                for _ in 0..10 {
+                    assert!(
+                        !pipeline.accept(last, &crop)?,
+                        "resubmitted an unchanged frame"
+                    );
+                }
+                println!(
+                    "{name} GPU>16ms={}/{} unchanged=0/10",
+                    gpu_times.iter().filter(|&&ms| ms > 16.).count(),
+                    samples
+                );
+            }
             times.sort_by(f64::total_cmp);
             gpu_times.sort_by(f64::total_cmp);
             println!(
@@ -1008,7 +1081,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             if scenes.is_none() {
                 assert!(block[0] < 12 && block[7] > 40);
             }
-            if local {
+            if local || matches!(name, "art12" | "sparse") {
                 let full = texture(&device, w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
                     let mut data = Vec::with_capacity((w * h * factor * factor * 4) as usize);
@@ -1027,6 +1100,21 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                     }
                     Ok(data)
                 };
+                #[cfg(feature = "local-upscale")]
+                if matches!(name, "art12" | "sparse") {
+                    // Force a dense, unrelated input between two identical
+                    // scenes. Stale features must not change even one pixel.
+                    let frames = scenes.as_ref().unwrap();
+                    let last = &frames[(samples + 9) % frames.len()];
+                    let original = read()?;
+                    for frame in [&cut, last] {
+                        assert!(pipeline.accept(frame, &crop)?);
+                        assert!(pipeline.draw(&rtv, &layout).is_none());
+                    }
+                    ensure!(read()? == original, "output depends on frame history");
+                    println!("{name} 4K A/B/A identical");
+                    continue;
+                }
                 // Check removal and insertion, including the new RGB decoder.
                 // A scene cut forces a dense render of the same final frame.
                 for input in [&src, &edit] {

@@ -186,10 +186,10 @@ def training_model(args):
     return net
 
 
-def train(args):
+def train(args, model_factory=training_model, extra_loss=None):
     torch.manual_seed(32812)
     torch.backends.cudnn.allow_tf32 = False
-    net = training_model(args).to(device="cuda", memory_format=torch.channels_last)
+    net = model_factory(args).to(device="cuda", memory_format=torch.channels_last)
     groups = read(args.rgb, "memos") + read(args.rgb, "extra")
     weights = torch.cat([torch.full((len(g),), len(g)**-0.5) for g in groups])
     data = torch.cat(groups)
@@ -271,6 +271,8 @@ def train(args):
                 error = 0.42*error + 0.58*crop(pred-target).abs()
         if args.phase:
             loss = phase_loss(crop(pred), crop(hr), crop(target))
+            if extra_loss is not None:
+                loss = loss + extra_loss(crop(pred), crop(hr))
             if args.model == "refine16":
                 loss = loss + 7*diff.square().mean() + .35*crop(pred-target).abs().mean()
             loss += edge_penalty(pred, hr, filters)
@@ -350,7 +352,7 @@ if __name__ == "__main__":
     if args.model in (*PIXEL_MODELS, "deep48") and (not args.box or args.initial or args.reparam):
         parser.error("Pixel and deep loops train from scratch with --box, without --initial or --reparam")
     if args.output.resolve() in {Path(__file__).with_name(name).resolve()
-                                  for name in ("deep48.npz", "refine16.npz")}:
+                                  for name in ("deep48.npz", "refine16.npz", "sparse12.npz")}:
         parser.error("Keep the tracked weights separate from the training output")
     if args.model == "deep48":
         if args.output.suffix.lower() != ".npz":

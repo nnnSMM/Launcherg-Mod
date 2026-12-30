@@ -84,8 +84,24 @@ pub(super) struct Pipeline {
 
 #[derive(Clone, Copy)]
 pub(super) enum RecurrentMode {
-    Adaptive { scale: u32, fps: u32 },
+    Adaptive {
+        scale: u32,
+        fps: u32,
+    },
     Guide8,
+    #[cfg(feature = "local-upscale")]
+    Local {
+        baseline: bool,
+    },
+}
+
+impl RecurrentMode {
+    fn scale(self) -> u32 {
+        match self {
+            Self::Adaptive { scale, .. } => scale,
+            _ => 2,
+        }
+    }
 }
 
 enum Network {
@@ -172,14 +188,15 @@ impl Pipeline {
         height: u32,
         mode: RecurrentMode,
     ) -> Result<Self> {
-        let (scale, fps) = match mode {
-            RecurrentMode::Adaptive { scale, fps } => (scale, Some(fps)),
-            RecurrentMode::Guide8 => (2, None),
-        };
-        let network =
-            Network::Recurrent(Box::new(Recurrent::new(device, width, height, scale, fps)?));
+        let scale = mode.scale();
+        let network = Network::Recurrent(Box::new(Recurrent::new(device, width, height, mode)?));
         let allocate =
             |format| Texture::new(device, width * scale, height * scale, format, 1, true);
+        #[cfg(feature = "local-upscale")]
+        if matches!(mode, RecurrentMode::Local { .. }) {
+            let rgb = allocate(DXGI_FORMAT_R8G8B8A8_UNORM)?;
+            return Self::build(device, width, height, network, rgb, shader!("local-rgb"));
+        }
         let residual = allocate(DXGI_FORMAT_R10G10B10A2_UNORM)
             .or_else(|_| allocate(DXGI_FORMAT_R16G16B16A16_FLOAT))?;
         Self::build(device, width, height, network, residual, shader!("packed"))

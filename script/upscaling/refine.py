@@ -18,21 +18,21 @@ DEFAULT = Path(__file__).with_name("refine16.npz")
 FLAT_LIMITS = (0, 3, 5, 7)
 
 
-def reference(path):
+def reference(path, depth=8):
     text = path.read_text(encoding="utf-8-sig")
-    if EXPORTS.get(hashlib.sha256(text.encode()).hexdigest()) != 8:
-        raise ValueError("Use the supported ArtFlow 8x32 Detail VN Opt export")
+    if EXPORTS.get(hashlib.sha256(text.encode()).hexdigest()) != depth:
+        raise ValueError(f"Use the supported ArtFlow {depth}x32 Detail VN Opt export")
     return text
 
 
 class Refinement(nn.Module):
     """Only the residual correction is trainable. Keep the base weights external."""
 
-    def __init__(self, shader):
+    def __init__(self, shader, depth=8, base=None):
         super().__init__()
         # Restrict the base to the same export the shader generator accepts.
-        reference(shader)
-        self.base = artflow(shader)
+        reference(shader, depth)
+        self.base = base if base is not None else artflow(shader)
         self.encode = nn.Conv2d(15, 16, 3, bias=False)
         self.core = nn.Conv2d(16, 16, 1, bias=False)
         self.head = nn.Conv2d(16, 12, 1, bias=False)
@@ -43,13 +43,16 @@ class Refinement(nn.Module):
             self.head.weight.mul_(.025)
 
     def forward(self, x, inference=False):
+        base = up(x, 2)
+        with torch.no_grad():
+            residual = F.pixel_unshuffle(self.base(x) - base, 2)
+        return self.correct(x, base, residual)
+
+    def correct(self, x, base, residual):
         def act(y, i):
             b = self.bias[i].to(y.dtype)
             return F.leaky_relu(y+b, .1) - F.leaky_relu(b, .1)
 
-        base = up(x, 2)
-        with torch.no_grad():
-            residual = F.pixel_unshuffle(self.base(x) - base, 2)
         features = torch.cat((x, residual), 1)
         w = self.encode.weight
         kernel = torch.cat((highpass(w[:, :3]), w[:, 3:]), 1)
@@ -66,7 +69,7 @@ class Refinement(nn.Module):
             np.savez(out, **{k: v.cpu().numpy() for k, v in self.state_dict().items()})
 
 
-def weights(path):
+def weights(path, extra=None):
     shapes = {
         "encode.weight": (16, 15, 3, 3),
         "core.weight": (16, 16, 1, 1),
@@ -74,6 +77,8 @@ def weights(path):
         "gain": (1, 12, 1, 1),
         "bias": (3, 16, 1, 1),
     }
+    if extra:
+        shapes.update(extra)
     with np.load(path, allow_pickle=False) as data:
         values = {key: data[key] for key in shapes}
     for name, value in values.items():
@@ -155,7 +160,7 @@ void Pass9(uint2 blockStart, uint3 tid) {
     return "\n".join(lines) + "\n}\n"
 
 
-def flat_pass(block, layer, limit):
+def flat_pass(block, layer, limit, *, delta=None):
     """Replace a spatial kernel by its sum on nearly uniform input."""
     prefix, rest = block.split("    V4 v_0_0 =", 1)
     original, tail = rest.split(f"    r0 = L{layer}(", 1)
@@ -163,20 +168,28 @@ def flat_pass(block, layer, limit):
     inputs = header.split(", ")
     if len(inputs) != 8:
         raise ValueError("Expected eight input textures")
-    prefix = prefix.replace(f"//!IN {header}\n", f"//!IN {header}, INPUT\n")
+    if limit is not None:
+        prefix = prefix.replace(f"//!IN {header}\n", f"//!IN {header}, INPUT\n")
     values = [[float(v) for v in row.split(",")] for row in re.findall(r"M4\(([^)]+)\)", original)]
     # Nine offsets, eight source textures, eight destination textures, 4x4 matrices.
     collapsed = np.asarray(values, np.float64).reshape(9, 8, 8, 16).sum(0)
-    lines = [prefix, "    float3 lo = 1, hi = 0;"]
-    # A stride-two grid aliases one-pixel stripes and checkerboards to a
-    # constant. Check immediate neighbors as well as the four distant corners.
-    offsets = [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
-               (-2, -2), (2, -2), (-2, 2), (2, 2)]
-    for dx, dy in offsets:
-        lines.append(f"    {{ float3 c = INPUT.SampleLevel(SP, pos + float2({dx},{dy}) * pt, 0).rgb; "
-                     "lo = min(lo, c); hi = max(hi, c); }")
-    lines.extend(["    float3 span = hi-lo;",
-                  f"    [branch] if (max(max(span.x, span.y), span.z)*255.0 < {limit}.5) {{"])
+    if delta is not None:
+        # PyTorch stores [output,input]. The shader multiplies row vectors.
+        collapsed += delta.reshape(8, 4, 8, 4).transpose(2, 0, 3, 1).reshape(8, 8, 16)
+    if limit is None:
+        # Launcherg has already classified and compacted the work items.
+        lines = [prefix, "    [branch] if ((codeword>>31)==0) {"]
+    else:
+        lines = [prefix, "    float3 lo = 1, hi = 0;"]
+        # A stride-two grid aliases one-pixel stripes and checkerboards to a
+        # constant. Check immediate neighbors as well as the four distant corners.
+        offsets = [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
+                   (-2, -2), (2, -2), (-2, 2), (2, 2)]
+        for dx, dy in offsets:
+            lines.append(f"    {{ float3 c = INPUT.SampleLevel(SP, pos + float2({dx},{dy}) * pt, 0).rgb; "
+                         "lo = min(lo, c); hi = max(hi, c); }")
+        lines.extend(["    float3 span = hi-lo;",
+                      f"    [branch] if (max(max(span.x, span.y), span.z)*255.0 < {limit}.5) {{"])
     for j, texture in enumerate(inputs):
         lines.append(f"        V4 s{j} = L{layer}({texture},0.0,0.0);")
         for k in range(8):
