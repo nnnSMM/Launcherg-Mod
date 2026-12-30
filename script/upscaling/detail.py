@@ -145,12 +145,20 @@ def train(args):
     weights = torch.cat([torch.full((len(g),), len(g)**-0.5) for g in groups])
     data = torch.cat(groups)
     del groups
+    if args.edge_focus:
+        # Cheap proxy for edge density. Keep smooth gradients in the mix
+        # and cap the influence of a single busy image.
+        edge = torch.cat([x[:, ::2, :, 1].float().diff(dim=2).abs().mean((1, 2))
+                          for x in data.split(512)])
+        weights *= (edge.cpu()/10).clamp(0.25, 3.)
     indices = torch.multinomial(weights, args.steps*32, replacement=True).view(-1, 32).cuda()
     val, = read(args.rgb, "validation")
     batch = torch.empty_like(data[:32])
     rate = torch.tensor(args.lr, device="cuda")
     schedule = (0.000008 + (args.lr-0.000008)*(1+torch.linspace(0, torch.pi, args.steps).cos())/2).cuda()
     optimizer = torch.optim.AdamW(net.parameters(), lr=rate, fused=True, capturable=True)
+    mse, gradient = (4, 0.16) if args.edge_focus else (32, 0.14)
+    views = 32 if args.edge_focus else 8
 
     def step(mode, flips):
         x = batch
@@ -160,6 +168,10 @@ def train(args):
             x = x.flip(2)
         if flips & 4:
             x = x.transpose(1, 2)
+        if args.edge_focus:
+            # Move the 72x72 crop across all four possible box origins.
+            dy, dx = (flips >> 3) & 1, (flips >> 4) & 1
+            x = x[:, dy:, dx:]
         if args.mixed:
             # See all three kernels in one update, avoiding a sequence of
             # mutually contradictory gradients on sharp and soft edges.
@@ -172,8 +184,8 @@ def train(args):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             pred = net(lr)
         diff = crop(pred-hr)
-        loss = (diff.abs() + 32*diff.square()).mean()
-        loss += 0.14*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
+        loss = (diff.abs() + mse*diff.square()).mean()
+        loss += gradient*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
         optimizer.step()
@@ -191,7 +203,7 @@ def train(args):
         if i < 12:
             step(modes[i % len(modes)], i)
         else:
-            if len(graphs) < 8*len(modes):
+            if len(graphs) < views*len(modes):
                 graph = torch.cuda.CUDAGraph()
                 with torch.cuda.graph(graph, pool=graphs[0].pool() if graphs else None):
                     step(modes[i % len(modes)], i)
@@ -219,7 +231,11 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--box", action="store_true")
     modes.add_argument("--mixed", action="store_true")
+    parser.add_argument("--edge-focus", action="store_true",
+                        help="Refine box reconstruction on edge-rich patches and all four crop phases")
     args = parser.parse_args()
+    if args.edge_focus and not args.box:
+        parser.error("--edge-focus requires --box")
     args.initial = args.initial or ROOT / (args.model + ".bin")
     if args.initial.resolve() == args.output.resolve():
         parser.error("Use a different file for the fine-tuned model")

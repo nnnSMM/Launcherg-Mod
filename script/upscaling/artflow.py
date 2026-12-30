@@ -66,10 +66,10 @@ def models_for(shader):
 
 
 @torch.no_grad()
-def compare(folder, split, models):
+def compare(folder, split, models, box=False):
     data, = read(folder, split)
-    modes = ("box", "bilinear", "bicubic")
-    sums = {key: torch.zeros(3, 8, device="cuda", dtype=torch.float64) for key in models}
+    modes = ("box",) if box else ("box", "bilinear", "bicubic")
+    sums = {key: torch.zeros(len(modes), 9, device="cuda", dtype=torch.float64) for key in models}
     delta = torch.zeros((), device="cuda")
     for batch in data.split(64):
         hr = batch[:, :72, :72].permute(0, 3, 1, 2).float()/255
@@ -84,14 +84,18 @@ def compare(folder, split, models):
                 sums[name][i, :6] += metrics(luma(rgb), luma(hr))
                 sums[name][i, 6] += diff.square().sum()
                 sums[name][i, 7] += (diff-luma(diff)).abs().sum()
+                if box:
+                    error = F.avg_pool2d(crop(rgb), 2) - src[:, :, 6:-6, 6:-6]
+                    sums[name][i, 8] += error.abs().sum()
     print("max |box - bilinear without AA| before rounding", delta.item())
-    print(split, len(data), "RGB Y SSIM edge chroma |", *modes)
+    print(split, len(data), "RGB Y SSIM edge chroma |", "box-mean-MAE" if box else " ".join(modes))
     for name, data in sums.items():
-        mse, n, sim, windows, edge, count, rgb, chroma = data.sum(0).tolist()
+        mse, n, sim, windows, edge, count, rgb, chroma, error = data.sum(0).tolist()
         psnr = lambda v: -10*math.log10(v)
+        tail = (f"{255*error/(3*n/4):.4f}" if box else
+                " ".join(f"{psnr(e/n):.4f}" for e in data[:, 6].tolist()))
         print(f"{name:12} {psnr(rgb/(3*n)):.4f} {psnr(mse/n):.4f} {sim/windows:.6f} "
-              f"{255*edge/count:.4f} {255*chroma/(3*n):.4f} |",
-              *(f"{psnr(e/n):.4f}" for e in data[:, 6].tolist()))
+              f"{255*edge/count:.4f} {255*chroma/(3*n):.4f} | {tail}")
 
 
 @torch.no_grad()
@@ -135,10 +139,11 @@ if __name__ == "__main__":
     parser.add_argument("rgb", type=Path)
     parser.add_argument("hlsl", type=Path)
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
+    parser.add_argument("--box", action="store_true", help="Only 2x2 averages, including round-trip color error")
     parser.add_argument("--font", type=Path, help="Also compare directly rasterized and reduced Japanese text")
     args = parser.parse_args()
     torch.backends.cudnn.allow_tf32 = False
     models = models_for(args.hlsl)
-    compare(args.rgb, args.split, models)
+    compare(args.rgb, args.split, models, args.box)
     if args.font:
         text_edges(args.font, models)

@@ -899,6 +899,51 @@ mod tests {
     }
 
     #[test]
+    fn two_by_two_decoders_preserve_the_input_mean_before_packing() {
+        // Average the four bilinear samples along one axis. The skip must
+        // cancel the blur on matching colors and never mix mean colors.
+        let blur = [0.125, 0.75, 0.125];
+        for (weights, inputs, colors, guided) in [
+            (FUSED.as_slice(), 8, 1, false),
+            (PROJECT.as_slice(), 8, 1, false),
+            (GUIDE.as_slice(), 8, 1, true),
+            (SMALL.as_slice(), 9 * 8, 1, false),
+            (DIRECTION.as_slice(), 9 * 12, 1, false),
+            (HYBRID.as_slice(), 9 * 12, 1, false),
+            (MEDIUM.as_slice(), 9 * 16, 1, false),
+            (DOUBLE.as_slice(), 9 * 16, 3, false),
+        ] {
+            let means: Vec<f32> = weights
+                .chunks_exact(16)
+                .map(|phases| {
+                    phases
+                        .chunks_exact(4)
+                        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                        .sum::<f32>()
+                        / 4.
+                })
+                .collect();
+            let (mut body, skip) = means.split_at(means.len() - 9 * colors * colors);
+            for (i, &mean) in skip.iter().enumerate() {
+                let k = i / (colors * colors);
+                let mut expected = 0.;
+                if i / colors % colors == i % colors {
+                    expected = if k == 4 { 1. } else { 0. };
+                    expected -= blur[k / 3] * blur[k % 3];
+                }
+                assert!((mean - expected).abs() < 1e-6);
+            }
+            if guided {
+                assert!(body[body.len() - 4..].iter().all(|v| v.abs() < 1e-6));
+                body = &body[..body.len() - (5 * 8 + 2 * 8 + 4)];
+            }
+            assert!(body[body.len() - inputs * colors..]
+                .iter()
+                .all(|v| v.abs() < 1e-6));
+        }
+    }
+
+    #[test]
     fn channel_loops_reject_flat_color_in_both_branches() {
         for (weights, width) in [
             (FUSED.as_slice(), 8),
