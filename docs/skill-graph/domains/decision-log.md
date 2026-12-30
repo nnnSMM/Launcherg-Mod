@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-29
+updated: 2026-12-30
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-30 2倍の反復モデルの追加学習
+
+- 「反復」の最上位で RGB 特徴の折れ点をチャネル別に学習し、均一な入力では補正がゼロになる形を保つ。共有版と中型を含め、表示回数・処理段数を増やさずに出力補正を重みに含めた。
+- 平均縮小だけに合わせると柔らかい入力の復元精度が落ちたため、縮小方法を混ぜて学習した。別作品での3条件集計は改善したが、平均縮小や小さく直接描いた文字では比較した ArtFlow が優位。作品の描画方法を決めつけず、条件別の値も残す。競合下の1080p→4KでP95 2 msは未達。[実測と再現手順](../../../script/upscaling/README.md)
 
 ## 2026-12-29 超解像中の一時停止・プレイメモ・撮影
 
