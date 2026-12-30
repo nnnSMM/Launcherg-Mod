@@ -67,21 +67,47 @@ def winograd(w):
 def pack(src, parameters):
     reference(src, 12)
     layers = [(w.numpy(), b.numpy()) for w, b in read_layers(src, device="cpu")]
+    return pack_layers(layers, checked_weights(parameters))
+
+
+def checked_weights(parameters, extra=None):
+    d = weights(parameters, extra)
+    with np.load(parameters, allow_pickle=False) as data:
+        if set(data.files) != set(d):
+            raise ValueError("Unexpected parameters for this model")
+    return d
+
+
+def pack_small(parameters, depth):
+    if depth not in (4, 6):
+        raise ValueError("Use a four- or six-layer checkpoint")
+    shapes = {f"layers.{i}.weight": (12 if i == depth-1 else 32, 3 if i == 0 else 32, 3, 3)
+              for i in range(depth)}
+    d = checked_weights(parameters, shapes)
+    layers = []
+    for i, name in enumerate(shapes):
+        w = d[name]
+        if i == 0:
+            w = w - w.mean((2, 3), keepdims=True)
+        elif i < depth-1:
+            # Training uses 0.5 for the residual. The shared CUDA kernel uses 0.1.
+            w = 5*w
+        layers.append((w, np.zeros(len(w), np.float32)))
+    return pack_layers(layers, d)
+
+
+def pack_layers(layers, d):
     w, b = layers[0]
     # Keep the initial RGB projection in FP32 to retain small differences.
     front = np.concatenate([w.transpose(2, 3, 1, 0).reshape(27, 32), b[None]], 0)
     blob = bytearray(front.astype("<f4").tobytes())
-    for w, b in layers[1:11]:
+    for w, b in layers[1:-1]:
         blob += matrix(winograd(w)) + half(pairs(b))
-    w, b = layers[11]
+    w, b = layers[-1]
     blob += matrix(np.pad(w, ((0, 4), (0, 0), (0, 0), (0, 0))))
     blob += half(pairs(np.pad(b, (0, 4))))
 
     # Inference stores 12 residuals followed by RGB and one spare channel.
-    d = weights(parameters)
-    with np.load(parameters, allow_pickle=False) as data:
-        if set(data.files) != set(d):
-            raise ValueError("Expected a dense 12x32 correction without extra parameters")
     enc = d["encode.weight"].copy()
     enc[:, :3] -= enc[:, :3].mean((2, 3), keepdims=True)
     enc = np.concatenate((enc[:, 3:], enc[:, :3], np.zeros_like(enc[:, :1])), axis=1)
@@ -90,7 +116,7 @@ def pack(src, parameters):
     for v in d["bias"]:
         blob += half(np.concatenate((pairs(v), pairs(-np.maximum(v, .1*v))), axis=2))
     blob += half(pairs(np.pad(d["gain"].ravel(), (0, 4))))
-    if len(blob) != 347008:
+    if len(blob) != 3584 + (len(layers)-2)*32832 + 15104:
         raise ValueError("Unexpected tensor parameters")
     return blob
 
@@ -99,8 +125,18 @@ def build(source, folder, parameters, library):
     dest = folder/"tensor"
     if dest.exists() or not (folder/"baseline"/"art13.cso").is_file():
         raise ValueError("Use a local pack from sparse.py without a tensor subdirectory")
-    data = pack(source, parameters)
+    write_pack(dest, pack(source, parameters), library)
+
+
+def write_pack(dest, data, library, depth=12):
+    folder = dest.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        raise ValueError(f"Use a new model directory: {dest}")
     kernel = Path(__file__).with_suffix(".cu").read_text(encoding="utf-8")
+    if depth != 12:
+        kernel = (f"#define BODY_LAYERS {depth-2}\n#define front_w96 front_w96_{depth}\n"
+                  + kernel)
     binary = compile_cuda(kernel, library)
     with TemporaryDirectory(dir=folder) as tmp:
         out = Path(tmp)/"model"
@@ -112,10 +148,19 @@ def build(source, folder, parameters, library):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", type=Path, help="The same local ArtFlow 12x32 export as sparse.py")
-    parser.add_argument("folder", type=Path, help="Existing D3D11 comparison pack")
-    parser.add_argument("--weights", type=Path, default=DEFAULT)
+    parser.add_argument("source", type=Path, nargs="?", help="Local 12x32 export for the full model")
+    parser.add_argument("--small", type=int, choices=(4, 6), help="Standalone spatial layer count")
+    parser.add_argument("folder", type=Path, help="Output root for the local models")
+    parser.add_argument("--weights", type=Path)
     parser.add_argument("--nvrtc", type=Path,
                         default=Path(torch.__file__).parent/"lib"/"nvrtc64_120_0.dll")
     args = parser.parse_args()
-    build(args.source, args.folder, args.weights, args.nvrtc.resolve(strict=True))
+    library = args.nvrtc.resolve(strict=True)
+    if args.small and not args.source:
+        name = f"small{args.small}"
+        params = args.weights or Path(__file__).with_name(name+".npz")
+        write_pack(args.folder/name, pack_small(params, args.small), library, args.small)
+    elif args.source and not args.small:
+        build(args.source, args.folder, args.weights or DEFAULT, library)
+    else:
+        parser.error("Specify either the local 12x32 shader or --small")

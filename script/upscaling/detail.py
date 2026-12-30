@@ -141,12 +141,12 @@ class Detail(nn.Module):
 
 
 @torch.no_grad()
-def validate(model, val):
+def validate(model, val, sampler=sample):
     sums = []
     for mode in MODES:
         total = 0
         for batch in val.split(128):
-            target, lr = sample(batch, mode)
+            target, lr = sampler(batch, mode)
             pred = (model(lr, True).clamp(0, 1)*255).round()/255
             total = total + crop(pred-target).square().sum()
         sums.append(total / (len(val)*3*48*48))
@@ -186,7 +186,7 @@ def training_model(args):
     return net
 
 
-def train(args, model_factory=training_model, extra_loss=None):
+def train(args, model_factory=training_model, extra_loss=None, *, sampler=sample, phase_teacher=None):
     torch.manual_seed(32812)
     torch.backends.cudnn.allow_tf32 = False
     net = model_factory(args).to(device="cuda", memory_format=torch.channels_last)
@@ -219,7 +219,7 @@ def train(args, model_factory=training_model, extra_loss=None):
     optimizer = torch.optim.AdamW(net.parameters(), lr=rate, fused=True, capturable=True)
     mse, gradient = (4, 0.16) if args.edge_focus else (32, 0.14)
     views = 32 if args.edge_focus else 8
-    teacher = None
+    teacher = phase_teacher
     if args.teacher:
         if args.model == "refine16":
             from deep_loop import DeepLoop
@@ -258,12 +258,13 @@ def train(args, model_factory=training_model, extra_loss=None):
                      for j, part in enumerate(x.split([11, 11, 10]))]
             hr, lr = (torch.cat(tensors) for tensors in zip(*pairs))
         else:
-            hr, lr = sample(x, mode)
+            hr, lr = sampler(x, mode)
         optimizer.zero_grad(set_to_none=True)
-        with torch.autocast("cuda", dtype=torch.float16 if teacher else torch.bfloat16):
+        with torch.autocast("cuda", dtype=torch.float16 if teacher or args.phase else torch.bfloat16):
             pred = net(lr)
         diff = crop(pred-hr)
         error = diff.abs()
+        target = hr
         if teacher:
             with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
                 target = teacher(lr)
@@ -273,7 +274,7 @@ def train(args, model_factory=training_model, extra_loss=None):
             loss = phase_loss(crop(pred), crop(hr), crop(target))
             if extra_loss is not None:
                 loss = loss + extra_loss(crop(pred), crop(hr))
-            if args.model == "refine16":
+            if args.model in ("refine16", "small"):
                 loss = loss + 7*diff.square().mean() + .35*crop(pred-target).abs().mean()
             loss += edge_penalty(pred, hr, filters)
         elif args.art_loss:
@@ -282,7 +283,7 @@ def train(args, model_factory=training_model, extra_loss=None):
         else:
             loss = (error + mse*diff.square()).mean()
             loss += gradient*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
-        if teacher:
+        if teacher or args.phase:
             # Fixed loss scale keeps the captured FP16 step free of CPU sync.
             (loss*256).backward()
             torch._foreach_mul_([p.grad for p in net.parameters()], 1./256)
@@ -301,7 +302,7 @@ def train(args, model_factory=training_model, extra_loss=None):
     start = time.monotonic()
     graphs = []
     best = -float("inf")
-    print("initial validation", validate(net, val), flush=True)
+    print("initial validation", validate(net, val, sampler), flush=True)
     for i, idx in enumerate(indices):
         rate.copy_(schedule[i])
         torch.index_select(data, 0, idx, out=batch)
@@ -317,7 +318,7 @@ def train(args, model_factory=training_model, extra_loss=None):
                 graphs.append(graph)
             graphs[(i-12) % len(graphs)].replay()
         if (i+1) % 2000 == 0 or i == 199 or i+1 == args.steps:
-            scores = validate(selected, val)
+            scores = validate(selected, val, sampler)
             print(i+1, [round(s, 5) for s in scores], round(time.monotonic()-start, 2), flush=True)
             score = scores[1 if args.box else 0]
             if score > best:
@@ -352,7 +353,8 @@ if __name__ == "__main__":
     if args.model in (*PIXEL_MODELS, "deep48") and (not args.box or args.initial or args.reparam):
         parser.error("Pixel and deep loops train from scratch with --box, without --initial or --reparam")
     if args.output.resolve() in {Path(__file__).with_name(name).resolve()
-                                  for name in ("deep48.npz", "refine16.npz", "refine12.npz", "sparse12.npz")}:
+                                  for name in ("deep48.npz", "refine16.npz", "refine12.npz", "sparse12.npz",
+                                               "small4.npz", "small6.npz")}:
         parser.error("Keep the tracked weights separate from the training output")
     if args.model == "deep48":
         if args.output.suffix.lower() != ".npz":

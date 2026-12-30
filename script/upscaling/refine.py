@@ -25,14 +25,11 @@ def reference(path, depth=8):
     return text
 
 
-class Refinement(nn.Module):
-    """Only the residual correction is trainable. Keep the base weights external."""
+class Correction(nn.Module):
+    """Shared two-step correction for frozen and jointly trained backbones."""
 
-    def __init__(self, shader, depth=8, base=None):
+    def __init__(self):
         super().__init__()
-        # Restrict the base to the same export the shader generator accepts.
-        reference(shader, depth)
-        self.base = base if base is not None else artflow(shader)
         self.encode = nn.Conv2d(15, 16, 3, bias=False)
         self.core = nn.Conv2d(16, 16, 1, bias=False)
         self.head = nn.Conv2d(16, 12, 1, bias=False)
@@ -41,12 +38,6 @@ class Refinement(nn.Module):
         with torch.no_grad():
             nn.init.orthogonal_(self.core.weight, gain=1.05)
             self.head.weight.mul_(.025)
-
-    def forward(self, x, inference=False):
-        base = up(x, 2)
-        with torch.no_grad():
-            residual = F.pixel_unshuffle(self.base(x) - base, 2)
-        return self.correct(x, base, residual)
 
     def correct(self, x, base, residual):
         def act(y, i):
@@ -67,6 +58,22 @@ class Refinement(nn.Module):
             raise ValueError("Refinement learns the gain for each output channel")
         with dest.open("wb") as out:
             np.savez(out, **{k: v.cpu().numpy() for k, v in self.state_dict().items()})
+
+
+class Refinement(Correction):
+    """Only the residual correction is trainable. Keep the base weights external."""
+
+    def __init__(self, shader, depth=8, base=None):
+        super().__init__()
+        # Restrict the base to the same export the shader generator accepts.
+        reference(shader, depth)
+        self.base = base if base is not None else artflow(shader)
+
+    def forward(self, x, inference=False):
+        base = up(x, 2)
+        with torch.no_grad():
+            residual = F.pixel_unshuffle(self.base(x) - base, 2)
+        return self.correct(x, base, residual)
 
 
 def weights(path, extra=None):

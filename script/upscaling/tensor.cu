@@ -124,6 +124,9 @@ FN void conv(int y, int x, const uint2 * __restrict__ src,
     }
 }
 
+#ifndef BODY_LAYERS
+#define BODY_LAYERS 10
+#endif
 constexpr int BODY = 16 * 2 * 2 * 32 + 4; // Four 16-byte bias vectors
 constexpr int DECODER = 9 * 2 * 32 + 2;
 FN int firstColumn(int pixels) {
@@ -242,7 +245,7 @@ extern "C" __global__ void decode(const uint2 * __restrict__ src, uint2 * __rest
     const int y = int(blockIdx.y) + start, col = firstColumn(32);
     if (y < 0 || y >= H || col >= W) return;
     const int x = col + (lane >> 2), pair = lane & 3;
-    const uint4 *w = weights + 10 * BODY;
+    const uint4 *w = weights + BODY_LAYERS * BODY;
     uint2 acc[4][1];
     #pragma unroll
     for (int r = 0; r < 4; r++) acc[r][0] = ((const uint2*)(w + DECODER - 2))[pair];
@@ -282,7 +285,7 @@ extern "C" __global__ void finish(const uint2 * __restrict__ src, uint * __restr
     int lane = threadIdx.x & 31, col = firstColumn(32);
     if (y < 0 || y >= H || col >= W) return;
     int x = col + (lane >> 2), pair = lane & 3;
-    const uint4 *enc = weights + 10 * BODY + DECODER;
+    const uint4 *enc = weights + BODY_LAYERS * BODY + DECODER;
     const uint4 *core = enc + 9 * 32;
     const uint4 *head = core + 32;
     const uint4 *bias = head + 32;

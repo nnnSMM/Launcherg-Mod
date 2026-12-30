@@ -690,11 +690,7 @@ fn gpu_under_load() -> Result<()> {
 
 #[cfg(feature = "local-upscale")]
 fn local_candidate() -> &'static str {
-    if gpu::tensor_enabled() {
-        "tensor"
-    } else {
-        "sparse"
-    }
+    gpu::tensor_variant().map_or("sparse", |(name, _)| name)
 }
 
 #[cfg(feature = "local-upscale")]
@@ -935,7 +931,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
-            let private_model = matches!(name, "art12" | "sparse" | "tensor");
+            let private_model = matches!(name, "art12" | "sparse" | "tensor" | "small4" | "small6");
             let mut pipeline = match model {
                 Some(model) => gpu::Pipeline::new(&device, model, w, h)?,
                 #[cfg(feature = "local-upscale")]

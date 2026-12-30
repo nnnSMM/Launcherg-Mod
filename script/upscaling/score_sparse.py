@@ -106,7 +106,8 @@ def compare(patches, shaders, scene_size):
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", "src-tauri/Cargo.toml",
                         "--features", "local-upscale", "local_upscale_quality", "--",
                         "--ignored", "--test-threads=1"], cwd=root, env=env, check=True)
-        variant = "tensor" if env.get("LAUNCHERG_LOCAL_TENSOR") == "1" else "sparse"
+        variant = {"1": "tensor", "small6": "small6", "small4": "small4"}.get(
+            env.get("LAUNCHERG_LOCAL_TENSOR"), "sparse")
         base, candidate = [score(data, folder/(name+".rgba"), scene_size)
                            for name in ("art12", variant)]
     if scene_size:

@@ -96,8 +96,13 @@ pub(super) enum RecurrentMode {
 }
 
 #[cfg(feature = "local-upscale")]
-pub(super) fn tensor_enabled() -> bool {
-    std::env::var("LAUNCHERG_LOCAL_TENSOR").as_deref() == Ok("1")
+pub(super) fn tensor_variant() -> Option<(&'static str, usize)> {
+    match std::env::var("LAUNCHERG_LOCAL_TENSOR").as_deref() {
+        Ok("1") => Some(("tensor", 12)),
+        Ok("small6") => Some(("small6", 6)),
+        Ok("small4") => Some(("small4", 4)),
+        _ => None,
+    }
 }
 
 impl RecurrentMode {

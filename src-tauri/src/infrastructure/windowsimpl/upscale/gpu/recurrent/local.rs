@@ -53,8 +53,8 @@ impl Model {
             std::env::var_os("LAUNCHERG_LOCAL_SR").context("missing local shader directory")?,
         );
         ensure!(root.is_absolute(), "use an absolute path for local shaders");
-        if !baseline && tensor_enabled() {
-            let model = tensor::Tensor::new(device, &root.join("tensor"))?;
+        if let Some((name, depth)) = tensor_variant().filter(|_| !baseline) {
+            let model = tensor::Tensor::new(device, &root.join(name), depth)?;
             Ok(Self(Backend::Tensor(Box::new(model))))
         } else {
             let folder = root.join(if baseline { "baseline" } else { "candidate" });

@@ -21,14 +21,16 @@ const FEATURES: usize = 1920 * ROWS;
 
 const FRONT: usize = 28 * 32 * 4;
 // Ten sets of Winograd filters and biases plus decoder and correction.
-const PARAMS: usize = 10 * (16 * 32 * 32 + 32) * 2 + 15_104;
+const fn parameter_bytes(depth: usize) -> usize {
+    (depth - 2) * (16 * 32 * 32 + 32) * 2 + 15_104
+}
 const BUFFERS: [usize; 6] = [
     N * 4,
     FEATURES * 64,
     FEATURES * 64,
     FEATURES * 32,
     N * 16,
-    PARAMS,
+    parameter_bytes(12),
 ];
 pub(super) fn buffer_bytes() -> u64 {
     BUFFERS.iter().sum::<usize>() as u64
@@ -115,6 +117,7 @@ fn check(code: i32, what: &str) -> Result<()> {
 pub(super) struct Tensor {
     api: Api,
     context: Handle,
+    depth: i32,
     functions: [Handle; 4],
     memory: [DevicePtr; 6],
     registrations: Vec<(ID3D11Texture2D, Handle)>,
@@ -133,12 +136,23 @@ impl Drop for Tensor {
 }
 
 impl Tensor {
-    pub(super) fn new(device: &ID3D11Device, folder: &std::path::Path) -> Result<Self> {
+    pub(super) fn new(
+        device: &ID3D11Device,
+        folder: &std::path::Path,
+        depth: usize,
+    ) -> Result<Self> {
+        // Each kernel has a distinct symbol to catch mismatched weight layouts.
+        let front = match depth {
+            12 => c"front_w96",
+            6 => c"front_w96_6",
+            4 => c"front_w96_4",
+            _ => anyhow::bail!("unsupported tensor depth"),
+        };
         let path = folder.join("win96.cubin");
         let binary = CString::new(path.to_str().context("invalid CUDA module path")?)?;
         let weights = std::fs::read(folder.join("weights.bin"))?;
         ensure!(
-            weights.len() == FRONT + PARAMS,
+            weights.len() == FRONT + parameter_bytes(depth),
             "invalid local tensor model"
         );
         let api = Api::load()?;
@@ -155,6 +169,7 @@ impl Tensor {
         let mut model = Self {
             api,
             context,
+            depth: depth as i32,
             functions: [NULL; 4],
             memory: [0; 6],
             registrations: Vec::new(),
@@ -180,12 +195,7 @@ impl Tensor {
             }
             let (mut bias, mut len) = (0, 0);
             check(
-                (api.cuModuleGetGlobal_v2)(
-                    &mut bias,
-                    &mut len,
-                    module,
-                    c"front_w96".as_ptr().cast(),
-                ),
+                (api.cuModuleGetGlobal_v2)(&mut bias, &mut len, module, front.as_ptr().cast()),
                 "constants",
             )?;
             ensure!(len == FRONT, "unexpected input kernel size");
@@ -193,7 +203,9 @@ impl Tensor {
                 (api.cuMemcpyHtoD_v2)(bias, weights.as_ptr(), len),
                 "upload encoder",
             )?;
-            for (p, n) in model.memory.iter_mut().zip(BUFFERS) {
+            let mut sizes = BUFFERS;
+            sizes[5] = parameter_bytes(depth);
+            for (p, n) in model.memory.iter_mut().zip(sizes) {
                 check((api.cuMemAlloc_v2)(p, n), "allocate")?;
             }
             check(
@@ -298,7 +310,7 @@ impl Tensor {
         // After producing rows [a,b) of layer k, layer k+1 can finish
         // [a-1,b-1). Ping-pong writes two layers later end at b-2,
         // leaving the two needed boundary rows intact. The final band
-        // drains the last 12 rows. Out-of-image lanes return in the kernels.
+        // drains up to 12 rows. Out-of-image lanes return in the kernels.
         let step = BAND;
         let launch = |kernel: usize, cols: u32, args: &[u64]| {
             // The driver copies either four (i32) or eight (device pointer)
@@ -332,12 +344,12 @@ impl Tensor {
         };
         for row in (0i32..1080 + DELAY as i32).step_by(step) {
             launch(0, 15, &[input, a, row as u64])?;
-            for i in 0..10 {
+            for i in 0..self.depth - 2 {
                 let (src, dst) = if i % 2 == 0 { (a, b) } else { (b, a) };
                 launch(1, 15, &[src, dst, w, (row - i - 1) as u64, i as u64])?;
             }
-            launch(2, 15, &[a, c, w, input, (row - 11) as u64])?;
-            launch(3, 15, &[c, out, w, input, (row - 12) as u64])?;
+            launch(2, 15, &[a, c, w, input, (row - self.depth + 1) as u64])?;
+            launch(3, 15, &[c, out, w, input, (row - self.depth) as u64])?;
         }
         Ok(())
     }
