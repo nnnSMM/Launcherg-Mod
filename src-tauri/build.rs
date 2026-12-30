@@ -41,6 +41,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/loop2.hlsl");
     println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/preview.hlsl");
+    println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/color.hlsl");
     let filter = include_str!("src/infrastructure/windowsimpl/upscale/filter.hlsl");
     for n in [8, 16] {
         for (inputs, outputs) in [(1, n), (n, n), (n, 4)] {
@@ -72,7 +73,10 @@ fn main() {
         s!("advance"),
         s!("cs_5_0"),
     );
-    let double = include_str!("src/infrastructure/windowsimpl/upscale/loop2.hlsl");
+    let double = concat!(
+        include_str!("src/infrastructure/windowsimpl/upscale/color.hlsl"),
+        include_str!("src/infrastructure/windowsimpl/upscale/loop2.hlsl")
+    );
     compile_shader("update2.cso", double, s!("update2"), s!("cs_5_0"));
     compile_shader("decode2.cso", double, s!("decode2"), s!("cs_5_0"));
     for (name, define) in [
@@ -87,7 +91,10 @@ fn main() {
             s!("cs_5_0"),
         );
     }
-    let preview = include_str!("src/infrastructure/windowsimpl/upscale/preview.hlsl");
+    let preview = concat!(
+        include_str!("src/infrastructure/windowsimpl/upscale/color.hlsl"),
+        include_str!("src/infrastructure/windowsimpl/upscale/preview.hlsl")
+    );
     for (n, size) in [(8, 5), (12, 5), (16, 3)] {
         let begin = format!("#define WIDTH {n}\n#define SIZE {size}\n#define BEGIN\n{preview}");
         let body = format!("#define WIDTH {n}\n#define SIZE 3\n{preview}");

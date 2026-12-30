@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 
-# Float counts in the deployed buffers and the number of inputs to each head.
+# Float counts before luma folding and the number of inputs to each head.
 # The two-pass models have a 1x1 head. Spatial models use a 3x3 head.
 LAYOUTS = {
     "fused8": (1036, 8),
@@ -22,10 +22,11 @@ LAYOUTS = {
 }
 
 
-def specialize(name, weights):
+def specialize(name, weights, local_color=False):
     """Return fresh weights. Each group of four outputs is TL, TR, BL, BR."""
     size, inputs = LAYOUTS[name]
-    if weights.shape != (size,) or not np.isfinite(weights).all():
+    compact = name == "detail" and weights.shape == (size - 2*inputs*4,)
+    if (not compact and weights.shape != (size,)) or not np.isfinite(weights).all():
         raise ValueError(f"Invalid {name} weights")
     data = weights.astype(np.float64)
 
@@ -34,7 +35,7 @@ def specialize(name, weights):
         phases -= phases.mean(axis=1, keepdims=True)
 
     channels = 3 if name == "detail" else 1
-    end = size - 9*channels*channels*4
+    end = data.size - 9*channels*channels*4
     skip = data[end:].reshape(9, channels, channels, 4)
     remove_mean(skip)
     if name == "guide8":
@@ -42,7 +43,8 @@ def specialize(name, weights):
         # from the main head by the feature extractor and two updates.
         remove_mean(data[end-16:end])
         end -= 5*8*4 + 2*4*8 + 16
-    remove_mean(data[end-inputs*channels*4:end])
+    start = end - inputs * (1 if compact else channels) * 4
+    remove_mean(data[start:end])
 
     # The mean of the four bilinear base samples is a separable blur
     # [1, 6, 1] / 8 on the low resolution image. Cancel just this blur
@@ -52,6 +54,12 @@ def specialize(name, weights):
     correction[4] += 1
     for c in range(channels):
         skip[:, c, c] += correction[:, None]
+    if name == "detail" and local_color and not compact:
+        # One luma prediction per phase. The decoder derives all three
+        # colour gains from the input and keeps the RGB skip intact.
+        rgb = data[start:end].reshape(inputs, 3, 4)
+        y = np.einsum("ick,c->ik", rgb, [.299, .587, .114])
+        data = np.concatenate((data[:start], y.ravel(), data[end:]))
     return data.astype("<f4")
 
 
@@ -59,10 +67,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path, help="Folder of trained 2x buffers")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--local-color", action="store_true",
+                        help="Fold the original RGB detail head to luma for the local colour decoder")
     args = parser.parse_args()
     if args.source.resolve() == args.output.resolve():
         parser.error("Use a separate output directory")
     args.output.mkdir(exist_ok=True, parents=True)
     for name in LAYOUTS:
         path = args.source / (name + ".bin")
-        specialize(name, np.fromfile(path, dtype="<f4")).tofile(args.output / path.name)
+        specialize(name, np.fromfile(path, dtype="<f4"), args.local_color).tofile(args.output / path.name)

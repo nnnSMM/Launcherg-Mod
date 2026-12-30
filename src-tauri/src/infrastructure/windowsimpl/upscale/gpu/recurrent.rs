@@ -8,7 +8,9 @@ const WEIGHTS: &[u8; 25_984] = include_bytes!("../loop.bin");
 const DOUBLE_START: usize = (432 + 2304) * 4;
 const DOUBLE_LAYER: usize = (2304 + 16) * 4;
 const DOUBLE_BODY: usize = DOUBLE_START + 5 * DOUBLE_LAYER;
-const DOUBLE: &[u8; DOUBLE_BODY + 2052 * 4] = include_bytes!("../detail.bin");
+// Four luma phases per feature, followed by the full 3x3 RGB skip.
+const DOUBLE_HEAD: usize = 9 * 16 * 4;
+const DOUBLE: &[u8; DOUBLE_BODY + (DOUBLE_HEAD + 324) * 4] = include_bytes!("../detail.bin");
 const TILE: u32 = 64;
 const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
 const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
@@ -880,10 +882,11 @@ mod tests {
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect();
-        assert_eq!(two.len(), 432 + 6 * 2304 + 5 * 16 + 2052);
+        assert_eq!(two.len(), 432 + 6 * 2304 + 5 * 16 + DOUBLE_HEAD + 324);
         let head = &two[DOUBLE_BODY / 4..];
         for c in 0..36 {
-            assert!((0..9).map(|k| head[1728 + k * 36 + c]).sum::<f32>().abs() < 1e-5);
+            let sum = (0..9).map(|k| head[DOUBLE_HEAD + k * 36 + c]).sum::<f32>();
+            assert!(sum.abs() < 1e-5);
         }
         assert!(two.iter().all(|w| w.is_finite()));
         for c in 0..48 {
@@ -937,9 +940,8 @@ mod tests {
                 assert!(body[body.len() - 4..].iter().all(|v| v.abs() < 1e-6));
                 body = &body[..body.len() - (5 * 8 + 2 * 8 + 4)];
             }
-            assert!(body[body.len() - inputs * colors..]
-                .iter()
-                .all(|v| v.abs() < 1e-6));
+            // One shared gain per 2x2 block keeps these four phases zero-mean.
+            assert!(body[body.len() - inputs..].iter().all(|v| v.abs() < 1e-6));
         }
     }
 

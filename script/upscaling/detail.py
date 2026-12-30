@@ -9,7 +9,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from channel_loop import Fused, highpass
-from loop import read, up
+from loop import luma, read, up
 from loop2 import ROOT, sample
 from preview import Preview
 from train import crop
@@ -19,6 +19,18 @@ MODES = ("box", "bilinear", "bicubic")
 
 def pack(x):
     return (x*511).round().clamp(-512, 511)/511
+
+
+def local_color(x, detail):
+    """Expand four luma phases using one bounded RGB gain per input pixel."""
+    p = F.pad(x, (1,)*4, mode="replicate")
+    neighbors = torch.stack((p[:, :, 1:-1, :-2], p[:, :, 1:-1, 2:],
+                             p[:, :, :-2, 1:-1], p[:, :, 2:, 1:-1]), dim=2)
+    delta = neighbors - x.unsqueeze(2)
+    y = luma(delta)
+    slope = ((delta-y)*y).sum(2) / (0.01 + y.square().sum(2))
+    gain = 1 + slope.clamp(-1, 1)
+    return (detail.unsqueeze(1)*gain.unsqueeze(2)).flatten(1, 2)
 
 
 @torch.no_grad()
@@ -46,6 +58,7 @@ def load_preview(path):
 class Detail(nn.Module):
     def __init__(self, path):
         super().__init__()
+        self.project_luma = False
         data = torch.from_numpy(np.fromfile(path, dtype="<f4"))
 
         def take(inputs, outputs):
@@ -55,7 +68,8 @@ class Detail(nn.Module):
             return nn.Parameter(w.reshape(3, 3, inputs, outputs).permute(3, 2, 0, 1).contiguous())
 
         legacy = data.numel() == 432 + 6*2304 + 4*2052
-        if not legacy and data.numel() != 432 + 6*2304 + 5*16 + 2052:
+        compact = data.numel() == 432 + 6*2304 + 5*16 + 900
+        if not legacy and not compact and data.numel() != 432 + 6*2304 + 5*16 + 2052:
             raise ValueError("Expected a 2x RGB loop or detail buffer")
         self.encoder = take(3, 16)
         self.body = nn.ParameterList([take(16, 16)])
@@ -69,7 +83,7 @@ class Detail(nn.Module):
         if legacy:
             # Only the last RGB decoder runs in the app.
             data = data[3*2052:]
-        self.head = take(16, 12)
+        self.head = take(16, 4 if compact else 12)
         self.skip = take(3, 12)
 
     def forward(self, x, inference=False):
@@ -98,7 +112,15 @@ class Detail(nn.Module):
             for i in range(3):
                 h = act(conv(h, self.body[i+1]), i)
         h = act(conv(h, self.body[5]), 4)
-        detail = F.pixel_shuffle(conv(h, self.head) + conv(x, skip), 2)
+        head = self.head
+        if self.project_luma:
+            # Train the legacy RGB parameters through the same projection
+            # that box.py folds into the compact decoder at export.
+            head = luma(head.reshape(1, 3, 4, 16, 3, 3))[0, 0]
+        detail = conv(h, head)
+        if head.size(0) == 4:
+            detail = local_color(x, detail)
+        detail = F.pixel_shuffle(detail + conv(x, skip), 2)
         return up(x, 2) + (pack(detail) if inference else detail)
 
     @torch.no_grad()
@@ -159,6 +181,12 @@ def train(args):
     optimizer = torch.optim.AdamW(net.parameters(), lr=rate, fused=True, capturable=True)
     mse, gradient = (4, 0.16) if args.edge_focus else (32, 0.14)
     views = 32 if args.edge_focus else 8
+    teacher = None
+    if args.teacher:
+        from artflow import artflow
+        teacher = artflow(args.teacher)
+        net.project_luma = net.head.size(0) == 12
+        mse, gradient = 8, 0.10
 
     def step(mode, flips):
         x = batch
@@ -181,12 +209,22 @@ def train(args):
         else:
             hr, lr = sample(x, mode)
         optimizer.zero_grad(set_to_none=True)
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with torch.autocast("cuda", dtype=torch.float16 if teacher else torch.bfloat16):
             pred = net(lr)
         diff = crop(pred-hr)
-        loss = (diff.abs() + mse*diff.square()).mean()
+        error = diff.abs()
+        if teacher:
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
+                target = teacher(lr)
+            error = 0.42*error + 0.58*crop(pred-target).abs()
+        loss = (error + mse*diff.square()).mean()
         loss += gradient*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
-        loss.backward()
+        if teacher:
+            # Fixed loss scale keeps the captured FP16 step free of CPU sync.
+            (loss*256).backward()
+            torch._foreach_mul_([p.grad for p in net.parameters()], 1./256)
+        else:
+            loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
         optimizer.step()
 
@@ -233,10 +271,16 @@ if __name__ == "__main__":
     modes.add_argument("--mixed", action="store_true")
     parser.add_argument("--edge-focus", action="store_true",
                         help="Refine box reconstruction on edge-rich patches and all four crop phases")
+    parser.add_argument("--teacher", type=Path,
+                        help="Distill the local ArtFlow export into the 2x luma head during training")
     args = parser.parse_args()
+    if args.teacher and (args.model != "loop2" or not args.edge_focus):
+        parser.error("--teacher requires --model loop2 --edge-focus --box")
     if args.edge_focus and not args.box:
         parser.error("--edge-focus requires --box")
     args.initial = args.initial or ROOT / (args.model + ".bin")
     if args.initial.resolve() == args.output.resolve():
         parser.error("Use a different file for the fine-tuned model")
+    if args.teacher and args.teacher.resolve() == args.output.resolve():
+        parser.error("Keep the teacher shader separate from the exported weights")
     train(args)

@@ -7,7 +7,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from detail import Detail
+from detail import Detail, local_color
 from spatial import SITES
 from loop import down, up, luma, read
 from train import crop, metrics
@@ -104,7 +104,9 @@ def preview(lr, params, width):
     y = conv(h, params[:-36])
     skip = params[-36:].view(3, 3, 1, 4).permute(3, 2, 0, 1).repeat(3, 1, 1, 1)
     raw = F.conv2d(F.pad(lr, (1,)*4, mode="replicate"), skip, groups=3)
-    return up(lr, 2) + pack(F.pixel_shuffle(y.repeat(1, 3, 1, 1) + raw, 2))
+    # compact12 is a retired RGB-neutral reference.
+    detail = y.repeat(1, 3, 1, 1) if width == 12 else local_color(lr, y)
+    return up(lr, 2) + pack(F.pixel_shuffle(detail + raw, 2))
 
 
 def pointwise(h, w):
@@ -185,7 +187,7 @@ def channel_loop(lr, params, width, directional=False, expand=False, guided=Fals
         y = conv(h, take(9*12*4))
     skip = params.view(3, 3, 1, 4).permute(3, 2, 0, 1).repeat(3, 1, 1, 1)
     raw = F.conv2d(F.pad(lr, (1,)*4, mode="replicate"), skip, groups=3)
-    return up(lr, 2) + pack(F.pixel_shuffle(y.repeat(1, 3, 1, 1)+raw, 2))
+    return up(lr, 2) + pack(F.pixel_shuffle(local_color(lr, y)+raw, 2))
 
 
 def double_recurrent(lr, params, packed=False):

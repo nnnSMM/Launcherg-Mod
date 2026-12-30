@@ -147,9 +147,12 @@ void finish(uint3 id : SV_DispatchThreadID) {
     const int rgbHead = 9*WIDTH;
 #endif
     float4 y = 0, r = 0, g = 0, b = 0;
+    float3 center = image[pos].rgb;
+    float4 moment = 0;
     [unroll] for (int k = 0; k < 9; k++) {
         int2 p = clamp(pos + int2(k%3,k/3) - 1, 0, int2(w,h)-1);
         float3 rgb = image[p].rgb;
+        if (k % 2 == 1) moment += colorMoment(rgb - center);
         float4 skip = weights[rgbHead+k];
         r += skip*rgb.r;
         g += skip*rgb.g;
@@ -216,8 +219,9 @@ void finish(uint3 id : SV_DispatchThreadID) {
     [unroll] for (int j = 0; j < 4; j++) y += weights[detail+j]*guide[j];
 #endif
 #endif
+    float3 gainRGB = colorGain(moment);
     [unroll] for (int i = 0; i < 4; i++) {
-        float3 delta = y[i]+float3(r[i],g[i],b[i]);
+        float3 delta = y[i]*gainRGB + float3(r[i],g[i],b[i]);
         correction[pos*2 + int2(i%2,i/2)] = float4((delta*511+512)/1023,0);
     }
 }

@@ -57,21 +57,24 @@ void decode2(uint3 id : SV_DispatchThreadID) {
     previous.GetDimensions(w, h, slices);
     float4 rgb[3];
     rgb[0] = rgb[1] = rgb[2] = 0;
+    float3 center = image[pos].rgb;
+    float4 moment = 0, y = 0;
     [unroll] for (uint k = 0; k < 9; ++k) {
         int2 p = clamp(pos + int2(k%3, k/3) - 1, 0, int2(w,h) - 1);
         float3 raw = image[p].rgb;
+        if (k % 2 == 1) moment += colorMoment(raw - center);
         [unroll] for (int j = 0; j < 3; ++j)
             [unroll] for (int color = 0; color < 3; ++color)
-                rgb[color] += kernel[432 + 9*k + 3*j + color]*raw[j];
+                rgb[color] += kernel[144 + 9*k + 3*j + color]*raw[j];
         [unroll] for (uint s = 0; s < 4; ++s) {
             float4 a = previous[int3(p,s)];
             [unroll] for (int i = 0; i < 4; ++i)
-                [unroll] for (int c = 0; c < 3; ++c)
-                    rgb[c] += kernel[48*k + 12*s + 3*i + c]*a[i];
+                y += kernel[16*k + 4*s + i]*a[i];
         }
     }
+    float3 gainRGB = colorGain(moment);
     [unroll] for (int i = 0; i < 4; ++i) {
-        float3 delta = float3(rgb[0][i],rgb[1][i],rgb[2][i]);
+        float3 delta = y[i]*gainRGB + float3(rgb[0][i],rgb[1][i],rgb[2][i]);
         correction[pos*2 + uint2(i%2,i/2)] = float4((delta*511 + 512)/1023,0);
     }
 }
