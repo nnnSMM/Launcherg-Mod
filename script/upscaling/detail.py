@@ -159,6 +159,9 @@ def art_options(args):
 
 
 def training_model(args):
+    if args.model == "refine16":
+        from refine import Refinement
+        return Refinement(args.initial)
     if args.model == "deep48":
         from deep_loop import DeepLoop
         return DeepLoop()
@@ -218,8 +221,16 @@ def train(args):
     views = 32 if args.edge_focus else 8
     teacher = None
     if args.teacher:
-        from artflow import artflow
-        teacher = artflow(args.teacher)
+        if args.model == "refine16":
+            from deep_loop import DeepLoop
+            deep = DeepLoop.load(args.teacher).requires_grad_(False)
+
+            def teacher(x):
+                # Match training padding for the teacher's inner convolutions.
+                return deep(x, inference=False)
+        else:
+            from artflow import artflow
+            teacher = artflow(args.teacher)
         if isinstance(net, Detail):
             net.project_luma = net.head.size(0) == 12
         mse, gradient = 8, 0.10
@@ -260,6 +271,8 @@ def train(args):
                 error = 0.42*error + 0.58*crop(pred-target).abs()
         if args.phase:
             loss = phase_loss(crop(pred), crop(hr), crop(target))
+            if args.model == "refine16":
+                loss = loss + 7*diff.square().mean() + .35*crop(pred-target).abs().mean()
             loss += edge_penalty(pred, hr, filters)
         elif args.art_loss:
             loss = (sample_weight * error.mean((1, 2, 3))).mean()
@@ -314,7 +327,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16", "deep48", *PIXEL_MODELS),
+    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16", "deep48", "refine16", *PIXEL_MODELS),
                         default="loop2")
     parser.add_argument("--initial", type=Path)
     parser.add_argument("--steps", type=int, default=24000)
@@ -327,7 +340,7 @@ if __name__ == "__main__":
     parser.add_argument("--edge-focus", action="store_true",
                         help="Refine box reconstruction on edge-rich patches and all four crop phases")
     parser.add_argument("--teacher", type=Path,
-                        help="Distill the local ArtFlow export into the 2x model during training")
+                        help="Local ArtFlow teacher, or deep48.npz for --model refine16")
     parser.add_argument("--reparam", action="store_true", help="Train axial and identity branches, folded on export")
     parser.add_argument("--art-loss", action="store_true", help="Weight patches by PNG size and match Sobel magnitudes")
     parser.add_argument("--ema", action="store_true", help="Validate and export an exponential moving average")
@@ -336,12 +349,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.model in (*PIXEL_MODELS, "deep48") and (not args.box or args.initial or args.reparam):
         parser.error("Pixel and deep loops train from scratch with --box, without --initial or --reparam")
+    if args.output.resolve() in {Path(__file__).with_name(name).resolve()
+                                  for name in ("deep48.npz", "refine16.npz")}:
+        parser.error("Keep the tracked weights separate from the training output")
     if args.model == "deep48":
         if args.output.suffix.lower() != ".npz":
             parser.error("Deep loop weights require an .npz output path")
-        from deep_loop import DEFAULT
-        if args.output.resolve() == DEFAULT.resolve():
-            parser.error("Keep the tracked weights separate from the training output")
+    if args.model == "refine16":
+        if not (args.initial and args.phase and args.ema) or args.reparam or args.gain != 1:
+            parser.error("refine16 requires --initial <8x32.hlsl> --phase --ema and no reparam or gain")
+        if args.output.suffix.lower() != ".npz":
+            parser.error("Choose a separate .npz file for the correction")
     if args.phase and (not args.teacher or args.art_loss):
         parser.error("--phase requires --teacher and is separate from --art-loss")
     if art_options(args) and (args.model == "preview16" or not args.box):
