@@ -19,10 +19,11 @@ def activate(x, bias, slope=None):
     return F.leaky_relu(x.float()+bias, 0.1) - F.leaky_relu(bias, 0.1)
 
 
-def reconstruct(x, y, skip, inference):
+def reconstruct(x, y, skip, inference, color=None):
     rgb = F.conv2d(F.pad(x, (1,)*4, mode="replicate"),
                    highpass(skip).repeat(3, 1, 1, 1), groups=3)
-    z = F.pixel_shuffle(y.repeat(1, 3, 1, 1) + rgb, 2)
+    detail = color(x, y) if color else y.repeat(1, 3, 1, 1)
+    z = F.pixel_shuffle(detail + rgb, 2)
     return up(x, 2) + ((z*511).round().clamp(-512, 511)/511 if inference else z)
 
 
@@ -35,8 +36,9 @@ def kernel(f, w):
 
 
 class Fused(nn.Module):
-    def __init__(self, expand=False):
+    def __init__(self, expand=False, color=None):
         super().__init__()
+        self.color = color
         width = 16 if expand else 8
         self.pre = nn.Conv2d(1, width, 5, bias=False)
         self.threshold = nn.Parameter(torch.zeros(width, 1, 1))
@@ -61,7 +63,10 @@ class Fused(nn.Module):
     @torch.no_grad()
     def add_guide(self, path):
         """Start from project8 or continue from a deployed guide8 buffer."""
-        self.refine()
+        self.load_buffer(path)
+
+    @torch.no_grad()
+    def load_buffer(self, path):
         data = torch.from_numpy(np.fromfile(path, dtype="<f4"))
 
         def take(t, conv=False):
@@ -71,18 +76,30 @@ class Fused(nn.Module):
                 values = values.view(*t.shape[2:], t.shape[1], t.shape[0]).permute(3, 2, 0, 1)
             t.copy_(values.view_as(t))
 
+        if self.project is None:
+            if data.numel() != 1036:
+                raise ValueError("Expected fused8 weights")
+        else:
+            if data.numel() not in (1444, 1684):
+                raise ValueError("Expected project8 or guide8 weights")
+            self.refine()
         take(self.pre.weight, True)
         take(self.threshold)
-        take(self.project.weight, True)
-        take(self.project_bias)
-        take(self.pre_slope)
-        take(self.project_slope)
+        if self.project is not None:
+            take(self.project.weight, True)
+            take(self.project_bias)
+            take(self.pre_slope)
+            take(self.project_slope)
         for op in [self.encoder, *self.core]:
             take(op.weight, True)
         take(self.bias)
         take(self.gain)
-        take(self.slope)
+        if self.slope is not None:
+            take(self.slope)
         take(self.out.weight, True)
+        if self.project is None:
+            take(self.skip, True)
+            return
         self.guide = nn.Conv2d(8, 4, 3, bias=False)
         self.register_buffer("axes", torch.tensor([[0., 1., 0.], [1., 1., 1.], [0., 1., 0.]]))
         self.updates = nn.Conv2d(4, 16, 1, bias=False)
@@ -94,7 +111,7 @@ class Fused(nn.Module):
             self.out.weight.div_(1.10)
             take(self.skip, True)
             self.skip.div_(1.10)
-        elif data.numel() == 160 + 64 + 16 + self.skip.numel():
+        else:
             self.guide.weight.zero_()
             self.guide.weight.permute(2, 3, 1, 0)[self.axes.bool()] = data[:160].view(5, 8, 4)
             data = data[160:]
@@ -102,8 +119,6 @@ class Fused(nn.Module):
                 take(w, True)
             take(self.detail.weight, True)
             take(self.skip, True)
-        else:
-            raise ValueError("Expected project8 or guide8 weights")
 
     def forward(self, x, inference=False):
         z = F.conv2d(F.pad(luma(x), (2,)*4, mode="replicate"), highpass(self.pre.weight))
@@ -129,7 +144,7 @@ class Fused(nn.Module):
         y = self.out(h)
         if self.guide is not None:
             y = y + self.detail(guide)
-        return reconstruct(x, y, self.skip, inference)
+        return reconstruct(x, y, self.skip, inference, self.color)
 
     @torch.no_grad()
     def export(self, path, gain):

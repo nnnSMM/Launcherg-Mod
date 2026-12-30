@@ -1,5 +1,6 @@
 """Fine-tune 2x models on VN images, selecting weights on a separate work."""
 import argparse
+import copy
 from pathlib import Path
 import time
 
@@ -152,17 +153,34 @@ def validate(model, val):
     return (-10*torch.log10(torch.cat((errors.mean().view(1), errors)))).cpu().tolist()
 
 
-def train(args):
-    torch.manual_seed(32812)
-    torch.backends.cudnn.allow_tf32 = False
-    if args.model == "guide8":
-        net = Fused(expand=True)
+def art_options(args):
+    return bool(args.teacher or args.reparam or args.art_loss or args.ema or args.phase or args.glyph_font)
+
+
+def training_model(args):
+    if args.model == "fused8":
+        net = Fused(color=local_color)
+        net.load_buffer(args.initial)
+    elif args.model == "guide8":
+        net = Fused(expand=True, color=local_color if art_options(args) else None)
         net.add_guide(args.initial)
     elif args.model == "preview16":
         net = load_preview(args.initial)
     else:
         net = Detail(args.initial)
-    net = net.to(device="cuda", memory_format=torch.channels_last)
+    if args.reparam:
+        from art_training import RepKernel, branch_kernels
+        if isinstance(net, Fused):
+            nn.utils.parametrize.register_parametrization(net.encoder, "weight", RepKernel(net.encoder.weight))
+        else:
+            branch_kernels(net.body)
+    return net
+
+
+def train(args):
+    torch.manual_seed(32812)
+    torch.backends.cudnn.allow_tf32 = False
+    net = training_model(args).to(device="cuda", memory_format=torch.channels_last)
     groups = read(args.rgb, "memos") + read(args.rgb, "extra")
     weights = torch.cat([torch.full((len(g),), len(g)**-0.5) for g in groups])
     data = torch.cat(groups)
@@ -173,6 +191,17 @@ def train(args):
         edge = torch.cat([x[:, ::2, :, 1].float().diff(dim=2).abs().mean((1, 2))
                           for x in data.split(512)])
         weights *= (edge.cpu()/10).clamp(0.25, 3.)
+    if args.glyph_font:
+        from art_training import mix_glyphs
+        text = mix_glyphs(data, args.glyph_font)
+        data = torch.cat((data, text))
+        weights = torch.cat((weights, torch.full((len(text),), weights.sum().item() / (11*len(text)))))
+    if args.art_loss or args.phase:
+        from art_training import edge_penalty, phase_loss, png_weights, sobel
+        filters = sobel(data.device)
+    if args.art_loss:
+        complexity = png_weights(data)
+        sample_weight = torch.empty(32, device=data.device)
     indices = torch.multinomial(weights, args.steps*32, replacement=True).view(-1, 32).cuda()
     val, = read(args.rgb, "validation")
     batch = torch.empty_like(data[:32])
@@ -185,8 +214,13 @@ def train(args):
     if args.teacher:
         from artflow import artflow
         teacher = artflow(args.teacher)
-        net.project_luma = net.head.size(0) == 12
+        if isinstance(net, Detail):
+            net.project_luma = net.head.size(0) == 12
         mse, gradient = 8, 0.10
+
+    shadow = copy.deepcopy(net) if args.ema else None
+    if shadow is not None:
+        shadow.requires_grad_(False)
 
     def step(mode, flips):
         x = batch
@@ -216,9 +250,17 @@ def train(args):
         if teacher:
             with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
                 target = teacher(lr)
-            error = 0.42*error + 0.58*crop(pred-target).abs()
-        loss = (error + mse*diff.square()).mean()
-        loss += gradient*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
+            if not args.phase:
+                error = 0.42*error + 0.58*crop(pred-target).abs()
+        if args.phase:
+            loss = phase_loss(crop(pred), crop(hr), crop(target))
+            loss += edge_penalty(pred, hr, filters)
+        elif args.art_loss:
+            loss = (sample_weight * error.mean((1, 2, 3))).mean()
+            loss += edge_penalty(pred, hr, filters)
+        else:
+            loss = (error + mse*diff.square()).mean()
+            loss += gradient*(diff.diff(dim=2).abs().mean() + diff.diff(dim=3).abs().mean())
         if teacher:
             # Fixed loss scale keeps the captured FP16 step free of CPU sync.
             (loss*256).backward()
@@ -227,10 +269,14 @@ def train(args):
             loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
         optimizer.step()
+        if shadow is not None:
+            with torch.no_grad():
+                torch._foreach_lerp_(list(shadow.parameters()), list(net.parameters()), 0.001)
 
     # The validation set alone selects the weights. No gradients or classifier
     # information about the input resampling method are needed at inference.
     modes = range(3) if args.mixed else (("box",) if args.box else MODES)
+    selected = shadow if shadow is not None else net
     start = time.monotonic()
     graphs = []
     best = -float("inf")
@@ -238,6 +284,8 @@ def train(args):
     for i, idx in enumerate(indices):
         rate.copy_(schedule[i])
         torch.index_select(data, 0, idx, out=batch)
+        if args.art_loss:
+            torch.index_select(complexity, 0, idx, out=sample_weight)
         if i < 12:
             step(modes[i % len(modes)], i)
         else:
@@ -248,19 +296,19 @@ def train(args):
                 graphs.append(graph)
             graphs[(i-12) % len(graphs)].replay()
         if (i+1) % 2000 == 0 or i == 199 or i+1 == args.steps:
-            scores = validate(net, val)
+            scores = validate(selected, val)
             print(i+1, [round(s, 5) for s in scores], round(time.monotonic()-start, 2), flush=True)
             score = scores[1 if args.box else 0]
             if score > best:
                 best = score
-                net.export(args.output, args.gain)
+                selected.export(args.output, args.gain)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--model", choices=("loop2", "guide8", "preview16"), default="loop2")
+    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16"), default="loop2")
     parser.add_argument("--initial", type=Path)
     parser.add_argument("--steps", type=int, default=24000)
     parser.add_argument("--lr", type=float, default=0.00022)
@@ -273,9 +321,18 @@ if __name__ == "__main__":
                         help="Refine box reconstruction on edge-rich patches and all four crop phases")
     parser.add_argument("--teacher", type=Path,
                         help="Distill the local ArtFlow export into the 2x luma head during training")
+    parser.add_argument("--reparam", action="store_true", help="Train axial and identity branches, folded on export")
+    parser.add_argument("--art-loss", action="store_true", help="Weight patches by PNG size and match Sobel magnitudes")
+    parser.add_argument("--ema", action="store_true", help="Validate and export an exponential moving average")
+    parser.add_argument("--phase", action="store_true", help="Use blockwise confidence for the teacher's three phase contrasts")
+    parser.add_argument("--glyph-font", type=Path, action="append", help="Render extra training glyphs with this font")
     args = parser.parse_args()
-    if args.teacher and (args.model != "loop2" or not args.edge_focus):
-        parser.error("--teacher requires --model loop2 --edge-focus --box")
+    if args.phase and (not args.teacher or args.art_loss):
+        parser.error("--phase requires --teacher and is separate from --art-loss")
+    if art_options(args) and (args.model == "preview16" or not args.box):
+        parser.error("ArtFlow training options require --box and a loop model")
+    if args.teacher and not args.edge_focus:
+        parser.error("--teacher requires --edge-focus --box and a loop model")
     if args.edge_focus and not args.box:
         parser.error("--edge-focus requires --box")
     args.initial = args.initial or ROOT / (args.model + ".bin")
@@ -283,4 +340,6 @@ if __name__ == "__main__":
         parser.error("Use a different file for the fine-tuned model")
     if args.teacher and args.teacher.resolve() == args.output.resolve():
         parser.error("Keep the teacher shader separate from the exported weights")
+    if any(font.resolve() == args.output.resolve() for font in args.glyph_font or []):
+        parser.error("Keep input fonts separate from the exported weights")
     train(args)

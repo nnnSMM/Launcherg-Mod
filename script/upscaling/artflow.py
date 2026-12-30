@@ -20,13 +20,20 @@ from loop import down, luma, read, up
 from train import crop, metrics
 
 
+EXPORTS = {
+    "e6a3aea0e567a4c17ac83241dab74db2233e8475e6ce8124b56775e09f0d7757": 8,
+    "9a825a509030e0e53669ac59c9e6c4d18b11fdf661578d5565291ad97143e35a": 12,
+}
+
+
 def artflow(path, device="cuda"):
     src = path.read_text(encoding="utf-8-sig")
-    # Pin the export whose activation, residual, row order and shuffle we checked.
-    if hashlib.sha256(src.encode()).hexdigest() != "e6a3aea0e567a4c17ac83241dab74db2233e8475e6ce8124b56775e09f0d7757":
-        raise ValueError("Expected the 9-pass ArtFlow-8x32-Detail-VN-Opt export")
+    # Both checked exports end with a separate pixel-shuffle pass.
+    depth = EXPORTS.get(hashlib.sha256(src.encode()).hexdigest())
+    if depth is None:
+        raise ValueError("Expected the ArtFlow 8x32 or 12x32 Detail-VN-Opt export")
     layers = []
-    for i, block in enumerate(src.split("//!PASS ")[1:9]):
+    for i, block in enumerate(src.split("//!PASS ")[1:depth+1]):
         rows = re.findall(r"V4 r\d = V4\(([^)]+)\)", block)
         bias = torch.tensor([float(v) for row in rows for v in row.split(",")])
         mats = re.findall(r"MulAdd\(v_\d_\d, M4\(([^)]+)\)", block)
@@ -44,20 +51,21 @@ def artflow(path, device="cuda"):
         h = x
         for i, (w, b) in enumerate(layers):
             z = F.conv2d(F.pad(h, (1,)*4, mode="replicate"), w, b)
-            if 0 < i < 7:
+            if 0 < i < depth-1:
                 z = h + 0.1*z
-            h = fp16(F.leaky_relu(z, 0.1) if i < 7 else z)
+            h = fp16(F.leaky_relu(z, 0.1) if i < depth-1 else z)
         return up(x, 2) + F.pixel_shuffle(h, 2)
 
     return apply
 
 
 def models_for(shader):
-    q, g, p, d = map(weights, ("quality", "guide8", "preview16", "loop2"))
+    q, f, g, p, d = map(weights, ("quality", "fused8", "guide8", "preview16", "loop2"))
     detail = Detail(ROOT / "detail.bin").cuda().eval()
     return {
         "ArtFlow": artflow(shader),
         "quality": lambda x: fixed(x, 2, q, 16, 6),
+        "fused8": lambda x: channel_loop(x, f, 8),
         "guide8": lambda x: channel_loop(x, g, 8, guided=True),
         "preview16": lambda x: preview(x, p, 16),
         "loop8": lambda x: list(double_recurrent(x, d, packed=True))[-1],
