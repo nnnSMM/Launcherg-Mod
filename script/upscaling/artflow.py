@@ -156,12 +156,33 @@ if __name__ == "__main__":
     parser.add_argument("hlsl", type=Path)
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--box", action="store_true", help="Only 2x2 averages, including round-trip color error")
-    parser.add_argument("--box-weights", type=Path, default=ROOT,
-                        help="Read fused8, guide8, preview16 and detail from this box.py output directory")
+    weights_source = parser.add_mutually_exclusive_group()
+    weights_source.add_argument("--box-weights", type=Path, default=ROOT,
+                                help="Read fused8, guide8, preview16 and detail from this box.py output directory")
     parser.add_argument("--font", type=Path, help="Also compare directly rasterized and reduced Japanese text")
+    weights_source.add_argument("--deep-loop", type=Path,
+                                help="Compare the research loop with this .npz on 2x2 averages")
+    parser.add_argument("--ensemble", action="store_true", help="Also compare eight views and enforce block means")
     args = parser.parse_args()
+    if args.ensemble and not args.deep_loop:
+        parser.error("--ensemble requires --deep-loop")
+    if args.deep_loop and not args.box:
+        parser.error("--deep-loop requires --box")
     torch.backends.cudnn.allow_tf32 = False
-    models = models_for(args.hlsl, args.box_weights)
+    if args.deep_loop:
+        from deep_loop import DeepLoop, ensemble, half_predict, match_mean
+        model = DeepLoop.load(args.deep_loop)
+        reference = artflow(args.hlsl)
+
+        def run(x):
+            return model(x, inference=True)
+
+        models = {"ArtFlow": reference, "deep48": run, "deep48-FP16": lambda x: half_predict(model, x)}
+        if args.ensemble:
+            models["ArtFlow-8way"] = lambda x: match_mean(x, ensemble(reference, x))
+            models["deep48-8way"] = lambda x: ensemble(run, x)
+    else:
+        models = models_for(args.hlsl, args.box_weights)
     compare(args.rgb, args.split, models, args.box)
     if args.font:
         text_edges(args.font, models)

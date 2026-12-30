@@ -159,6 +159,9 @@ def art_options(args):
 
 
 def training_model(args):
+    if args.model == "deep48":
+        from deep_loop import DeepLoop
+        return DeepLoop()
     if args.model in PIXEL_MODELS:
         return PixelLoop(*PIXEL_MODELS[args.model], color=local_color)
     if args.model == "fused8":
@@ -311,7 +314,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16", *PIXEL_MODELS),
+    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16", "deep48", *PIXEL_MODELS),
                         default="loop2")
     parser.add_argument("--initial", type=Path)
     parser.add_argument("--steps", type=int, default=24000)
@@ -324,15 +327,21 @@ if __name__ == "__main__":
     parser.add_argument("--edge-focus", action="store_true",
                         help="Refine box reconstruction on edge-rich patches and all four crop phases")
     parser.add_argument("--teacher", type=Path,
-                        help="Distill the local ArtFlow export into the 2x luma head during training")
+                        help="Distill the local ArtFlow export into the 2x model during training")
     parser.add_argument("--reparam", action="store_true", help="Train axial and identity branches, folded on export")
     parser.add_argument("--art-loss", action="store_true", help="Weight patches by PNG size and match Sobel magnitudes")
     parser.add_argument("--ema", action="store_true", help="Validate and export an exponential moving average")
     parser.add_argument("--phase", action="store_true", help="Use blockwise confidence for the teacher's three phase contrasts")
     parser.add_argument("--glyph-font", type=Path, action="append", help="Render extra training glyphs with this font")
     args = parser.parse_args()
-    if args.model in PIXEL_MODELS and (not args.box or args.initial or args.reparam):
-        parser.error("Pixel loops train from scratch with --box, without --initial or --reparam")
+    if args.model in (*PIXEL_MODELS, "deep48") and (not args.box or args.initial or args.reparam):
+        parser.error("Pixel and deep loops train from scratch with --box, without --initial or --reparam")
+    if args.model == "deep48":
+        if args.output.suffix.lower() != ".npz":
+            parser.error("Deep loop weights require an .npz output path")
+        from deep_loop import DEFAULT
+        if args.output.resolve() == DEFAULT.resolve():
+            parser.error("Keep the tracked weights separate from the training output")
     if args.phase and (not args.teacher or args.art_loss):
         parser.error("--phase requires --teacher and is separate from --art-loss")
     if art_options(args) and (args.model == "preview16" or not args.box):
