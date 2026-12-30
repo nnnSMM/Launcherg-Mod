@@ -15,8 +15,8 @@ from train import crop, metrics
 ROOT = Path(__file__).resolve().parents[2] / "src-tauri/src/infrastructure/windowsimpl/upscale"
 
 
-def weights(name):
-    return torch.from_numpy(np.fromfile(ROOT / (name + ".bin"), dtype="<f4")).cuda()
+def weights(name, folder=ROOT):
+    return torch.from_numpy(np.fromfile(folder / (name + ".bin"), dtype="<f4")).cuda()
 
 
 def conv(x, w):

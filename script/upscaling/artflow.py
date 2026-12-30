@@ -59,9 +59,11 @@ def artflow(path, device="cuda"):
     return apply
 
 
-def models_for(shader):
-    q, f, g, p, d = map(weights, ("quality", "fused8", "guide8", "preview16", "loop2"))
-    detail = Detail(ROOT / "detail.bin").cuda().eval()
+def models_for(shader, box_weights=ROOT):
+    # box.py exports only the 2x students. Keep both reference CNNs fixed.
+    q, d = map(weights, ("quality", "loop2"))
+    f, g, p = (weights(name, box_weights) for name in ("fused8", "guide8", "preview16"))
+    detail = Detail(box_weights / "detail.bin").cuda().eval()
     return {
         "ArtFlow": artflow(shader),
         "quality": lambda x: fixed(x, 2, q, 16, 6),
@@ -148,10 +150,12 @@ if __name__ == "__main__":
     parser.add_argument("hlsl", type=Path)
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--box", action="store_true", help="Only 2x2 averages, including round-trip color error")
+    parser.add_argument("--box-weights", type=Path, default=ROOT,
+                        help="Read fused8, guide8, preview16 and detail from this box.py output directory")
     parser.add_argument("--font", type=Path, help="Also compare directly rasterized and reduced Japanese text")
     args = parser.parse_args()
     torch.backends.cudnn.allow_tf32 = False
-    models = models_for(args.hlsl)
+    models = models_for(args.hlsl, args.box_weights)
     compare(args.rgb, args.split, models, args.box)
     if args.font:
         text_edges(args.font, models)
