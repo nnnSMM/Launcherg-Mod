@@ -689,6 +689,15 @@ fn gpu_under_load() -> Result<()> {
 }
 
 #[cfg(feature = "local-upscale")]
+fn local_candidate() -> &'static str {
+    if gpu::tensor_enabled() {
+        "tensor"
+    } else {
+        "sparse"
+    }
+}
+
+#[cfg(feature = "local-upscale")]
 #[test]
 #[ignore = "run via script/upscaling/score_sparse.py with private evaluation inputs"]
 fn local_upscale_quality() -> Result<()> {
@@ -717,7 +726,7 @@ fn local_upscale_quality() -> Result<()> {
             ..Default::default()
         },
     )?;
-    for (name, baseline) in [("art12", true), ("sparse", false)] {
+    for (name, baseline) in [("art12", true), (local_candidate(), false)] {
         let mode = gpu::RecurrentMode::Local { baseline };
         let mut pipeline = gpu::Pipeline::recurrent(&device, 1920, 1080, mode)?;
         let path = std::path::Path::new(&dir).join(format!("{name}.rgba"));
@@ -920,15 +929,17 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             });
             #[cfg(feature = "local-upscale")]
             if std::env::var_os("LAUNCHERG_LOCAL_SR").is_some() {
-                cases = vec![("art12", None, None, 60), ("sparse", None, None, 60)];
+                let candidate = local_candidate();
+                cases = vec![("art12", None, None, 60), (candidate, None, None, 60)];
             }
         }
         for (name, model, forced, fps) in cases {
             let local = name == "local";
+            let private_model = matches!(name, "art12" | "sparse" | "tensor");
             let mut pipeline = match model {
                 Some(model) => gpu::Pipeline::new(&device, model, w, h)?,
                 #[cfg(feature = "local-upscale")]
-                None if matches!(name, "art12" | "sparse") => gpu::Pipeline::recurrent(
+                None if private_model => gpu::Pipeline::recurrent(
                     &device,
                     w,
                     h,
@@ -1052,7 +1063,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                 assert_eq!(levels[1], samples);
             }
             #[cfg(feature = "local-upscale")]
-            if matches!(name, "art12" | "sparse") {
+            if private_model {
                 let frames = scenes.as_ref().unwrap();
                 let last = &frames[(samples + 9) % frames.len()];
                 for _ in 0..10 {
@@ -1081,7 +1092,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             if scenes.is_none() {
                 assert!(block[0] < 12 && block[7] > 40);
             }
-            if local || matches!(name, "art12" | "sparse") {
+            if local || private_model {
                 let full = texture(&device, w * factor, h * factor, D3D11_BIND_FLAG(0), true)?;
                 let read = || -> Result<Vec<u8>> {
                     let mut data = Vec::with_capacity((w * h * factor * factor * 4) as usize);
@@ -1101,7 +1112,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                     Ok(data)
                 };
                 #[cfg(feature = "local-upscale")]
-                if matches!(name, "art12" | "sparse") {
+                if private_model {
                     // Force a dense, unrelated input between two identical
                     // scenes. Stale features must not change even one pixel.
                     let frames = scenes.as_ref().unwrap();

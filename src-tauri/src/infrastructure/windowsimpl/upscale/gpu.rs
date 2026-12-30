@@ -95,6 +95,11 @@ pub(super) enum RecurrentMode {
     },
 }
 
+#[cfg(feature = "local-upscale")]
+pub(super) fn tensor_enabled() -> bool {
+    std::env::var("LAUNCHERG_LOCAL_TENSOR").as_deref() == Ok("1")
+}
+
 impl RecurrentMode {
     fn scale(self) -> u32 {
         match self {

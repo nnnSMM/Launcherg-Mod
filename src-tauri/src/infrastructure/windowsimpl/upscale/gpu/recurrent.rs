@@ -798,11 +798,11 @@ impl Recurrent {
             }
         }
         #[cfg(feature = "local-upscale")]
-        if let Some(model) = &self.local {
+        if let Some(model) = &mut self.local {
             // Reuse the exact input comparison above. A changed frame is always
             // reconstructed in full, independently of the previous frame.
             self.budget.choose(true, 1);
-            model.run(ctx, input, residual);
+            model.run(ctx, input, residual)?;
             return Ok(true);
         }
         let previous = self.budget.current();

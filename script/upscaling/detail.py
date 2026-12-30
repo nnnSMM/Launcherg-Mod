@@ -352,7 +352,7 @@ if __name__ == "__main__":
     if args.model in (*PIXEL_MODELS, "deep48") and (not args.box or args.initial or args.reparam):
         parser.error("Pixel and deep loops train from scratch with --box, without --initial or --reparam")
     if args.output.resolve() in {Path(__file__).with_name(name).resolve()
-                                  for name in ("deep48.npz", "refine16.npz", "sparse12.npz")}:
+                                  for name in ("deep48.npz", "refine16.npz", "refine12.npz", "sparse12.npz")}:
         parser.error("Keep the tracked weights separate from the training output")
     if args.model == "deep48":
         if args.output.suffix.lower() != ".npz":

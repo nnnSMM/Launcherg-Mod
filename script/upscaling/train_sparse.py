@@ -1,4 +1,4 @@
-"""Train the 12x32 sparse correction using only the local shader's numeric weights."""
+"""Train the sparse or dense 12x32 correction using only the local shader's numeric weights."""
 import argparse
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +12,7 @@ from artflow import read_layers
 from channel_loop import highpass
 from detail import train
 from loop import luma, up
-from refine import Refinement, reference
+from refine import Refinement, reference, weights
 
 
 def conditional_base(shader, limit):
@@ -77,29 +77,50 @@ def contrast_penalty(pred, target):
     return (pool(luma(pred-target).square()) / denom).mean()
 
 
-def fit(rgb, shader, dest, teacher, steps=None):
+def dense_penalty(pred, target):
+    # Emphasize large luminance gradients with a soft transition around 0.1.
+    a, b = luma(pred), luma(target)
+    change = torch.maximum(b.diff(dim=2).abs()[:, :, :, :-1], b.diff(dim=3).abs()[:, :, :-1])
+    focus = ((change-.06)*12.5).clamp(0, 1)
+    error = (focus*(a-b).abs()[:, :, :-1, :-1]).mean()/(focus.mean()+.01)
+    return .65*contrast_penalty(pred, target) + .26*error
+
+
+def fit(rgb, shader, dest, teacher, steps=None, tensor=False):
     reference(shader, 12)
     dest.mkdir(parents=True, exist_ok=False)
     dense = dest / "dense.npz"
     flat = dest / "flat.npz"
-    for path, factory, count, rate, penalty in [
-        (dense, lambda _: Refinement(shader, depth=12), 20000, .0018, 0.),
-        (flat, lambda _: Sparse(shader, dense, False), 20000, .00135, .16),
-        (dest / "sparse12.npz", lambda _: Sparse(shader, flat, True), 12000, .00085, .52),
-    ]:
+    stages = [(dense, lambda _: Refinement(shader, depth=12), 20000, .0018, None)]
+    if tensor:
+        def resume_dense(_):
+            model = Refinement(shader, depth=12)
+            model.load_state_dict({k: torch.from_numpy(v) for k, v in weights(dense).items()})
+            return model
+
+        stages.append((dest / "refine12.npz", resume_dense, 10000, .001, dense_penalty))
+    else:
+        stages.extend([
+            (flat, lambda _: Sparse(shader, dense, False), 20000, .00135,
+             lambda p, y: .16*contrast_penalty(p, y)),
+            (dest / "sparse12.npz", lambda _: Sparse(shader, flat, True), 12000, .00085,
+             lambda p, y: .52*contrast_penalty(p, y)),
+        ])
+    for path, factory, count, rate, penalty in stages:
         args = SimpleNamespace(model="refine16", rgb=rgb, output=path, teacher=teacher,
                                box=True, mixed=False, ema=True, edge_focus=True, phase=True,
                                art_loss=False, glyph_font=None, gain=1., lr=rate, steps=steps or count)
         print(path.name, flush=True)
-        train(args, factory, (lambda p, y: penalty*contrast_penalty(p, y)) if penalty else None)
+        train(args, factory, penalty)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("shader", type=Path)
-    parser.add_argument("dest", type=Path, help="New directory for all three checkpoints")
+    parser.add_argument("dest", type=Path, help="New directory for checkpoints")
     parser.add_argument("--teacher", type=Path, default=Path(__file__).with_name("deep48.npz"))
+    parser.add_argument("--tensor", action="store_true", help="Fine-tune dense correction for tensor.py")
     parser.add_argument("--smoke", action="store_true", help="Check one step per stage")
     args = parser.parse_args()
-    fit(args.rgb, args.shader, args.dest, args.teacher, 1 if args.smoke else None)
+    fit(args.rgb, args.shader, args.dest, args.teacher, 1 if args.smoke else None, tensor=args.tensor)

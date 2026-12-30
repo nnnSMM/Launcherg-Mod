@@ -1,5 +1,4 @@
-//! Optional local 2x experiment. Both models use the same D3D11 input,
-//! RGBA16F feature buffers, output format and final draw.
+//! All local 2x models use the same D3D11 input, RGBA8 output and final draw.
 use super::*;
 
 struct Routing {
@@ -9,7 +8,7 @@ struct Routing {
     slots: Texture,
 }
 
-pub(super) struct Model {
+struct Prepared {
     layers: Vec<ID3D11ComputeShader>,
     routing: Option<Routing>,
     size: Option<ID3D11Buffer>,
@@ -23,6 +22,15 @@ const HEIGHT: u32 = 1080;
 const GROUPS: (u32, u32) = (WIDTH.div_ceil(8), HEIGHT.div_ceil(8));
 const TILES: (u32, u32) = (WIDTH.div_ceil(32), HEIGHT.div_ceil(16));
 
+#[path = "tensor.rs"]
+mod tensor;
+
+pub(super) struct Model(Backend);
+enum Backend {
+    D3d(Prepared),
+    Tensor(Box<tensor::Tensor>),
+}
+
 impl Model {
     pub(super) fn buffer_bytes(baseline: bool) -> u64 {
         let pixels = u64::from(WIDTH * HEIGHT);
@@ -30,7 +38,9 @@ impl Model {
         if baseline {
             features
         } else {
-            features + 4 * (pixels + u64::from(TILES.0 * TILES.1 * 32 * 16))
+            // Upper bound for either backend before opening the private folder.
+            let sparse = features + 4 * (pixels + u64::from(TILES.0 * TILES.1 * 32 * 16));
+            sparse.max(tensor::buffer_bytes())
         }
     }
 
@@ -43,7 +53,41 @@ impl Model {
             std::env::var_os("LAUNCHERG_LOCAL_SR").context("missing local shader directory")?,
         );
         ensure!(root.is_absolute(), "use an absolute path for local shaders");
-        let folder = root.join(if baseline { "baseline" } else { "candidate" });
+        if !baseline && tensor_enabled() {
+            let model = tensor::Tensor::new(device, &root.join("tensor"))?;
+            Ok(Self(Backend::Tensor(Box::new(model))))
+        } else {
+            let folder = root.join(if baseline { "baseline" } else { "candidate" });
+            Ok(Self(Backend::D3d(Prepared::new(
+                device, w, h, baseline, &folder,
+            )?)))
+        }
+    }
+
+    pub(super) fn run(
+        &mut self,
+        ctx: &ID3D11DeviceContext,
+        input: &Texture,
+        output: &Texture,
+    ) -> Result<()> {
+        match &mut self.0 {
+            Backend::D3d(p) => {
+                p.run(ctx, input, output);
+                Ok(())
+            }
+            Backend::Tensor(p) => p.run(input, output),
+        }
+    }
+}
+
+impl Prepared {
+    fn new(
+        device: &ID3D11Device,
+        w: u32,
+        h: u32,
+        baseline: bool,
+        folder: &std::path::Path,
+    ) -> Result<Self> {
         let load = |i: usize| {
             let path = folder.join(format!("art{i}.cso"));
             let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
@@ -103,7 +147,7 @@ impl Model {
         })
     }
 
-    pub(super) fn run(&self, ctx: &ID3D11DeviceContext, input: &Texture, output: &Texture) {
+    fn run(&self, ctx: &ID3D11DeviceContext, input: &Texture, output: &Texture) {
         let empty: [Option<ID3D11UnorderedAccessView>; 8] = Default::default();
         let clear: [Option<ID3D11ShaderResourceView>; 11] = Default::default();
         // t8 holds the original RGB input. t9 and t10 remain read-only

@@ -32,8 +32,11 @@ def mosaics(data, folder):
         Image.fromarray(image.reshape(1080, 1920, 3)).save(folder/f"{i:02}.png", compress_level=0)
 
 
-def score(data, path):
-    errors, sums = [], []
+def score(data, path, scene_size=None):
+    size = scene_size or len(data)
+    # Additive sums per scene. A scene can cross a 576-patch frame boundary.
+    sums = np.zeros((len(data)//size, 5))
+    count = 0
     with path.open("rb") as output:
         for batch in data.split(576):
             frame = np.fromfile(output, dtype=np.uint8, count=2160*3840*4)
@@ -41,21 +44,58 @@ def score(data, path):
             block = tiles[:, :, 24:96, 24:96, :3].reshape(576, 72, 72, 3)
             rgb = torch.from_numpy(block[:len(batch)]).permute(0, 3, 1, 2).double()
             hr = batch[:, :72, :72].permute(0, 3, 1, 2).double()
-            errors.extend(crop(rgb-hr).square().mean((1, 2, 3)).tolist())
-            sums.append(metrics(luma(rgb)/255, luma(hr)/255))
+            errors = crop(rgb-hr).square().mean((1, 2, 3))
+            x, y = luma(rgb)/255, luma(hr)/255
+            pos = 0
+            while pos < len(batch):
+                end = min(len(batch), pos + size - count % size)
+                row = sums[count//size]
+                row[0] += errors[pos:end].sum().item()
+                row[1:] += metrics(x[pos:end], y[pos:end])[2:].numpy()
+                count += end - pos
+                pos = end
         if output.read(1):
             raise ValueError("Unexpected frame count")
-    _, _, ssim, windows, edge, pixels = torch.stack(sums).sum(0).tolist()
-    print(path.stem, "RGB PSNR", 10*np.log10(255**2/np.mean(errors)),
+    mse, ssim, windows, edge, pixels = sums.sum(0)
+    psnr = 10*np.log10(255**2*len(data)/mse) if mse else np.inf
+    print(path.stem, "RGB PSNR", psnr,
           "Y SSIM", ssim/windows, "Y edge MAE", 255*edge/pixels if pixels else "n/a")
-    return np.asarray(errors)
+    return sums
+
+
+def deltas(a, b):
+    # Both denominators depend on the reference, including the edge mask.
+    # Sum before dividing so near-empty scenes cannot dominate the edge MAE.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.divide(a[:, 0], b[:, 0], out=np.ones(len(a)), where=(a[:, 0]+b[:, 0]) > 0)
+        return np.stack([10*np.log10(ratio),
+                         (b[:, 1]-a[:, 1])/a[:, 2],
+                         255*(b[:, 3]-a[:, 3])/a[:, 4]], axis=1)
+
+
+def report_scenes(a, b):
+    rng = np.random.default_rng(402)
+    samples = []
+    for start in range(0, 5000, 64):
+        rows = rng.integers(len(a), size=(min(64, 5000-start), len(a)))
+        samples.append(deltas(a[rows].sum(1), b[rows].sum(1)))
+    samples = np.concatenate(samples)
+    gains = deltas(a, b)
+    for i, name in enumerate(("PSNR", "SSIM", "edge MAE")):
+        valid = ~np.isnan(gains[:, i])
+        wins = gains[:, i] < 0 if i == 2 else gains[:, i] > 0
+        draws = samples[:, i]
+        draws = draws[~np.isnan(draws)]
+        method = "linear" if np.isfinite(draws).all() else "nearest"
+        interval = np.percentile(draws, [2.5, 97.5], method=method) if len(draws) else "n/a"
+        print(name, "scene wins", wins.sum(), "/", valid.sum(), "paired bootstrap 95% delta", interval)
 
 
 def compare(patches, shaders, scene_size):
     data = torch.from_numpy(np.load(patches, allow_pickle=False))
     if not 576 < len(data) <= 24*576 or data.dtype != torch.uint8 or data.shape[1:] != (80, 80, 3):
         raise ValueError("Expected 577 to 13824 80x80 RGB patches from a single split")
-    if scene_size and (scene_size < 1 or len(data) % scene_size):
+    if scene_size is not None and (scene_size < 1 or len(data) % scene_size):
         raise ValueError("Supply complete scenes in contiguous groups")
     root = Path(__file__).resolve().parents[2]
     with TemporaryDirectory(dir=shaders.parent) as tmp:
@@ -66,13 +106,11 @@ def compare(patches, shaders, scene_size):
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", "src-tauri/Cargo.toml",
                         "--features", "local-upscale", "local_upscale_quality", "--",
                         "--ignored", "--test-threads=1"], cwd=root, env=env, check=True)
-        base, candidate = [score(data, folder/(name+".rgba")) for name in ("art12", "sparse")]
+        variant = "tensor" if env.get("LAUNCHERG_LOCAL_TENSOR") == "1" else "sparse"
+        base, candidate = [score(data, folder/(name+".rgba"), scene_size)
+                           for name in ("art12", variant)]
     if scene_size:
-        a, b = [e.reshape(-1, scene_size).mean(1) for e in (base, candidate)]
-        rows = np.random.default_rng(402).integers(len(a), size=(5000, len(a)))
-        delta = 10*np.log10(a[rows].mean(1)/b[rows].mean(1))
-        print("Scene wins", (b < a).sum(), "/", len(a),
-              "paired bootstrap 95% PSNR delta", np.percentile(delta, [2.5, 97.5]))
+        report_scenes(base, candidate)
 
 
 if __name__ == "__main__":
