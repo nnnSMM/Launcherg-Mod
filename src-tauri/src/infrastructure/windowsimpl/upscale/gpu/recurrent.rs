@@ -12,10 +12,6 @@ const DOUBLE_BODY: usize = DOUBLE_START + 5 * DOUBLE_LAYER;
 const DOUBLE_HEAD: usize = 9 * 16 * 4;
 const DOUBLE: &[u8; DOUBLE_BODY + (DOUBLE_HEAD + 324) * 4] = include_bytes!("../detail.bin");
 const TILE: u32 = 64;
-const SMALL: &[u8; 9_136] = include_bytes!("../preview8.bin");
-const FUSED: &[u8; 4_144] = include_bytes!("../fused8.bin");
-const PROJECT: &[u8; 5_776] = include_bytes!("../project8.bin");
-const GUIDE: &[u8; 6_736] = include_bytes!("../guide8.bin");
 const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
 const DIRECTION: &[u8; 18_384] = include_bytes!("../direction.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
@@ -102,9 +98,17 @@ impl Plan {
         }
     }
 
+    fn first_batch(&self) -> &Batch {
+        if self.work.jobs.is_empty() {
+            &self.output
+        } else {
+            &self.work
+        }
+    }
+
     fn coverage(&self) -> f32 {
         let pixels: u32 = self
-            .work
+            .first_batch()
             .jobs
             .iter()
             .map(|r| (r[2] & 65535) * (r[3] & 65535))
@@ -112,11 +116,25 @@ impl Plan {
         pixels as f32 / (self.width * self.height) as f32
     }
 
-    fn build(&mut self, scale: u32, radius: u32, exit: u32) {
+    fn for_program(&mut self, scale: u32, program: &Program) {
+        // A pixel loop reads the input directly. Both two-pass models
+        // read just a 3x3 patch of the intermediate features.
+        let halo = match program.passes.len() {
+            1 => 0,
+            2 => 1,
+            _ => program.radius,
+        };
+        self.build(scale, program.radius, program.exit, halo);
+    }
+
+    fn build(&mut self, scale: u32, radius: u32, exit: u32, halo: u32) {
+        self.work.jobs.clear();
         // A cut needs neither a per-tile halo nor a repeated upload of the
-        // same 64x64 grid. Both jobs cover the entire input.
+        // same 64x64 grid.
         if self.edits.as_slice() == [self.full()] {
-            self.work.pack(&mut [self.full()], scale, 0);
+            if halo != 0 {
+                self.work.pack(&mut [self.full()], scale, 0);
+            }
             self.output.pack(&mut [self.full()], scale, exit);
             return;
         }
@@ -124,9 +142,12 @@ impl Plan {
             self.add(self.expand(self.edits[i], radius));
         }
         self.output.pack(&mut self.regions, scale, exit);
+        if halo == 0 {
+            return;
+        }
         for i in 0..self.output.jobs.len() {
             let [x, y, w, h] = self.output.jobs[i];
-            self.add(self.expand([x, y, x + (w & 65535), y + (h & 65535)], radius));
+            self.add(self.expand([x, y, x + (w & 65535), y + (h & 65535)], halo));
         }
         self.work.pack(&mut self.regions, scale, 0);
     }
@@ -170,27 +191,14 @@ struct Program {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Preview {
-    Small,
     Directional,
     Hybrid,
     Medium,
 }
 
-enum Fused {
-    Basic,
-    Project,
-    Guided,
-}
-
 impl Program {
     fn preview(device: &ID3D11Device, model: Preview) -> Result<Self> {
         let (mut data, width, depth, code): (&[u8], usize, usize, _) = match model {
-            Preview::Small => (
-                SMALL,
-                8,
-                4,
-                [shader!("begin8"), shader!("core8"), shader!("finish8")],
-            ),
             Preview::Directional => (
                 DIRECTION,
                 12,
@@ -257,38 +265,40 @@ impl Program {
         })
     }
 
-    fn fused(device: &ID3D11Device, model: Fused) -> Result<Self> {
-        // 5x5 -> 16, bias, 16 -> 8, bias and the two PReLU slopes.
-        const PROJECTION: usize = 16 * 26 + 16 * 8 + 8 + 16 + 8;
-        let (data, first, last, count): (&[u8], _, _, _) = match model {
-            Fused::Basic => (FUSED, shader!("begin8"), shader!("fused8"), 8 * 26),
-            Fused::Project => (
-                PROJECT,
-                shader!("project16"),
-                shader!("project8"),
-                PROJECTION,
-            ),
-            Fused::Guided => (GUIDE, shader!("project16"), shader!("guide8"), PROJECTION),
-        };
-        let (begin, end) = data.split_at(count * 4);
-        let layer = |code, data: &[u8]| -> Result<Layer> {
-            Ok(Layer {
-                shader: shader(device, code)?,
-                constants: constants(device, data)?,
-            })
-        };
+    // Specialized kernels need only the work rectangles at run time.
+    fn compiled(device: &ID3D11Device, code: &[u8]) -> Result<Layer> {
+        Ok(Layer {
+            shader: shader(device, code)?,
+            constants: None,
+        })
+    }
+
+    fn pixel(device: &ID3D11Device, code: &[u8]) -> Result<Self> {
+        Ok(Self {
+            exit: 1,
+            radius: 2,
+            passes: vec![Pass {
+                layer: Self::compiled(device, code)?,
+                source: None,
+                injection: false,
+                target: None,
+            }],
+        })
+    }
+
+    fn fused(device: &ID3D11Device, first: &[u8], last: &[u8]) -> Result<Self> {
         Ok(Self {
             exit: 1,
             radius: 3,
             passes: vec![
                 Pass {
-                    layer: layer(first, begin)?,
+                    layer: Self::compiled(device, first)?,
                     source: None,
                     injection: false,
                     target: Some(0),
                 },
                 Pass {
-                    layer: layer(last, end)?,
+                    layer: Self::compiled(device, last)?,
                     source: Some(0),
                     injection: false,
                     target: None,
@@ -297,19 +307,13 @@ impl Program {
         })
     }
 
+    fn guide(device: &ID3D11Device) -> Result<Self> {
+        Self::fused(device, shader!("project16"), shader!("guide8"))
+    }
+
     fn double(device: &ID3D11Device) -> Result<Self> {
         // State 0 is the unactivated anchor. The two passes through the
         // shared block alternate temporary states 1 and 2.
-        let make = |code, data: &[u8]| -> Result<Layer> {
-            Ok(Layer {
-                shader: shader(device, code)?,
-                constants: constants(device, data)?,
-            })
-        };
-        let layer = |i: usize| {
-            let start = DOUBLE_START + i * DOUBLE_LAYER;
-            &DOUBLE[start..start + DOUBLE_LAYER]
-        };
         let mut passes = Vec::new();
         let mut add = |layer, source, target, injection| {
             passes.push(Pass {
@@ -320,56 +324,27 @@ impl Program {
             })
         };
         add(
-            make(shader!("encode"), &DOUBLE[..432 * 4])?,
+            Layer {
+                shader: shader(device, shader!("encode"))?,
+                constants: constants(device, &DOUBLE[..432 * 4])?,
+            },
             None,
             Some(1),
             false,
         );
-        add(
-            make(shader!("first2"), &DOUBLE[432 * 4..DOUBLE_START])?,
-            Some(1),
-            Some(0),
-            false,
-        );
-        let update = shader(device, shader!("update2"))?;
-        let shared = (0..3)
-            .map(|i| {
-                Ok(Layer {
-                    shader: update.clone(),
-                    constants: constants(device, layer(i))?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        add(
-            Layer {
-                shader: shader(device, shader!("second2"))?,
-                constants: shared[0].constants.clone(),
-            },
-            Some(0),
-            Some(1),
-            false,
-        );
-        add(shared[1].clone(), Some(1), Some(2), false);
-        add(shared[2].clone(), Some(2), Some(1), false);
-        add(make(shader!("feedback"), layer(3))?, Some(1), Some(2), true);
-        add(shared[0].clone(), Some(2), Some(1), false);
-        add(shared[1].clone(), Some(1), Some(2), false);
-        add(shared[2].clone(), Some(2), Some(1), false);
-        add(
-            Layer {
-                shader: update,
-                constants: constants(device, layer(4))?,
-            },
-            Some(1),
-            Some(2),
-            false,
-        );
-        add(
-            make(shader!("decode2"), &DOUBLE[DOUBLE_BODY..])?,
-            Some(2),
-            None,
-            false,
-        );
+        let make = |code: &[u8]| Self::compiled(device, code);
+        add(make(shader!("first2"))?, Some(1), Some(0), false);
+        let shared1 = make(shader!("update2-1"))?;
+        let shared2 = make(shader!("update2-2"))?;
+        add(make(shader!("second2"))?, Some(0), Some(1), false);
+        add(shared1.clone(), Some(1), Some(2), false);
+        add(shared2.clone(), Some(2), Some(1), false);
+        add(make(shader!("update2-3"))?, Some(1), Some(2), true);
+        add(make(shader!("update2-0"))?, Some(2), Some(1), false);
+        add(shared1, Some(1), Some(2), false);
+        add(shared2, Some(2), Some(1), false);
+        add(make(shader!("update2-4"))?, Some(1), Some(2), false);
+        add(make(shader!("decode2"))?, Some(2), None, false);
         Ok(Self {
             exit: 8,
             radius: 11,
@@ -442,10 +417,11 @@ impl Recurrent {
         fps: Option<u32>,
     ) -> Result<Self> {
         let plan = Plan::new(width, height);
-        // The fixed two-pass guide only reads and writes state 0.
-        let state_count = if fps.is_some() { 3 } else { 1 };
-        let bytes =
-            width as u64 * height as u64 * (state_count * 32 + 8 + 8 * scale as u64 * scale as u64);
+        // The fixed guide needs only two FP16 float4s per input pixel.
+        let (state_count, slices) = if fps.is_some() { (3, 4) } else { (1, 2) };
+        let bytes = width as u64
+            * height as u64
+            * (state_count * slices as u64 * 8 + 8 + 8 * scale as u64 * scale as u64);
         ensure!(
             matches!(scale, 2 | 3) && plan.regions.len() <= 4096 && bytes <= 800 * 1024 * 1024,
             "recurrent state exceeds GPU budget"
@@ -477,7 +453,7 @@ impl Recurrent {
                     width,
                     height,
                     DXGI_FORMAT_R16G16B16A16_FLOAT,
-                    4,
+                    slices,
                     true,
                 )
             })
@@ -485,13 +461,13 @@ impl Recurrent {
         let mut budget = Budget::new(fps.unwrap_or(60), width, height, scale);
         let programs = if fps.is_none() {
             budget.forced = Some(1);
-            vec![Program::fused(device, Fused::Guided)?]
+            vec![Program::guide(device)?]
         } else if scale == 2 {
             vec![
-                Program::fused(device, Fused::Basic)?,
-                Program::fused(device, Fused::Project)?,
-                Program::fused(device, Fused::Guided)?,
-                Program::preview(device, Preview::Small)?,
+                Program::fused(device, shader!("compress"), shader!("bridge8"))?,
+                Program::pixel(device, shader!("pixel12"))?,
+                Program::guide(device)?,
+                Program::pixel(device, shader!("pixel16"))?,
                 Program::preview(device, Preview::Directional)?,
                 Program::preview(device, Preview::Hybrid)?,
                 Program::preview(device, Preview::Medium)?,
@@ -573,13 +549,13 @@ impl Recurrent {
         let same_rect = self.scale == 2
             && program.exit == 1
             && self.plan.edits.as_slice() == [self.plan.full()];
-        let mut batch = &self.plan.work;
+        let mut batch = self.plan.first_batch();
         self.upload(ctx, &batch.jobs)?;
         unsafe {
             ctx.CSSetShaderResources(0, Some(std::slice::from_ref(&input.srv)));
             for (i, pass) in program.passes.iter().enumerate() {
                 let last = i + 1 == program.passes.len();
-                if last && !same_rect {
+                if last && program.passes.len() > 1 && !same_rect {
                     batch = &self.plan.output;
                     self.upload(ctx, &batch.jobs)?;
                 }
@@ -616,7 +592,7 @@ impl Recurrent {
             return Ok(());
         }
         self.plan.edits.push(self.plan.full());
-        self.plan.build(self.scale, self.programs[0].radius, 1);
+        self.plan.for_program(self.scale, &self.programs[0]);
         let sync = || -> Result<()> {
             unsafe {
                 ctx.CopyResource(&self.readback, &self.bounds.data);
@@ -796,13 +772,12 @@ impl Recurrent {
         let previous = self.budget.current();
         let build = |plan: &mut Plan, level: usize| {
             if level == 0 {
-                plan.build(self.scale, 1, 0);
+                plan.build(self.scale, 1, 0, 0);
             } else {
-                let p = &self.programs[level - 1];
-                plan.build(self.scale, p.radius, p.exit);
+                plan.for_program(self.scale, &self.programs[level - 1]);
             }
         };
-        // Measure actual work, including both halos. Fades and videos
+        // Measure the first dispatch, including any scratch halo. Fades and videos
         // can leave a static title bar or a few columns untouched.
         if let Some(old) = previous {
             build(&mut self.plan, old);
@@ -865,6 +840,11 @@ impl Recurrent {
 mod tests {
     use super::*;
 
+    const BRIDGE: &[u8; 4_400] = include_bytes!("../bridge8.bin");
+    const PIXEL12: &[u8; 5_904] = include_bytes!("../pixel12.bin");
+    const PIXEL16: &[u8; 8_848] = include_bytes!("../pixel16.bin");
+    const GUIDE: &[u8; 6_736] = include_bytes!("../guide8.bin");
+
     #[test]
     fn rgb_encoders_reject_uniform_input_and_heads_fit_the_shader() {
         let values: Vec<_> = WEIGHTS
@@ -907,10 +887,10 @@ mod tests {
         // cancel the blur on matching colors and never mix mean colors.
         let blur = [0.125, 0.75, 0.125];
         for (weights, inputs, colors, guided) in [
-            (FUSED.as_slice(), 8, 1, false),
-            (PROJECT.as_slice(), 8, 1, false),
+            (BRIDGE.as_slice(), 8, 1, false),
+            (PIXEL12.as_slice(), 12, 1, false),
             (GUIDE.as_slice(), 8, 1, true),
-            (SMALL.as_slice(), 9 * 8, 1, false),
+            (PIXEL16.as_slice(), 16, 1, false),
             (DIRECTION.as_slice(), 9 * 12, 1, false),
             (HYBRID.as_slice(), 9 * 12, 1, false),
             (MEDIUM.as_slice(), 9 * 16, 1, false),
@@ -948,8 +928,9 @@ mod tests {
     #[test]
     fn channel_loops_reject_flat_color_in_both_branches() {
         for (weights, width) in [
-            (FUSED.as_slice(), 8),
-            (PROJECT.as_slice(), 16),
+            (BRIDGE.as_slice(), 16),
+            (PIXEL12.as_slice(), 24),
+            (PIXEL16.as_slice(), 32),
             (GUIDE.as_slice(), 16),
             (DIRECTION.as_slice(), 12),
             (HYBRID.as_slice(), 12),
@@ -978,13 +959,13 @@ mod tests {
     fn a_cut_is_one_full_dispatch_including_the_short_bottom_row() {
         let mut plan = Plan::new(1920, 1080);
         plan.edits.push(plan.full());
-        plan.build(2, 7, 1);
+        plan.build(2, 7, 1, 7);
         assert_eq!(plan.work.groups, [120, 135, 1]);
         assert_eq!(plan.output.groups, plan.work.groups);
         assert_eq!(plan.output.jobs, [[0, 0, 1920 | 2 << 16, 1080 | 1 << 16]]);
         plan.edits.clear();
         plan.edits.push([101, 81, 102, 82]);
-        plan.build(2, 7, 1);
+        plan.build(2, 7, 1, 7);
         assert_eq!(plan.output.jobs, [[94, 74, 15 | 2 << 16, 15 | 1 << 16]]);
     }
 
@@ -992,12 +973,31 @@ mod tests {
     fn a_static_border_does_not_hide_a_dense_frame() {
         let mut plan = Plan::new(1920, 1080);
         plan.edits.push([3, 1, 1918, 1079]);
-        plan.build(2, 11, 8);
+        plan.build(2, 11, 8, 11);
         assert_eq!(plan.coverage(), 1.);
         plan.edits.clear();
         plan.edits.push([50, 50, 70, 70]);
-        plan.build(2, 11, 8);
+        plan.build(2, 11, 8, 11);
         assert!(plan.coverage() < 0.01);
+    }
+
+    #[test]
+    fn a_single_pass_counts_only_the_pixels_it_dispatches() {
+        let mut plan = Plan::new(128, 64);
+        plan.edits.extend([[10, 0, 52, 64], [74, 0, 116, 64]]);
+        plan.build(2, 2, 1, 2);
+        assert_eq!(plan.coverage(), 50. / 64.);
+        // Reuse the plan with no scratch. The same edits now fall below
+        // the 75% threshold and must not trigger a quality change.
+        plan.build(2, 2, 1, 0);
+        assert!(plan.work.jobs.is_empty());
+        assert_eq!(plan.coverage(), 46. / 64.);
+        assert_eq!(plan.first_batch().groups, [3, 8, 2]);
+        plan.edits.clear();
+        plan.edits.push(plan.full());
+        plan.build(2, 2, 1, 0);
+        assert_eq!(plan.coverage(), 1.);
+        assert!(plan.work.jobs.is_empty());
     }
 
     #[test]
@@ -1005,13 +1005,13 @@ mod tests {
         let mut plan = Plan::new(192, 128);
         plan.edits
             .extend([[63, 63, 65, 65], [110, 90, 112, 92], [191, 127, 192, 128]]);
-        plan.build(2, 11, 8);
+        plan.build(2, 11, 8, 11);
         assert_eq!(plan.output.jobs[0], [52, 52, 12 | 2 << 16, 12 | 8 << 16]);
         assert_eq!(plan.work.jobs[0], [41, 41, 23 | 2 << 16, 23]);
         assert!(plan.work.jobs.iter().all(|r| r[3] >> 16 == 0));
         plan.edits.clear();
         plan.edits.push([191, 127, 192, 128]);
-        plan.build(3, 2, 1);
+        plan.build(3, 2, 1, 2);
         assert_eq!(plan.output.jobs, [[189, 125, 3 | 3 << 16, 3 | 1 << 16]]);
         assert_eq!(plan.work.jobs, [[187, 123, 5 | 3 << 16, 5]]);
     }

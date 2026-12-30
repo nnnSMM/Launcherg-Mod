@@ -10,6 +10,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from channel_loop import Fused, highpass
+from pixel_loop import PIXEL_MODELS, PixelLoop
 from loop import luma, read, up
 from loop2 import ROOT, sample
 from preview import Preview
@@ -158,6 +159,8 @@ def art_options(args):
 
 
 def training_model(args):
+    if args.model in PIXEL_MODELS:
+        return PixelLoop(*PIXEL_MODELS[args.model], color=local_color)
     if args.model == "fused8":
         net = Fused(color=local_color)
         net.load_buffer(args.initial)
@@ -308,7 +311,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16"), default="loop2")
+    parser.add_argument("--model", choices=("loop2", "guide8", "fused8", "preview16", *PIXEL_MODELS),
+                        default="loop2")
     parser.add_argument("--initial", type=Path)
     parser.add_argument("--steps", type=int, default=24000)
     parser.add_argument("--lr", type=float, default=0.00022)
@@ -327,6 +331,8 @@ if __name__ == "__main__":
     parser.add_argument("--phase", action="store_true", help="Use blockwise confidence for the teacher's three phase contrasts")
     parser.add_argument("--glyph-font", type=Path, action="append", help="Render extra training glyphs with this font")
     args = parser.parse_args()
+    if args.model in PIXEL_MODELS and (not args.box or args.initial or args.reparam):
+        parser.error("Pixel loops train from scratch with --box, without --initial or --reparam")
     if args.phase and (not args.teacher or args.art_loss):
         parser.error("--phase requires --teacher and is separate from --art-loss")
     if art_options(args) and (args.model == "preview16" or not args.box):

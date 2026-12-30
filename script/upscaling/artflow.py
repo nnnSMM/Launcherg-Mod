@@ -14,7 +14,7 @@ import torch
 import torch.nn.functional as F
 
 from detail import Detail
-from evaluate import ROOT, channel_loop, double_recurrent, fixed, fp16, preview, weights
+from evaluate import ROOT, channel_loop, double_recurrent, fixed, fp16, pixel_loop, preview, weights
 from lettering import composite, glyph
 from loop import down, luma, read, up
 from train import crop, metrics
@@ -64,7 +64,7 @@ def models_for(shader, box_weights=ROOT):
     q, d = map(weights, ("quality", "loop2"))
     f, g, p = (weights(name, box_weights) for name in ("fused8", "guide8", "preview16"))
     detail = Detail(box_weights / "detail.bin").cuda().eval()
-    return {
+    models = {
         "ArtFlow": artflow(shader),
         "quality": lambda x: fixed(x, 2, q, 16, 6),
         "fused8": lambda x: channel_loop(x, f, 8),
@@ -73,6 +73,12 @@ def models_for(shader, box_weights=ROOT):
         "loop8": lambda x: list(double_recurrent(x, d, packed=True))[-1],
         "detail": lambda x: detail(x, True),
     }
+    # Older box.py export directories contain only the pre-existing models.
+    for name in ("bridge8", "pixel12", "pixel16"):
+        if (box_weights / (name + ".bin")).exists():
+            data = weights(name, box_weights)
+            models[name] = lambda x, w=data, key=name: pixel_loop(x, w, key)
+    return models
 
 
 @torch.no_grad()

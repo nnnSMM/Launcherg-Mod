@@ -113,6 +113,41 @@ def pointwise(h, w):
     return F.conv2d(h, w.view(h.size(1), -1).T[:, :, None, None])
 
 
+def pixel_loop(lr, params, model):
+    """Read the packed 2x kernels independently of the training graph."""
+    from channel_loop import activate
+    from pixel_loop import PIXEL_MODELS
+
+    width, expand, exchange = PIXEL_MODELS[model]
+
+    def take(n):
+        nonlocal params
+        values, params = params[:n], params[n:]
+        return values
+
+    kernel = take(25*expand).view(5, 5, 1, expand).permute(3, 2, 0, 1)
+    z = F.conv2d(F.pad(luma(lr), (2,)*4, mode="replicate"), kernel)
+    z = activate(z, take(expand)[:, None, None], take(expand)[:, None, None])
+    if exchange:
+        z = pointwise(z, take(4*expand))
+        z = fp16(activate(z, take(4)[:, None, None], take(4)[:, None, None]))
+        z = conv(z, take(9*4*width))
+    else:
+        z = pointwise(z, take(expand*width))
+    body = take(2*width*width).view(2, -1)
+    bias = take(5*width).view(5, width, 1, 1)
+    slope = take(5*width).view_as(bias)
+    gain = take(4*width).view(4, width, 1, 1)
+    h = anchor = activate(z, bias[0], slope[0])
+    for i in range(4):
+        z = pointwise(h, body[i % 2]) + anchor*gain[i]
+        h = activate(z, bias[i+1], slope[i+1])
+    y = pointwise(h, take(4*width))
+    skip = params.view(3, 3, 1, 4).permute(3, 2, 0, 1).repeat(3, 1, 1, 1)
+    rgb = F.conv2d(F.pad(lr, (1,)*4, mode="replicate"), skip, groups=3)
+    return up(lr, 2) + pack(F.pixel_shuffle(local_color(lr, y) + rgb, 2))
+
+
 def channel_loop(lr, params, width, directional=False, expand=False, guided=False):
     # Recreate the precision boundaries and layout of the shipped shaders.
     def take(n):
@@ -209,12 +244,12 @@ def reference():
     lr = (v[:, None] ^ v[None, :]).float().repeat(1, 3, 1, 1)
     lr[:, :, 16:, 16:] = lr.new_tensor([75, 132, 222])[:, None, None]
     for name, scale, rgb in [
-        ("fused8", 2, channel_loop(lr/255, weights("fused8"), 8)),
-        ("project8", 2, channel_loop(lr/255, weights("project8"), 8, expand=True)),
+        ("bridge8", 2, pixel_loop(lr/255, weights("bridge8"), "bridge8")),
+        ("pixel12", 2, pixel_loop(lr/255, weights("pixel12"), "pixel12")),
         ("guide8", 2, channel_loop(lr/255, weights("guide8"), 8, guided=True)),
         ("direction", 2, channel_loop(lr/255, weights("direction"), 12, directional=True)),
         ("hybrid12", 2, channel_loop(lr/255, weights("hybrid12"), 12)),
-        ("small", 2, preview(lr/255, weights("preview8"), 8)),
+        ("pixel16", 2, pixel_loop(lr/255, weights("pixel16"), "pixel16")),
         ("compact", 2, preview(lr/255, weights("compact12"), 12)),
         ("medium", 2, preview(lr/255, weights("preview16"), 16)),
         ("detail", 2, Detail(ROOT / "detail.bin").cuda().eval()(lr/255, True)),
@@ -235,6 +270,8 @@ def render(lr, scale, models):
     if scale == 2:
         for i, pred in enumerate(double_recurrent(lr, models["loop2"])):
             yield "double" + str(2**i), pred
+        for name in ("bridge8", "pixel12", "pixel16"):
+            yield name, pixel_loop(lr, models[name], name)
         yield "direction", channel_loop(lr, models["direction"], 12, directional=True)
         yield "project8", channel_loop(lr, models["project8"], 8, expand=True)
         yield "guide8", channel_loop(lr, models["guide8"], 8, guided=True)
@@ -254,7 +291,8 @@ def render(lr, scale, models):
 @torch.no_grad()
 def evaluate(folder, split, candidate=None, double=None, detail=None):
     models = {n: weights(n) for n in ("fast", "balanced", "quality", "loop", "preview8", "compact12", "preview16",
-                                     "fused8", "project8", "guide8", "hybrid12", "direction")}
+                                     "fused8", "project8", "guide8", "hybrid12", "direction",
+                                     "bridge8", "pixel12", "pixel16")}
     models["loop2"] = torch.from_numpy(np.fromfile(double, dtype="<f4")).cuda() if double else weights("loop2")
     models["detail"] = Detail(detail or ROOT / "detail.bin").cuda().eval()
     if candidate:
@@ -286,7 +324,8 @@ def evaluate(folder, split, candidate=None, double=None, detail=None):
                         previous = rgb
                     stats = torch.cat([m, torch.stack([diff.square().sum(), color, center.square().sum(), delta])])
                     sums[name] = sums.get(name, 0)+stats
-                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "detail", "fused8", "project8", "guide8", "hybrid12", "direction"):
+                    if scale == 2 and name in ("quality", "compact12", "preview16", "final8", "detail",
+                                              "bridge8", "pixel12", "pixel16", "fused8", "project8", "guide8", "hybrid12", "direction"):
                         key = (name, mode)
                         by_mode[key] = by_mode.get(key, 0) + stats[6]
         print(split, scale, "RGB-PSNR Y-PSNR Y-SSIM edge-MAE chroma-MAE center-RGB-PSNR exit-MAE")

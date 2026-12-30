@@ -592,7 +592,8 @@ fn hardware_adapter(device: &ID3D11Device) -> Result<LUID> {
     Ok(desc.AdapterLuid)
 }
 
-// A second D3D11 device submits one 720p balanced frame per 120 Hz period.
+// By default a second device attempts one 720p balanced frame per 120 Hz
+// period. Also test sustained contention without timer-dependent idle gaps.
 // Read a pixel of its output to cap the outstanding work at a single frame.
 fn compete(
     ready: mpsc::Sender<LUID>,
@@ -606,6 +607,12 @@ fn compete(
     let input = texture(&device, w, h, D3D11_BIND_SHADER_RESOURCE, false)?;
     let dst = texture(&device, 1920, 1080, D3D11_BIND_RENDER_TARGET, false)?;
     let staging = texture(&device, 1, 1, D3D11_BIND_FLAG(0), true)?;
+    let period = if std::env::var("LAUNCHERG_UPSCALE_CONTINUOUS").as_deref() == Ok("1") {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f64(1. / 120.)
+    };
+    println!("competing frame interval {period:?}");
     let mut pipeline = gpu::Pipeline::new(&device, BALANCED, w, h)?;
     let crop = D3D11_BOX {
         right: w,
@@ -653,7 +660,7 @@ fn compete(
         if frames.fetch_add(1, Ordering::Relaxed) == 0 {
             ready.send(id)?;
         }
-        let remaining = Duration::from_secs_f64(1. / 120.).saturating_sub(start.elapsed());
+        let remaining = period.saturating_sub(start.elapsed());
         if !matches!(
             stop.recv_timeout(remaining),
             Err(mpsc::RecvTimeoutError::Timeout)
@@ -865,7 +872,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         if scenes.is_some() {
             // Include both upper 2x models and log which levels adaptive mode selects.
             cases.retain(|(name, _, level, _)| {
-                matches!(*name, "quality" | "auto") || matches!(level, Some(1..=3 | 7..=8))
+                matches!(*name, "quality" | "auto") || matches!(level, Some(1..=4 | 7..=8))
             });
         }
         for (name, model, forced, fps) in cases {
@@ -1033,17 +1040,17 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                         // evaluate.py's references for the corner of the colored square.
                         let rgb = if factor == 2 && forced == Some(1) {
                             [
-                                [[0, 0, 0], [5, 4, 3], [0, 0, 0], [0, 0, 0]],
-                                [[2, 2, 1], [0, 0, 0], [5, 8, 12], [14, 22, 35]],
-                                [[8, 12, 17], [0, 0, 0], [61, 107, 179], [80, 141, 238]],
-                                [[3, 3, 2], [1, 1, 0], [77, 135, 228], [82, 145, 244]],
+                                [[2, 5, 9], [0, 0, 0], [3, 3, 3], [2, 1, 0]],
+                                [[0, 0, 0], [2, 1, 0], [2, 3, 3], [4, 6, 8]],
+                                [[0, 0, 0], [8, 13, 21], [60, 105, 176], [79, 140, 235]],
+                                [[0, 0, 0], [10, 16, 26], [72, 126, 212], [89, 157, 255]],
                             ]
                         } else if factor == 2 && forced == Some(2) {
                             [
-                                [[3, 6, 10], [1, 0, 0], [3, 3, 2], [0, 0, 0]],
-                                [[0, 0, 0], [1, 1, 2], [4, 6, 9], [7, 11, 16]],
-                                [[0, 0, 0], [7, 11, 16], [61, 107, 180], [75, 132, 222]],
-                                [[0, 0, 0], [7, 11, 17], [75, 133, 224], [88, 155, 255]],
+                                [[1, 2, 4], [1, 1, 1], [3, 3, 3], [1, 0, 0]],
+                                [[1, 1, 1], [0, 0, 0], [2, 2, 1], [6, 9, 14]],
+                                [[1, 0, 0], [3, 4, 5], [66, 115, 193], [81, 143, 241]],
+                                [[0, 0, 0], [9, 15, 23], [73, 129, 217], [79, 140, 237]],
                             ]
                         } else if factor == 2 && forced == Some(3) {
                             [
@@ -1054,10 +1061,10 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                             ]
                         } else if factor == 2 && forced == Some(4) {
                             [
-                                [[0, 0, 3], [1, 0, 0], [0, 0, 0], [0, 0, 0]],
-                                [[0, 0, 0], [4, 3, 3], [7, 11, 17], [14, 23, 36]],
-                                [[0, 0, 0], [11, 18, 29], [57, 99, 166], [80, 140, 236]],
-                                [[0, 0, 0], [9, 14, 22], [73, 128, 216], [90, 160, 255]],
+                                [[0, 0, 2], [0, 1, 2], [2, 1, 0], [0, 0, 0]],
+                                [[2, 1, 0], [0, 0, 0], [4, 7, 10], [5, 8, 11]],
+                                [[5, 6, 8], [1, 0, 0], [65, 115, 192], [75, 133, 223]],
+                                [[2, 1, 0], [4, 5, 6], [77, 136, 229], [82, 144, 244]],
                             ]
                         } else if factor == 2 && forced == Some(5) {
                             [

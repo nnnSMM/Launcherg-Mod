@@ -1,10 +1,4 @@
-// Bind one set of weights per dispatch so FXC can use constant offsets.
-cbuffer Parameters : register(b0) {
-    float4 kernel[576];
-#ifndef FIRST
-    float4 shift[4];
-#endif
-};
+// build.rs specializes the numeric kernels for each pass.
 cbuffer Work : register(b1) { uint4 tiles[4096]; };
 Texture2D<float4> image : register(t0);
 Texture2DArray<float4> previous : register(t1);
@@ -12,6 +6,7 @@ Texture2DArray<float4> anchor : register(t2);
 RWTexture2DArray<float4> state : register(u0);
 RWTexture2D<float4> correction : register(u1);
 
+#ifndef DECODE
 [numthreads(16, 8, 1)]
 void update2(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
@@ -48,6 +43,7 @@ void update2(uint3 id : SV_DispatchThreadID) {
     }
 }
 
+#else
 [numthreads(16, 8, 1)]
 void decode2(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
@@ -78,3 +74,4 @@ void decode2(uint3 id : SV_DispatchThreadID) {
         correction[pos*2 + uint2(i%2,i/2)] = float4((delta*511 + 512)/1023,0);
     }
 }
+#endif

@@ -1,5 +1,7 @@
 // A luminance network and a shared high-pass RGB skip for the shorter 2x budgets.
+#ifndef PROJECT
 cbuffer Parameters : register(b0) { float4 weights[580]; };
+#endif
 cbuffer Work : register(b1) { uint4 tiles[4096]; };
 Texture2D<float4> image : register(t0);
 Texture2DArray<float4> previous : register(t1);
@@ -15,6 +17,7 @@ float4 shifted(float4 v, float4 bias, float4 slope) {
 }
 #endif
 
+#ifndef GUIDE
 [numthreads(16, 8, 1)]
 void feature(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
@@ -110,7 +113,9 @@ void feature(uint3 id : SV_DispatchThreadID) {
     [unroll] for (int d = 0; d < C; d++) hidden[int3(pos,d)] = v[d];
 #endif
 }
+#endif
 
+#if !defined(PROJECT) || defined(GUIDE)
 [numthreads(16, 8, 1)]
 void finish(uint3 id : SV_DispatchThreadID) {
     uint4 tile = tiles[id.z];
@@ -225,3 +230,4 @@ void finish(uint3 id : SV_DispatchThreadID) {
         correction[pos*2 + int2(i%2,i/2)] = float4((delta*511+512)/1023,0);
     }
 }
+#endif

@@ -18,7 +18,7 @@ impl Budget {
     pub fn new(fps: u32, width: u32, height: u32, scale: u32) -> Self {
         let (base, pixels) = if scale == 2 {
             (
-                [0., 0.52, 0.68, 0.80, 1.3, 2.3, 2.7, 4.0, 9.0],
+                [0., 0.52, 0.68, 0.80, 1.1, 2.3, 2.7, 4.0, 7.2],
                 1920. * 1080.,
             )
         } else {
@@ -215,7 +215,7 @@ mod tests {
         b.record(1, 30., true);
         assert_eq!(b.choose(true, LEVELS - 1), 0);
         for _ in 0..23 {
-            b.record(1, 0.676, false);
+            b.record(1, 0.85, false);
             assert_eq!(b.choose(true, LEVELS - 1), 0);
         }
         b.record(1, 0.52, false);
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn leave_headroom_for_variable_gpu_load() {
         let mut b = Budget::new(60, 1920, 1080, 2);
-        b.record(1, 0.74, true);
+        b.record(1, 0.92, true);
         assert_eq!(b.choose(true, LEVELS - 1), 7);
         for _ in 0..60 {
             b.record(7, 6.4, false);
@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn use_projection_only_when_it_fits_the_budget() {
+    fn use_pixel12_only_when_it_fits_the_budget() {
         let mut b = Budget::new(240, 1920, 1080, 2);
         b.record(1, 1.8, true);
         assert_eq!(b.choose(true, LEVELS - 1), 2);
@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn drop_the_spatial_guide_before_the_projection() {
+    fn drop_the_spatial_guide_before_pixel12() {
         let mut b = Budget::new(240, 1920, 1080, 2);
         b.record(1, 1.3, true);
         assert_eq!(b.choose(true, LEVELS - 1), 3);
