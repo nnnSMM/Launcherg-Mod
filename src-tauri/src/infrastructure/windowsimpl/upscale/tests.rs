@@ -512,16 +512,24 @@ fn screenshot_matches_complete_present_after_local_edits() -> Result<()> {
         back: 1,
         ..Default::default()
     };
-    for kind in ["fixed", "compact", "adaptive"] {
+    for kind in ["fixed", "latest", "legacy"] {
         let recurrent = kind != "fixed";
-        let mut pipeline = if kind == "compact" {
-            Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Compact)?
+        let mut pipeline = if kind == "latest" {
+            Pipeline::recurrent(
+                &device,
+                w,
+                h,
+                gpu::RecurrentMode::Latest {
+                    fps: 60,
+                    tensor: false,
+                },
+            )?
         } else if recurrent {
             let mut model = Pipeline::recurrent(
                 &device,
                 w,
                 h,
-                gpu::RecurrentMode::Adaptive { scale: 3, fps: 60 },
+                gpu::RecurrentMode::Legacy { scale: 3, fps: 60 },
             )?;
             model.force(1);
             model
@@ -740,6 +748,90 @@ fn local_upscale_quality() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Use score_sparse.py --embedded with local evaluation patches"]
+fn embedded_upscale_quality() -> Result<()> {
+    use std::io::Write;
+    let dir = std::env::var_os("LAUNCHERG_UPSCALE_PATCHES").context("missing patch directory")?;
+    let device = d3d::create_d3d_device()?;
+    let ctx = unsafe { device.GetImmediateContext()? };
+    let frames = scene_textures(&device, &ctx, dir.clone())?;
+    let crop = D3D11_BOX {
+        right: 1920,
+        bottom: 1080,
+        back: 1,
+        ..Default::default()
+    };
+    let layout = Layout::fit(
+        RECT {
+            right: 3840,
+            bottom: 2160,
+            ..Default::default()
+        },
+        RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        },
+    )?;
+    let tensor = std::env::var_os("LAUNCHERG_TEST_CUDA").is_some();
+    let mut pipeline = Pipeline::recurrent(
+        &device,
+        1920,
+        1080,
+        gpu::RecurrentMode::Latest { fps: 60, tensor },
+    )?;
+    pipeline.prepare()?;
+    for (i, depth) in [4, 6, 12].iter().enumerate() {
+        pipeline.force(i + 1);
+        let mut out = std::fs::File::create_new(
+            std::path::Path::new(&dir).join(format!("small{depth}.rgba")),
+        )?;
+        for frame in &frames {
+            assert!(pipeline.accept(frame, &crop)?);
+            assert_eq!(pipeline.level(), i + 1);
+            let image = pipeline.snapshot(&layout)?.pixels()?;
+            assert_eq!(image.dimensions(), (3840, 2160));
+            out.write_all(image.as_raw())?;
+            assert!(!pipeline.accept(frame, &crop)?);
+        }
+        // Edit across the scratch-band boundary and compare the whole image
+        // against a forced scene cut back to exactly the same edited input.
+        let edited = texture(&device, 1920, 1080, D3D11_BIND_SHADER_RESOURCE, false)?;
+        let area = D3D11_BOX {
+            left: 63,
+            right: 74,
+            top: 476,
+            bottom: 484,
+            back: 1,
+            ..Default::default()
+        };
+        unsafe {
+            ctx.CopyResource(&edited, frames.last().unwrap());
+            ctx.UpdateSubresource(
+                &edited,
+                0,
+                Some(&area),
+                [0xff19df73u32; 88].as_ptr().cast(),
+                44,
+                0,
+            );
+        }
+        assert!(pipeline.accept(&edited, &crop)?);
+        assert_eq!(pipeline.full_update(), tensor);
+        let partial = pipeline.snapshot(&layout)?.pixels()?;
+        // A different depth invalidates all cached output, even when two
+        // adjacent input mosaics contain the same flat areas.
+        pipeline.force((i + 1) % 3 + 1);
+        assert!(pipeline.accept(frames.last().unwrap(), &crop)?);
+        pipeline.force(i + 1);
+        assert!(pipeline.accept(&edited, &crop)?);
+        assert!(pipeline.full_update());
+        assert!(partial == pipeline.snapshot(&layout)?.pixels()?);
+    }
+    Ok(())
+}
+
 // Preload outside the timer. Only an explicitly selected folder is read.
 fn scene_textures(
     device: &ID3D11Device,
@@ -922,10 +1014,12 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             });
         }
         if scenes.is_some() {
-            // Include both upper 2x models and log which levels adaptive mode selects.
-            cases.retain(|(name, _, level, _)| {
-                matches!(*name, "quality" | "auto") || matches!(level, Some(1..=4 | 7..=8))
-            });
+            cases = vec![("auto", None, None, 60)];
+            if std::env::var_os("LAUNCHERG_BENCH_DEPTHS").is_some() {
+                for level in 1..=3 {
+                    cases.push(("embedded", None, Some(level), 60));
+                }
+            }
             #[cfg(feature = "local-upscale")]
             if std::env::var_os("LAUNCHERG_LOCAL_SR").is_some() {
                 let candidate = local_candidate();
@@ -946,6 +1040,9 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                         baseline: name == "art12",
                     },
                 )?,
+                None if matches!(name, "auto" | "embedded") => {
+                    gpu::Pipeline::latest(&device, w, h, fps)?
+                }
                 None if name == "guide8" => {
                     gpu::Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
                 }
@@ -953,13 +1050,23 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
                     &device,
                     w,
                     h,
-                    gpu::RecurrentMode::Adaptive { scale: factor, fps },
+                    gpu::RecurrentMode::Legacy { scale: factor, fps },
                 )?,
             };
+            if matches!(name, "auto" | "embedded") {
+                println!(
+                    "embedded backend={}",
+                    if pipeline.uses_cuda() {
+                        "CUDA"
+                    } else {
+                        "D3D11"
+                    }
+                );
+            }
             if let Some(level) = forced {
                 pipeline.force(level);
             }
-            if matches!(name, "auto" | "guide8") {
+            if name == "guide8" {
                 pipeline.prepare()?;
             }
             let mut levels = [0usize; gpu::LEVELS];
@@ -1061,8 +1168,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
             if name == "guide8" {
                 assert_eq!(levels[1], samples);
             }
-            #[cfg(feature = "local-upscale")]
-            if private_model {
+            if private_model || (scenes.is_some() && matches!(name, "auto" | "embedded")) {
                 let frames = scenes.as_ref().unwrap();
                 let last = &frames[(samples + 9) % frames.len()];
                 for _ in 0..10 {

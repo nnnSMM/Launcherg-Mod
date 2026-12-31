@@ -3,6 +3,7 @@ use super::*;
 mod budget;
 #[cfg(feature = "local-upscale")]
 mod local;
+mod tensor;
 use budget::{Budget, Timer};
 
 const WEIGHTS: &[u8; 25_984] = include_bytes!("../loop.bin");
@@ -14,6 +15,9 @@ const DOUBLE_BODY: usize = DOUBLE_START + 5 * DOUBLE_LAYER;
 const DOUBLE_HEAD: usize = 9 * 16 * 4;
 const DOUBLE: &[u8; DOUBLE_BODY + (DOUBLE_HEAD + 324) * 4] = include_bytes!("../detail.bin");
 const TILE: u32 = 64;
+// latest.hlsl maps intermediate feature rows modulo this height.
+const ROWS: u32 = 512;
+const BAND: u32 = ROWS - 32;
 const HYBRID: &[u8; 25_296] = include_bytes!("../hybrid12.bin");
 const DIRECTION: &[u8; 18_384] = include_bytes!("../direction.bin");
 const MEDIUM: &[u8; 40_208] = include_bytes!("../preview16.bin");
@@ -26,6 +30,25 @@ struct Batch {
 }
 
 impl Batch {
+    fn clip_rows(&mut self, source: &Self, top: u32, end: u32) {
+        self.jobs.clear();
+        let (mut width, mut height) = (0, 0);
+        for &[x, y, w, h] in &source.jobs {
+            let a = top.max(y);
+            let b = end.min(y + (h & 65535));
+            if a < b {
+                self.jobs.push([x, a, w, (h & 0xffff0000) | (b - a)]);
+                width = width.max(w & 65535);
+                height = height.max(b - a);
+            }
+        }
+        self.groups = [
+            width.div_ceil(16),
+            height.div_ceil(8),
+            self.jobs.len() as u32,
+        ];
+    }
+
     fn pack(&mut self, rects: &mut [Rect], scale: u32, exit: u32) {
         self.jobs.clear();
         let (mut w, mut h) = (0, 0);
@@ -199,6 +222,41 @@ enum Preview {
 }
 
 impl Program {
+    fn latest(device: &ID3D11Device, depth: usize, mut data: &[u8]) -> Result<Self> {
+        let mut passes = Vec::with_capacity(depth + 1);
+        let body = shader(device, shader!("latest-BODY"))?;
+        for i in 0..=depth {
+            let (code, count) = if i == 0 {
+                (shader(device, shader!("latest-FIRST"))?, 224)
+            } else if i == depth - 1 {
+                (shader(device, shader!("latest-DECODE"))?, 867)
+            } else if i == depth {
+                (shader(device, shader!("latest-FINISH"))?, 667)
+            } else {
+                (body.clone(), 2312)
+            };
+            let (params, tail) = data
+                .split_at_checked(count * 16)
+                .context("incomplete CNN parameters")?;
+            data = tail;
+            passes.push(Pass {
+                layer: Layer {
+                    shader: code,
+                    constants: constants(device, params)?,
+                },
+                source: (i > 0).then_some(1 - i % 2),
+                target: (i < depth).then_some(i % 2),
+                injection: false,
+            });
+        }
+        ensure!(data.is_empty(), "unexpected trailing CNN parameters");
+        Ok(Self {
+            radius: depth as u32 + 1,
+            exit: 1,
+            passes,
+        })
+    }
+
     fn preview(device: &ID3D11Device, model: Preview) -> Result<Self> {
         let (mut data, width, depth, code): (&[u8], usize, usize, _) = match model {
             Preview::Directional => (
@@ -396,6 +454,8 @@ impl Program {
 }
 
 pub(super) struct Recurrent {
+    tensor: Option<tensor::Tensor>,
+    banded: bool,
     #[cfg(feature = "local-upscale")]
     local: Option<local::Model>,
     plan: Plan,
@@ -423,16 +483,29 @@ impl Recurrent {
         let plan = Plan::new(width, height);
         // The fixed guide needs only two FP16 float4s per input pixel.
         let (fps, state_count, slices) = match mode {
-            RecurrentMode::Adaptive { fps, .. } => (Some(fps), 3, 4),
-            RecurrentMode::Guide8 | RecurrentMode::Compact => (None, 1, 2),
+            #[cfg(test)]
+            RecurrentMode::Legacy { fps, .. } => (Some(fps), 3, 4),
+            RecurrentMode::Guide8 => (None, 1, 2),
+            RecurrentMode::Latest { fps, tensor: false } => (Some(fps), 2, 8),
+            RecurrentMode::Latest { fps, tensor: true } => {
+                ensure!(
+                    (width, height) == (1920, 1080),
+                    "CUDA kernels require 1080p"
+                );
+                (Some(fps), 0, 0)
+            }
             #[cfg(feature = "local-upscale")]
             RecurrentMode::Local { .. } => (None, 0, 0),
         };
+        let latest = matches!(mode, RecurrentMode::Latest { .. });
+        let state_height = if latest { height.min(ROWS) } else { height };
+        let output_bytes = if latest { 4 } else { 8 };
         let bytes = width as u64
-            * height as u64
-            * (state_count * slices as u64 * 8 + 8 + 8 * scale as u64 * scale as u64);
-        #[cfg(feature = "local-upscale")]
+            * (u64::from(state_height) * state_count * slices as u64 * 8
+                + u64::from(height) * (8 + output_bytes * u64::from(scale).pow(2)));
         let bytes = match mode {
+            RecurrentMode::Latest { tensor: true, .. } => bytes + tensor::buffer_bytes(),
+            #[cfg(feature = "local-upscale")]
             RecurrentMode::Local { baseline } => bytes + local::Model::buffer_bytes(baseline),
             _ => bytes,
         };
@@ -465,7 +538,7 @@ impl Recurrent {
                 Texture::new(
                     device,
                     width,
-                    height,
+                    state_height,
                     DXGI_FORMAT_R16G16B16A16_FLOAT,
                     slices,
                     true,
@@ -473,16 +546,25 @@ impl Recurrent {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut budget = Budget::new(fps.unwrap_or(60), width, height, scale);
-        let programs = if state_count == 0 {
+        let mut cuda = None;
+        let programs = if let RecurrentMode::Latest { fps, tensor } = mode {
+            budget = Budget::latest(fps, width, height, tensor);
+            if tensor {
+                cuda = Some(tensor::Tensor::embedded(device)?);
+                Vec::new()
+            } else {
+                vec![
+                    Program::latest(device, 4, include_bytes!("../latest/spatial4.bin"))?,
+                    Program::latest(device, 6, include_bytes!("../latest/spatial6.bin"))?,
+                    Program::latest(device, 12, include_bytes!("../latest/spatial12.bin"))?,
+                ]
+            }
+        } else if state_count == 0 {
             budget.forced = Some(1);
             vec![]
         } else if fps.is_none() {
             budget.forced = Some(1);
-            vec![if matches!(mode, RecurrentMode::Compact) {
-                Program::fused(device, shader!("compress"), shader!("bridge8"))?
-            } else {
-                Program::guide(device)?
-            }]
+            vec![Program::guide(device)?]
         } else if scale == 2 {
             vec![
                 Program::fused(device, shader!("compress"), shader!("bridge8"))?,
@@ -505,6 +587,8 @@ impl Recurrent {
                 }
                 _ => None,
             },
+            tensor: cuda,
+            banded: latest && state_height < height,
             plan,
             scale,
             previous,
@@ -534,12 +618,20 @@ impl Recurrent {
     }
 
     #[cfg(test)]
+    pub(super) fn uses_cuda(&self) -> bool {
+        self.tensor.is_some()
+    }
+
+    #[cfg(test)]
     pub(super) fn level(&self) -> usize {
         self.budget.current().unwrap_or(0)
     }
 
     #[cfg(test)]
     pub(super) fn full_update(&self) -> bool {
+        if self.tensor.is_some() {
+            return true;
+        }
         #[cfg(feature = "local-upscale")]
         if self.local.is_some() {
             return true;
@@ -569,26 +661,63 @@ impl Recurrent {
     }
 
     fn execute(
-        &self,
+        &mut self,
         ctx: &ID3D11DeviceContext,
         input: &Texture,
         residual: &Texture,
         level: usize,
     ) -> Result<()> {
+        if let Some(tensor) = &mut self.tensor {
+            return tensor.run(input, residual, level - 1);
+        }
         let program = &self.programs[level - 1];
+        if self.banded {
+            // Clip disjoint jobs after planning so the entire output, including
+            // partial edits crossing a band edge, is still submitted in one draw.
+            let (mut work, mut output) = (Batch::default(), Batch::default());
+            let halo = program.radius;
+            debug_assert!(BAND + 2 * halo <= ROWS);
+            for top in (0..self.plan.height).step_by(BAND as usize) {
+                output.clip_rows(&self.plan.output, top, top + BAND);
+                if output.jobs.is_empty() {
+                    continue;
+                }
+                work.clip_rows(&self.plan.work, top.saturating_sub(halo), top + BAND + halo);
+                self.dispatch(ctx, input, residual, program, &work, Some(&output))?;
+            }
+            return Ok(());
+        }
         // The short 2x shaders only read positions and extents. On a
         // full cut the work and output jobs differ only in the exit bits.
         let same_rect = self.scale == 2
             && program.exit == 1
             && self.plan.edits.as_slice() == [self.plan.full()];
-        let mut batch = self.plan.first_batch();
+        self.dispatch(
+            ctx,
+            input,
+            residual,
+            program,
+            self.plan.first_batch(),
+            (program.passes.len() > 1 && !same_rect).then_some(&self.plan.output),
+        )
+    }
+
+    fn dispatch<'a>(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        input: &Texture,
+        residual: &Texture,
+        program: &Program,
+        mut batch: &'a Batch,
+        last_batch: Option<&'a Batch>,
+    ) -> Result<()> {
         self.upload(ctx, &batch.jobs)?;
         unsafe {
             ctx.CSSetShaderResources(0, Some(std::slice::from_ref(&input.srv)));
             for (i, pass) in program.passes.iter().enumerate() {
                 let last = i + 1 == program.passes.len();
-                if last && program.passes.len() > 1 && !same_rect {
-                    batch = &self.plan.output;
+                if let Some(final_jobs) = last_batch.filter(|_| last) {
+                    batch = final_jobs;
                     self.upload(ctx, &batch.jobs)?;
                 }
                 ctx.CSSetShader(&pass.layer.shader, None);
@@ -624,13 +753,17 @@ impl Recurrent {
             return Ok(());
         }
         self.plan.edits.push(self.plan.full());
-        self.plan.for_program(self.scale, &self.programs[0]);
+        if self.tensor.is_none() {
+            self.plan.for_program(self.scale, &self.programs[0]);
+        }
+        let bounds = self.bounds.data.clone();
+        let readback = self.readback.clone();
         let sync = || -> Result<()> {
             unsafe {
-                ctx.CopyResource(&self.readback, &self.bounds.data);
+                ctx.CopyResource(&readback, &bounds);
                 let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-                ctx.Map(&self.readback, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-                ctx.Unmap(&self.readback, 0);
+                ctx.Map(&readback, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                ctx.Unmap(&readback, 0);
             }
             Ok(())
         };
@@ -807,6 +940,28 @@ impl Recurrent {
             // reconstructed in full, independently of the previous frame.
             self.budget.choose(true, 1);
             model.run(ctx, input, residual)?;
+            return Ok(true);
+        }
+        if let Some(tensor) = &mut self.tensor {
+            // CUDA reconstructs a whole frame even on small edits. Allow a
+            // downgrade under pressure, but wait for a dense edit to upgrade.
+            let dense = self.plan.edits.as_slice() == [self.plan.full()]
+                || self
+                    .plan
+                    .edits
+                    .iter()
+                    .map(|[x, y, r, b]| (r - x) * (b - y))
+                    .sum::<u32>()
+                    * 4
+                    >= self.plan.width * self.plan.height * 3;
+            let level = self.budget.choose_tensor(dense);
+            if let Some(timer) = &mut self.timer {
+                timer.start(ctx, level, 1.);
+            }
+            tensor.run(input, residual, level - 1)?;
+            if let Some(timer) = &self.timer {
+                timer.end(ctx);
+            }
             return Ok(true);
         }
         let previous = self.budget.current();

@@ -79,8 +79,12 @@ def checked_weights(parameters, extra=None):
 
 
 def pack_small(parameters, depth):
-    if depth not in (4, 6):
-        raise ValueError("Use a four- or six-layer checkpoint")
+    return pack_layers(*small_layers(parameters, depth))
+
+
+def small_layers(parameters, depth):
+    if depth not in (4, 6, 12):
+        raise ValueError("Use a 4-, 6- or 12-layer checkpoint")
     shapes = {f"layers.{i}.weight": (12 if i == depth-1 else 32, 3 if i == 0 else 32, 3, 3)
               for i in range(depth)}
     d = checked_weights(parameters, shapes)
@@ -93,7 +97,7 @@ def pack_small(parameters, depth):
             # Training uses 0.5 for the residual. The shared CUDA kernel uses 0.1.
             w = 5*w
         layers.append((w, np.zeros(len(w), np.float32)))
-    return pack_layers(layers, d)
+    return layers, d
 
 
 def pack_layers(layers, d):

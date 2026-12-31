@@ -84,12 +84,16 @@ pub(super) struct Pipeline {
 
 #[derive(Clone, Copy)]
 pub(super) enum RecurrentMode {
-    Adaptive {
+    #[cfg(test)]
+    Legacy {
         scale: u32,
         fps: u32,
     },
     Guide8,
-    Compact,
+    Latest {
+        fps: u32,
+        tensor: bool,
+    },
     #[cfg(feature = "local-upscale")]
     Local {
         baseline: bool,
@@ -109,7 +113,8 @@ pub(super) fn tensor_variant() -> Option<(&'static str, usize)> {
 impl RecurrentMode {
     fn scale(self) -> u32 {
         match self {
-            Self::Adaptive { scale, .. } => scale,
+            #[cfg(test)]
+            Self::Legacy { scale, .. } => scale,
             _ => 2,
         }
     }
@@ -193,6 +198,22 @@ impl Pipeline {
         Self::build(device, width, height, network, residual, shader!("display"))
     }
 
+    pub fn latest(device: &ID3D11Device, width: u32, height: u32, fps: u32) -> Result<Self> {
+        let create = |tensor| -> Result<Self> {
+            let mut net =
+                Self::recurrent(device, width, height, RecurrentMode::Latest { fps, tensor })?;
+            net.prepare()?;
+            Ok(net)
+        };
+        if (width, height) == (1920, 1080) {
+            match create(true) {
+                Ok(model) => return Ok(model),
+                Err(err) => log::debug!("Using D3D11 for the embedded models: {err:#}"),
+            }
+        }
+        create(false)
+    }
+
     pub fn recurrent(
         device: &ID3D11Device,
         width: u32,
@@ -203,6 +224,10 @@ impl Pipeline {
         let network = Network::Recurrent(Box::new(Recurrent::new(device, width, height, mode)?));
         let allocate =
             |format| Texture::new(device, width * scale, height * scale, format, 1, true);
+        if matches!(mode, RecurrentMode::Latest { .. }) {
+            let rgb = allocate(DXGI_FORMAT_R8G8B8A8_UNORM)?;
+            return Self::build(device, width, height, network, rgb, shader!("local-rgb"));
+        }
         #[cfg(feature = "local-upscale")]
         if matches!(mode, RecurrentMode::Local { .. }) {
             let rgb = allocate(DXGI_FORMAT_R8G8B8A8_UNORM)?;
@@ -315,6 +340,11 @@ impl Pipeline {
         if let Network::Recurrent(net) = &mut self.network {
             net.force(level);
         }
+    }
+
+    #[cfg(test)]
+    pub fn uses_cuda(&self) -> bool {
+        matches!(&self.network, Network::Recurrent(net) if net.uses_cuda())
     }
 
     #[cfg(test)]

@@ -22,9 +22,6 @@ const HEIGHT: u32 = 1080;
 const GROUPS: (u32, u32) = (WIDTH.div_ceil(8), HEIGHT.div_ceil(8));
 const TILES: (u32, u32) = (WIDTH.div_ceil(32), HEIGHT.div_ceil(16));
 
-#[path = "tensor.rs"]
-mod tensor;
-
 pub(super) struct Model(Backend);
 enum Backend {
     D3d(Prepared),
@@ -75,7 +72,7 @@ impl Model {
                 p.run(ctx, input, output);
                 Ok(())
             }
-            Backend::Tensor(p) => p.run(input, output),
+            Backend::Tensor(p) => p.run(input, output, 0),
         }
     }
 }

@@ -19,8 +19,8 @@ from train_sparse import dense_penalty
 class Small(Correction):
     def __init__(self, depth):
         super().__init__()
-        if depth not in (4, 6):
-            raise ValueError("Expected four or six spatial layers")
+        if depth not in (4, 6, 12):
+            raise ValueError("Expected four, six or twelve spatial layers")
         self.layers = nn.ModuleList(nn.Conv2d(3 if i == 0 else 32, 12 if i == depth-1 else 32,
                                               3, bias=False) for i in range(depth))
         with torch.no_grad():
@@ -62,7 +62,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rgb", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--depth", type=int, choices=(4, 6), required=True)
+    parser.add_argument("--depth", type=int, choices=(4, 6, 12), required=True)
     parser.add_argument("--steps", type=int, default=32000)
     parser.add_argument("--teacher", type=Path, help="Optional local 12x32 shader for distillation")
     args = parser.parse_args()

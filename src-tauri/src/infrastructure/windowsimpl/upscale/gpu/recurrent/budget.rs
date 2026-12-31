@@ -36,6 +36,19 @@ impl Budget {
         }
     }
 
+    pub fn latest(fps: u32, width: u32, height: u32, tensor: bool) -> Self {
+        let mut budget = Self::new(fps, width, height, 2);
+        // Start from relative layer costs. prepare() calibrates the 4-layer
+        // time on the actual adapter, then dense frames update the estimate.
+        budget.costs = [0.; LEVELS];
+        budget.costs[1..4].copy_from_slice(if tensor {
+            &[1., 1.4, 2.4]
+        } else {
+            &[1., 1.75, 4.]
+        });
+        budget
+    }
+
     pub fn record(&mut self, level: usize, gpu: f32, cold: bool) {
         let estimate = self.costs[level];
         if estimate > 0. && gpu > 0. {
@@ -56,7 +69,17 @@ impl Budget {
         self.reserve += (sample - self.reserve) * if sample > self.reserve { 0.2 } else { 0.04 };
     }
 
+    pub fn choose_tensor(&mut self, dense: bool) -> usize {
+        // CUDA processes the whole frame even on small edits. Only allow
+        // downgrades on these frames to avoid oscillating during dialogue.
+        self.select(true, dense, 3)
+    }
+
     pub fn choose(&mut self, dense: bool, max: usize) -> usize {
+        self.select(dense, dense, max)
+    }
+
+    fn select(&mut self, dense: bool, upgrade_allowed: bool, max: usize) -> usize {
         if let Some(level) = self.forced {
             self.current = Some(level);
             return level;
@@ -78,6 +101,8 @@ impl Budget {
         }
         if old > best && !fits(old, 1.18) {
             self.streak = self.streak.min(0) - 1;
+        } else if !upgrade_allowed {
+            self.streak = 0;
         } else if let Some(next) = (old + 1..=max).rev().find(|&i| fits(i, 1.42)) {
             // Promote only as far as every sample in the streak allowed.
             self.upgrade = if self.streak > 0 {
@@ -195,6 +220,34 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuda_can_drop_but_not_raise_quality_during_dialogue() {
+        let mut budget = Budget::latest(60, 1920, 1080, true);
+        budget.record(1, 2., true);
+        assert_eq!(budget.choose_tensor(true), 3);
+        budget.record(3, 100., false);
+        assert_eq!(budget.choose_tensor(false), 3);
+        assert_eq!(budget.choose_tensor(false), 1);
+        for _ in 0..100 {
+            budget.record(1, 2., false);
+            assert_eq!(budget.choose_tensor(false), 1);
+        }
+    }
+
+    #[test]
+    fn embedded_models_always_use_a_trained_depth() {
+        for (ms, expected) in [(3., 3), (8., 2), (35., 1)] {
+            let mut budget = Budget::latest(60, 1920, 1080, true);
+            budget.record(1, ms, true);
+            assert_eq!(budget.choose(true, 3), expected);
+            budget.record(expected, 90., false);
+            assert_eq!(budget.choose(false, 3), expected);
+        }
+        let mut d3d = Budget::latest(60, 1280, 720, false);
+        d3d.record(1, 6., true);
+        assert_eq!(d3d.choose(true, 3), 2);
+    }
 
     #[test]
     fn recover_to_an_intermediate_level_when_the_highest_lacks_upgrade_margin() {

@@ -1,9 +1,7 @@
 //! Optional SM 8.9 kernels. All CUDA work runs on the render thread.
-//! The private context owns the module and six device buffers. Do not move
-//! the context to another thread. As with the HLSL path, load trusted,
-//! locally generated programs only. No driver is needed for ordinary builds.
+//! One render-thread context shares scratch buffers across all depths.
 use super::*;
-use std::ffi::{c_void, CString};
+use std::ffi::c_void;
 use windows::core::{Interface, PCSTR};
 use windows::Win32::{
     Foundation::{FreeLibrary, HMODULE},
@@ -33,7 +31,7 @@ const BUFFERS: [usize; 6] = [
     parameter_bytes(12),
 ];
 pub(super) fn buffer_bytes() -> u64 {
-    BUFFERS.iter().sum::<usize>() as u64
+    (BUFFERS.iter().sum::<usize>() + parameter_bytes(4) + parameter_bytes(6)) as u64
 }
 
 struct Library(HMODULE);
@@ -76,7 +74,7 @@ driver! {
     cuCtxCreate_v2(*mut Handle,u32,i32),
     cuCtxDestroy_v2(Handle),
     cuCtxSynchronize(),
-    cuModuleLoad(*mut Handle,*const u8),
+    cuModuleLoadData(*mut Handle,*const u8),
     cuModuleGetFunction(*mut Handle,Handle,*const u8),
     cuModuleGetGlobal_v2(*mut DevicePtr,*mut usize,Handle,*const u8),
     cuMemAlloc_v2(*mut DevicePtr,usize),
@@ -114,12 +112,17 @@ fn check(code: i32, what: &str) -> Result<()> {
     Ok(())
 }
 
+struct Variant {
+    depth: i32,
+    functions: [Handle; 4],
+    parameters: DevicePtr,
+}
+
 pub(super) struct Tensor {
     api: Api,
     context: Handle,
-    depth: i32,
-    functions: [Handle; 4],
-    memory: [DevicePtr; 6],
+    variants: Vec<Variant>,
+    memory: [DevicePtr; 5],
     registrations: Vec<(ID3D11Texture2D, Handle)>,
 }
 impl Drop for Tensor {
@@ -136,25 +139,39 @@ impl Drop for Tensor {
 }
 
 impl Tensor {
+    #[cfg(feature = "local-upscale")]
     pub(super) fn new(
         device: &ID3D11Device,
         folder: &std::path::Path,
         depth: usize,
     ) -> Result<Self> {
-        // Each kernel has a distinct symbol to catch mismatched weight layouts.
-        let front = match depth {
-            12 => c"front_w96",
-            6 => c"front_w96_6",
-            4 => c"front_w96_4",
-            _ => anyhow::bail!("unsupported tensor depth"),
-        };
-        let path = folder.join("win96.cubin");
-        let binary = CString::new(path.to_str().context("invalid CUDA module path")?)?;
-        let weights = std::fs::read(folder.join("weights.bin"))?;
-        ensure!(
-            weights.len() == FRONT + parameter_bytes(depth),
-            "invalid local tensor model"
-        );
+        let mut model = Self::create(device)?;
+        model.add(
+            depth,
+            &std::fs::read(folder.join("win96.cubin"))?,
+            &std::fs::read(folder.join("weights.bin"))?,
+        )?;
+        Ok(model)
+    }
+
+    pub(super) fn embedded(device: &ID3D11Device) -> Result<Self> {
+        let mut model = Self::create(device)?;
+        macro_rules! add {
+            ($depth:literal) => {
+                model.add(
+                    $depth,
+                    include_bytes!(concat!("../../latest/sm89_", stringify!($depth), ".cubin")),
+                    include_bytes!(concat!("../../latest/tensor", stringify!($depth), ".bin")),
+                )?;
+            };
+        }
+        add!(4);
+        add!(6);
+        add!(12);
+        Ok(model)
+    }
+
+    fn create(device: &ID3D11Device) -> Result<Self> {
         let api = Api::load()?;
         let (mut count, mut index, mut context) = (0, 0, NULL);
         unsafe {
@@ -169,22 +186,41 @@ impl Tensor {
         let mut model = Self {
             api,
             context,
-            depth: depth as i32,
-            functions: [NULL; 4],
-            memory: [0; 6],
+            variants: Vec::new(),
+            memory: [0; 5],
             registrations: Vec::new(),
         };
         // The context was made current on this render thread by cuCtxCreate.
         // Tensor owns it and cannot be moved to a different thread.
-        let api = &model.api;
+        for (p, n) in model.memory.iter_mut().zip(BUFFERS) {
+            unsafe {
+                check((model.api.cuMemAlloc_v2)(p, n), "allocate")?;
+            }
+        }
+        Ok(model)
+    }
+
+    fn add(&mut self, depth: usize, binary: &[u8], weights: &[u8]) -> Result<()> {
+        let front = match depth {
+            12 => c"front_w96",
+            6 => c"front_w96_6",
+            4 => c"front_w96_4",
+            _ => anyhow::bail!("unsupported tensor depth"),
+        };
+        ensure!(
+            weights.len() == FRONT + parameter_bytes(depth),
+            "invalid tensor model"
+        );
+        let api = &self.api;
         let mut module = NULL;
+        let mut functions = [NULL; 4];
+        let mut parameters = 0;
         unsafe {
             check(
-                (api.cuModuleLoad)(&mut module, binary.as_ptr().cast()),
+                (api.cuModuleLoadData)(&mut module, binary.as_ptr()),
                 "load program",
             )?;
-            for (p, key) in model
-                .functions
+            for (p, key) in functions
                 .iter_mut()
                 .zip([c"encode", c"body", c"decode", c"finish"])
             {
@@ -203,21 +239,21 @@ impl Tensor {
                 (api.cuMemcpyHtoD_v2)(bias, weights.as_ptr(), len),
                 "upload encoder",
             )?;
-            let mut sizes = BUFFERS;
-            sizes[5] = parameter_bytes(depth);
-            for (p, n) in model.memory.iter_mut().zip(sizes) {
-                check((api.cuMemAlloc_v2)(p, n), "allocate")?;
-            }
             check(
-                (api.cuMemcpyHtoD_v2)(
-                    model.memory[5],
-                    weights[len..].as_ptr(),
-                    weights.len() - len,
-                ),
+                (api.cuMemAlloc_v2)(&mut parameters, parameter_bytes(depth)),
+                "parameters",
+            )?;
+            check(
+                (api.cuMemcpyHtoD_v2)(parameters, weights[len..].as_ptr(), weights.len() - len),
                 "upload model",
             )?;
         }
-        Ok(model)
+        self.variants.push(Variant {
+            depth: depth as i32,
+            functions,
+            parameters,
+        });
+        Ok(())
     }
     fn register(&mut self, texture: &Texture) -> Result<Handle> {
         for (resource, handle) in &self.registrations {
@@ -288,7 +324,7 @@ impl Tensor {
             )
         }
     }
-    pub(super) fn run(&mut self, input: &Texture, output: &Texture) -> Result<()> {
+    pub(super) fn run(&mut self, input: &Texture, output: &Texture, index: usize) -> Result<()> {
         let handles = [self.register(input)?, self.register(output)?];
         unsafe {
             check(
@@ -298,15 +334,17 @@ impl Tensor {
         }
         let result = self
             .copy(handles[0], false)
-            .and_then(|_| self.compute())
+            .and_then(|_| self.compute(index))
             .and_then(|_| self.copy(handles[1], true));
         // Always give ownership back to D3D11, including after a launch error.
         let release = unsafe { (self.api.cuGraphicsUnmapResources)(2, handles.as_ptr(), NULL) };
         result?;
         check(release, "release textures")
     }
-    fn compute(&self) -> Result<()> {
-        let [input, a, b, c, out, w] = self.memory;
+    fn compute(&self, index: usize) -> Result<()> {
+        let [input, a, b, c, out] = self.memory;
+        let variant = self.variants.get(index).context("invalid model index")?;
+        let w = variant.parameters;
         // After producing rows [a,b) of layer k, layer k+1 can finish
         // [a-1,b-1). Ping-pong writes two layers later end at b-2,
         // leaving the two needed boundary rows intact. The final band
@@ -322,7 +360,7 @@ impl Tensor {
             unsafe {
                 check(
                     (self.api.cuLaunchKernel)(
-                        self.functions[kernel],
+                        variant.functions[kernel],
                         cols,
                         if kernel == 1 {
                             step as u32 / 2
@@ -344,12 +382,12 @@ impl Tensor {
         };
         for row in (0i32..1080 + DELAY as i32).step_by(step) {
             launch(0, 15, &[input, a, row as u64])?;
-            for i in 0..self.depth - 2 {
+            for i in 0..variant.depth - 2 {
                 let (src, dst) = if i % 2 == 0 { (a, b) } else { (b, a) };
                 launch(1, 15, &[src, dst, w, (row - i - 1) as u64, i as u64])?;
             }
-            launch(2, 15, &[a, c, w, input, (row - self.depth + 1) as u64])?;
-            launch(3, 15, &[c, out, w, input, (row - self.depth) as u64])?;
+            launch(2, 15, &[a, c, w, input, (row - variant.depth + 1) as u64])?;
+            launch(3, 15, &[c, out, w, input, (row - variant.depth) as u64])?;
         }
         Ok(())
     }

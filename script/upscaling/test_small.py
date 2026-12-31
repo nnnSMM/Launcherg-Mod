@@ -6,7 +6,8 @@ import unittest
 import numpy as np
 import torch
 
-from tensor import matrix, pack_small, winograd
+from export_latest import spatial
+from tensor import matrix, pack_small, small_layers, winograd
 from train_small import Small, exact_sample
 
 
@@ -34,7 +35,7 @@ class SmallTests(unittest.TestCase):
         torch.testing.assert_close(Small(6)(c), lr.expand(1, 3, 12, 12))
 
     def test_standalone_checkpoints_contain_the_complete_network(self):
-        for depth, count in ((4, 25420), (6, 43852)):
+        for depth, count in ((4, 25420), (6, 43852), (12, 99148)):
             path = Path(__file__).with_name(f"small{depth}.npz")
             with np.load(path, allow_pickle=False) as data:
                 params = {k: torch.from_numpy(data[k]) for k in data.files}
@@ -42,7 +43,13 @@ class SmallTests(unittest.TestCase):
             net = Small(depth)
             net.load_state_dict(params)
             self.assertTrue(all(torch.isfinite(p).all() for p in net.parameters()))
-            self.assertEqual(len(pack_small(path, depth)), 18688 + (depth-2)*32832)
+            gpu = path.parents[2]/"src-tauri/src/infrastructure/windowsimpl/upscale/latest"
+            blob = pack_small(path, depth)
+            self.assertEqual(len(blob), 18688 + (depth-2)*32832)
+            self.assertTrue(blob == (gpu/f"tensor{depth}.bin").read_bytes())
+            d3d = spatial(*small_layers(path, depth))
+            self.assertEqual(len(d3d), 16*(224+2312*(depth-2)+867+667))
+            self.assertTrue(d3d == (gpu/f"spatial{depth}.bin").read_bytes())
 
     def test_packed_sizes_and_residual_scale(self):
         with TemporaryDirectory() as folder:

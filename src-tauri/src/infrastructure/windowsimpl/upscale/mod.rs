@@ -200,43 +200,7 @@ pub(crate) fn run(
     let mut pipeline = if preset == "guide8" {
         Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
     } else if preset == "loop" {
-        let scale = if layout.viewport().Width >= w as f32 * 2.5 {
-            3
-        } else {
-            2
-        };
-        let mode = gpu::RecurrentMode::Adaptive { scale, fps };
-        #[cfg(feature = "local-upscale")]
-        let mode = if scale == 2
-            && (w, h) == (1920, 1080)
-            && std::env::var_os("LAUNCHERG_LOCAL_SR").is_some()
-        {
-            gpu::RecurrentMode::Local { baseline: false }
-        } else {
-            mode
-        };
-        let prepare = |candidate| -> Result<Pipeline> {
-            let mut pipeline = Pipeline::recurrent(&device, w, h, candidate)?;
-            pipeline.prepare()?;
-            Ok(pipeline)
-        };
-        let mut result = prepare(mode);
-        if !matches!(mode, gpu::RecurrentMode::Adaptive { .. }) {
-            result = result.or_else(|err| {
-                log::warn!("Local upscale unavailable, using D3D11: {err:#}");
-                prepare(gpu::RecurrentMode::Adaptive { scale, fps })
-            });
-        }
-        if scale == 3 {
-            result = result.or_else(|err| {
-                log::warn!("3x upscale unavailable, retrying 2x: {err:#}");
-                prepare(gpu::RecurrentMode::Adaptive { scale: 2, fps })
-            });
-        }
-        result.or_else(|err| {
-            log::warn!("Adaptive upscale unavailable, using compact CNN: {err:#}");
-            prepare(gpu::RecurrentMode::Compact)
-        })?
+        Pipeline::latest(&device, w, h, fps)?
     } else {
         Pipeline::new(&device, model, w, h)?
     };

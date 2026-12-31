@@ -156,11 +156,25 @@ fn main() {
             );
         }
     }
+    println!("cargo:rerun-if-changed=src/infrastructure/windowsimpl/upscale/latest.hlsl");
+    let latest = include_str!("src/infrastructure/windowsimpl/upscale/latest.hlsl");
+    for (stage, count, outputs) in [
+        ("FIRST", 224, 8),
+        ("BODY", 2312, 8),
+        ("DECODE", 867, 3),
+        ("FINISH", 667, 3),
+    ] {
+        compile_shader(
+            &format!("latest-{stage}.cso"),
+            &format!("#define {stage}\n#define COUNT {count}\n#define OUTS {outputs}\n{latest}"),
+            s!("main"),
+            s!("cs_5_0"),
+        );
+    }
     let present = include_str!("src/infrastructure/windowsimpl/upscale/present.hlsl");
     compile_shader("fullscreen.cso", present, s!("fullscreen"), s!("vs_5_0"));
     compile_shader("display.cso", present, s!("display"), s!("ps_5_0"));
     compile_shader("packed.cso", present, s!("displayPacked"), s!("ps_5_0"));
-    #[cfg(feature = "local-upscale")]
     compile_shader("local-rgb.cso", present, s!("displayRgb"), s!("ps_5_0"));
     let recurrent = include_str!("src/infrastructure/windowsimpl/upscale/loop.hlsl");
     compile_shader(
