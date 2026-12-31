@@ -269,21 +269,19 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
-  it("超解像の推奨キーと低遅延モードを個別に保存する", async () => {
+  it("超解像の推奨キーを保存しても画質設定を書き換えない", async () => {
     const component = await openSettings();
     findButton("Ctrl+Shift+U を割り当てる")!.click();
-    findButton("低遅延")!.click();
+    expect(findButton("低遅延")).toBeFalsy();
     await vi.runAllTimersAsync();
     expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "Ctrl+Shift+U" });
-    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_model", value: "guide8" });
-    expect(document.querySelector("#upscaleFps")).toBeNull();
+    expect(mocks.invoke).not.toHaveBeenCalledWith("set_app_setting", { key: "upscale_model", value: expect.anything() });
     component.$destroy();
   });
 
-  it("反復では60 FPSを初期値とし、画質とは別に目標FPSを保存する", async () => {
+  it("画質選択なしで目標FPSを初期値60から変更できる", async () => {
     const component = await openSettings();
-    expect(document.querySelector("#upscaleFps")).toBeNull();
-    findButton("反復")!.click();
+    expect(findButton("反復")).toBeFalsy();
     await vi.runAllTimersAsync();
     const fps = document.querySelector<HTMLSelectElement>("#upscaleFps")!;
     expect(fps.value).toBe("60");
@@ -294,12 +292,11 @@ describe("Settings lifecycle", () => {
     component.$destroy();
   });
 
-  it("超解像は未割り当てで始まり、キーの重複を防ぎ、画質とキーを個別に保存する", async () => {
+  it("超解像は未割り当てで始まり、キーの重複を防ぎ、キーを保存・解除できる", async () => {
     const component = await openSettings();
     expect(document.body.textContent).toContain("最前面のウィンドウ");
     const input = document.querySelector<HTMLInputElement>("#upscaleShortcutKey")!;
     expect(input.value).toBe("");
-    expect(findButton("標準")?.getAttribute("aria-pressed")).toBe("true");
     input.value = "Ctrl+Shift+M";
     input.dispatchEvent(new Event("input"));
     await vi.runAllTimersAsync();
@@ -307,11 +304,8 @@ describe("Settings lifecycle", () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith("set_app_setting", expect.anything());
     input.value = "Ctrl+Shift+U";
     input.dispatchEvent(new Event("input"));
-    findButton("高画質")!.click();
     await vi.runAllTimersAsync();
     expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "Ctrl+Shift+U" });
-    expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_model", value: "quality" });
-    expect(findButton("高画質")?.getAttribute("aria-pressed")).toBe("true");
     document.querySelector<HTMLButtonElement>('[aria-label="リアルタイム超解像の割り当てを解除"]')!.click();
     await vi.runAllTimersAsync();
     expect(mocks.invoke).toHaveBeenCalledWith("set_app_setting", { key: "upscale_shortcut_key", value: "" });

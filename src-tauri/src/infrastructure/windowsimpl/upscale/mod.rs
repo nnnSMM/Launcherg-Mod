@@ -137,48 +137,6 @@ impl Warmup {
     }
 }
 
-// Launchers can create transient, off-screen or disabled windows before
-// the actual game. Wait for stable client and monitor geometry.
-pub(crate) fn launch_bounds(
-    hwnd: isize,
-) -> Option<(
-    windows::Win32::Foundation::RECT,
-    windows::Win32::Foundation::RECT,
-)> {
-    let game = HWND(hwnd);
-    unsafe {
-        if IsIconic(game).as_bool()
-            || !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(game).as_bool()
-            || GetWindowLongW(game, GWL_EXSTYLE) as u32
-                & (WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW).0
-                != 0
-        {
-            return None;
-        }
-    }
-    let layout = Layout::measure(game).ok()?;
-    // An explicit shortcut may scale any window. Never automatically
-    // cover a game that already fills either axis of its monitor.
-    let (c, s) = (layout.client, layout.screen);
-    (c.right - c.left < s.right - s.left && c.bottom - c.top < s.bottom - s.top)
-        .then_some((s, c))
-}
-
-pub(crate) fn responds(hwnd: isize) -> bool {
-    unsafe {
-        SendMessageTimeoutW(
-            HWND(hwnd),
-            WM_NULL,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
-            100,
-            None,
-        )
-        .0 != 0
-    }
-}
-
 // All immediate context operations and the overlay belong to this worker.
 pub(crate) fn run(
     hwnd: isize,
@@ -237,6 +195,8 @@ pub(crate) fn run(
         _ => BALANCED,
     };
     let (w, h) = (crop.right - crop.left, crop.bottom - crop.top);
+    #[cfg(test)]
+    let preparation = Instant::now();
     let mut pipeline = if preset == "guide8" {
         Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Guide8)?
     } else if preset == "loop" {
@@ -255,7 +215,28 @@ pub(crate) fn run(
         } else {
             mode
         };
-        Pipeline::recurrent(&device, w, h, mode)?
+        let prepare = |candidate| -> Result<Pipeline> {
+            let mut pipeline = Pipeline::recurrent(&device, w, h, candidate)?;
+            pipeline.prepare()?;
+            Ok(pipeline)
+        };
+        let mut result = prepare(mode);
+        if !matches!(mode, gpu::RecurrentMode::Adaptive { .. }) {
+            result = result.or_else(|err| {
+                log::warn!("Local upscale unavailable, using D3D11: {err:#}");
+                prepare(gpu::RecurrentMode::Adaptive { scale, fps })
+            });
+        }
+        if scale == 3 {
+            result = result.or_else(|err| {
+                log::warn!("3x upscale unavailable, retrying 2x: {err:#}");
+                prepare(gpu::RecurrentMode::Adaptive { scale: 2, fps })
+            });
+        }
+        result.or_else(|err| {
+            log::warn!("Adaptive upscale unavailable, using compact CNN: {err:#}");
+            prepare(gpu::RecurrentMode::Compact)
+        })?
     } else {
         Pipeline::new(&device, model, w, h)?
     };
@@ -263,11 +244,7 @@ pub(crate) fn run(
         return Ok(0);
     }
     #[cfg(test)]
-    let preparation = {
-        mark("pipeline");
-        Instant::now()
-    };
-    pipeline.prepare()?;
+    mark("pipeline");
     #[cfg(test)]
     let preparation = preparation.elapsed();
     let overlay = Overlay::new(screen)?;

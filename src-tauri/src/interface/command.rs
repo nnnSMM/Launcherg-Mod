@@ -1793,7 +1793,7 @@ pub async fn launch_shortcut_game(
         if let Ok(game_id) = game_id_str.parse::<i32>() {
             let launch = modules
                 .collection_use_case()
-                .play_game_and_track(handle.clone().into(), game_id, false)
+                .play_game_and_track(handle.clone().into(), game_id)
                 .await;
             if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
                 super::shortcut::show_store_shortcut_required(&handle, game_id);
@@ -2170,11 +2170,10 @@ pub async fn play_game(
     modules: State<'_, Arc<Modules>>,
     element_id: i32,
     _is_admin: Option<bool>,
-    upscale_once: Option<bool>,
 ) -> Result<(), CommandError> {
     let launch = modules
         .collection_use_case()
-        .play_game_and_track(handle.clone().into(), element_id, upscale_once.unwrap_or(false))
+        .play_game_and_track(handle.clone().into(), element_id)
         .await;
     if launch.as_ref().is_err_and(|error| error.is::<StoreShortcutRequired>()) {
         super::shortcut::show_store_shortcut_required(&handle, element_id);

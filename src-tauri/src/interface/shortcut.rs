@@ -405,7 +405,7 @@ pub async fn handle_shortcut(app_handle: AppHandle, shortcut: Shortcut) {
                     if let Ok(game_id) = game_id_str.parse::<i32>() {
                         if let Err(e) = modules
                             .collection_use_case()
-                            .play_game_and_track(app_handle.clone().into(), game_id, false)
+                            .play_game_and_track(app_handle.clone().into(), game_id)
                             .await
                         {
                             if e.is::<StoreShortcutRequired>() {

@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  import { frameRates, upscaleModels } from "@/lib/upscale";
+  import { frameRates, targetFps } from "@/lib/upscale";
   import { onMount } from "svelte";
   import { backgroundState } from "@/store/background";
   import type { CollectionElement } from "../lib/types";
@@ -55,12 +55,10 @@
     | "pauseShortcutKey"
     | "screenshotShortcutKey"
     | "upscaleShortcutKey"
-    | "upscaleModel"
     | "upscaleFps"
     | "memoShortcutKey";
   type SaveState = "saved" | "saving" | "error";
-  type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleModel" | "upscaleFps">;
-  let upscaleModel = "balanced";
+  type KeyAction = Exclude<SettingKey, "shortcutGame" | "upscaleFps">;
   let upscaleFps = 60;
   const actions = [
     { key: "shortcutKey", title: "起動キー", detail: "キーを押すと選択したゲームを起動します。", example: "例: Ctrl+Shift+L" },
@@ -89,7 +87,6 @@
     pauseShortcutKey: "",
     screenshotShortcutKey: "",
     upscaleShortcutKey: "",
-    upscaleModel: "balanced",
     upscaleFps: 60,
     memoShortcutKey: "",
   };
@@ -99,7 +96,6 @@
     pauseShortcutKey: "saved",
     screenshotShortcutKey: "saved",
     upscaleShortcutKey: "saved",
-    upscaleModel: "saved",
     upscaleFps: "saved",
     memoShortcutKey: "saved",
   };
@@ -111,7 +107,6 @@
     pauseShortcutKey: 0,
     screenshotShortcutKey: 0,
     upscaleShortcutKey: 0,
-    upscaleModel: 0,
     upscaleFps: 0,
     memoShortcutKey: 0,
   };
@@ -122,14 +117,12 @@
 
   const getCurrentValue = (key: SettingKey) => {
     if (key === "shortcutGame") return selectedGameId;
-    if (key === "upscaleModel") return upscaleModel;
     if (key === "upscaleFps") return upscaleFps;
     return shortcuts[key].trim();
   };
 
   const setCurrentValue = (key: SettingKey, value: number | string) => {
     if (key === "shortcutGame") selectedGameId = Number(value);
-    else if (key === "upscaleModel") upscaleModel = String(value);
     else if (key === "upscaleFps") upscaleFps = Number(value);
     else shortcuts[key] = String(value);
   };
@@ -157,9 +150,6 @@
       case "upscaleFps":
         await commandSetAppSetting("upscale_fps", String(value));
         break;
-      case "upscaleModel":
-        await commandSetAppSetting("upscale_model", String(value));
-        break;
       case "screenshotShortcutKey":
         await commandUpdateScreenshotShortcutRegistration(String(value) || null);
         break;
@@ -173,7 +163,6 @@
     screenshotShortcutKey: "スクリーンショット用ショートカットキーの保存に失敗しました",
     memoShortcutKey: "プレイメモのキーを保存できませんでした",
     upscaleShortcutKey: "超解像のキーを保存できませんでした",
-    upscaleModel: "超解像の画質を保存できませんでした",
     upscaleFps: "超解像の目標FPSを保存できませんでした",
   };
 
@@ -273,16 +262,12 @@
         const upscaleKey = await commandGetAppSetting("upscale_shortcut_key");
         if (disposed) return;
         shortcuts.upscaleShortcutKey = upscaleKey ?? "";
-        const model = await commandGetAppSetting("upscale_model");
+        const fps = await commandGetAppSetting("upscale_fps");
         if (disposed) return;
-        upscaleModel = upscaleModels.find(item => item.value === model)?.value ?? "balanced";
-        const fps = Number(await commandGetAppSetting("upscale_fps"));
-        if (disposed) return;
-        upscaleFps = frameRates.includes(fps) ? fps : 60;
+        upscaleFps = targetFps(fps);
         savedValues = {
           shortcutGame: selectedGameId,
           upscaleFps,
-          upscaleModel,
           ...shortcuts,
         };
         settingsReady = true;
@@ -526,29 +511,12 @@
           {#if key === "upscaleShortcutKey"}
             <div class="setting">
               <div class="description">
-                <h3 id="upscaleQuality">超解像の画質</h3>
-                <p>{upscaleModels.find(item => item.value === upscaleModel)?.detail}</p>
+                <label for="upscaleFps">超解像の目標FPS</label>
+                <p id="upscaleFpsHelp">GPUの負荷に合わせて画質を自動調整します。低いFPSを選ぶほど画質を優先します。次の全画面化から適用します。</p>
               </div>
               {#if isLoading}
                 <Skeleton height="40px" />
               {:else}
-                <div class="quality" role="group" aria-labelledby="upscaleQuality">
-                  {#each upscaleModels as item}
-                    <button type="button" aria-pressed={upscaleModel === item.value}
-                      on:click={() => {
-                        upscaleModel = item.value;
-                        scheduleSettingSave("upscaleModel");
-                      }}>{item.name}</button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-            {#if !isLoading && upscaleModel === "loop"}
-              <div class="setting">
-                <div class="description">
-                  <label for="upscaleFps">超解像の目標FPS</label>
-                  <p id="upscaleFpsHelp">低くすると画質を優先します。負荷が高いときは軽いモデルや線形補間に切り替わります。次の全画面化から適用します。</p>
-                </div>
                 <select id="upscaleFps" aria-describedby="upscaleFpsHelp" value={upscaleFps}
                   on:change={(event) => {
                     upscaleFps = Number(event.currentTarget.value);
@@ -558,8 +526,8 @@
                     <option value={fps}>{fps} FPS</option>
                   {/each}
                 </select>
-              </div>
-            {/if}
+              {/if}
+            </div>
           {/if}
         {/each}
         <div class="setting">
@@ -634,19 +602,6 @@
     border-radius: 8px;
     background: rgb(var(--color-bg-tertiary));
     color: inherit;
-  }
-  .quality {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    padding: 3px;
-    gap: 3px;
-    border-radius: 10px;
-    background: rgb(var(--color-bg-tertiary));
-  }
-  .quality button[aria-pressed="true"] {
-    background: rgb(var(--color-bg-secondary));
-    color: var(--focus);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
   }
   .transparency { display: flex; gap: 12px; align-items: center; }
   .transparency input { flex: 1; min-width: 0; height: 34px; accent-color: var(--focus); cursor: pointer; }

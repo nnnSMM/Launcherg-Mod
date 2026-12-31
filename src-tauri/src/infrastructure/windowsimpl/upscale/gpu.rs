@@ -17,7 +17,7 @@ macro_rules! shader {
     };
 }
 
-// 2x uses eight networks plus linear interpolation. 3x uses a subset of these slots.
+// 2x uses eight networks with index zero reserved for non-recurrent pipelines. 3x uses a subset of these slots.
 pub(super) const LEVELS: usize = 9;
 
 mod recurrent;
@@ -89,6 +89,7 @@ pub(super) enum RecurrentMode {
         fps: u32,
     },
     Guide8,
+    Compact,
     #[cfg(feature = "local-upscale")]
     Local {
         baseline: bool,

@@ -441,8 +441,6 @@ fn main() {
             command::quit_app,
             launch_mode::get_launch_request,
             interface::shortcut::take_dmm_guide,
-            interface::shortcut::upscale::upscale_generation,
-            interface::shortcut::upscale::start_game_upscale,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

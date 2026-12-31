@@ -1,16 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { trackingState } from "@/store/trackingState";
 import Actions from "./Actions.svelte";
 
-const commands = vi.hoisted(() => ({
-  commandGetAppSetting: vi.fn(),
-  commandSetAppSetting: vi.fn(),
-  commandPlayGame: vi.fn(),
-  commandStartGameUpscale: vi.fn(),
-  commandUpscaleGeneration: vi.fn().mockResolvedValue("42"),
-}));
-vi.mock("@/lib/command", () => commands);
+vi.mock("@/lib/command", () => ({ commandPlayGame: vi.fn() }));
 vi.mock("@/store/sidebarCollectionElements", async () => ({
   sidebarCollectionElements: {
     ...(await import("svelte/store")).readable([
@@ -65,6 +58,7 @@ it.each([false, true])("検出前とプレイ中は起動できず、計測の�
       update(phase, paused);
       await tick();
       expect(button().disabled).toBe(true);
+      expect(document.querySelector('[aria-label="超解像"]')).toBeNull();
       expect(button().textContent?.trim()).toBe(phase === "tracking" ? "プレイ中" : "起動中…");
       expect(document.body.textContent).not.toMatch(/ゲームに戻る|計測を再開|一時停止中/);
       expect(document.querySelector('[aria-label="起動方法を選択"]')).toBeNull();
@@ -76,97 +70,10 @@ it.each([false, true])("検出前とプレイ中は起動できず、計測の�
     await tick();
     expect(button().textContent?.trim()).toBe("プレイ");
     expect(button().disabled).toBe(false);
+    expect(document.querySelector('[aria-label="超解像"]')).toBeNull();
     expect(document.querySelector('[aria-label="起動方法を選択"]')).not.toBeNull();
   } finally {
     component.$destroy();
     trackingState.set(null);
   }
-});
-
-describe("作品画面からの超解像", () => {
-  let component: Actions;
-  const button = (text: string) => Array.from(document.querySelectorAll("button"))
-    .find(item => item.textContent?.trim() === text)!;
-  const track = (sessionId: string) => trackingState.set({
-    revision: 1, isTracking: true, isPaused: false, activeGameId: 7, activeProcessId: 20,
-    sessions: [{ gameId: 7, processId: 20, sessionId, phase: "tracking", isPaused: false }],
-  });
-
-  beforeEach(async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal("IntersectionObserver", class {
-      observe() {}
-      disconnect() {}
-    });
-    commands.commandGetAppSetting.mockImplementation(async (key: string) =>
-      new Map([["upscale_model", "loop"], ["upscale_fps", "120"]]).get(key) ?? null);
-    commands.commandPlayGame.mockResolvedValue(undefined);
-    component = new Actions({ target: document.body, props: { id: 7 } });
-    button("超解像").click();
-    await vi.advanceTimersByTimeAsync(200);
-  });
-
-  afterEach(() => {
-    component.$destroy();
-    trackingState.set(null);
-    vi.clearAllMocks();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    document.body.innerHTML = "";
-  });
-
-  it("共通設定から低遅延を選び、自動開始を有効にせず今回だけ起動する", async () => {
-    expect(document.body.textContent).toContain("120 FPS（共通）");
-    button("低遅延").click();
-    await tick();
-    button("超解像でプレイ").click();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(commands.commandSetAppSetting).toHaveBeenCalledWith("upscale_game_7",
-      JSON.stringify({ model: "guide8", fps: 120, autoStart: false }));
-    expect(commands.commandPlayGame).toHaveBeenCalledWith(7, false, true);
-    expect(commands.commandStartGameUpscale).not.toHaveBeenCalled();
-  });
-
-  it("自動起動と反復のFPSを作品別に保存してもゲームは起動しない", async () => {
-    button("反復").click();
-    await tick();
-    const fps = document.querySelector<HTMLSelectElement>("#work-upscale-fps")!;
-    fps.value = "60";
-    fps.dispatchEvent(new Event("change"));
-    document.querySelector<HTMLInputElement>(".upscale-dialog input")!.click();
-    button("設定を保存").click();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(commands.commandSetAppSetting).toHaveBeenCalledWith("upscale_game_7",
-      JSON.stringify({ model: "loop", fps: 60, autoStart: true }));
-    expect(commands.commandPlayGame).not.toHaveBeenCalled();
-  });
-
-  it("プレイ中は再起動せず、5秒後に元のセッションだけを対象にする", async () => {
-    track("15");
-    await tick();
-    button("5秒後に開始").click();
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(commands.commandStartGameUpscale).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(commands.commandStartGameUpscale).toHaveBeenCalledWith(7, "15", "42");
-    expect(commands.commandPlayGame).not.toHaveBeenCalled();
-  });
-
-  it("タイマーは手動中止とセッション変更の両方で破棄する", async () => {
-    track("15");
-    await tick();
-    button("5秒後に開始").click();
-    await vi.advanceTimersByTimeAsync(1);
-    button("タイマーを中止").click();
-    await vi.advanceTimersByTimeAsync(6000);
-    button("5秒後に開始").click();
-    await vi.advanceTimersByTimeAsync(1);
-    track("16");
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(commands.commandStartGameUpscale).not.toHaveBeenCalled();
-    expect(commands.commandSetAppSetting).not.toHaveBeenCalled();
-    button("今すぐ全画面にする").click();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(commands.commandStartGameUpscale).toHaveBeenCalledWith(7, "16", null);
-  });
 });

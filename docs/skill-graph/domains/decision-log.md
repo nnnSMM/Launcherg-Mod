@@ -3,7 +3,7 @@ id: decision-log
 title: Decision Log
 type: log
 status: active
-updated: 2026-12-30
+updated: 2026-12-31
 links:
   - launcherg-improvement-moc
   - template-decision-record
@@ -15,6 +15,11 @@ links:
 ---
 
 # Decision Log
+
+## 2026-12-31 超解像の画質設定を共通の目標FPSに一本化
+
+- 作品別の画質・FPS・自動開始と共通の固定モデル選択を廃止。旧設定は削除せず参照しない。作品画面の超解像ボタン、開始タイマー、起動時の全画面化を削除。ショートカット設定で割り当てたキーで最前面のウィンドウを全画面化・解除する。
+- 通常版はD3D11で目標FPSに合わせてCNNを選択する。負荷が高くても最軽量CNNを維持し、線形補間だけの表示は行わない。準備に失敗したら3倍から2倍、さらに最軽量CNNのみの構成へ切り替える。[動作条件](../../../script/upscaling/README.md)
 
 ## 2026-12-30 2×2平均向けに4層・6層の小型モデルを追加
 

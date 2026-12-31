@@ -512,8 +512,11 @@ fn screenshot_matches_complete_present_after_local_edits() -> Result<()> {
         back: 1,
         ..Default::default()
     };
-    for recurrent in [false, true] {
-        let mut pipeline = if recurrent {
+    for kind in ["fixed", "compact", "adaptive"] {
+        let recurrent = kind != "fixed";
+        let mut pipeline = if kind == "compact" {
+            Pipeline::recurrent(&device, w, h, gpu::RecurrentMode::Compact)?
+        } else if recurrent {
             let mut model = Pipeline::recurrent(
                 &device,
                 w,
@@ -898,7 +901,7 @@ fn measure_gpu(competitor: Option<(&AtomicUsize, LUID)>) -> Result<()> {
         if factor == 2 {
             cases.push(("guide8", None, None, 60));
         }
-        for level in 0..=max {
+        for level in 1..=max {
             cases.push(("full", None, Some(level), 60));
             cases.push(("local", None, Some(level), 60));
         }

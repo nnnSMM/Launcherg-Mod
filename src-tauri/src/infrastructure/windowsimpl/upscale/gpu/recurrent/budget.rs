@@ -10,7 +10,6 @@ pub(super) struct Budget {
     current: Option<usize>,
     streak: i32,
     upgrade: usize,
-    bypassed: u32,
     pub forced: Option<usize>,
 }
 
@@ -33,7 +32,6 @@ impl Budget {
             current: None,
             streak: 0,
             upgrade: 0,
-            bypassed: 0,
             forced: None,
         }
     }
@@ -42,7 +40,7 @@ impl Budget {
         let estimate = self.costs[level];
         if estimate > 0. && gpu > 0. {
             let factor = (gpu / estimate).clamp(0.1, 128.);
-            if cold || self.current == Some(0) {
+            if cold {
                 self.speed = factor;
             } else {
                 // React faster to contention than to a brief lull.
@@ -68,7 +66,7 @@ impl Budget {
         };
         // Dense 1080p trials showed up to ~30% between median and
         // P95. Require more slack to upgrade than to stay at a level.
-        let best = (1..=max).rev().find(|&i| fits(i, 1.32)).unwrap_or(0);
+        let best = (1..=max).rev().find(|&i| fits(i, 1.32)).unwrap_or(1);
         let Some(old) = self.current else {
             self.current = Some(best);
             return best;
@@ -99,17 +97,6 @@ impl Budget {
         } else {
             old
         }
-    }
-
-    pub fn probe(&mut self, dense: bool) -> bool {
-        if dense && self.current == Some(0) {
-            self.bypassed += 1;
-            if self.bypassed >= 60 {
-                self.bypassed = 0;
-                return true;
-            }
-        }
-        false
     }
 
     pub fn current(&self) -> Option<usize> {
@@ -213,10 +200,10 @@ mod tests {
     fn recover_to_an_intermediate_level_when_the_highest_lacks_upgrade_margin() {
         let mut b = Budget::new(60, 1920, 1080, 2);
         b.record(1, 30., true);
-        assert_eq!(b.choose(true, LEVELS - 1), 0);
+        assert_eq!(b.choose(true, LEVELS - 1), 1);
         for _ in 0..23 {
-            b.record(1, 0.85, false);
-            assert_eq!(b.choose(true, LEVELS - 1), 0);
+            b.record(1, 0.85, true);
+            assert_eq!(b.choose(true, LEVELS - 1), 1);
         }
         b.record(1, 0.52, false);
         assert_eq!(b.choose(true, LEVELS - 1), 7);
@@ -256,13 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn use_two_pass_loop_before_falling_back_to_linear() {
+    fn keep_two_pass_cnn_even_when_over_budget() {
         let mut b = Budget::new(240, 1920, 1080, 2);
         b.record(1, 2.0, true);
         assert_eq!(b.choose(true, LEVELS - 1), 1);
         b.record(1, 6., false);
         assert_eq!(b.choose(true, LEVELS - 1), 1);
-        assert_eq!(b.choose(true, LEVELS - 1), 0);
+        assert_eq!(b.choose(true, LEVELS - 1), 1);
     }
 
     #[test]
@@ -275,15 +262,10 @@ mod tests {
                 assert_eq!(b.choose(false, LEVELS - 1), level);
             }
             assert_eq!(b.choose(true, LEVELS - 1), level);
-            assert_eq!(b.choose(true, LEVELS - 1), 0);
-            for _ in 0..59 {
-                assert!(!b.probe(true));
-            }
-            assert!(!b.probe(false));
-            assert!(b.probe(true));
-            b.record(1, 0.52, false);
+            assert_eq!(b.choose(true, LEVELS - 1), 1);
+            b.record(1, 0.52, true);
             for _ in 0..23 {
-                assert_eq!(b.choose(true, LEVELS - 1), 0);
+                assert_eq!(b.choose(true, LEVELS - 1), 1);
             }
             assert_eq!(b.choose(true, LEVELS - 1), level);
         }

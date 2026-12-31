@@ -424,7 +424,7 @@ impl Recurrent {
         // The fixed guide needs only two FP16 float4s per input pixel.
         let (fps, state_count, slices) = match mode {
             RecurrentMode::Adaptive { fps, .. } => (Some(fps), 3, 4),
-            RecurrentMode::Guide8 => (None, 1, 2),
+            RecurrentMode::Guide8 | RecurrentMode::Compact => (None, 1, 2),
             #[cfg(feature = "local-upscale")]
             RecurrentMode::Local { .. } => (None, 0, 0),
         };
@@ -478,7 +478,11 @@ impl Recurrent {
             vec![]
         } else if fps.is_none() {
             budget.forced = Some(1);
-            vec![Program::guide(device)?]
+            vec![if matches!(mode, RecurrentMode::Compact) {
+                Program::fused(device, shader!("compress"), shader!("bridge8"))?
+            } else {
+                Program::guide(device)?
+            }]
         } else if scale == 2 {
             vec![
                 Program::fused(device, shader!("compress"), shader!("bridge8"))?,
@@ -807,11 +811,7 @@ impl Recurrent {
         }
         let previous = self.budget.current();
         let build = |plan: &mut Plan, level: usize| {
-            if level == 0 {
-                plan.build(self.scale, 1, 0, 0);
-            } else {
-                plan.for_program(self.scale, &self.programs[level - 1]);
-            }
+            plan.for_program(self.scale, &self.programs[level - 1]);
         };
         // Measure the first dispatch, including any scratch halo. Fades and videos
         // can leave a static title bar or a few columns untouched.
@@ -831,31 +831,6 @@ impl Recurrent {
             r[1] = r[1].min(y);
             r[2] = r[2].max(x + (w & 65535));
             r[3] = r[3].max(y + (h & 65535));
-        }
-        if level == 0 {
-            // Probe a small part of an incoming dense frame to detect a
-            // recovering GPU. Clear the result before the single draw.
-            let probe = self.timer.is_some() && self.budget.probe(dense);
-            if probe {
-                self.plan.edits.clear();
-                self.plan.edits.push([
-                    0,
-                    0,
-                    self.plan.width.div_ceil(4),
-                    self.plan.height.div_ceil(4),
-                ]);
-                build(&mut self.plan, 1);
-                let fraction = self.plan.coverage();
-                self.timer.as_mut().unwrap().start(ctx, 1, fraction);
-                self.execute(ctx, input, residual, 1)?;
-                self.timer.as_ref().unwrap().end(ctx);
-            }
-            if previous != Some(0) || probe {
-                unsafe {
-                    ctx.ClearUnorderedAccessViewFloat(residual.uav.as_ref(), &[512. / 1023.; 4])
-                };
-            }
-            return Ok(true);
         }
         if dense {
             if let Some(timer) = &mut self.timer {
