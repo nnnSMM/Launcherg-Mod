@@ -42,9 +42,9 @@ impl Budget {
         // time on the actual adapter, then dense frames update the estimate.
         budget.costs = [0.; LEVELS];
         budget.costs[1..4].copy_from_slice(if tensor {
-            &[1., 1.4, 2.4]
+            &[1., 1.75, 2.4]
         } else {
-            &[1., 1.75, 4.]
+            &[1., 2.5, 4.]
         });
         budget
     }
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn embedded_models_always_use_a_trained_depth() {
-        for (ms, expected) in [(3., 3), (8., 2), (35., 1)] {
+        for (ms, expected) in [(3., 3), (6., 2), (35., 1)] {
             let mut budget = Budget::latest(60, 1920, 1080, true);
             budget.record(1, ms, true);
             assert_eq!(budget.choose(true, 3), expected);
@@ -245,7 +245,7 @@ mod tests {
             assert_eq!(budget.choose(false, 3), expected);
         }
         let mut d3d = Budget::latest(60, 1280, 720, false);
-        d3d.record(1, 6., true);
+        d3d.record(1, 4., true);
         assert_eq!(d3d.choose(true, 3), 2);
     }
 

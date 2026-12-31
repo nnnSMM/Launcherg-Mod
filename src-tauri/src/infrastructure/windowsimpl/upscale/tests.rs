@@ -782,7 +782,7 @@ fn embedded_upscale_quality() -> Result<()> {
         gpu::RecurrentMode::Latest { fps: 60, tensor },
     )?;
     pipeline.prepare()?;
-    for (i, depth) in [4, 6, 12].iter().enumerate() {
+    for (i, depth) in [4, 8, 12].iter().enumerate() {
         pipeline.force(i + 1);
         let mut out = std::fs::File::create_new(
             std::path::Path::new(&dir).join(format!("small{depth}.rgba")),

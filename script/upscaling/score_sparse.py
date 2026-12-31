@@ -110,7 +110,7 @@ def compare(patches, shaders, scene_size, embedded=None):
             subprocess.run(["cargo", "test", "--offline", "--manifest-path", "src-tauri/Cargo.toml",
                             "embedded_upscale_quality", "--", "--ignored", "--test-threads=1"],
                            cwd=root, env=env, check=True)
-            for depth in (4, 6, 12):
+            for depth in (4, 8, 12):
                 score(data, folder/f"small{depth}.rgba", scene_size)
             return
         env["LAUNCHERG_LOCAL_SR"] = str(shaders)

@@ -555,7 +555,7 @@ impl Recurrent {
             } else {
                 vec![
                     Program::latest(device, 4, include_bytes!("../latest/spatial4.bin"))?,
-                    Program::latest(device, 6, include_bytes!("../latest/spatial6.bin"))?,
+                    Program::latest(device, 8, include_bytes!("../latest/spatial8.bin"))?,
                     Program::latest(device, 12, include_bytes!("../latest/spatial12.bin"))?,
                 ]
             }

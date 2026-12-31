@@ -5,7 +5,24 @@ import argparse
 import numpy as np
 import torch
 
-from tensor import DEFAULT, compile_cuda, pack_layers, small_layers
+from artflow import read_layers
+from refine import reference
+from tensor import DEFAULT, checked_weights, compile_cuda, pack_layers, small_layers
+
+DEPTHS = (4, 8, 12)
+
+
+def shapes(depth):
+    for i in range(depth):
+        yield (12 if i == depth-1 else 32, 3 if not i else 32, 3, 3)
+
+
+def parameters(depth, shader=None):
+    path = DEFAULT if depth == 12 else DEFAULT.with_name(f"art{depth}.npz")
+    if depth == 4:
+        return small_layers(path, depth)
+    reference(shader, depth)
+    return [(w.numpy(), b.numpy()) for w, b in read_layers(shader, "cpu")], checked_weights(path)
 
 
 def spatial(layers, d):
@@ -32,12 +49,18 @@ def export(dest, depth, layers, d):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("dest", type=Path)
-    parser.add_argument("--depth", type=int, choices=(4, 6, 12))
+    parser.add_argument("--depth", type=int, choices=DEPTHS)
+    parser.add_argument("--art8", type=Path)
+    parser.add_argument("--art12", type=Path)
     args = parser.parse_args()
+    depths = [args.depth] if args.depth else DEPTHS
+    for depth in depths:
+        if depth != 4 and not getattr(args, f"art{depth}"):
+            parser.error(f"--art{depth} is required to regenerate the {depth}-layer weights")
     library = Path(torch.__file__).parent/"lib"/"nvrtc64_120_0.dll"
     kernel = DEFAULT.with_name("tensor.cu").read_text(encoding="utf-8")
-    for depth in ([args.depth] if args.depth else (4, 6, 12)):
-        export(args.dest, depth, *small_layers(DEFAULT.with_name(f"small{depth}.npz"), depth))
+    for depth in depths:
+        export(args.dest, depth, *parameters(depth, getattr(args, f"art{depth}", None)))
         prefix = "" if depth == 12 else (
             f"#define BODY_LAYERS {depth-2}\n#define front_w96 front_w96_{depth}\n")
         (args.dest/f"sm89_{depth}.cubin").write_bytes(compile_cuda(prefix+kernel, library))

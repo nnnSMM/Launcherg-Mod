@@ -31,7 +31,7 @@ const BUFFERS: [usize; 6] = [
     parameter_bytes(12),
 ];
 pub(super) fn buffer_bytes() -> u64 {
-    (BUFFERS.iter().sum::<usize>() + parameter_bytes(4) + parameter_bytes(6)) as u64
+    (BUFFERS.iter().sum::<usize>() + parameter_bytes(4) + parameter_bytes(8)) as u64
 }
 
 struct Library(HMODULE);
@@ -166,7 +166,7 @@ impl Tensor {
             };
         }
         add!(4);
-        add!(6);
+        add!(8);
         add!(12);
         Ok(model)
     }
@@ -203,6 +203,9 @@ impl Tensor {
     fn add(&mut self, depth: usize, binary: &[u8], weights: &[u8]) -> Result<()> {
         let front = match depth {
             12 => c"front_w96",
+            8 => c"front_w96_8",
+            // Old checkpoint comparisons only, never an embedded candidate.
+            #[cfg(feature = "local-upscale")]
             6 => c"front_w96_6",
             4 => c"front_w96_4",
             _ => anyhow::bail!("unsupported tensor depth"),
