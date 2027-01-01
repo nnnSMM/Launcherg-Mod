@@ -58,7 +58,7 @@ macro_rules! driver {
                         $($name: {
                             let proc = GetProcAddress(lib.0, PCSTR(concat!(stringify!($name),"\0").as_ptr()))
                                 .context(stringify!($name))?;
-                            std::mem::transmute::<_,unsafe extern "system" fn($($param),*) -> i32>(proc)
+                            std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn($($param),*) -> i32>(proc)
                         },)+
                         _library:lib,
                     })

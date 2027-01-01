@@ -140,8 +140,7 @@ impl Warmup {
 // All immediate context operations and the overlay belong to this worker.
 pub(crate) fn run(
     hwnd: isize,
-    preset: &str,
-    fps: u32,
+    (preset, fps): (&str, u32),
     warmup: &Warmup,
     enabled: Arc<AtomicBool>,
     source_current: impl Fn() -> bool,
@@ -186,7 +185,7 @@ pub(crate) fn run(
     let mut desc = DXGI_ADAPTER_DESC1::default();
     unsafe { adapter.cast::<IDXGIAdapter1>()?.GetDesc1(&mut desc)? };
     ensure!(
-        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0,
+        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 == 0,
         "hardware D3D11 required"
     );
     let model = match preset {
@@ -370,7 +369,7 @@ pub(crate) fn run(
                         overlay.0,
                         game,
                         &layout,
-                        &active,
+                        active,
                         &on_limited_pointer,
                     )?;
                     let _ = ShowWindow(overlay.0, SW_SHOWNOACTIVATE);

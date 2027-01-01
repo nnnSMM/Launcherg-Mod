@@ -400,8 +400,7 @@ fn capture_to_present() -> Result<()> {
                 scope.spawn(|| produce(start, 198));
                 run(
                     game.0,
-                    &preset,
-                    fps,
+                    (&preset, fps),
                     &warmup,
                     Arc::new(AtomicBool::new(true)),
                     || start.elapsed() < Duration::from_millis(3300),
@@ -595,7 +594,7 @@ fn hardware_adapter(device: &ID3D11Device) -> Result<LUID> {
             .GetDesc1(&mut desc)?
     };
     ensure!(
-        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0,
+        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 == 0,
         "hardware D3D11 required"
     );
     let name = String::from_utf16_lossy(&desc.Description);
@@ -649,7 +648,7 @@ fn compete(
         },
     )?;
     let pixels: Vec<u32> = (0..w * h)
-        .map(|p| 0xff000000 | ((p ^ p / w) & 255) * 0x10101)
+        .map(|p| 0xff000000 | (((p ^ (p / w)) & 255) * 0x10101))
         .collect();
     let mut rtv = None;
     unsafe {

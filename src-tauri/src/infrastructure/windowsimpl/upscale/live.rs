@@ -138,7 +138,7 @@ impl Display {
 
     pub fn attach_memo(&self, hwnd: HWND) -> bool {
         let slot = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-        if !slot.as_ref().is_some_and(|d| d.id == self.id)
+        if slot.as_ref().is_none_or(|d| d.id != self.id)
             || !self.enabled.load(Ordering::Acquire)
             || unsafe { GetForegroundWindow() } != self.game
         {

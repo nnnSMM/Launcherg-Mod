@@ -105,8 +105,7 @@ async fn start(
             let state = handle.state::<UpscaleShortcut>();
             let result = crate::infrastructure::windowsimpl::upscale::run(
                 hwnd,
-                "loop",
-                fps,
+                ("loop", fps),
                 &state.warmup,
                 active.clone(),
                 || logic::window_pid(windows::Win32::Foundation::HWND(hwnd)) == Some(pid),
